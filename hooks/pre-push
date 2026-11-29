@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# hooks/pre-push — 推送前门禁：推 main 时验一遍整棵树，已过合并钩子的同一棵树直接放行。
+# 判据按树哈希而不是提交哈希：合并提交就是待推送态，同一棵树重验没有新信息。
+# 分支推送不拦：那些提交还没进入主干，验在合并那一步。
+set -uo pipefail
+
+root="$(git rev-parse --show-toplevel 2>/dev/null || echo "$PWD")"
+cd "$root" || exit 1
+
+target=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$remote_ref" = "refs/heads/main" ] || continue
+    # 删除远端分支不是一次上线，不验。
+    case "$local_sha" in 0000000000000000000000000000000000000000) continue ;; esac
+    target=1
+done
+[ "$target" -eq 1 ] || exit 0
+
+tree="$(git rev-parse HEAD^{tree})"
+stamp="$(git rev-parse --git-path pini-ci-tree)"
+if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$tree" ]; then
+    echo "推送前门禁：这棵树已过容器全量（$(git rev-parse --short HEAD)）" >&2
+    exit 0
+fi
+
+if ! docker info >/dev/null 2>&1; then
+    echo " 行不通  [容器] 推送 main 要验 Linux 全量，Docker daemon 未运行" >&2
+    echo "   先启动 daemon（macOS 用 open -a Docker；Linux 用 systemctl start docker），再重试。" >&2
+    exit 1
+fi
+
+PINI_CI_SKIP_BUILD=1 bash ci/run.sh || exit 1
+printf '%s\n' "$tree" > "$stamp"
+exit 0
