@@ -19,6 +19,7 @@
 | 执行面覆盖 | examples 七十四例过自举 `run`：五十二通过、十七失败（并发九、FFI 七、生命周期一、可选值一） | `tests/parity/execution.tsv` |
 | 执行表时效 | `parity.py --check` 只校三张表，执行表与程序表不在其中；`optional-sugar` 从通过漂成失败，无人拦 | `tools/parity.py` |
 | 渠道一致性门禁 | 只有一条夹具比 `test --interpret` 与 `test-llvm` 的报告 | `tools/test-gate.sh` |
+| 构造矩阵 | 七十四行，两侧标签全部有归属；未登记三条：弱引用构造、等待表达式、分离语句 | `tests/parity/interp-coverage.tsv` |
 | 三方对照 | 六十九个程序、十八个分叉：自举求值器缺十六（并发九、FFI 五、析构一、可选值一），原生缺 `[libs]` 链接一，自举诊断码不对一；`control-while` 已收回 | `tests/parity/runtime.tsv` |
 | 静默分歧 | `nil` 在自举求值器里求值成 unit、不构造 `Optional.none`，原生通道正常；`1 / 零` 解释报 `E5-004`、原生给 `0` | `examples/optional-sugar.pini`，`pini run` 对 `run-llvm` |
 | 显式未支持 | 语句、表达式、绑定模式三类「没有实现」，外加四类容器方法与内建名各一条，共十七条发码点 | `packages/evaluator/src/api` |
@@ -69,15 +70,26 @@
 
 ### 构造矩阵
 
-把规范第 2 到 12 章的构造逐条列成表，每行给规范依据、宿主实现点、自举实现点、现状三态
-（实现 / 显式拒绝 / 未登记）。
+规范里的可执行构造逐条落表，每行给规范依据、两侧标签与现状三态（实现 / 显式拒绝 / 未登记）。
 
-- **取证**：宿主按 `IRExecutor` 的分派分支，自举按 `evalExpr`、`evalStmt`、`evalPattern` 的分派分支；
-  现状列只认源码分支，不从文档抄。
-- **产物**：`tests/parity/interp-coverage.tsv`；未登记项即缺口，不许留空行。
-- **优先序**：先清零「未登记」，再谈补哪一条；「显式拒绝」是合法终态，前提是诊断说得清为什么。
+已落地：`tools/interp-coverage.py` 与 `tests/parity/interp-coverage.tsv`，校验接进 `test-gate.sh`。
 
-判据：每条构造都有归属；矩阵与分派分支对不上即判红。
+- **取证**：自举取 `ExprKind` / `StmtKind` 全集，按 `packages/evaluator` 里的 `exprKindTag` /
+  `stmtKindTag` 分支判实现；宿主取 `IRExpr` / `IRStmt` 全集，按 `IRExecutor` 的 `case` 判实现。
+  两侧都不看文档，也不把「有类型定义」当实现。
+- **产物**：七列表，七十四行；标签列写分派名，空列表示该侧没有独立节点。
+- **判据**：标签并集要等于两侧枚举全集（哨兵除外），现状要与源码分支一致；记「显式拒绝」必须给码；
+  内部节点、展开期构造与起步 fail-loud 的节点在说明列写明理由才算豁免。宿主源码不在邻仓时只校自举侧。
+- **棘轮**：与差异普查表同一档进 `test-gate.sh`，改分派而不加行即红。
+
+首跑读数：七十四行，自举四十三标签、宿主八十标签全部有归属；**未登记三条** —— 弱引用构造、
+等待表达式、分离语句。三条都有语料（`weak` 一条、`detach` 一条、`await` / `wait` 九条），
+但示例常先撞到内建缺口，`detach` 那条至今没被真正执行到。
+
+三条的去向：等待表达式与分离语句归 **并发面**，弱引用构造归 **生命周期**；矩阵只登记，修不由本件做。
+
+注意 矩阵改写了上一轮的一处归因：`deinit` 那条不是「没有析构语义」——`deinit` 方法本身求得动，
+卡住的是 `weak 值` 这个未登记构造，它落到兜底的 `E5-011`。
 
 ### 静默分歧
 
