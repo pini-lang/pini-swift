@@ -672,6 +672,7 @@ NFC 会改变符号身份，属于语言面决定。实施前先修订 `docs/spe
 | 台账行 | 计划件 | 范围 |
 |---|---|---|
 | 解释通道提速 | `docs/plans/2026-11-29-interpret-speed.md` | 装配按需（已落）、落点写回与调用面（已落）、求值查名（已落）、并行分片（已落）、热函数编译 |
+| 解释通道提速 | `docs/plans/2026-11-29-interpret-gaps.md` | 失败归类（已落）、字符加宽、内建表、对象引用、限定名 |
 | 解释器核查 | `docs/plans/2026-11-29-interpreter-audit.md` | 三方对照（已落）、构造矩阵（已落）、静默分歧（已落）、覆盖门禁（已落） |
 | 并发面 | `docs/plans/2026-11-29-concurrency-semantics.md` | `E4-013`、九例转绿、解释器并发内建 |
 | 解释器 FFI | `docs/plans/2026-11-29-interpreter-ffi.md` | 符号解析、变参 ABI、字符串句柄与回调 |
