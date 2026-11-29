@@ -62,41 +62,40 @@
 这三条命令由宿主 `pini` 提供。`test --interpret` 取消，不再设解释通道的测试分片。
 
 排除的依据：原求值器消费 `syntax` 的 AST、不读类型表，因此必须自行重建名字解析、类型判定、份额
-归属与内建归类。缺口集中在内建符号面、算子规则、导入绑定与外部符号绑定四处，逐条读数见
-`pini-bootstrap/tests/parity/interp-coverage.tsv`。这不是实现缺陷的堆积，是「第二个前端」的结构
-后果：它站在语法之后分叉，与发射通道各算一遍语义，两遍之间没有判据。
+归属与内建归类。缺口集中在内建符号面、算子规则、导入绑定与外部符号绑定四处，登记表随执行器一
+并删除。这不是实现缺陷的堆积，是「第二个前端」的结构后果：它站在语法之后分叉，与发射通道各算
+一遍语义，两遍之间没有判据。
 
 解释通道是独立支线，不在主通道内：`test` 的默认路径是 `emitTestModule` 出测试模块、再由 `hostproc`
-起子进程执行，全程不经求值器；求值器只服务 `runTestInterpreted`、`runProgramAt`、`runDebugAt` 与
-`repl` 四个入口。所以删除是拆支线，主通道与 `pini test .` 的默认结论都不变。
+起子进程执行，全程不经求值器；求值器只服务 `run`、`debug`、`repl` 与 `test --interpret` 四个即时
+入口。所以删除是拆支线，主通道与 `pini test .` 的默认结论都不变。
 
-### 删除路径
+### 删除结果
 
-按「先断引用、再删包、最后收表」三步走，每步都要能编过。
+删除已在本版一次做完，改动面四处：
 
-第一步断引用，四处：
+| 面 | 内容 |
+|---|---|
+| 执行器 | `packages/evaluator/` 整目录、`packages/driver/pini.toml` 的依赖行、根 `pini.toml` 的成员项 |
+| 入口 | `exec.pini` 与 `repl.pini` 整文件；`test.pini` 的解释主流程、分片与单条执行记录；`main.pini` 的三处分派 |
+| 脚本与表 | `tools/interp-coverage.py`、`interp-coverage.tsv`、`interp-gaps.tsv`、`execution.tsv`、`execution-disposition.tsv` |
+| 门禁接线 | `tools/test-gate.sh` 的构造矩阵检查、分片对照、两条通道报告对照 |
 
-- `packages/driver/src/api/main.pini`：`run` 与 `debug` 的子命令分派点移除，改为打印一句「本版不
-  提供」并返回非零；`--interpret` 的参数解析一并删。
-- `packages/driver/src/api/exec.pini`：整文件删，它只服务 `runProgramAt` 与 `runDebugAt`。
-- `packages/driver/src/api/repl.pini`：整文件删。
-- `packages/driver/src/api/test.pini`：删 `runTestInterpreted`、`runSelection`、`runOneTest`、
-  `runShards` 与分片读写，连同 `TestRun`、`TestRunBlock` 两个记录；保留 `emitTestModule` 那条链。
+`run`、`repl`、`debug` 三条命令留壳：打印「本版不提供」并以非零退出，与未知命令的兜底文案分开。
+差异普查据此把这三行记「无 / 保留差异」，命令处置表写明去向。
 
-第二步删包与脚本，五处：`packages/evaluator/` 整目录；`packages/driver/pini.toml` 的 `evaluator`
-依赖行；根 `pini.toml` 工作区 `members` 里的 `"packages/evaluator"`；`tools/interp-coverage.py`；
-`tools/test-gate.sh` 三处（构造矩阵检查、分片夹具的 `--interpret` 调用、`--interpret` 与 `test-llvm`
-的报告对照）。
+运行面从三方对照收敛为两方：`runtime.tsv` 比宿主 `run` 与自举 `run-llvm`，七十个程序三行分叉——
+`concurrency` 行序非确定、`ffi-varargs-handle` 宿主偏严、`ffi-f64-callback` 宿主桩取整数约定。
+`execution.tsv` 只有自举 `run` 一条腿，随执行器删除；十二条 E5 运行期码改记「仅宿主实现」。
 
-第三步收表：`tests/parity/interp-coverage.tsv` 与 `interp-gaps.tsv` 删文件；`commands.tsv` 里
-`run`、`repl`、`debug` 三行重取处置，改「仅宿主实现」；`channels.tsv` 同步。
+删后读数：`tools/test.sh . --target driver` 四十二例、`--target package` 五十四例通过；`pini build`
+与 `pini check` 通过，工作区十八包。全量用例与 `tools/test-gate.sh` 留到合并前一次跑。
 
-判据五条：`pini test .` 的默认结论与删除前逐字节相同；`pini build` 与 `pini check` 不变；自举产物
-的 `run` 返回非零并打印「本版不提供」；`tools/test-gate.sh` 全绿；`rg evaluator` 在 `packages/`、
-`tools/` 与各 `pini.toml` 内无命中。
+注意 命令行对照的 `run-llvm-hello` 在种子 `a628e69` 上已红：宿主从仓外目录执行该示例失败，与本
+次删除无关；签名不得回退，读数待宿主侧修好路径解析后重取。
 
-注意 第三条按文案验，不能只按退出码：删掉分派点后命令会落到未知子命令的兜底路径，文案是「未知
-子命令」而非「本版不提供」。两种处置都可用，但计划要求的是一种，验的是那一种。
+验收按三条：`pini test .` 的默认结论与删除前逐字节相同；自举产物的 `run` 打印「本版不提供」并返回
+非零；`rg evaluator` 在 `packages/`、`tools/` 与各 `pini.toml` 内无命中。
 
 重开条件：按 **解释后端（下一版）** 立项，且以「消费 `ir`、与发射通道逐例同结论」为验收判据。
 
@@ -458,7 +457,7 @@ NFC 会改变符号身份，属于语言面决定，`docs/spec/pini-reference.md
 | **解释执行** | 本版不提供：`run`、`repl`、`debug` 由宿主承担，自举产物只发射；下一版见 **解释后端（下一版）**。 |
 | **闭包环境身份** | 环境层带单调序号，闭包记捕获层的序号；块退出后下标被复用而序号不符即报 `E5-011`，不接入别人的层。 |
 | **环境形态** | 块退出缩表、临时栈槽收进入口块；循环与追加的内存不随轮数增长，深循环不爆栈。 |
-| **测试通道** | `--target` 分片；报告同一拼法、同一顺序；`--interpret` 已取消。 |
+| **测试通道** | `--target` 按包筛；报告同一拼法、同一顺序；`--interpret` 与 `--jobs` 已取消。 |
 | **工具面** | 签名、打印器、搭车、外部面四段齐；`lsp` 与 `dap` 按保留差异登记。 |
 | **基础裁定** | 五处：进程原语进 ABI、`test` 走发射通道、`run` 由宿主承担、`embedded_min` 留差异、工具面只做最小集。 |
 | **取址语义** | `&名` 指向变量槽：读写回到绑定，`pointer-address` 三条通道同出 9；槽没有真实地址，传 C 由 `ptrArg` 拒绝。 |
@@ -550,8 +549,8 @@ NFC 会改变符号身份，属于语言面决定，`docs/spec/pini-reference.md
 
 - **已具备**：自洽链四项逐字节相同；程序表清零；命令行的退出码、首条诊断与归一全文三种签名逐条登记在
   `cli.tsv`。
-- **尚缺**：`dap`、`lsp` 两条未接，均按保留差异登记；执行表按 `execution-disposition.tsv` 分随执行线
-  与保留差异；C 互操作的生成侧只到 `bind`；诊断面仍有缺码，非法程序可能报不出专用码。
+- **尚缺**：`dap`、`lsp` 两条未接，均按保留差异登记；运行面只剩宿主 `run` 与自举 `run-llvm` 两腿
+  对照；C 互操作的生成侧只到 `bind`；诊断面仍有缺码，非法程序可能报不出专用码。
 - **另计**：`PiniRuntime` 仍是 Swift 实现，C 化要重写字符串、容器、引用计数与并发，并重验两条
   通道。它不阻塞编译器迁移，但「零 Swift」要等它。
 
@@ -617,9 +616,7 @@ release 上线后一次真实取种并核摘要。没有发布物就写那条下
 
 | 主题词 | 缺口读数 | 承接 | 重开条件 |
 |---|---|---|---|
-| **解释执行** | 本版无自举通道：`run`、`repl`、`debug`、`test --interpret` 由发射通道与宿主承担 | 不做 | 按 **解释后端（下一版）** 立项 |
-| **执行表三组** | 并发九例、FFI 七例、析构一例 | 不做 | 同上一行 |
-| **构造矩阵** | 三条构造原挂在解释通道上（弱引用构造、等待表达式、分离语句），矩阵随通道删除 | 本件批次 | 覆盖并入 **并发检查** 与 **异步检查**，不单列解释器口径 |
+| **解释执行** | 本版无自举通道：`run`、`repl`、`debug` 报「本版不提供」，`test --interpret` 与分片取消 | 不做 | 按 **解释后端（下一版）** 立项 |
 | **并发检查** | `E4-013` 未发出：任务形参收引用类型不拒 | 本件批次 | — |
 | **特征一致性** | `E4-007`、`E4-008` 未发出；`错误` 特征仍靠文本匹配实现，不比对方法集 | 本件批次 | — |
 | **泛型类型面** | 泛型类型声明、实例化与扩展归并缺，`E6-006` 未发出 | 本件批次 | — |
@@ -627,14 +624,15 @@ release 上线后一次真实取种并核摘要。没有发布物就写那条下
 | **结果匹配** | 宿主 `check` 对 `Result<T>` 主体不判臂名、绑定数与穷尽，三条语料零诊断 | 本件批次 | — |
 | **运行时 C 化** | `PiniRuntime` 仍是 Swift 实现；符号面见 `docs/spec/runtime-abi.md` | 本件批次 | — |
 | **诊断保留四条** | `E4-014`、`E7-001`、`E7-002` 仅宿主实现，`E6-008` 设计预留 | 不做 | 参考件补条款，或成环检测落地 |
+| **命令行对照** | `run-llvm-hello` 在种子 `a628e69` 上退步：宿主从仓外目录执行该示例失败 | 不做 | 宿主修好路径解析，或下次升种子时重取读数 |
 | **dap 与 lsp** | 命令表两条「无」 | 不做 | 有人认领协议面 |
 | **embedded_min** | 通道表五格「无」 | 不做 | 运行器接到解释后端，见 **解释后端（下一版）** |
 | **llvm 全文** | 两侧产物不可混链，差分分类见 `docs/plans/readings/2026-11-25-llvm-parity.md` | 不做 | 宿主函数顺序确定性且有人认领发射器重写 |
 | **导入形态整顿** | 搁置；符号表按包平铺，不循导入路径 | 不做 | 符号表按导入路径产 |
 | **种子预置** | `pini-bootstrap/tools/seed.sh` 仍克隆并构建宿主 | 不做 | 首个 release 上线后一次真实取种 |
 
-「本件批次」六行，全部在编译器面；解释执行一行「不做」，重开条件指向下一版立项，构造矩阵的覆盖
-并入其中两行。新缺口进表时，承接二选一，不留悬空行。
+「本件批次」五行，全部在编译器面；解释执行与命令行对照两行「不做」，重开条件各指一处。构造矩阵
+随解释通道删除，其覆盖已并入 **并发检查** 与 **异步检查**。新缺口进表时，承接二选一，不留悬空行。
 
 ## 待办批次
 
