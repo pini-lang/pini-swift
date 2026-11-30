@@ -216,10 +216,22 @@ public final class TypeInference {
                 // 目标模块的 public 签名已在合并/注入时按裸名登记，这里换成裸名再查一次即可；
                 // 不做这一步，限定调用的返回值类型未知，以其为 scrutinee 的 match 会整臂判不可达。
                 if objType == nil, case .identifier(let aliasName, _) = object,
-                    importAliasNames.contains(aliasName),
-                    let sig = env.lookupFunction(name: memberName)
+                    importAliasNames.contains(aliasName)
                 {
-                    return methodReturn(for: sig, loc: loc)
+                    if let sig = env.lookupFunction(name: memberName) {
+                        return methodReturn(for: sig, loc: loc)
+                    }
+                    // 别名限定的用例构造 `别名.圆(2.0)`：用例不是函数，签名表里没有它；
+                    // 父枚举按裸名表查，别名只说明它在哪个模块。缺这条 match 会整臂判不可达。
+                    let caseParents = env.parentEnums(of: memberName)
+                    if caseParents.count == 1 {
+                        return .simple(name: caseParents[0], location: loc)
+                    }
+                    // 别名限定的名义类型构造 `别名.类型()`：类型名不进函数签名表，
+                    // 结果类型就是该类型本身；缺这条构造出来的值会被推成 Any。
+                    if env.isNominalType(name: memberName) {
+                        return .simple(name: memberName, location: loc)
+                    }
                 }
                 return nil
             }

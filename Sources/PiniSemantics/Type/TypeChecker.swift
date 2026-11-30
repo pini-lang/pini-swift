@@ -712,7 +712,7 @@ public final class TypeChecker {
         BareCaseResolutionRegistry.reset()
         // 预注册所有 trait 声明，确保后续类型声明（无论出现先后）都能解析其 `traits` 引用
         preregisterTraits(module)
-        registerImplicitImports([module])
+        registerImportedDeclarations([module])
         for decl in module.declarations {
             registerTopLevelDeclSignature(decl)
         }
@@ -747,7 +747,7 @@ public final class TypeChecker {
         for unit in package.fileUnits {
             preregisterTraits(unit.module)
         }
-        registerImplicitImports(package.fileUnits.map(\.module))
+        registerImportedDeclarations(package.fileUnits.map(\.module))
         for unit in package.fileUnits {
             for decl in unit.module.declarations {
                 registerTopLevelDeclSignature(decl)
@@ -798,7 +798,7 @@ public final class TypeChecker {
         for unit in package.fileUnits {
             preregisterTraits(unit.module)
         }
-        registerImplicitImports(package.fileUnits.map(\.module))
+        registerImportedDeclarations(package.fileUnits.map(\.module))
         for unit in package.fileUnits {
             for decl in unit.module.declarations {
                 registerTopLevelDeclSignature(decl)
@@ -1023,7 +1023,7 @@ public final class TypeChecker {
         collecting = true
         defer { collecting = false }
         preregisterTraits(module)
-        registerImplicitImports([module])
+        registerImportedDeclarations([module])
         for decl in module.declarations {
             registerTopLevelDeclSignature(decl)
         }
@@ -1656,11 +1656,12 @@ public final class TypeChecker {
         Set(params.enumerated().filter { $0.element.isUsing }.map { $0.offset })
     }
 
-    /// 隐式导入（`_别名`）把被引入模块的 public 声明带进裸名空间：语义层只注入名字，
-    /// 类型层若不登记结构、方法与签名，导入类型的字段访问与构造会静默退化成 Any。
-    private func registerImplicitImports(_ modules: [Module]) {
+    /// 导入模块的 public 声明进类型环境：语义层只判名字，类型层不登记结构、方法与签名，
+    /// 导入类型的字段访问与构造会静默退化成 Any。显式别名同样登记——它只关掉裸名可见性，
+    /// 限定写法 `别名.符号` 仍要按裸名查到同一份签名，名字解析不因此多一套表。
+    private func registerImportedDeclarations(_ modules: [Module]) {
         for module in modules {
-            for imp in module.imports where imp.alias.hasPrefix("_") {
+            for imp in module.imports {
                 let dir = (imp.location.fileName as NSString).deletingLastPathComponent
                 guard
                     let loaded = try? ModuleDependencyLoader.shared.load(

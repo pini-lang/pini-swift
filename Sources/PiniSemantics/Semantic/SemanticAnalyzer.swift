@@ -48,6 +48,9 @@ public final class SemanticAnalyzer {
     /// import 别名登记表：别名 → (publicSymbols 跨模块可引入集, allSymbols 全部顶级符号)。
     /// 静态互斥：本地符号声明与别名同名即重声明错误。
     private var importAliasInfos: [String: (publicSymbols: Set<String>, allSymbols: Set<String>)] = [:]
+    /// 别名 → 该模块导出的枚举用例名。限定写法 `别名.用例` 只认本别名这一份；
+    /// 与 `importedCaseNames` 分开是因为显式别名不进裸名空间，用例名不能跟着全局可见。
+    private var importAliasCaseNames: [String: Set<String>] = [:]
     /// 点号用例构造（成员意图）的名字登记集：全部已见枚举用例名（含内建 Optional 的
     /// some/none）。与前导点解析配套——`.name` 只要求名字是某枚举的用例，不受本地位
     /// 遮蔽影响（前导点已声明成员归属，期望类型决议在类型层完成）。
@@ -55,6 +58,9 @@ public final class SemanticAnalyzer {
     /// 隐式导入（`_别名`）带来的 public 枚举用例名：`.用例` 的归属在声明侧已定，
     /// 本单元只需要「这个名字存在」这一关，故与本地用例名分开放，不并进 `enumCaseNames`。
     private var importedCaseNames: Set<String> = []
+    /// 显式别名导入的用例名：它不进裸名空间，只让前导点 `.用例` 过「名字存在」这一关。
+    /// 前导点本身即声明了「这是某枚举的成员」，归属与穷尽性由类型层与模式检查判，不靠这张表。
+    private var importedDotCaseNames: Set<String> = []
 
     /// capture 校验上下文栈：每个活跃匿名函数字面量一层
     ///（boundary = 字面量体作用域边界；captured = 已先行声明的捕获名集合）。
@@ -125,13 +131,17 @@ public final class SemanticAnalyzer {
         usedSymbols = []
         // 登记 import 别名（被引入模块的加载与环检测由加载器负责）。
         importAliasInfos = [:]
+        importAliasCaseNames = [:]
         importedCaseNames = []
+        importedDotCaseNames = []
         for imp in module.imports {
             let dir = (imp.location.fileName as NSString).deletingLastPathComponent
             let loaded = try ModuleDependencyLoader.shared.load(packagePath: imp.packagePath, relativeTo: dir)
             importAliasInfos[imp.alias] = (loaded.publicSymbols, loaded.allSymbols)
+            importAliasCaseNames[imp.alias] = loaded.caseNames
             // 裸 `.用例` 只在 `_别名` 下进裸名空间；普通别名走限定访问，不进这一关。
             if imp.alias.hasPrefix("_") { importedCaseNames.formUnion(loaded.caseNames) }
+            importedDotCaseNames.formUnion(loaded.caseNames)
         }
 
         try setupInjections(for: module)
@@ -194,12 +204,16 @@ public final class SemanticAnalyzer {
             packageContext = (index: index, currentFileName: unit.fileName)
             defer { packageContext = nil }
             importAliasInfos = [:]
+            importAliasCaseNames = [:]
             importedCaseNames = []
+            importedDotCaseNames = []
             for imp in unit.module.imports {
                 let dir = (imp.location.fileName as NSString).deletingLastPathComponent
                 let loaded = try ModuleDependencyLoader.shared.load(packagePath: imp.packagePath, relativeTo: dir)
                 importAliasInfos[imp.alias] = (loaded.publicSymbols, loaded.allSymbols)
+                importAliasCaseNames[imp.alias] = loaded.caseNames
                 if imp.alias.hasPrefix("_") { importedCaseNames.formUnion(loaded.caseNames) }
+                importedDotCaseNames.formUnion(loaded.caseNames)
             }
             try setupInjections(for: unit.module)
             defer { teardownInjections() }
@@ -400,7 +414,7 @@ public final class SemanticAnalyzer {
         func visit(_ annotation: TypeAnnotation?) {
             guard let annotation else { return }
             switch annotation {
-            case .simple(let name, _):
+            case .simple(let name, let typeLocation):
                 markInjectionUsed(symbol: name)
             case .qualified(let owner, let name, _):
                 // 限定名自带模块前缀：别名本身即已用，末段名不再当裸注入名算一遍。
@@ -408,7 +422,7 @@ public final class SemanticAnalyzer {
                 markInjectionUsed(symbol: name)
             case .tuple(_, let elements, _):
                 for e in elements { visit(e) }
-            case .generic(let name, let params, _):
+            case .generic(let name, let params, let typeLocation):
                 markInjectionUsed(symbol: name)
                 for p in params { visit(p) }
             case .function(let params, let returns, _, _, _):
@@ -525,12 +539,15 @@ public final class SemanticAnalyzer {
         var errors: [SemanticError] = []
         // 登记 import 别名（与 analyze(module:) 同规则）；加载失败收集为诊断
         importedCaseNames = []
+        importedDotCaseNames = []
         for imp in module.imports {
             let dir = (imp.location.fileName as NSString).deletingLastPathComponent
             do {
                 let loaded = try ModuleDependencyLoader.shared.load(packagePath: imp.packagePath, relativeTo: dir)
                 importAliasInfos[imp.alias] = (loaded.publicSymbols, loaded.allSymbols)
+                importAliasCaseNames[imp.alias] = loaded.caseNames
                 if imp.alias.hasPrefix("_") { importedCaseNames.formUnion(loaded.caseNames) }
+                importedDotCaseNames.formUnion(loaded.caseNames)
             } catch let e as SemanticError {
                 errors.append(e)
             } catch {
@@ -1275,7 +1292,12 @@ public final class SemanticAnalyzer {
         case .call(let callee, let arguments, _):
             // 检查是否是未定义的函数调用
             if case .identifier(let name, let location) = callee {
-                try requireDefined(name, location, isFunction: true)
+                // 裸名枚举用例构造 `圆(1.0)`：case 名与函数共用标识符命名空间，但用例不进
+                // 符号声明表，走包级/注入用例索引单独判定；否则跨包用例构造被报成未定义函数。
+                if symbolTable.resolve(name) == nil, packageDeclaresCase(name) {
+                } else {
+                    try requireDefined(name, location, isFunction: true)
+                }
             }
             // `别名.符号(...)` 跨模块限定调用——符号存在性 + public 门槛
             if case .member(let objExpr, let memberName, _) = callee,
@@ -1283,12 +1305,12 @@ public final class SemanticAnalyzer {
                 let info = importAliasInfos[aliasName]
             {
                 // 成员也可能是枚举用例（`_语法.圆(1.0)`）：case 名不进声明符号表，
-                // 走 `importedCaseNames` 这条单独通道，故两处门槛都要认它。
-                let isInjectedCase = importedCaseNames.contains(memberName)
-                guard info.allSymbols.contains(memberName) || isInjectedCase else {
+                // 按别名自己的用例表单独判；显式别名不注入裸名，故不能查全局那份。
+                let isAliasCase = importAliasCaseNames[aliasName]?.contains(memberName) ?? false
+                guard info.allSymbols.contains(memberName) || isAliasCase else {
                     throw SemanticError.undefinedVariable(name: "\(aliasName).\(memberName)", location: aliasLoc)
                 }
-                guard info.publicSymbols.contains(memberName) || isInjectedCase else {
+                guard info.publicSymbols.contains(memberName) || isAliasCase else {
                     throw SemanticError.crossModuleAccessDenied(symbol: "\(aliasName).\(memberName)", location: aliasLoc)
                 }
                 // 限定访问同样算「这个注入被用到」：只认裸名会把仍在 `_别名.符号` 调用的行判成死行。
@@ -1359,7 +1381,9 @@ public final class SemanticAnalyzer {
             // 点号用例构造（成员意图）：名字须为某枚举的用例；本地位遮蔽不影响成员解析
             // （前导点已声明成员归属，期望类型决议在类型层完成，不经 requireDefined）。
             // 用例归属按包级索引判：枚举声明在别的文件时本单元的名字集里没有它。
-            if !enumCaseNames.contains(name), !packageDeclaresCase(name) {
+            if !enumCaseNames.contains(name), !packageDeclaresCase(name),
+                !importedDotCaseNames.contains(name)
+            {
                 throw SemanticError.undefinedVariable(name: ".\(name)", location: location)
             }
 

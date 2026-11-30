@@ -63,6 +63,28 @@ extension TypeAnnotation {
         }
     }
 
+    /// 去掉限定前缀后的名义形：`别名.类型` → `.simple(类型)`，其余按结构递归降一层。
+    /// 类型恒等只看末段名，故凡按 `.simple` 分派的查表与比对都应先过这一层；
+    /// 别名本身的有效性由导入表在语义层判，不靠这个形状承载。
+    public var unqualified: TypeAnnotation {
+        switch self {
+        case .qualified(_, let name, let location):
+            return .simple(name: name, location: location)
+        case .tuple(let labels, let elements, let location):
+            return .tuple(labels: labels, elements: elements.map { $0.unqualified }, location: location)
+        case .generic(let name, let params, let location):
+            return .generic(name: name, params: params.map { $0.unqualified }, location: location)
+        case .function(let params, let returns, let captured, let usingIndices, let location):
+            return .function(
+                params: params.map { $0.unqualified }, returns: returns.map { $0.unqualified },
+                captured: captured.map { $0.unqualified }, usingIndices: usingIndices, location: location)
+        case .pointer(let element, let location):
+            return .pointer(element: element.unqualified, location: location)
+        case .simple:
+            return self
+        }
+    }
+
     /// 结构等价（忽略 SourceLocation），用于类型比对。
     /// 元组逐分量、泛型同名同元数、函数签名（参数 + 返回）逐位比较。
     public func isStructurallyEquivalent(to other: TypeAnnotation) -> Bool {
