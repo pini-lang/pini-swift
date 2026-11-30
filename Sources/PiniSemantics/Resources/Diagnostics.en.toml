@@ -51,6 +51,10 @@ suggestion = "their UTS #39 skeletons match while the encodings differ; ignore i
 message = "bidirectional control character '{label}' in a comment or string"
 suggestion = "it changes how that text displays; remove it from comments, or build the code point with chr() when a string really must emit it"
 
+[E7-010]
+message = "injected alias '{alias}' is unused: it pours the public names of '{targetName}' into this file's bare-name space, and this file references none of them"
+suggestion = "delete this import line; if another file in the package still needs the injection, the require entry and the dependency gate stay intact"
+
 [E1-004]
 message = "source contains an invisible character '{label}'"
 suggestion = "remove it; identifiers may only use letters, numbers, underscores, and combining marks"

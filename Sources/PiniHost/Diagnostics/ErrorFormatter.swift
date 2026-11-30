@@ -228,6 +228,8 @@ public enum ErrorFormatter {
                 return "foreign function '\(name)' uses a string handle: only the LLVM channel and `build --shared` provide those symbols"
             case .confusableIdentifier(let name, let existing, _):
                 return "identifier '\(name)' looks the same as '\(existing)'"
+            case .unusedInjectedAlias(let alias, let target, _):
+                return "injected alias '\(alias)' is unused: none of the '\(target)' public names are referenced here"
             }
         case let e as IRValidator.Failure:
             return e.report

@@ -24,6 +24,9 @@ public enum SemanticWarning: Error, Equatable {
     /// 同作用域内两个名字的形近骨架（UTS 39）相同而 NFC 不同：看着一样，其实是两个符号。
     /// 只警告不改写——两者可能都是有意写的，安全提示到此为止。
     case confusableIdentifier(name: String, existing: String, location: SourceLocation)
+    /// 注入别名在本文件一个符号都没被引用：整行 import 可删。三条通道任一用过即不清——
+    /// 裸名、裸 `.用例`、`_别名.符号` 限定访问，缺一条就会把仍在用的行判成死行。
+    case unusedInjectedAlias(alias: String, targetName: String, location: SourceLocation)
 }
 
 extension SemanticWarning {
@@ -45,6 +48,7 @@ extension SemanticWarning: DiagnosticProviding {
         case .variadicForeignSymbol: return "\(DiagnosticDomain.warning.rawValue)-006"
         case .stringHandleForeignSymbol: return "\(DiagnosticDomain.warning.rawValue)-007"
         case .confusableIdentifier: return "\(DiagnosticDomain.warning.rawValue)-008"
+        case .unusedInjectedAlias: return "\(DiagnosticDomain.warning.rawValue)-010"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .warning }
@@ -52,6 +56,8 @@ extension SemanticWarning: DiagnosticProviding {
         switch self {
         case .confusableIdentifier:
             return "两个名字看起来一样；若是有意为之可忽略，否则改名以示区别"
+        case .unusedInjectedAlias(let alias, _, _):
+            return "删掉 `\(alias) = ...` 这行：它把目标包的公开名灌进本文件裸名空间，本文件一处未引用"
         default:
             return nil
         }
@@ -66,6 +72,7 @@ extension SemanticWarning: DiagnosticProviding {
         case .variadicForeignSymbol(_, let loc): return loc
         case .stringHandleForeignSymbol(_, let loc): return loc
         case .confusableIdentifier(_, _, let loc): return loc
+        case .unusedInjectedAlias(_, _, let loc): return loc
         }
     }
 }
