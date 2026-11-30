@@ -2568,6 +2568,16 @@ public final class TypeChecker {
         }
         if case .enumCase(let name) = c.pattern,
             let parent = resolvedParent,
+            let arity = typeEnv.lookupEnumCaseFields(enumName: parent, caseName: name)?.count,
+            arity != c.bindings.count
+        {
+            // 泛型枚举的注解实参少于模板形参时（`Result<I32>` 对 `Result<T, E>`）特化失败，
+            // 关联值类型不可得，但个数仍可判：省略括号的臂在此报，不因缺类型放过。
+            try report(
+                TypeError.argumentCountMismatch(
+                    expected: arity, got: c.bindings.count, location: c.patternLocation))
+        } else if case .enumCase(let name) = c.pattern,
+            let parent = resolvedParent,
             case .generic(let subjectName, let typeArgs, _)? = subjectType,
             subjectName == parent,
             let fields = typeEnv.lookupSpecializedEnumCase(

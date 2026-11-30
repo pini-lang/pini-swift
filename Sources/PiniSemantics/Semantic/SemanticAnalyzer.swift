@@ -12,6 +12,10 @@ public final class SemanticAnalyzer {
     private var enumCaseParents: [String: [String]] = [:]
     private var enumAllCases: [String: [String]] = [:]
 
+    /// 内建泛型枚举没有源码声明：`Result` 的用例集在此登记，供臂名与穷尽性判定共用。
+    /// `Optional` 不登记——规范未定其穷尽性，只走类型层的名字与绑定检查。
+    private static let builtinEnumCases: [String: [String]] = ["Result": ["ok", "err"]]
+
     /// 名字级「变量 / 参数 / 方法可见字段 → 类型名」登记，`typeNameOf` 的输入：让 `match` 按被匹配
     /// 值的类型解析父枚举，而不是按 case 名反查。判不出类型时不留登记，上层据此跳过校验。
     /// 进入块 / 函数时快照、离开时回滚，使同名遮蔽不把外层类型带给内层之后的判断。
@@ -84,6 +88,7 @@ public final class SemanticAnalyzer {
     public init() {
         self.symbolTable = SymbolTable()
         installIdentityHooks()
+        installBuiltinEnums()
         registerBuiltins()
     }
 
@@ -101,8 +106,18 @@ public final class SemanticAnalyzer {
         installIdentityHooks()
         enumCaseParents = [:]
         enumAllCases = [:]
+        installBuiltinEnums()
         usedSymbols = []  // B2：每文件独立的读取引用集（跨文件同名不互相洗白）
         registerBuiltins()
+    }
+
+    /// 把内建泛型枚举的用例集装回两张表：用例名要能判可达，父枚举要能判归属。
+    /// 表清空的两个入口（构造与逐文件重置）都经这里，避免内建用例只活到第一个文件。
+    private func installBuiltinEnums() {
+        for (name, cases) in Self.builtinEnumCases {
+            enumAllCases[name] = cases
+            for c in cases { enumCaseParents[c, default: []].append(name) }
+        }
     }
 
     private func registerBuiltins() {
@@ -1046,10 +1061,11 @@ public final class SemanticAnalyzer {
         }
     }
 
-    /// 注解 → 类型名；元组 / 函数 / 指针 / 泛型不判定（返回 ""）。
+    /// 注解 → 类型名；泛型取头名（`Result<T>` → `Result`），元组 / 函数 / 指针不判定（返回 ""）。
     private func typeNameOfAnnotation(_ annotation: TypeAnnotation) -> String {
         switch annotation {
         case .simple(let name, _): return name
+        case .generic(let name, _, _): return name
         default: return ""
         }
     }
