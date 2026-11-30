@@ -113,6 +113,7 @@ public final class TypeEnvironment {
         name: String, type: TypeAnnotation, isMutable: Bool = true, persistent: Bool = true
     ) {
         let idx = scopes.count - 1
+        let type = type.unqualified
         scopes[idx].variables[name] = type
         scopes[idx].variableMutable[name] = isMutable
         if persistent {
@@ -149,7 +150,7 @@ public final class TypeEnvironment {
 
     /// 登记一个外部数据符号的类型。模块级、不属于任何作用域：它没有声明处，只有符号名。
     public func defineForeignData(name: String, type: TypeAnnotation) {
-        foreignDataTypes[name] = type
+        foreignDataTypes[name] = type.unqualified
     }
 
     /// 外部数据符号的声明类型；不是外部符号则为 nil。
@@ -169,7 +170,8 @@ public final class TypeEnvironment {
         paramCalls: [ParamCallInfo] = []
     ) {
         let sig = FunctionSignature(
-            params: params, returns: returns, isVariadic: isVariadic,
+            params: params.map { $0.unqualified }, returns: returns.map { $0.unqualified },
+            isVariadic: isVariadic,
             returnLabels: returnLabels, usingParamIndices: usingParamIndices,
             paramCalls: paramCalls
         )
@@ -190,7 +192,7 @@ public final class TypeEnvironment {
     public func defineStruct(name: String, fields: [(name: String, type: TypeAnnotation)]) {
         var fieldMap: [String: TypeAnnotation] = [:]
         for f in fields {
-            fieldMap[f.name] = f.type
+            fieldMap[f.name] = f.type.unqualified
         }
         typeFields[name] = fieldMap
     }
@@ -217,8 +219,8 @@ public final class TypeEnvironment {
         paramCalls: [ParamCallInfo] = []
     ) {
         let sig = FunctionSignature(
-            params: params, returns: returns, returnLabels: returnLabels,
-            usingParamIndices: usingParamIndices, paramCalls: paramCalls
+            params: params.map { $0.unqualified }, returns: returns.map { $0.unqualified },
+            returnLabels: returnLabels, usingParamIndices: usingParamIndices, paramCalls: paramCalls
         )
         if typeMethods[typeName] == nil {
             typeMethods[typeName] = [:]
@@ -240,8 +242,8 @@ public final class TypeEnvironment {
         paramCalls: [ParamCallInfo] = []
     ) {
         let sig = FunctionSignature(
-            params: params, returns: returns, returnLabels: returnLabels,
-            usingParamIndices: usingParamIndices, paramCalls: paramCalls
+            params: params.map { $0.unqualified }, returns: returns.map { $0.unqualified },
+            returnLabels: returnLabels, usingParamIndices: usingParamIndices, paramCalls: paramCalls
         )
         if ownMethodSignatures[typeName] == nil {
             ownMethodSignatures[typeName] = [:]
@@ -298,8 +300,10 @@ public final class TypeEnvironment {
     ) {
         genericTypes[name] = GenericTypeTemplate(
             genericParams: genericParams,
-            fields: fields,
-            methods: methods
+            fields: fields.map { ($0.name, $0.type.unqualified) },
+            methods: methods.map {
+                ($0.name, $0.params.map { $0.unqualified }, $0.returns.map { $0.unqualified }, $0.paramCalls)
+            }
         )
     }
 
@@ -407,8 +411,8 @@ public final class TypeEnvironment {
     ) {
         genericFunctions[name] = GenericFunctionTemplate(
             genericParams: genericParams,
-            params: params,
-            returns: returns,
+            params: params.map { $0.unqualified },
+            returns: returns.map { $0.unqualified },
             paramCalls: paramCalls
         )
     }
@@ -454,7 +458,9 @@ public final class TypeEnvironment {
         cases: [String: [(name: String?, type: TypeAnnotation)]],
         defaultedCounts: [String: Int] = [:]
     ) {
-        enumCases[name] = cases
+        enumCases[name] = cases.mapValues { params in
+            params.map { ($0.name, $0.type.unqualified) }
+        }
         enumCaseDefaultedCounts[name] = defaultedCounts
         for (caseName, _) in cases {
             enumCaseToParent[caseName] = name
@@ -464,6 +470,13 @@ public final class TypeEnvironment {
 
     public func isEnum(name: String) -> Bool {
         return enumCases[name] != nil
+    }
+
+    /// 名字是否为已登记的名义类型（结构体 / 对象 / 枚举 / 泛型模板）。
+    /// 限定构造 `别名.类型(...)` 靠它区分「成员是类型」与「成员是函数」——类型名不进函数签名表。
+    public func isNominalType(name: String) -> Bool {
+        typeFields[name] != nil || enumCases[name] != nil
+            || genericTypes[name] != nil || genericEnums[name] != nil
     }
 
     /// 某枚举登记的全部用例名；未登记返回 nil。`match` 穷尽性判定据此认「无兜底也完整」。
@@ -541,7 +554,9 @@ public final class TypeEnvironment {
         cases: [String: [(name: String?, type: TypeAnnotation)]],
         defaultedCounts: [String: Int] = [:]
     ) {
-        genericEnums[name] = GenericEnumTemplate(genericParams: genericParams, cases: cases)
+        genericEnums[name] = GenericEnumTemplate(
+            genericParams: genericParams,
+            cases: cases.mapValues { params in params.map { ($0.name, $0.type.unqualified) } })
         enumCaseDefaultedCounts[name] = defaultedCounts
         for (caseName, _) in cases {
             enumCaseToParent[caseName] = name

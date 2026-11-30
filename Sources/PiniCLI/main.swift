@@ -939,6 +939,10 @@ func semanticWarningMessage(_ warning: SemanticWarning) -> String {
         return
             "标识符 '\(name)' 与 '\(existing)' 看起来一样：两者的 UTS #39 骨架相同而编码不同。"
             + "若是有意为之可忽略，否则改名以示区别"
+    case .unusedInjectedAlias(let alias, let target, _):
+        return
+            "注入别名 '\(alias)' 未被使用：它把 '\(target)' 的公开名灌进本文件裸名空间，"
+            + "本文件一处未引用；删掉这行 import 即可"
     }
 }
 

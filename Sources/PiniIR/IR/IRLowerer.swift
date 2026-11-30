@@ -1646,6 +1646,10 @@ public enum IRLowerer {
             return .function(params: paramTypes, returnType: resolvedReturn, usingIndices: usingIndices)
         }
         if let builtin = IRType(from: annotation) { return builtin }
+        // 限定类型名 `别名.类型`：别名只说明来源，类型恒等按末段名，与类型层 `typeName` 同一口径。
+        if case .qualified(_, let name, _) = annotation {
+            return userTypes[name]
+        }
         // 内建容器只在元素也是内建时才被 `IRType(from:)` 接住；`Array<用户类型>` 这类字段要逐层
         // 走用户类型表，否则字段查得到却解析不出类型，报出来像是「字段不存在」。
         if case .generic(let container, let params, _) = annotation {
@@ -2727,8 +2731,9 @@ public enum IRLowerer {
             }
             declaredType = Self.carryingUsing(from: initializer, in: context, over: type)
         } else if let initializer = initializer {
+            // 推断出的标注可能是用户类型或容器套用户类型，`IRType(from:)` 只认内建，故走完整解析。
             if let inferred = context.inferType(of: initializer),
-                let type = IRType(from: inferred)
+                let type = resolveAnnotationType(inferred, userTypes: context.userTypes)
             {
                 declaredType = type
             } else {
@@ -3288,6 +3293,20 @@ public enum IRLowerer {
                     node: .optionalConstruct(isSome: false, payload: nil, type: .optional(wrapped: .i32)),
                     type: .optional(wrapped: .i32)
                 )
+            }
+            // 别名限定的零参用例 `别名.用例`：别名不是值，同下面那条一样必须在降载 receiver
+            // 之前拦截。先按裸名用例找到唯一父枚举，再走 `枚举名.用例` 的既有路径。
+            if case .identifier(let aliasName, _) = object,
+                context.variableTypes[aliasName] == nil,
+                isModuleAlias(aliasName, context: context),
+                let parents = context.typeInference?.environment?.parentEnums(of: name),
+                parents.count == 1
+            {
+                return try lowerExpr(
+                    .member(
+                        object: .identifier(name: parents[0], location: location),
+                        name: name, location: location),
+                    expected: expected, into: &context)
             }
             // 枚举型名限定的零参用例 `色彩.绿`：接收者是类型名、不是值，故必须在降载 receiver 之前拦截（否则按变量
             // 解析 ⇒ `reference to undeclared variable '色彩'`）。与限定构造支（`Enum.Case(实参)`）同一决议次序：
@@ -4957,6 +4976,13 @@ public enum IRLowerer {
         return base
     }
 
+    /// 判定一个名字是不是本模块的 import 别名。签名表里带 `别名.符号` 键即为别名——
+    /// 这种键只在合并/注入时按前缀登记，用户代码里的变量名长不出它。
+    private static func isModuleAlias(_ name: String, context: FunctionContext) -> Bool {
+        let prefix = name + "."
+        return context.moduleSignatures.keys.contains { $0.hasPrefix(prefix) }
+    }
+
     private static func lowerMemberCall(
         object: Expression,
         memberName: String,
@@ -4965,15 +4991,31 @@ public enum IRLowerer {
         at location: SourceLocation,
         into context: inout FunctionContext
     ) throws -> LoweredExpr {
-        // 跨模块限定调用 `别名.符号(…)`：receiver 是 import 别名、**不是变量**，
-        // 故必须在 lower receiver 之前拦截（否则会按变量解析并报「未声明变量」）。
+        // 跨模块限定调用 `别名.符号(…)`：receiver 是 import 别名、不是变量，须在 lower receiver
+        // 之前拦截。别名表按合并后的模块建，含被导入模块自己的别名；本作用域有同名变量时以变量为准，
+        // 否则别的包里的别名会把本包的局部变量顶掉。
         if case .identifier(let aliasName, _) = object,
+            context.variableTypes[aliasName] == nil,
             let signature = context.moduleSignatures["\(aliasName).\(memberName)"]
         {
             return try lowerModuleQualifiedCall(
                 functionName: memberName, signature: signature,
                 arguments: arguments, at: location, into: &context
             )
+        }
+
+        // 模块别名限定的类型构造 `别名.类型(…)`：目标模块的声明已并入同一虚拟模块，
+        // 结构体与枚举构造按裸名走既有路径。不先解包，别名会被当变量降载并报「未声明变量」。
+        if case .identifier(let aliasName, _) = object,
+            context.variableTypes[aliasName] == nil,
+            context.moduleSignatures["\(aliasName).\(memberName)"] == nil,
+            isModuleAlias(aliasName, context: context)
+        {
+            return try lowerExpr(
+                .call(
+                    callee: .identifier(name: memberName, location: location),
+                    arguments: arguments, location: location),
+                expected: expected, into: &context)
         }
 
         // 本型方法以类型名为接收者：先于枚举用例构造决议，receiver 不是值故不降载。
