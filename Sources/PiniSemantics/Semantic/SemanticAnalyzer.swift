@@ -308,6 +308,15 @@ public final class SemanticAnalyzer {
                         alias: imp.alias, targetName: targetName,
                         symbols: loaded.publicSymbols, caseNames: loaded.caseNames,
                         location: imp.location))
+                // 跨包枚举登记：注入的裸 `.用例` 要能判穷尽与可达，判定表只认本文件声明，
+                // 故把目标模块的 public 枚举并进来。同名 case 跨枚举合法，按父枚举多值累积。
+                for decl in loaded.declarations {
+                    guard case .enumDecl(let e) = decl, loaded.publicSymbols.contains(e.name) else { continue }
+                    enumAllCases[e.name] = e.cases.map(\.name)
+                    for enumCase in e.cases {
+                        enumCaseParents[enumCase.name, default: []].append(e.name)
+                    }
+                }
                 // #1 弱警告：别名（去 `_`）与目标模块名不一致——检查但不强制
                 if targetName != String(imp.alias.dropFirst()) {
                     warnings.append(
@@ -1169,9 +1178,11 @@ public final class SemanticAnalyzer {
             case .wildcard:
                 continue
             case .enumCase(let name):
-                // 限定名自带父枚举：与主体类型不符即报。按叶名查表会放过这种错，因为
-                // 跨枚举同名时叶名同时属于两个父枚举。
-                if case .qualified(let owner) = mc.spelling, owner != enumName {
+                // 限定名自带父枚举：与主体类型不符即报。限定词可能是注入别名而非枚举名
+                // （`case _语法.圆:`）——别名指向哪个模块由 import 定，故别名前缀放行，归属看下表。
+                if case .qualified(let owner) = mc.spelling, owner != enumName,
+                    !currentInjections.contains(where: { $0.alias == owner })
+                {
                     throw SemanticError.unknownMatchCase(
                         caseName: owner + "." + name, location: mc.patternLocation)
                 }
@@ -1271,10 +1282,13 @@ public final class SemanticAnalyzer {
                 case .identifier(let aliasName, let aliasLoc) = objExpr,
                 let info = importAliasInfos[aliasName]
             {
-                guard info.allSymbols.contains(memberName) else {
+                // 成员也可能是枚举用例（`_语法.圆(1.0)`）：case 名不进声明符号表，
+                // 走 `importedCaseNames` 这条单独通道，故两处门槛都要认它。
+                let isInjectedCase = importedCaseNames.contains(memberName)
+                guard info.allSymbols.contains(memberName) || isInjectedCase else {
                     throw SemanticError.undefinedVariable(name: "\(aliasName).\(memberName)", location: aliasLoc)
                 }
-                guard info.publicSymbols.contains(memberName) else {
+                guard info.publicSymbols.contains(memberName) || isInjectedCase else {
                     throw SemanticError.crossModuleAccessDenied(symbol: "\(aliasName).\(memberName)", location: aliasLoc)
                 }
                 // 限定访问同样算「这个注入被用到」：只认裸名会把仍在 `_别名.符号` 调用的行判成死行。

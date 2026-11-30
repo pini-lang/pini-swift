@@ -363,9 +363,14 @@ public final class TypeChecker {
         return [payload, errorType]
     }
 
-    /// import 别名集——`别名.符号` 限定调用在类型层暂作不透明处理
-    /// （跨模块签名校验待类型系统深化；运行时由解释器限定派发保证）。
+    /// import 别名集——`别名.符号` 限定调用的类型推断与调用点校验都按它分派。
     private var importAliasNames: Set<String> = []
+    /// 登记本文件的 import 别名，并同步给类型推断。两处各算一次就会出现
+    /// 「校验放行、推断给不出类型」这种一半成立的状态。
+    private func setImportAliases(_ aliases: Set<String>) {
+        importAliasNames = aliases
+        inference.importAliasNames = aliases
+    }
     /// 已登记声明的隐式导入根：同一依赖被多文件导入时只注册一次，避免方法表重复。
     private var loadedImportRoots: Set<String> = []
     /// **给定块**的类型名集合。用于把「给定块类型名出现在值位」报成一条
@@ -700,7 +705,7 @@ public final class TypeChecker {
 
     public func check(module: Module, foreignConstantFailures: [String: ForeignConstantFailure]) throws {
         applyForeignConstantFailures(foreignConstantFailures)
-        importAliasNames = Set(module.imports.map { $0.alias })
+        setImportAliases(Set(module.imports.map { $0.alias }))
         collectGivenBlockTypeNames(module)
         collectExportCContext(module.declarations)
         cExportPiniNames = Self.cExportedPiniNames(module.exports)
@@ -752,7 +757,7 @@ public final class TypeChecker {
         for unit in package.fileUnits {
             packageContext = (index: index, currentFileName: unit.fileName)
             defer { packageContext = nil }
-            importAliasNames = Set(unit.module.imports.map(\.alias))
+            setImportAliases(Set(unit.module.imports.map(\.alias)))
             for decl in unit.module.declarations {
                 try enforceDeclTypeVisibility(decl)
                 try checkTopLevelDecl(decl)
@@ -801,7 +806,7 @@ public final class TypeChecker {
         }
         for unit in package.fileUnits {
             packageContext = (index: index, currentFileName: unit.fileName)
-            importAliasNames = Set(unit.module.imports.map(\.alias))
+            setImportAliases(Set(unit.module.imports.map(\.alias)))
             for decl in unit.module.declarations {
                 do {
                     try enforceDeclTypeVisibility(decl)
@@ -1010,7 +1015,7 @@ public final class TypeChecker {
         module: Module, foreignConstantFailures: [String: ForeignConstantFailure]
     ) -> [TypeError] {
         applyForeignConstantFailures(foreignConstantFailures)
-        importAliasNames = Set(module.imports.map { $0.alias })
+        setImportAliases(Set(module.imports.map { $0.alias }))
         collectGivenBlockTypeNames(module)
         collectExportCContext(module.declarations)
         cExportPiniNames = Self.cExportedPiniNames(module.exports)

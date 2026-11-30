@@ -6,6 +6,10 @@ import PiniSyntax
 public final class TypeInference {
     public let environment: TypeEnvironment?
 
+    /// 本文件的 import 别名（含 `_` 前缀的注入别名）。限定调用 `别名.函数(...)` 与裸名共用
+    /// 同一份签名表，别名只是查找前缀；少了这份集合，限定调用的返回类型会推不出来。
+    public var importAliasNames: Set<String> = []
+
     public init(environment: TypeEnvironment? = nil) {
         self.environment = environment
     }
@@ -208,6 +212,15 @@ public final class TypeInference {
                 default:
                     break
                 }
+                // 模块别名限定调用：接收者是 import 别名而不是值，故 `infer` 必然给 nil。
+                // 目标模块的 public 签名已在合并/注入时按裸名登记，这里换成裸名再查一次即可；
+                // 不做这一步，限定调用的返回值类型未知，以其为 scrutinee 的 match 会整臂判不可达。
+                if objType == nil, case .identifier(let aliasName, _) = object,
+                    importAliasNames.contains(aliasName),
+                    let sig = env.lookupFunction(name: memberName)
+                {
+                    return methodReturn(for: sig, loc: loc)
+                }
                 return nil
             }
 
@@ -279,6 +292,13 @@ public final class TypeInference {
             // 裸 Optional.none 成员访问（无调用）→ 视为 Optional<Any> 值，与解释器对齐。
             if case .identifier(let typeName, _) = object, typeName == "Optional", name == "none" {
                 return .generic(name: "Optional", params: [.simple(name: "Any", location: loc)], location: loc)
+            }
+            // 别名限定的枚举用例 `别名.用例`（不带调用）：归属按裸名用例表查，别名只说明它在
+            // 哪个模块。少了这条，以其为 scrutinee 的 match 会整臂判不可达。
+            if case .identifier(let aliasName, _) = object, importAliasNames.contains(aliasName),
+                let parents = environment?.parentEnums(of: name), parents.count == 1
+            {
+                return .simple(name: parents[0], location: loc)
             }
             // 命名元组 `.名称` 标签访问——object 推断为元组且 labels 含 name
             // 时返回对应元素类型；未知标签返回 nil，交由 TypeChecker 报错。

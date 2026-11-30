@@ -3289,6 +3289,18 @@ public enum IRLowerer {
                     type: .optional(wrapped: .i32)
                 )
             }
+            // 别名限定的零参用例 `别名.用例`：别名不是值，同下面那条一样必须在降载 receiver
+            // 之前拦截。先按裸名用例找到唯一父枚举，再走 `枚举名.用例` 的既有路径。
+            if case .identifier(let aliasName, _) = object, isModuleAlias(aliasName, context: context),
+                let parents = context.typeInference?.environment?.parentEnums(of: name),
+                parents.count == 1
+            {
+                return try lowerExpr(
+                    .member(
+                        object: .identifier(name: parents[0], location: location),
+                        name: name, location: location),
+                    expected: expected, into: &context)
+            }
             // 枚举型名限定的零参用例 `色彩.绿`：接收者是类型名、不是值，故必须在降载 receiver 之前拦截（否则按变量
             // 解析 ⇒ `reference to undeclared variable '色彩'`）。与限定构造支（`Enum.Case(实参)`）同一决议次序：
             // 先查枚举表、再看变量。
@@ -4957,6 +4969,13 @@ public enum IRLowerer {
         return base
     }
 
+    /// 判定一个名字是不是本模块的 import 别名。签名表里带 `别名.符号` 键即为别名——
+    /// 这种键只在合并/注入时按前缀登记，用户代码里的变量名长不出它。
+    private static func isModuleAlias(_ name: String, context: FunctionContext) -> Bool {
+        let prefix = name + "."
+        return context.moduleSignatures.keys.contains { $0.hasPrefix(prefix) }
+    }
+
     private static func lowerMemberCall(
         object: Expression,
         memberName: String,
@@ -4974,6 +4993,19 @@ public enum IRLowerer {
                 functionName: memberName, signature: signature,
                 arguments: arguments, at: location, into: &context
             )
+        }
+
+        // 模块别名限定的类型构造 `别名.类型(…)`：目标模块的声明已并入同一虚拟模块，
+        // 结构体与枚举构造按裸名走既有路径。不先解包，别名会被当变量降载并报「未声明变量」。
+        if case .identifier(let aliasName, _) = object,
+            context.moduleSignatures["\(aliasName).\(memberName)"] == nil,
+            isModuleAlias(aliasName, context: context)
+        {
+            return try lowerExpr(
+                .call(
+                    callee: .identifier(name: memberName, location: location),
+                    arguments: arguments, location: location),
+                expected: expected, into: &context)
         }
 
         // 本型方法以类型名为接收者：先于枚举用例构造决议，receiver 不是值故不降载。
