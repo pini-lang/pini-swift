@@ -20,7 +20,7 @@ public indirect enum IRType: Equatable {
     case boolean
     case string
     /// `Char`：一个扩展字形簇，即用户感知的「一个字」，既不是码点也不是字节。
-    /// 它与 `String` 共用表示，故 LLVM 拼写是 `i8*`，聚合、调用与运行时段都不新增 ABI；
+    /// 它与 `String` 共用表示，文本里都是 `ptr`，聚合、调用与运行时段都不新增 ABI；
     /// 「恰好一个字形簇」由类型系统保证。
     case char
     /// `Result<T, E>`：只静态携带 ok 载荷类型 —— Pini 的 `^T` 定住 T 而不约束 E，
@@ -138,7 +138,8 @@ public indirect enum IRType: Equatable {
         }
     }
 
-    /// 发射器使用的 LLVM 类型拼写。
+    /// 进 LLVM 文本的拼写。指针一律写 `ptr`：带类型的指针拼写已不再出现在文本里，
+    /// 聚合、签名与槽位因此都不带星号，`getelementptr` 的基址与 `load` 的地址也同为 `ptr`。
     public var llvmSpelling: String {
         switch self {
         case .i8, .u8: return "i8"
@@ -146,7 +147,7 @@ public indirect enum IRType: Equatable {
         case .i64, .u64: return "i64"
         case .f64: return "double"
         case .boolean: return "i1"
-        case .string: return "i8*"
+        case .string: return "ptr"
         /// `Char` 是**八字节内联值**：七字节 UTF-8 载荷加一字节长度，超长才退化成带头堆指针。
         /// 槽宽与指针相同，且不经过分配器 —— `s[i]` 是一次整字读。
         case .char: return "i64"
@@ -156,21 +157,21 @@ public indirect enum IRType: Equatable {
             // 不透明句柄，与其余 `pini_*` 家族同规：句柄形状属后端事务，没有载荷经它传递。
             return "ptr"
         case .array:
-            return "%pini_array*"
+            return "ptr"
         case .optional(let wrapped):
             return "{ i64, \(wrapped.llvmSpelling) }"
-        case .nominal(let name, let isObject):
-            return isObject ? "%object.\(IRName.mangle(name))*" : "%struct.\(IRName.mangle(name))*"
-        case .enumeration(let name):
-            return "%enum.\(IRName.mangle(name))*"
+        case .nominal:
+            return "ptr"
+        case .enumeration:
+            return "ptr"
         case .dict:
-            return "%pini_dict*"
+            return "ptr"
         case .set:
-            return "%pini_set*"
+            return "ptr"
         case .lazyRef:
-            return "%pini_lazyref*"
+            return "ptr"
         case .weakRef:
-            return "%pini_weakref*"
+            return "ptr"
         case .unownedRef:
             // 无主引用就是对象指针本身：没有箱、没有旁表，运行时段不认第三种句柄。
             return "ptr"
@@ -184,6 +185,24 @@ public indirect enum IRType: Equatable {
             return "ptr"
         case .stringHandle:
             return "ptr"
+        }
+    }
+
+    /// 发射期的内部标签：按句柄族区分（字符串 / 数组 / 字典 / 具名聚合），与 `llvmSpelling` 分工。
+    /// 它只在发射层内选释放入口、判值族，不进文本；聚合不带标签，一律与文本拼写同形。
+    public var llvmTag: String {
+        switch self {
+        case .string: return "i8*"
+        case .array: return "%pini_array*"
+        case .nominal(let name, let isObject):
+            return isObject ? "%object.\(IRName.mangle(name))*" : "%struct.\(IRName.mangle(name))*"
+        case .enumeration(let name):
+            return "%enum.\(IRName.mangle(name))*"
+        case .dict: return "%pini_dict*"
+        case .set: return "%pini_set*"
+        case .lazyRef: return "%pini_lazyref*"
+        case .weakRef: return "%pini_weakref*"
+        default: return llvmSpelling
         }
     }
 
@@ -247,11 +266,14 @@ public indirect enum IRType: Equatable {
         }
     }
 
-    /// alloca / GEP 用的无指针聚合拼写（名义类型与枚举）。
+    /// alloca / GEP 用的无指针聚合拼写（名义类型与枚举）：指向它的值是 `ptr`，
+    /// 但字段 GEP 仍要写出被指的具名类型。
     public var nominalAggregateSpelling: String? {
         switch self {
-        case .nominal, .enumeration:
-            return String(llvmSpelling.dropLast())
+        case .nominal(let name, let isObject):
+            return isObject ? "%object.\(IRName.mangle(name))" : "%struct.\(IRName.mangle(name))"
+        case .enumeration(let name):
+            return "%enum.\(IRName.mangle(name))"
         default:
             return nil
         }
@@ -343,7 +365,7 @@ public indirect enum IRType: Equatable {
         return self == other
     }
 
-    /// 赋值方向的接收判据：元组忽略标签、`Char` 放宽到 `String`（两者共用 `i8*`，不发出转换），
+    /// 赋值方向的接收判据：元组忽略标签、`Char` 放宽到 `String`（两者共用同一指针表示，不发出转换），
     /// 其余必须逐字相等；`String` 不接受 `Char`，加宽是单向的。降载的接收检查与验证器的值位
     /// 比对共用这一把尺子 —— 两处各写一份，漂的那一刻没有判据会变红。
     public func isAssignable(to target: IRType) -> Bool {

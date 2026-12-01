@@ -422,8 +422,8 @@ public final class IREmitter {
         // 去重按整条声明：同名同签名只发一次，同名不同签名两条都留，交给 clang 报错 ——
         // 那是配置错，不能由「先到先得」吞掉。
         var emittedForeignDeclarations: Set<String> = []
-        // FFI 签名的 LLVM 拼写。`cString` 用 `i8*`，与调用点传的串值同形；
-        // 其余指针是 `ptr`。两处拼写必须一致，否则实参与形参对不上。
+        // FFI 签名的 LLVM 拼写。所有指针都写 `ptr`：`cString` 与调用点传的串值同形，
+        // 回调与句柄也是裸指针，实参与形参因此不会因拼写不同而对不上。
         func llvmSpelling(of type: FFIType) -> String {
             switch type {
             case .i8, .u8: return "i8"
@@ -432,7 +432,7 @@ public final class IREmitter {
             case .f64: return "double"
             case .boolean: return "i1"
             case .pointer: return "ptr"
-            case .cString: return "i8*"
+            case .cString: return "ptr"
             // 回调在 declare 上就是裸指针：C 的函数指针参数在 LLVM 里没有函数类型。
             case .callback: return "ptr"
             // 句柄是不透明指针：C 侧只搬它，不解读布局。
@@ -1227,8 +1227,7 @@ public final class IREmitter {
         bodyIR += " \(sizeTemp) = ptrtoint ptr \(sizeEnd) to i64\n"
         let raw = builder.freshTemp()
         bodyIR += " \(raw) = call ptr @pini_slot_alloc(i64 \(sizeTemp))\n"
-        let typed = builder.freshTemp()
-        bodyIR += " \(typed) = bitcast ptr \(raw) to \(spelling)*\n"
+        let typed = raw
         return typed
     }
 
@@ -1330,7 +1329,7 @@ public final class IREmitter {
                             name: loaded, type: handle.typeSpelling, ptr: handle.slot
                         ) + "\n"
                     releaseCounted(
-                        IRValue(llvmType: handle.typeSpelling, ssaName: loaded), type: handle.type)
+                        IRValue(llvmType: handle.type.llvmTag, ssaName: loaded), type: handle.type)
                 case .releaseAggregate(let handle):
                     let loaded = builder.freshTemp()
                     bodyIR +=
@@ -1338,7 +1337,7 @@ public final class IREmitter {
                             name: loaded, type: handle.typeSpelling, ptr: handle.slot
                         ) + "\n"
                     releaseAggregateMembers(
-                        IRValue(llvmType: handle.typeSpelling, ssaName: loaded), type: handle.type)
+                        IRValue(llvmType: handle.type.llvmTag, ssaName: loaded), type: handle.type)
                 case .deferBody(let body):
                     for statement in body {
                         if terminated { break }
@@ -1407,12 +1406,12 @@ public final class IREmitter {
         if case .aggregate = type.shareClass, type.holdsAShare {
             bodyIR += builder.fmtLoad(name: loaded, type: type.llvmSpelling, ptr: address) + "\n"
             releaseAggregateMembers(
-                IRValue(llvmType: type.llvmSpelling, ssaName: loaded), type: type)
+                IRValue(llvmType: type.llvmTag, ssaName: loaded), type: type)
             return
         }
         guard releaseSymbol(for: type) != nil else { return }
         bodyIR += builder.fmtLoad(name: loaded, type: type.llvmSpelling, ptr: address) + "\n"
-        releaseCounted(IRValue(llvmType: type.llvmSpelling, ssaName: loaded), type: type)
+        releaseCounted(IRValue(llvmType: type.llvmTag, ssaName: loaded), type: type)
     }
 
     /// 把槽从所有清理帧摘掉：它已提前归还，出口再还一次就是双释放。
@@ -1543,7 +1542,7 @@ public final class IREmitter {
             if releaseOld, !consumedOld, type.holdsAShare {
                 let old = builder.freshTemp()
                 bodyIR += builder.fmtLoad(name: old, type: type.llvmSpelling, ptr: slot) + "\n"
-                releaseCounted(IRValue(llvmType: type.llvmSpelling, ssaName: old), type: type)
+                releaseCounted(IRValue(llvmType: type.llvmTag, ssaName: old), type: type)
             }
             bodyIR += builder.fmtStore(value: stored.ssaName, type: type.llvmSpelling, ptr: slot) + "\n"
 
@@ -1591,7 +1590,7 @@ public final class IREmitter {
             // 两条路径只有一条可达，故不会重复执行。
             emitCleanup(downTo: cleanupScopeBase)
             if let returnedValue {
-                bodyIR += " ret \(returnedValue.llvmType) \(returnedValue.ssaName)\n"
+                bodyIR += " ret \(builder.printed(returnedValue.llvmType)) \(returnedValue.ssaName)\n"
             } else if currentIsMain {
                 // 同 `exit_block` 那条：入口内的显式 `return` 也要在 JIT 仍有效时收尾。
                 bodyIR += " call void @pini_runtime_cleanup()\n"
@@ -1728,7 +1727,7 @@ public final class IREmitter {
         emitYieldPoint(awaited: awaited, type: type, produce: .frameSlot(slot))
         let loaded = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: loaded, type: type.llvmSpelling, ptr: slot) + "\n"
-        return IRValue(llvmType: type.llvmSpelling, ssaName: loaded)
+        return IRValue(llvmType: type.llvmTag, ssaName: loaded)
     }
 
     private func emitMatch(scrutinee: IRExpr, cases: [IRMatchCase], scrutineeType: IRType) {
@@ -1891,7 +1890,7 @@ public final class IREmitter {
     /// 硬造运算数只会发出发不出的 IR。
     private func emitLiteralComparison(_ literal: IRMatchLiteral, scrutinee: IRValue) -> String? {
         switch (scrutinee.llvmType, literal) {
-        case ("i8*", .string(let value)):
+        case ("ptr", .string(let value)):
             // 字面量的长度编译期已知，只需读被测值头里的长度：不等即不匹配，等才 `memcmp`。
             // 语义与 `==` 同一条（长度加字节），故 `match` 与 `==` 不会给出相反答案。
             usesMemCmp = true
@@ -2031,7 +2030,7 @@ public final class IREmitter {
             ) + "\n"
             let loaded = builder.freshTemp()
             bodyIR += builder.fmtLoad(name: loaded, type: fieldType.llvmSpelling, ptr: fieldPtr) + "\n"
-            return (IRValue(llvmType: fieldType.llvmSpelling, ssaName: loaded), (fieldPtr, fieldType.llvmSpelling))
+            return (IRValue(llvmType: fieldType.llvmTag, ssaName: loaded), (fieldPtr, fieldType.llvmSpelling))
         }
         return (emitExpr(container), nil)
     }
@@ -2040,8 +2039,7 @@ public final class IREmitter {
     ///  行不通  它是那半条链的判据所在：不写回 ⇒ COW 分裂出的新句柄没人接住 ⇒ 那次写静默丢失。
     private func emitSubscriptFieldWriteBack(_ wb: (ptr: String, spelling: String)?, newRaw: String) {
         guard let wb = wb else { return }
-        let typed = builder.freshTemp()
-        bodyIR += " \(typed) = bitcast ptr \(newRaw) to \(wb.spelling)\n"
+        let typed = newRaw
         bodyIR += builder.fmtStore(value: typed, type: wb.spelling, ptr: wb.ptr) + "\n"
     }
 
@@ -2066,16 +2064,14 @@ public final class IREmitter {
             let valueBox = boxValue(storedValue, spelling: valueSpelling)
             // 键与值同规：别名在这里 retain、临时值在这里销账；`pini_dict_set` 只搬字节。
             adoptElement(index, indexValue, type: keyType)
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_dict* \(containerValue.ssaName) to ptr\n"
+            let raw = containerValue.ssaName
             let newRaw = builder.freshTemp()
             bodyIR += " \(newRaw) = call ptr @pini_dict_set(ptr \(raw), ptr \(keyBox), i32 \(keyWidth), i32 \(keyTag), ptr \(valueBox), i32 \(valueWidth), i32 \(valueTag))\n"
-            if case .load(let name, let slotType) = container, slotType.llvmSpelling == "%pini_dict*" {
+            if case .load(let name, let slotType) = container, slotType.llvmTag == "%pini_dict*" {
                 guard let slot = lookupSlot(name) else {
                     fatalError("IREmitter: dict store to undeclared container '\(name)' (IRLowerer guarantees)")
                 }
-                let typed = builder.freshTemp()
-                bodyIR += " \(typed) = bitcast ptr \(newRaw) to %pini_dict*\n"
+                let typed = newRaw
                 bodyIR += builder.fmtStore(value: typed, type: "%pini_dict*", ptr: slot) + "\n"
             }
             //  重要  字段容器的回写（`obj.d["k"] = v`）：同一字段指针，时序在 `pini_dict_set` 之后。
@@ -2091,16 +2087,14 @@ public final class IREmitter {
         let boxPtr = builder.freshTemp()
         entryAlloca(name: boxPtr, type: elemSpelling)
         bodyIR += builder.fmtStore(value: storedValue.ssaName, type: elemSpelling, ptr: boxPtr) + "\n"
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast %pini_array* \(containerValue.ssaName) to ptr\n"
+        let raw = containerValue.ssaName
         let newRaw = builder.freshTemp()
         bodyIR += " \(newRaw) = call ptr @pini_array_set(ptr \(raw), i32 \(indexValue.ssaName), ptr \(boxPtr), i32 \(width), i32 \(elemTag))\n"
-        if case .load(let name, let slotType) = container, slotType.llvmSpelling == "%pini_array*" {
+        if case .load(let name, let slotType) = container, slotType.llvmTag == "%pini_array*" {
             guard let slot = lookupSlot(name) else {
                 fatalError("IREmitter: subscript store to undeclared container '\(name)' (IRLowerer guarantees declarations)")
             }
-            let typed = builder.freshTemp()
-            bodyIR += " \(typed) = bitcast ptr \(newRaw) to %pini_array*\n"
+            let typed = newRaw
             bodyIR += builder.fmtStore(value: typed, type: "%pini_array*", ptr: slot) + "\n"
         }
         //  重要  字段容器的回写（`obj.field[i] = v`）：**同一个**字段指针，时序在 `pini_array_set` 之后。
@@ -2116,20 +2110,17 @@ public final class IREmitter {
         case .load(let name, let slotType):
             let handleSpelling = slotType.llvmSpelling
             let value = emitExpr(container)
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast \(handleSpelling) \(value.ssaName) to ptr\n"
+            let raw = value.ssaName
             let newRaw = builder.freshTemp()
             bodyIR += " \(newRaw) = call ptr @pini_handle_ensure_unique(ptr \(raw))\n"
-            let typed = builder.freshTemp()
-            bodyIR += " \(typed) = bitcast ptr \(newRaw) to \(handleSpelling)\n"
+            let typed = newRaw
             if let slot = lookupSlot(name) {
                 bodyIR += builder.fmtStore(value: typed, type: handleSpelling, ptr: slot) + "\n"
             }
             return IRValue(llvmType: handleSpelling, ssaName: typed)
         case .subscriptGet(let inner, let index, let resultType):
             let parent = emitUniqueContainerHandle(inner)
-            let parentRaw = builder.freshTemp()
-            bodyIR += " \(parentRaw) = bitcast \(parent.llvmType) \(parent.ssaName) to ptr\n"
+            let parentRaw = parent.ssaName
             let childRaw = builder.freshTemp()
             switch parent.llvmType {
             case "%pini_dict*":
@@ -2142,8 +2133,7 @@ public final class IREmitter {
                 bodyIR += " \(childRaw) = call ptr @pini_array_ensure_unique_at(ptr \(parentRaw), i32 \(indexValue.ssaName))\n"
             }
             let childSpelling = resultType.llvmSpelling
-            let typed = builder.freshTemp()
-            bodyIR += " \(typed) = bitcast ptr \(childRaw) to \(childSpelling)\n"
+            let typed = childRaw
             return IRValue(llvmType: childSpelling, ssaName: typed)
         default:
             return emitExpr(container)
@@ -2166,7 +2156,7 @@ public final class IREmitter {
         bodyIR += builder.fmtLoad(name: loaded, type: type.llvmSpelling, ptr: slot) + "\n"
         // 读回的聚合来自任务体的移交，没有别的持有者 ⇒ 在这里入账，`try` 收尾才还得掉它。
         if type.holdsAShare { holdAggregate(name: loaded, type: type) }
-        return IRValue(llvmType: type.llvmSpelling, ssaName: loaded)
+        return IRValue(llvmType: type.llvmTag, ssaName: loaded)
     }
 
     private func emitTry(operand: IRExpr, errorVar: String, handler: IRBlock, okTarget: String?, type: IRType) {
@@ -2221,8 +2211,8 @@ public final class IREmitter {
             let stored =
                 okType.holdsAShare
                 ? retainCounted(
-                    IRValue(llvmType: okType.llvmSpelling, ssaName: payload), type: okType)
-                : IRValue(llvmType: okType.llvmSpelling, ssaName: payload)
+                    IRValue(llvmType: okType.llvmTag, ssaName: payload), type: okType)
+                : IRValue(llvmType: okType.llvmTag, ssaName: payload)
             bodyIR +=
                 builder.fmtStore(value: stored.ssaName, type: okType.llvmSpelling, ptr: okSlot) + "\n"
         }
@@ -2366,8 +2356,7 @@ public final class IREmitter {
         let exitLabel = "for.end.\(id)"
 
         let iterableValue = emitExpr(iterable)
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast \(iterableValue.llvmType) \(iterableValue.ssaName) to ptr\n"
+        let raw = iterableValue.ssaName
         let lenFn: String
         switch kind {
         case .array: lenFn = "pini_array_len"
@@ -2496,9 +2485,9 @@ public final class IREmitter {
             // （integer constant must have integer type）⇒ 指针位的零要写成 `null`。
             // 那个零的**含义**就是空指针 —— 「这个句柄没有指向任何东西」。
             if case .pointer = type, value == 0 {
-                return IRValue(llvmType: type.llvmSpelling, ssaName: "null")
+                return IRValue(llvmType: type.llvmTag, ssaName: "null")
             }
-            return IRValue(llvmType: type.llvmSpelling, ssaName: String(value))
+            return IRValue(llvmType: type.llvmTag, ssaName: String(value))
 
         case .floatConst(let value):
             return IRValue(llvmType: "double", ssaName: doubleLiteral(value))
@@ -2515,7 +2504,7 @@ public final class IREmitter {
             }
             let temp = builder.freshTemp()
             bodyIR += builder.fmtLoad(name: temp, type: type.llvmSpelling, ptr: slot) + "\n"
-            return IRValue(llvmType: type.llvmSpelling, ssaName: temp)
+            return IRValue(llvmType: type.llvmTag, ssaName: temp)
 
         case .binary(let op, let lhs, let rhs, let type):
             return emitBinary(op: op, lhs: lhs, rhs: rhs, type: type)
@@ -2531,19 +2520,19 @@ public final class IREmitter {
                 if lowered.llvmType == "double" {
                     bodyIR += " \(temp) = fneg double \(lowered.ssaName)\n"
                 } else {
-                    bodyIR += " \(temp) = sub \(lowered.llvmType) 0, \(lowered.ssaName)\n"
+                    bodyIR += " \(temp) = sub \(builder.printed(lowered.llvmType)) 0, \(lowered.ssaName)\n"
                 }
             case .logicalNot:
                 bodyIR += " \(temp) = xor i1 \(lowered.ssaName), 1\n"
             case .bitwiseNot:
                 // `~v` 即 `v ^ -1`；运算数是 I32（由降载层保证）。
-                bodyIR += " \(temp) = xor \(lowered.llvmType) \(lowered.ssaName), -1\n"
+                bodyIR += " \(temp) = xor \(builder.printed(lowered.llvmType)) \(lowered.ssaName), -1\n"
             case .abs:
                 let neg = builder.freshTemp()
-                bodyIR += " \(neg) = sub \(lowered.llvmType) 0, \(lowered.ssaName)\n"
+                bodyIR += " \(neg) = sub \(builder.printed(lowered.llvmType)) 0, \(lowered.ssaName)\n"
                 let cond = builder.freshTemp()
-                bodyIR += " \(cond) = icmp slt \(lowered.llvmType) \(lowered.ssaName), 0\n"
-                bodyIR += " \(temp) = select i1 \(cond), \(lowered.llvmType) \(neg), \(lowered.llvmType) \(lowered.ssaName)\n"
+                bodyIR += " \(cond) = icmp slt \(builder.printed(lowered.llvmType)) \(lowered.ssaName), 0\n"
+                bodyIR += " \(temp) = select i1 \(cond), \(builder.printed(lowered.llvmType)) \(neg), \(builder.printed(lowered.llvmType)) \(lowered.ssaName)\n"
             case .cast:
                 // 源类型取自操作数的 IR 类型，不能只比 llvmType 串：`i8` 同时是 I8 与 U8 的拼写，
                 // 靠字符串分不出符号性，会让零扩展误发成符号扩展。
@@ -2563,7 +2552,7 @@ public final class IREmitter {
                 bodyIR +=
                     " \(temp) = \(opcode) \(source.llvmSpelling) \(lowered.ssaName) to \(target.llvmSpelling)\n"
             }
-            return IRValue(llvmType: type.llvmSpelling, ssaName: temp)
+            return IRValue(llvmType: type.llvmTag, ssaName: temp)
 
         case .call(let function, let arguments, let returnType):
             // `joinAll([a, b, ...])` 吃的是**句柄数组**而不是一个普通实参：字面量形态直接展开，
@@ -2589,7 +2578,7 @@ public final class IREmitter {
                 let operand = args[0]
                 if operand.llvmType == "double" { return operand }
                 let temp = builder.freshTemp()
-                bodyIR += " \(temp) = sitofp \(operand.llvmType) \(operand.ssaName) to double\n"
+                bodyIR += " \(temp) = sitofp \(builder.printed(operand.llvmType)) \(operand.ssaName) to double\n"
                 return IRValue(llvmType: "double", ssaName: temp)
             }
 
@@ -2642,7 +2631,8 @@ public final class IREmitter {
                 argList = emitVariadicArguments(
                     arguments: arguments, values: args, fixedCount: variadic.fixedCount)
             } else {
-                argList = args.map { "\($0.llvmType) \($0.ssaName)" }.joined(separator: ", ")
+                argList = args.map { "\(builder.printed($0.llvmType)) \($0.ssaName)" }
+                    .joined(separator: ", ")
             }
             // 字符内建由解释器侧的 `RuntimeOps.characterBuiltins` 按名回答，这里接到 `pini_<名字>` 运行时段上；
             // 表即白名单，与降载侧同一条规矩 ⇒ 不存在「降下来了却没人答」的名字。
@@ -2785,7 +2775,7 @@ public final class IREmitter {
                     ?? returnType.llvmSpelling
                 bodyIR += " \(temp) = call \(head) \(callee)(\(argList))\n"
                 releaseCallArguments(args)
-                let produced = IRValue(llvmType: returnType.llvmSpelling, ssaName: temp)
+                let produced = IRValue(llvmType: returnType.llvmTag, ssaName: temp)
                 holdCallResult(produced, type: returnType)
                 return produced
             }
@@ -2830,7 +2820,7 @@ public final class IREmitter {
                     _ = retainCounted(p, type: okType)
                     releaseHeldTemporary(p)
                 }
-                bodyIR += " \(filled) = insertvalue \(aggregate) \(withTag), \(p.llvmType) \(p.ssaName), 1\n"
+                bodyIR += " \(filled) = insertvalue \(aggregate) \(withTag), \(builder.printed(p.llvmType)) \(p.ssaName), 1\n"
             } else {
                 var word = widenToWord(p)
                 // 枚举载荷（含散列档）走 pini_error_from_enum：默认码 = 基址或 tag，散列档查码表。
@@ -2885,7 +2875,7 @@ public final class IREmitter {
                 releaseHeldTemporary(p)
             }
             let filled = builder.freshTemp()
-            bodyIR += " \(filled) = insertvalue \(aggregate) \(withTag), \(p.llvmType) \(p.ssaName), 1\n"
+            bodyIR += " \(filled) = insertvalue \(aggregate) \(withTag), \(builder.printed(p.llvmType)) \(p.ssaName), 1\n"
             return IRValue(llvmType: aggregate, ssaName: filled)
 
         case .sliceCall(let container, let start, let end, let type):
@@ -2923,7 +2913,7 @@ public final class IREmitter {
                     payloadTypes[index].adoption(of: payload), value, type: payloadTypes[index])
                 bodyIR += builder.fmtStore(value: stored.ssaName, type: payloadTypes[index].llvmSpelling, ptr: fieldPtr) + "\n"
             }
-            return IRValue(llvmType: type.llvmSpelling, ssaName: ptr)
+            return IRValue(llvmType: type.llvmTag, ssaName: ptr)
 
         case .enumTagGet(let value):
             // 判别式按值自身的类型分派：枚举是箱，标签在箱头之后；`Optional` 与 `Result` 是值聚合，
@@ -2943,7 +2933,7 @@ public final class IREmitter {
                 return IRValue(llvmType: "i32", ssaName: raw)
             }
             let widened = builder.freshTemp()
-            bodyIR += " \(widened) = extractvalue \(subject.llvmType) \(subject.ssaName), 0\n"
+            bodyIR += " \(widened) = extractvalue \(builder.printed(subject.llvmType)) \(subject.ssaName), 0\n"
             let narrowed = builder.freshTemp()
             bodyIR += " \(narrowed) = trunc i64 \(widened) to i32\n"
             return IRValue(llvmType: "i32", ssaName: narrowed)
@@ -2963,15 +2953,15 @@ public final class IREmitter {
                         indices: [0, layout.enumPayloadSlot(of: index)]) + "\n"
                 let loaded = builder.freshTemp()
                 bodyIR += builder.fmtLoad(name: loaded, type: type.llvmSpelling, ptr: fieldPtr) + "\n"
-                return IRValue(llvmType: type.llvmSpelling, ssaName: loaded)
+                return IRValue(llvmType: type.llvmTag, ssaName: loaded)
             }
             var slot = index + 1
             if case .result = value.staticType, caseName != "ok" {
                 slot = 2
             }
             let loaded = builder.freshTemp()
-            bodyIR += " \(loaded) = extractvalue \(subject.llvmType) \(subject.ssaName), \(slot)\n"
-            return IRValue(llvmType: type.llvmSpelling, ssaName: loaded)
+            bodyIR += " \(loaded) = extractvalue \(builder.printed(subject.llvmType)) \(subject.ssaName), \(slot)\n"
+            return IRValue(llvmType: type.llvmTag, ssaName: loaded)
 
         case .dictLiteral(let entries, let type):
             return emitDictLiteral(entries: entries, type: type)
@@ -2990,7 +2980,7 @@ public final class IREmitter {
                     releaseHeldTemporary(value)
                 }
                 let next = builder.freshTemp()
-                bodyIR += " \(next) = insertvalue \(aggregate) \(assembled), \(value.llvmType) \(value.ssaName), \(index)\n"
+                bodyIR += " \(next) = insertvalue \(aggregate) \(assembled), \(builder.printed(value.llvmType)) \(value.ssaName), \(index)\n"
                 assembled = next
             }
             return IRValue(llvmType: aggregate, ssaName: assembled)
@@ -2998,8 +2988,8 @@ public final class IREmitter {
         case .tupleIndexGet(let base, let index, let type):
             let baseValue = emitExpr(base)
             let value = builder.freshTemp()
-            bodyIR += " \(value) = extractvalue \(baseValue.llvmType) \(baseValue.ssaName), \(index)\n"
-            let extracted = IRValue(llvmType: type.llvmSpelling, ssaName: value)
+            bodyIR += " \(value) = extractvalue \(builder.printed(baseValue.llvmType)) \(baseValue.ssaName), \(index)\n"
+            let extracted = IRValue(llvmType: type.llvmTag, ssaName: value)
             guard type.holdsAShare else { return extracted }
             // 解构替调用方保留一份，故结果是新份额；聚合本身若是临时值，用完即还。
             _ = retainCounted(extracted, type: type)
@@ -3013,7 +3003,7 @@ public final class IREmitter {
             bodyIR += builder.fmtGEP(name: fieldPtr, aggregate: aggregate, base: baseValue.ssaName, indices: [0, fieldIndex]) + "\n"
             let value = builder.freshTemp()
             bodyIR += builder.fmtLoad(name: value, type: type.llvmSpelling, ptr: fieldPtr) + "\n"
-            return IRValue(llvmType: type.llvmSpelling, ssaName: value)
+            return IRValue(llvmType: type.llvmTag, ssaName: value)
 
         case .stringCase(let isUpper, let receiver):
             let receiverValue = emitExpr(receiver)
@@ -3277,8 +3267,8 @@ public final class IREmitter {
         let content = builder.freshTemp()
         bodyIR += " \(content) = call ptr @pini_read_file(ptr \(pathValue.ssaName))\n"
         emitNullGuard(handle: content, message: "Pini runtime error: readFile could not read the file")
-        // 用 `i8*`（而非 `ptr`）：`emitScalarPrint` 把这种拼写当 C 串；
-        // 裸 `ptr` 会落进 %d 默认支，打印出地址。
+        // 用 `i8*` 这个标签而非裸 `ptr`：`emitScalarPrint` 按标签把值当 C 串发 %s，
+        // 标签退化成 `ptr` 会落进 %d 默认支，打印出地址。
         return IRValue(llvmType: "i8*", ssaName: content)
     }
 
@@ -3307,7 +3297,7 @@ public final class IREmitter {
         let withTag = builder.freshTemp()
         bodyIR += " \(withTag) = insertvalue \(spelling) undef, i64 \(tag), 0\n"
         let withPayload = builder.freshTemp()
-        bodyIR += " \(withPayload) = insertvalue \(spelling) \(withTag), i8* \(okPayload), 1\n"
+        bodyIR += " \(withPayload) = insertvalue \(spelling) \(withTag), ptr \(okPayload), 1\n"
         let aggregate = builder.freshTemp()
         bodyIR +=
             " \(aggregate) = insertvalue \(spelling) \(withPayload), i64 \(errorWord), 2\n"
@@ -3365,7 +3355,7 @@ public final class IREmitter {
         usesReadLine = true
         let text = builder.freshTemp()
         bodyIR += " \(text) = call ptr @pini_stdin_read_line(i32 \(IOLimits.maxLineBytes))\n"
-        // 用 `i8*` 的理由同 `emitFileRead`：`emitScalarPrint` 把它路由到 %s。
+        // 用 `i8*` 标签的理由同 `emitFileRead`：`emitScalarPrint` 把它路由到 %s。
         return IRValue(llvmType: "i8*", ssaName: text)
     }
 
@@ -3431,7 +3421,7 @@ public final class IREmitter {
             bodyIR += " \(widened) = sext i8 \(loaded) to i64\n"
             return IRValue(llvmType: "i64", ssaName: widened)
         }
-        return IRValue(llvmType: element.llvmSpelling, ssaName: loaded)
+        return IRValue(llvmType: element.llvmTag, ssaName: loaded)
     }
 
     /// `store(p, v)`：窄元素截断写入，镜像解释器的 `encode`
@@ -3457,10 +3447,10 @@ public final class IREmitter {
                 bodyIR += " \(narrowed) = trunc i32 \(v.ssaName) to i8\n"
                 v = IRValue(llvmType: "i8", ssaName: narrowed)
             } else {
-                fatalError("IREmitter: pointerStore cannot shrink \(v.llvmType) to \(target)")
+                fatalError("IREmitter: pointerStore cannot shrink \(builder.printed(v.llvmType)) to \(target)")
             }
         }
-        bodyIR += " store \(v.llvmType) \(v.ssaName), ptr \(p.ssaName)\n"
+        bodyIR += " store \(builder.printed(v.llvmType)) \(v.ssaName), ptr \(p.ssaName)\n"
         return IRValue(llvmType: "void", ssaName: "")
     }
 
@@ -3545,8 +3535,7 @@ public final class IREmitter {
         let wrapperName = ensureLazyRefWrapper(element: element, elemSpelling: elemSpelling)
         let handle = builder.freshTemp()
         bodyIR += " \(handle) = call ptr @pini_lazyref_create(ptr @\(wrapperName), ptr \(code), ptr \(env), i32 \(bytes), i32 \(tag))\n"
-        let typed = builder.freshTemp()
-        bodyIR += " \(typed) = bitcast ptr \(handle) to %pini_lazyref*\n"
+        let typed = handle
         return IRValue(llvmType: "%pini_lazyref*", ssaName: typed)
     }
 
@@ -3555,8 +3544,7 @@ public final class IREmitter {
     private func emitLazyRefValue(handle: IRExpr, element: IRType) -> IRValue {
         usesLazyRef = true
         let handleValue = emitExpr(handle)
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast \(handleValue.llvmType) \(handleValue.ssaName) to ptr\n"
+        let raw = handleValue.ssaName
         let box = builder.freshTemp()
         bodyIR += " \(box) = call ptr @pini_lazyref_value(ptr \(raw))\n"
         let spelling = element.llvmSpelling
@@ -3574,8 +3562,7 @@ public final class IREmitter {
         let targetValue = emitExpr(target)
         let handle = builder.freshTemp()
         bodyIR += " \(handle) = call ptr @pini_weak_create(ptr \(targetValue.ssaName))\n"
-        let typed = builder.freshTemp()
-        bodyIR += " \(typed) = bitcast ptr \(handle) to %pini_weakref*\n"
+        let typed = handle
         return IRValue(llvmType: "%pini_weakref*", ssaName: typed)
     }
 
@@ -3587,8 +3574,7 @@ public final class IREmitter {
         }
         usesWeakRef = true
         let handleValue = emitExpr(handle)
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast \(handleValue.llvmType) \(handleValue.ssaName) to ptr\n"
+        let raw = handleValue.ssaName
         let object = builder.freshTemp()
         bodyIR += " \(object) = call ptr @pini_weak_value(ptr \(raw))\n"
         _ = retainCounted(IRValue(llvmType: "ptr", ssaName: object), type: element)
@@ -3700,7 +3686,7 @@ public final class IREmitter {
         let payloadBytes = builder.freshTemp()
         bodyIR += " \(payloadBytes) = sub i64 \(sizeTemp), \(headerBytes)\n"
         bodyIR += " call ptr @memcpy(ptr \(dstPayload), ptr \(srcPayload), i64 \(payloadBytes))\n"
-        return IRValue(llvmType: type.llvmSpelling, ssaName: local)
+        return IRValue(llvmType: type.llvmTag, ssaName: local)
     }
 
     /// 默认实例的盒指针 —— 不是它的值：与 `emitGivenInstance` 只差「不做那份本地拷贝」。
@@ -3824,14 +3810,14 @@ public final class IREmitter {
         for param in function.params {
             if param.isUsing {
                 let instance = emitGivenInstance(type: param.type)
-                args.append("\(instance.llvmType) \(instance.ssaName)")
+                args.append("\(builder.printed(instance.llvmType)) \(instance.ssaName)")
             } else {
                 if case .string = param.type {
                     usesStringRefcount = true
                     let copy = builder.freshTemp()
-                    bodyIR += " \(copy) = call i8* @pini_str_dup(i8* %a\(valueIndex))\n"
+                    bodyIR += " \(copy) = call ptr @pini_str_dup(ptr %a\(valueIndex))\n"
                     borrowed.append(copy)
-                    args.append("i8* \(copy)")
+                    args.append("ptr \(copy)")
                 } else if case .function = param.type {
                     // C 传进来的是裸地址，Pini 要的是胖指针：配一份适配 thunk，环境位直接放那个地址，
                     // thunk 把 env 当函数调。转发层只搬指针，不碰它的生命周期。
@@ -3897,7 +3883,7 @@ public final class IREmitter {
     /// 转发层复制品的归还点：调用一返回就放，早于任何分支 —— 三条出口都要走到；
     /// 被调方若把串存进字段，那份 +1 是它自己 retain 的。
     private func releaseBorrowedStrings(_ copies: [String]) {
-        for copy in copies { bodyIR += " call void @pini_str_release(i8* \(copy))\n" }
+        for copy in copies { bodyIR += " call void @pini_str_release(ptr \(copy))\n" }
     }
 
     /// 给定块的取址函数：物化由 `pini_given_get` 负责，返回的是盒的字段区首地址。
@@ -4208,8 +4194,7 @@ public final class IREmitter {
             switch boxFamily(of: field.type) {
             case .container:
                 // 容器：共享 + 留一份份额（COW 的分裂逻辑在运行时那一层）
-                let raw = builder.freshTemp()
-                bodyIR += " \(raw) = bitcast \(field.type.llvmSpelling) \(value) to ptr\n"
+                let raw = value
                 bodyIR += " call void @pini_handle_retain(ptr \(raw))\n"
                 stored = value
             case .nominal:
@@ -4217,13 +4202,11 @@ public final class IREmitter {
                     // 结构体字段：值语义的一部分 ⇒ 递归拷贝
                     let copied = builder.freshTemp()
                     bodyIR += " \(copied) = call ptr @\(sub)(ptr \(value))\n"
-                    let typed = builder.freshTemp()
-                    bodyIR += " \(typed) = bitcast ptr \(copied) to \(field.type.llvmSpelling)\n"
+                    let typed = copied
                     stored = typed
                 } else {
                     // 对象 / 枚举字段：引用语义 ⇒ 共享 + retain
-                    let raw = builder.freshTemp()
-                    bodyIR += " \(raw) = bitcast \(field.type.llvmSpelling) \(value) to ptr\n"
+                    let raw = value
                     bodyIR += " call void @pini_nominal_retain(ptr \(raw))\n"
                     stored = value
                 }
@@ -4268,9 +4251,8 @@ public final class IREmitter {
             }
             let copied = builder.freshTemp()
             bodyIR += " \(copied) = call ptr @\(symbol)(ptr \(value.ssaName))\n"
-            let typed = builder.freshTemp()
-            bodyIR += " \(typed) = bitcast ptr \(copied) to \(type.llvmSpelling)\n"
-            return IRValue(llvmType: type.llvmSpelling, ssaName: typed)
+            let typed = copied
+            return IRValue(llvmType: type.llvmTag, ssaName: typed)
         case .retain:
             return retainCounted(value, type: type)
         }
@@ -4289,8 +4271,7 @@ public final class IREmitter {
             return IRValue(llvmType: "i64", ssaName: kept)
         }
         guard let family = boxFamily(of: type) else { return value }
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast \(value.llvmType) \(value.ssaName) to ptr\n"
+        let raw = value.ssaName
         switch family {
         case .container:
             bodyIR += " call void @pini_handle_retain(ptr \(raw))\n"
@@ -4343,11 +4324,9 @@ public final class IREmitter {
                 fatalError("IREmitter: release glue for unregistered nominal (IRLowerer guarantees)")
             }
             // 析构先跑：此刻字段还活着，清扫在它之后；类型没声明析构就不出这一行。
-            // 实参先 bitcast 成具名类型：常量表达式里不能引用函数内的 `%box`。
+            // 实参就是 `%box` 本身：不透明指针下 `ptr` 无需转到具名类型，常量表达式也不再引用它。
             if let deinitSymbol = deinitFunctionName(for: name) {
-                let selfPtr = builder.freshTemp()
-                bodyIR += " \(selfPtr) = bitcast ptr %box to \(aggregate)*\n"
-                bodyIR += " call void @\(deinitSymbol)(\(aggregate)* \(selfPtr))\n"
+                bodyIR += " call void @\(deinitSymbol)(ptr %box)\n"
             }
             for (index, field) in decl.fields.enumerated() {
                 guard let callee = releaseCallee(for: field.type) else { continue }
@@ -4471,7 +4450,7 @@ public final class IREmitter {
             bodyIR = ""
             let loaded = builder.freshTemp()
             bodyIR += builder.fmtLoad(name: loaded, type: type.llvmSpelling, ptr: "%slot") + "\n"
-            let value = IRValue(llvmType: type.llvmSpelling, ssaName: loaded)
+            let value = IRValue(llvmType: type.llvmTag, ssaName: loaded)
             if isRetain {
                 retainAggregateMembers(value, type: type)
             } else {
@@ -4507,7 +4486,7 @@ public final class IREmitter {
                 bodyIR += builder.fmtStore(value: zeroConst(for: field.type), type: field.type.llvmSpelling, ptr: fieldPtr) + "\n"
             }
         }
-        return IRValue(llvmType: type.llvmSpelling, ssaName: ptr)
+        return IRValue(llvmType: type.llvmTag, ssaName: ptr)
     }
 
     /// 按字段类型的 LLVM 拼写给出零值常量。
@@ -4536,8 +4515,7 @@ public final class IREmitter {
 
         switch type {
         case .array(let elementType):
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_array* \(containerValue.ssaName) to ptr\n"
+            let raw = containerValue.ssaName
             let count = builder.freshTemp()
             bodyIR += " \(count) = call i32 @pini_array_len(ptr \(raw))\n"
             let lo = resolveSliceBound(start, count: count, defaultValue: "0")
@@ -4579,8 +4557,7 @@ public final class IREmitter {
         emitAggregateElementHooks(create, elementType: elementType)
         let handleSlot = builder.freshTemp()
         entryAlloca(name: handleSlot, type: "%pini_array*")
-        let createHandle = builder.freshTemp()
-        bodyIR += " \(createHandle) = bitcast ptr \(create) to %pini_array*\n"
+        let createHandle = create
         bodyIR += builder.fmtStore(value: createHandle, type: "%pini_array*", ptr: handleSlot) + "\n"
 
         let kSlot = builder.freshTemp()
@@ -4602,8 +4579,7 @@ public final class IREmitter {
         bodyIR += "\(bodyLabel):\n"
         let current = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: current, type: "%pini_array*", ptr: handleSlot) + "\n"
-        let currentRaw = builder.freshTemp()
-        bodyIR += " \(currentRaw) = bitcast %pini_array* \(current) to ptr\n"
+        let currentRaw = current
         let srcIndex = builder.freshTemp()
         bodyIR += " \(srcIndex) = add i32 \(lo), \(k)\n"
         let boxPtr = builder.freshTemp()
@@ -4618,8 +4594,7 @@ public final class IREmitter {
         }
         let newRaw = builder.freshTemp()
         bodyIR += " \(newRaw) = call ptr @pini_array_set(ptr \(currentRaw), i32 \(k), ptr \(boxPtr), i32 \(width), i32 \(elemTag))\n"
-        let newHandle = builder.freshTemp()
-        bodyIR += " \(newHandle) = bitcast ptr \(newRaw) to %pini_array*\n"
+        let newHandle = newRaw
         bodyIR += builder.fmtStore(value: newHandle, type: "%pini_array*", ptr: handleSlot) + "\n"
         bodyIR += builder.fmtBr(labelName: incLabel) + "\n"
 
@@ -4641,8 +4616,7 @@ public final class IREmitter {
     private func emitElementRetain(boxPtr: String, elementType: IRType, family: BoxFamily) {
         let value = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: value, type: elementType.llvmSpelling, ptr: boxPtr) + "\n"
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast \(elementType.llvmSpelling) \(value) to ptr\n"
+        let raw = value
         switch family {
         case .container:
             bodyIR += " call void @pini_handle_retain(ptr \(raw))\n"
@@ -4666,27 +4640,24 @@ public final class IREmitter {
         let boxPtr = builder.freshTemp()
         entryAlloca(name: boxPtr, type: elemSpelling)
         bodyIR += builder.fmtStore(value: elementValue.ssaName, type: elemSpelling, ptr: boxPtr) + "\n"
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast %pini_array* \(receiver.ssaName) to ptr\n"
+        let raw = receiver.ssaName
         let appended = builder.freshTemp()
         bodyIR += " \(appended) = call ptr @pini_array_append(ptr \(raw), ptr \(boxPtr), i32 \(width), i32 \(elemTag))\n"
-        let typed = builder.freshTemp()
-        bodyIR += " \(typed) = bitcast ptr \(appended) to %pini_array*\n"
+        let typed = appended
         return IRValue(llvmType: "%pini_array*", ssaName: typed)
     }
 
     /// `xs.last()`：末元素。空数组由 `pini_array_get` 的负下标判定终止，与 `xs[len(xs) - 1]`
     /// 同一条断言通道。 注意  调用节点的返回值按新份额记账，计数元素得在这里留一份再交出。
     private func emitArrayLast(receiver: IRValue, elementType: IRType) -> IRValue {
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast %pini_array* \(receiver.ssaName) to ptr\n"
+        let raw = receiver.ssaName
         let lastIndex = emitLastIndex(raw: raw)
         let boxPtr = builder.freshTemp()
         bodyIR += " \(boxPtr) = call ptr @pini_array_get(ptr \(raw), i32 \(lastIndex))\n"
         let value = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: value, type: elementType.llvmSpelling, ptr: boxPtr) + "\n"
         return retainCounted(
-            IRValue(llvmType: elementType.llvmSpelling, ssaName: value), type: elementType)
+            IRValue(llvmType: elementType.llvmTag, ssaName: value), type: elementType)
     }
 
     /// `xs.pop()`：`(去掉末元素的数组, 末元素)`。两个字段都是新份额 —— 数组是刚建的，
@@ -4694,20 +4665,19 @@ public final class IREmitter {
     private func emitArrayPop(
         receiver: IRValue, elementType: IRType, resultType: IRType
     ) -> IRValue {
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast %pini_array* \(receiver.ssaName) to ptr\n"
+        let raw = receiver.ssaName
         let lastIndex = emitLastIndex(raw: raw)
         let boxPtr = builder.freshTemp()
         bodyIR += " \(boxPtr) = call ptr @pini_array_get(ptr \(raw), i32 \(lastIndex))\n"
         let value = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: value, type: elementType.llvmSpelling, ptr: boxPtr) + "\n"
         let keptLast = retainCounted(
-            IRValue(llvmType: elementType.llvmSpelling, ssaName: value), type: elementType)
+            IRValue(llvmType: elementType.llvmTag, ssaName: value), type: elementType)
         let withoutLast = emitArraySliceBody(
             raw: raw, elementType: elementType, lo: "0", hi: lastIndex)
         let aggregate = resultType.llvmSpelling
         let head = builder.freshTemp()
-        bodyIR += " \(head) = insertvalue \(aggregate) undef, %pini_array* \(withoutLast.ssaName), 0\n"
+        bodyIR += " \(head) = insertvalue \(aggregate) undef, ptr \(withoutLast.ssaName), 0\n"
         let pair = builder.freshTemp()
         bodyIR +=
             " \(pair) = insertvalue \(aggregate) \(head), "
@@ -4786,8 +4756,7 @@ public final class IREmitter {
             count = builder.freshTemp()
             bodyIR += " \(count) = call i32 @pini_string_count(ptr \(containerValue.ssaName))\n"
         } else {
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_array* \(containerValue.ssaName) to ptr\n"
+            let raw = containerValue.ssaName
             arrayRaw = raw
             count = builder.freshTemp()
             bodyIR += " \(count) = call i32 @pini_array_len(ptr \(raw))\n"
@@ -4851,8 +4820,7 @@ public final class IREmitter {
     ) -> IRValue {
         let (keySpelling, keyWidth, keyTag) = arrayElementABI(keyType)
         let keyBox = boxValue(key, spelling: keySpelling)
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast %pini_dict* \(dict.ssaName) to ptr\n"
+        let raw = dict.ssaName
         let present = builder.freshTemp()
         bodyIR +=
             " \(present) = call i32 @pini_dict_contains(ptr \(raw), ptr \(keyBox), "
@@ -5044,19 +5012,19 @@ public final class IREmitter {
         _ value: IRValue, _ member: (slot: Int, type: IRType, tagSlot: Int, tagValue: Int)
     ) -> IRValue {
         let extracted = builder.freshTemp()
-        bodyIR += " \(extracted) = extractvalue \(value.llvmType) \(value.ssaName), \(member.slot)\n"
+        bodyIR += " \(extracted) = extractvalue \(builder.printed(value.llvmType)) \(value.ssaName), \(member.slot)\n"
         guard member.tagSlot >= 0 else {
-            return IRValue(llvmType: member.type.llvmSpelling, ssaName: extracted)
+            return IRValue(llvmType: member.type.llvmTag, ssaName: extracted)
         }
         let tag = builder.freshTemp()
-        bodyIR += " \(tag) = extractvalue \(value.llvmType) \(value.ssaName), \(member.tagSlot)\n"
+        bodyIR += " \(tag) = extractvalue \(builder.printed(value.llvmType)) \(value.ssaName), \(member.tagSlot)\n"
         let selected = builder.freshTemp()
         bodyIR += " \(selected) = icmp eq i64 \(tag), \(member.tagValue)\n"
         let chosen = builder.freshTemp()
         bodyIR +=
             " \(chosen) = select i1 \(selected), \(member.type.llvmSpelling) \(extracted),"
             + " \(member.type.llvmSpelling) \(Self.zeroLiteral(for: member.type))\n"
-        return IRValue(llvmType: member.type.llvmSpelling, ssaName: chosen)
+        return IRValue(llvmType: member.type.llvmTag, ssaName: chosen)
     }
 
     /// 计数类型的零值：指针族 `null`，标量与 `Char` 是 `0`，嵌套聚合是 `zeroinitializer`。
@@ -5083,8 +5051,7 @@ public final class IREmitter {
             bodyIR += " call void @pini_char_release(i64 \(value.ssaName))\n"
         case .retained, .valueBox:
             guard let symbol = releaseSymbol(for: type) else { return }
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast \(value.llvmType) \(value.ssaName) to ptr\n"
+            let raw = value.ssaName
             bodyIR += " call void @\(symbol)(ptr \(raw))\n"
         }
     }
@@ -5154,7 +5121,7 @@ public final class IREmitter {
         var parts: [String] = []
         for (index, value) in values.enumerated() {
             if index < fixedCount {
-                parts.append("\(value.llvmType) \(value.ssaName)")
+                parts.append("\(builder.printed(value.llvmType)) \(value.ssaName)")
             } else {
                 parts.append(promotedVariadicArgument(value, type: arguments[index].staticType))
             }
@@ -5179,7 +5146,7 @@ public final class IREmitter {
             bodyIR += " \(temp) = zext i8 \(value.ssaName) to i32\n"
             return "i32 \(temp)"
         default:
-            return "\(value.llvmType) \(value.ssaName)"
+            return "\(builder.printed(value.llvmType)) \(value.ssaName)"
         }
     }
 
@@ -5241,8 +5208,7 @@ public final class IREmitter {
             bodyIR += " \(nextRaw) = call ptr @pini_array_set(ptr \(curRaw), i32 \(index), ptr \(boxPtr), i32 \(width), i32 \(elemTag))\n"
             curRaw = nextRaw
         }
-        let handle = builder.freshTemp()
-        bodyIR += " \(handle) = bitcast ptr \(curRaw) to %pini_array*\n"
+        let handle = curRaw
         // 新句柄起始 shares == 1；入账由求值出口按效果表统一做。
         return IRValue(llvmType: "%pini_array*", ssaName: handle)
     }
@@ -5256,13 +5222,12 @@ public final class IREmitter {
         if case .dict(let keyType, let valueType) = irType(of: container) {
             let (keySpelling, keyWidth, keyTag) = arrayElementABI(keyType)
             let keyBox = boxValue(indexValue, spelling: keySpelling)
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_dict* \(containerValue.ssaName) to ptr\n"
+            let raw = containerValue.ssaName
             let valueBox = builder.freshTemp()
             bodyIR += " \(valueBox) = call ptr @pini_dict_get(ptr \(raw), ptr \(keyBox), i32 \(keyWidth), i32 \(keyTag))\n"
             let value = builder.freshTemp()
             bodyIR += builder.fmtLoad(name: value, type: valueType.llvmSpelling, ptr: valueBox) + "\n"
-            return IRValue(llvmType: valueType.llvmSpelling, ssaName: value)
+            return IRValue(llvmType: valueType.llvmTag, ssaName: value)
         }
 
         if irType(of: container) == .string {
@@ -5277,8 +5242,7 @@ public final class IREmitter {
             return IRValue(llvmType: "i64", ssaName: charAt)
         }
 
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast %pini_array* \(containerValue.ssaName) to ptr\n"
+        let raw = containerValue.ssaName
         let count = builder.freshTemp()
         bodyIR += " \(count) = call i32 @pini_array_len(ptr \(raw))\n"
         // 负下标按尾部计数；越界仍由 `pini_array_get` 内部 panic ——
@@ -5288,7 +5252,7 @@ public final class IREmitter {
         bodyIR += " \(boxPtr) = call ptr @pini_array_get(ptr \(raw), i32 \(effective))\n"
         let value = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: value, type: type.llvmSpelling, ptr: boxPtr) + "\n"
-        return IRValue(llvmType: type.llvmSpelling, ssaName: value)
+        return IRValue(llvmType: type.llvmTag, ssaName: value)
     }
 
     private func emitLen(_ argument: IRExpr) -> IRValue {
@@ -5296,14 +5260,12 @@ public final class IREmitter {
         defer { releaseOperand(argument, value) }
         switch irType(of: argument) {
         case .dict:
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_dict* \(value.ssaName) to ptr\n"
+            let raw = value.ssaName
             let count = builder.freshTemp()
             bodyIR += " \(count) = call i32 @pini_dict_len(ptr \(raw))\n"
             return IRValue(llvmType: "i32", ssaName: count)
         case .set:
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_set* \(value.ssaName) to ptr\n"
+            let raw = value.ssaName
             let count = builder.freshTemp()
             bodyIR += " \(count) = call i32 @pini_set_len(ptr \(raw))\n"
             return IRValue(llvmType: "i32", ssaName: count)
@@ -5316,8 +5278,7 @@ public final class IREmitter {
             bodyIR += " \(charCount) = call i32 @pini_string_count(ptr \(value.ssaName))\n"
             return IRValue(llvmType: "i32", ssaName: charCount)
         default:
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_array* \(value.ssaName) to ptr\n"
+            let raw = value.ssaName
             let count = builder.freshTemp()
             bodyIR += " \(count) = call i32 @pini_array_len(ptr \(raw))\n"
             return IRValue(llvmType: "i32", ssaName: count)
@@ -5349,8 +5310,7 @@ public final class IREmitter {
             let keyBox = boxValue(keyValue, spelling: keySpelling)
             adoptElement(keyNode, keyValue, type: keyType)
             let dictValue = IRValue(llvmType: "%pini_dict*", ssaName: curRaw)
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_dict* \(dictValue.ssaName) to ptr\n"
+            let raw = dictValue.ssaName
             let value = emitExpr(valueNode)
             let valueBox = boxValue(value, spelling: valueSpelling)
             adoptElement(valueNode, value, type: valueType)
@@ -5358,8 +5318,7 @@ public final class IREmitter {
             bodyIR += " \(nextRaw) = call ptr @pini_dict_set(ptr \(raw), ptr \(keyBox), i32 \(keyWidth), i32 \(keyTag), ptr \(valueBox), i32 \(valueWidth), i32 \(valueTag))\n"
             curRaw = nextRaw
         }
-        let handle = builder.freshTemp()
-        bodyIR += " \(handle) = bitcast ptr \(curRaw) to %pini_dict*\n"
+        let handle = curRaw
         // 新句柄起始 shares == 1；入账由求值出口按效果表统一做。
         return IRValue(llvmType: "%pini_dict*", ssaName: handle)
     }
@@ -5380,8 +5339,7 @@ public final class IREmitter {
             bodyIR += " \(nextRaw) = call ptr @pini_set_add(ptr \(curRaw), ptr \(box), i32 \(width), i32 \(elemTag))\n"
             curRaw = nextRaw
         }
-        let handle = builder.freshTemp()
-        bodyIR += " \(handle) = bitcast ptr \(curRaw) to %pini_set*\n"
+        let handle = curRaw
         // 新句柄起始 shares == 1；入账由求值出口按效果表统一做。
         return IRValue(llvmType: "%pini_set*", ssaName: handle)
     }
@@ -5420,12 +5378,12 @@ public final class IREmitter {
             // 具名指针（`%pini_array*` / `%struct.X*` / `%enum.X*` …）：与 `ptr` 同一条路。
             if value.llvmType.hasSuffix("*") {
                 let t = builder.freshTemp()
-                bodyIR += " \(t) = ptrtoint \(value.llvmType) \(value.ssaName) to i64\n"
+                bodyIR += " \(t) = ptrtoint \(builder.printed(value.llvmType)) \(value.ssaName) to i64\n"
                 return IRValue(llvmType: "i64", ssaName: t)
             }
             refuse(
                 node: "join", family: .concurrency,
-                reason: "载荷 \(value.llvmType) 装不进三槽任务 ABI 的一个字（聚合载荷没有搬运通道）")
+                reason: "载荷 \(builder.printed(value.llvmType)) 装不进三槽任务 ABI 的一个字（聚合载荷没有搬运通道）")
             return IRValue(llvmType: "i64", ssaName: "0")
         }
     }
@@ -5523,8 +5481,8 @@ public final class IREmitter {
             default: instruction = "add"
             }
         }
-        bodyIR += " \(temp) = \(instruction) \(lhsValue.llvmType) \(lhsValue.ssaName), \(rhsValue.ssaName)\n"
-        return IRValue(llvmType: type.llvmSpelling, ssaName: temp)
+        bodyIR += " \(temp) = \(instruction) \(builder.printed(lhsValue.llvmType)) \(lhsValue.ssaName), \(rhsValue.ssaName)\n"
+        return IRValue(llvmType: type.llvmTag, ssaName: temp)
     }
 
     /// `Char` 参与的比较：两侧都是 `Char` 走整字比较，一侧是 `String` 走「长度加字节」。
@@ -5710,7 +5668,7 @@ public final class IREmitter {
         case "i8*":
             bodyIR += " call i32 (ptr, ...) @printf(ptr @fmt_string, ptr \(value.ssaName))\n"
         default:
-            bodyIR += " call i32 (ptr, ...) @printf(ptr @fmt_int, \(value.llvmType) \(value.ssaName))\n"
+            bodyIR += " call i32 (ptr, ...) @printf(ptr @fmt_int, \(builder.printed(value.llvmType)) \(value.ssaName))\n"
         }
     }
 
@@ -5722,8 +5680,7 @@ public final class IREmitter {
         case .array(let elementType):
             let open = emitStringConstant("[")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(open.ssaName))\n"
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_array* \(value.ssaName) to ptr\n"
+            let raw = value.ssaName
             let count = builder.freshTemp()
             bodyIR += " \(count) = call i32 @pini_array_len(ptr \(raw))\n"
             let kSlot = builder.freshTemp()
@@ -5760,7 +5717,7 @@ public final class IREmitter {
             let element = builder.freshTemp()
             bodyIR += builder.fmtLoad(name: element, type: elementType.llvmSpelling, ptr: boxPtr) + "\n"
             emitValuePrint(
-                value: IRValue(llvmType: elementType.llvmSpelling, ssaName: element),
+                value: IRValue(llvmType: elementType.llvmTag, ssaName: element),
                 type: elementType
             )
             bodyIR += builder.fmtBr(labelName: incLabel) + "\n"
@@ -5795,7 +5752,7 @@ public final class IREmitter {
             let payload = builder.freshTemp()
             bodyIR += " \(payload) = extractvalue \(aggregate) \(value.ssaName), 1\n"
             emitValuePrint(
-                value: IRValue(llvmType: wrapped.llvmSpelling, ssaName: payload),
+                value: IRValue(llvmType: wrapped.llvmTag, ssaName: payload),
                 type: wrapped
             )
             let closeParen = emitStringConstant(")")
@@ -5827,7 +5784,7 @@ public final class IREmitter {
                 let field = builder.freshTemp()
                 bodyIR += " \(field) = extractvalue \(type.llvmSpelling) \(value.ssaName), \(index)\n"
                 emitValuePrint(
-                    value: IRValue(llvmType: fieldType.llvmSpelling, ssaName: field),
+                    value: IRValue(llvmType: fieldType.llvmTag, ssaName: field),
                     type: fieldType
                 )
             }
@@ -5869,7 +5826,7 @@ public final class IREmitter {
                     ) + "\n"
                 emitValuePrint(
                     value: IRValue(
-                        llvmType: entry.element.type.llvmSpelling, ssaName: fieldValue
+                        llvmType: entry.element.type.llvmTag, ssaName: fieldValue
                     ),
                     type: entry.element.type
                 )
@@ -5926,7 +5883,7 @@ public final class IREmitter {
                         let element = builder.freshTemp()
                         bodyIR += builder.fmtLoad(name: element, type: payloadType.llvmSpelling, ptr: fieldPtr) + "\n"
                         emitValuePrint(
-                            value: IRValue(llvmType: payloadType.llvmSpelling, ssaName: element),
+                            value: IRValue(llvmType: payloadType.llvmTag, ssaName: element),
                             type: payloadType
                         )
                     }
@@ -5950,8 +5907,7 @@ public final class IREmitter {
             // 经下标访问器遍历，键与值各按自身类型打印。
             let open = emitStringConstant("{")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(open.ssaName))\n"
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_dict* \(value.ssaName) to ptr\n"
+            let raw = value.ssaName
             let count = builder.freshTemp()
             bodyIR += " \(count) = call i32 @pini_dict_len(ptr \(raw))\n"
             let kSlot = builder.freshTemp()
@@ -5988,7 +5944,7 @@ public final class IREmitter {
             let keyValue = builder.freshTemp()
             bodyIR += builder.fmtLoad(name: keyValue, type: keyType.llvmSpelling, ptr: keyBox) + "\n"
             emitValuePrint(
-                value: IRValue(llvmType: keyType.llvmSpelling, ssaName: keyValue),
+                value: IRValue(llvmType: keyType.llvmTag, ssaName: keyValue),
                 type: keyType
             )
             let colon = emitStringConstant(": ")
@@ -5998,7 +5954,7 @@ public final class IREmitter {
             let dictValue = builder.freshTemp()
             bodyIR += builder.fmtLoad(name: dictValue, type: valueType.llvmSpelling, ptr: valueBox) + "\n"
             emitValuePrint(
-                value: IRValue(llvmType: valueType.llvmSpelling, ssaName: dictValue),
+                value: IRValue(llvmType: valueType.llvmTag, ssaName: dictValue),
                 type: valueType
             )
             bodyIR += builder.fmtBr(labelName: incLabel) + "\n"
@@ -6019,8 +5975,7 @@ public final class IREmitter {
             // 集合渲染：`{e1, e2, ...}`，用 `pini_set_at` 按序取元素。
             let open = emitStringConstant("{")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(open.ssaName))\n"
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_set* \(value.ssaName) to ptr\n"
+            let raw = value.ssaName
             let count = builder.freshTemp()
             bodyIR += " \(count) = call i32 @pini_set_len(ptr \(raw))\n"
             let kSlot = builder.freshTemp()
@@ -6057,7 +6012,7 @@ public final class IREmitter {
             let element = builder.freshTemp()
             bodyIR += builder.fmtLoad(name: element, type: elementType.llvmSpelling, ptr: boxPtr) + "\n"
             emitValuePrint(
-                value: IRValue(llvmType: elementType.llvmSpelling, ssaName: element),
+                value: IRValue(llvmType: elementType.llvmTag, ssaName: element),
                 type: elementType
             )
             bodyIR += builder.fmtBr(labelName: incLabel) + "\n"
@@ -6325,13 +6280,13 @@ public final class IREmitter {
         for argument in arguments {
             let value = emitExpr(argument)
             argValues.append(value)
-            argList.append("\(value.llvmType) \(value.ssaName)")
+            argList.append("\(builder.printed(value.llvmType)) \(value.ssaName)")
         }
         if let returnType = returnType {
             let retTemp = builder.freshTemp()
             bodyIR += " \(retTemp) = call \(returnType.llvmSpelling) \(code)(\(argList.joined(separator: ", ")))\n"
             releaseCallArguments(argValues)
-            let produced = IRValue(llvmType: returnType.llvmSpelling, ssaName: retTemp)
+            let produced = IRValue(llvmType: returnType.llvmTag, ssaName: retTemp)
             holdCallResult(produced, type: returnType)
             return produced
         }
@@ -6685,8 +6640,7 @@ public final class IREmitter {
         case .fresh:
             claimHeldBox(value)
         case .borrowed, .inert:
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast \(value.llvmType) \(value.ssaName) to ptr\n"
+            let raw = value.ssaName
             bodyIR += " call void @pini_handle_retain(ptr \(raw))\n"
         }
     }
@@ -6716,7 +6670,7 @@ public final class IREmitter {
         case "double":
             return (" \(name) = bitcast i64 \(word) to double\n", name)
         default:
-            // 指针一族（`ptr` / `i8*` / `%pini_array*` / 具名聚合指针）按不透明指针还原。
+            // 指针一族（标签 `i8*` / `%pini_array*` / 具名聚合指针）按不透明指针还原。
             return (" \(name) = inttoptr i64 \(word) to \(spelling)\n", name)
         }
     }
@@ -6883,8 +6837,7 @@ public final class IREmitter {
     private func emitStringSplit(source: String, delim: String, type: IRType) -> IRValue {
         let raw = builder.freshTemp()
         bodyIR += " \(raw) = call ptr @pini_string_split(ptr \(source), ptr \(delim))\n"
-        let handle = builder.freshTemp()
-        bodyIR += " \(handle) = bitcast ptr \(raw) to %pini_array*\n"
+        let handle = raw
         return IRValue(llvmType: "%pini_array*", ssaName: handle)
     }
 
@@ -6894,8 +6847,7 @@ public final class IREmitter {
         let bufSlot = builder.freshTemp()
         entryAlloca(name: bufSlot, type: "i8*")
         bodyIR += builder.fmtStore(value: "null", type: "i8*", ptr: bufSlot) + "\n"
-        let raw = builder.freshTemp()
-        bodyIR += " \(raw) = bitcast %pini_array* \(array.ssaName) to ptr\n"
+        let raw = array.ssaName
         let count = builder.freshTemp()
         bodyIR += " \(count) = call i32 @pini_array_len(ptr \(raw))\n"
         let idxSlot = builder.freshTemp()
@@ -6928,9 +6880,9 @@ public final class IREmitter {
         let element = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: element, type: elementType.llvmSpelling, ptr: box) + "\n"
         // 元素先按自身类型渲染成 C 串：整型走 `snprintf`、F64 走运行时、布尔取常量。
-        // 直接按 `i8*` 读只对 String 元素成立，其余形态把整数当指针传下去 —— 那是崩溃而非错值。
+        // 直接按指针标签读只对 String 元素成立，其余形态把整数当指针传下去 —— 那是崩溃而非错值。
         let piece = stringifyValue(
-            value: IRValue(llvmType: elementType.llvmSpelling, ssaName: element),
+            value: IRValue(llvmType: elementType.llvmTag, ssaName: element),
             type: elementType)
         appendToBuffer(piece.ssaName, bufferSlot: bufSlot)
         releaseHeldString(piece)
@@ -7049,8 +7001,7 @@ public final class IREmitter {
             bodyIR += builder.fmtStore(value: "null", type: "i8*", ptr: bufSlot) + "\n"
             let open = emitStringConstant("[")
             appendToBuffer(open.ssaName, bufferSlot: bufSlot)
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = bitcast %pini_array* \(value.ssaName) to ptr\n"
+            let raw = value.ssaName
             let count = builder.freshTemp()
             bodyIR += " \(count) = call i32 @pini_array_len(ptr \(raw))\n"
             let idxSlot = builder.freshTemp()
@@ -7084,7 +7035,7 @@ public final class IREmitter {
             let element = builder.freshTemp()
             bodyIR += builder.fmtLoad(name: element, type: elementType.llvmSpelling, ptr: box) + "\n"
             let piece = stringifyValue(
-                value: IRValue(llvmType: elementType.llvmSpelling, ssaName: element),
+                value: IRValue(llvmType: elementType.llvmTag, ssaName: element),
                 type: elementType
             )
             appendToBuffer(piece.ssaName, bufferSlot: bufSlot)

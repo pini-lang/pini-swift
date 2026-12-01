@@ -90,6 +90,11 @@ run_body() {
         # 三腿：check / run / run-llvm。已知失败在 examples/gate-baseline.tsv，只许缩小。
         PINI_BIN="$PWD/.build/release/pini" python3 tools/examples-gate.py
         ;;
+    "指针拼写门禁")
+        # 指针在文本里只写 `ptr`：带类型的拼写在 clang 眼里仍合法，漏一处不会有读数变红。
+        python3 tools/typed-pointer-check.py --self-test
+        PINI_BIN="$PWD/.build/release/pini" python3 tools/typed-pointer-check.py
+        ;;
     "差分探针门禁")
         # 判据自检不需要 lli：证明「按设计拒绝」那一格会开火，也不会吞掉真缺口。
         python3 tools/ir-parity-probe.py --self-test
@@ -229,6 +234,7 @@ fi
 full_tasks=(
     "测试"
     "示例门禁"
+    "指针拼写门禁"
     "差分探针门禁"
     "格式门禁"
 )
