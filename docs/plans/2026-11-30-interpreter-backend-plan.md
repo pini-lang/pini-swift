@@ -7,6 +7,9 @@
 本件自 `docs/plans/archive/2026-11-12-self-hosting-plan.md` 的 **解释后端** 一节摘出，摘出后自足：
 跨节引用已内联，不再依赖自举计划的上下文。
 
+本件描述的是自举仓 `pini-bootstrap` 的后端包：文中 `packages/backend-eval/`、`pini.toml` 与各
+`.pini` 路径都按该仓的形态写，不属 Swift 宿主的 `Sources/` 目标。
+
 现况：未开工。`packages/backend-eval` 尚未建立，驱动里也没有解释通道；按本件的 **终态目录** 从零建包。
 
 未知类别在翻译期报缺口并中止，不静默成零。
@@ -33,7 +36,8 @@
 
 在 `backend-kit` 登记为解释档，产物档次取 `backendOutputBytecode`——该档已在枚举里、至今无人实现，
 解释后端是它的第一个实现。入口码取六：一、二、四、五已分给 `dump`、`llvm`、`json`、`c`；三号在
-驱动的分派表里空着、没有登记，也不写明留给谁——避开它取六，比占一个来路不明的号稳妥。
+驱动的分派表里没有登记，只在测试通道的 `llvm` 发射记录上出现过——分派按名字不按码，两者不冲突，
+避开它取六仍比占这个已有先例的号稳妥。
 
 因此 `pini.toml` 的依赖面只含 `ir` 与 `backend_kit`（按需可加 `support`、`diagnostics`），不含
 `syntax`、`semantics`、`module_loader`；按直接依赖判，传递闭包上带进语义层不算违约。看不见 AST，
@@ -90,7 +94,7 @@ entry = "tests"
 | 路径 | 职责 |
 |---|---|
 | `pini.toml` | 包清单；依赖面即架构约束，增删依赖与本节同批改 |
-| `src/api/run.pini` | 唯一对外入口：`runModule`、`runModuleDebug`、`runTest`（骨架现存名为 `runTestModule`，立骨时合一个名） |
+| `src/api/run.pini` | 唯一对外入口：`runModule`、`runModuleDebug`、`runTest` |
 | `src/api/backend.pini` | 后端记录：`BackendEntry`、输出档 `backendOutputBytecode`、能力族、入口码 |
 | `src/_internal/code.pini` | 指令集与函数体翻译：语句树进、基本块与指令出；跳转回填与解栈表在此建 |
 | `src/_internal/frame.pini` | 帧与调用栈：槽区基址、返回地址、返回槽、清理栈基址与帧数上限 |
