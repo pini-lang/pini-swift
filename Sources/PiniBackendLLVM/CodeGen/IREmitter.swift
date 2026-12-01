@@ -246,7 +246,7 @@ public final class IREmitter {
     /// 聚合元素的成员钩子（`__pini_agg_<n>_retain` / `_release`）：数组按字节内联存聚合，
     /// 深拷与销毁时的成员动作只有发射层知道布局 ⇒ 合成一对函数交给运行时登记。
     private var aggregateHookDefs: [String] = []
-    private var aggregateHooks: [String: (retain: String, release: String)] = [:]
+    private var aggregateHooks: [IRType: (retain: String, release: String)] = [:]
 
     /// 逐类型合成的**值语义拷贝胶水**（`__copy_struct_*`，只为结构体存在）—— 同上。
     private var copyFunctionDefs: [String] = []
@@ -4411,12 +4411,12 @@ public final class IREmitter {
 
     /// 聚合元素的成员钩子：`__pini_agg_<n>_retain` / `__pini_agg_<n>_release`，入参是元素字节的地址。
     ///  注意  数组里存的是**内联结构体**，运行时不知道布局 ⇒ 深拷与销毁都调这两个函数；
-    /// 名字按 `llvmSpelling` 去重，同一形状只合成一对。
+    /// 按类型本身去重：同一形状只合成一对，拼写作键会把成分不同的聚合并成一个。
     private func ensureAggregateHooks(for type: IRType) -> (retain: String, release: String) {
-        if let existing = aggregateHooks[type.llvmSpelling] { return existing }
+        if let existing = aggregateHooks[type] { return existing }
         let stem = "__pini_agg_\(aggregateHooks.count)"
         let pair = (retain: "\(stem)_retain", release: "\(stem)_release")
-        aggregateHooks[type.llvmSpelling] = pair
+        aggregateHooks[type] = pair
 
         // 名义箱与枚举箱：槽里存的是箱指针，保留加头格，归还交给逐类型合成的 `__release_*`。
         //  行不通  走下面那套逐成员钩子：`ownedAggregateMembers` 对名义类型是空表，会生成一对空函数，

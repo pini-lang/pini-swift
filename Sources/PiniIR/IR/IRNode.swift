@@ -4,8 +4,9 @@ import PiniSyntax
 /// 后端共享的高层 IR：带类型的树，每个表达式携带已解析的标量类型、每次变量访问携带声明类型。
 /// 所有类型判定都在 `IRLowerer` 完成；消费方只做机械翻译、不再自己推类型，能力门禁拒掉其余情形。
 
-/// IR 节点携带的已解析标量类型（切片集合）。
-public indirect enum IRType: Equatable {
+/// IR 节点携带的已解析标量类型（切片集合）。`Hashable` 供发射层按类型去重：拼写作键会
+/// 把成分不同的聚合判成同一个（`(String, I32)` 与 `(Array<I32>, I32)` 的文本已经相同）。
+public indirect enum IRType: Equatable, Hashable {
     case i32
     case i64
     /// `U64`：64 位无符号整数。LLVM 没有独立的无符号拼写，与 `I64` 同为 `i64`；
