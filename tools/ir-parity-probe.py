@@ -273,14 +273,16 @@ import sys
 import tempfile
 import time
 
+import llvm_toolchain
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Filled in by `main` from `resolve_bin`. A product path is the toolchain's
 # answer to a question, so the toolchain is who gets asked -- see WHICH BINARY.
 BIN_ENV = "PINI_SWEEP_BIN"
 BIN = ""
-# Resolve lli through the toolchain path as well as PATH, so the probe does
-# not depend on the caller having sourced a shell profile.
-LLVM_BIN = "/opt/homebrew/opt/llvm/bin"
+# 声明支线下的 lli：与 pini 用同一套工具链，换一版读出来的差集不可比。
+TOOLCHAIN_STATE, TOOLCHAIN_DIR, TOOLCHAIN_VERSION = llvm_toolchain.locate()
+LLVM_BIN = TOOLCHAIN_DIR if TOOLCHAIN_STATE == llvm_toolchain.OK else ""
 OUT = "/tmp/ir-parity-sweep.tsv"
 RUN_TIMEOUT = 10
 # Second, bounded wait after the group kill. Only a pipe still held open by a
@@ -489,7 +491,8 @@ def drain(proc):
 
 def run(argv, env_extra=None, cwd=None):
     env = dict(os.environ)
-    env.setdefault("PINI_LLVM_BIN", LLVM_BIN)
+    if LLVM_BIN:
+        env.setdefault("PINI_LLVM_BIN", LLVM_BIN)
     # No engine is selected here: there is only one engine to label, so a caller's
     # shell cannot relabel a channel.
     if env_extra:
@@ -855,6 +858,13 @@ def main():
     # Named on every run: with the path resolved rather than written down, the
     # first question about any reading is which build produced it.
     print("binary under test: %s" % BIN)
+
+    if TOOLCHAIN_STATE != llvm_toolchain.OK:
+        print(" 行不通  [工具链] "
+              + llvm_toolchain.problem_text(TOOLCHAIN_STATE, TOOLCHAIN_DIR,
+                                            TOOLCHAIN_VERSION),
+              file=sys.stderr)
+        return 1
 
     _lli_baseline.update(live_lli_pids())
     _stray_baseline.update(strays())
