@@ -21,6 +21,8 @@ import subprocess
 import sys
 import tempfile
 
+import llvm_toolchain
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLES = os.path.join(ROOT, "examples")
 BASELINE = os.path.join(EXAMPLES, "gate-baseline.tsv")
@@ -37,32 +39,6 @@ def binary():
         print(f"示例门禁：找不到可执行的 pini（{path}）。先 swift build -c release --disable-sandbox，或设 PINI_BIN。", file=sys.stderr)
         sys.exit(2)
     return path
-
-
-def llvm_bin_directory():
-    """The LLVM bin directory the CLI would itself pick, so the gate and the child agree.
-
-    Mirrors Sources/PiniBackendLLVM/CodeGen/LLVMToolchain.swift: env var, llvm-config,
-    PATH, then the two Homebrew prefixes. Resolving twice by different rules would let
-    the gate report a skip while `pini run-llvm` works, or run a leg the CLI cannot.
-    """
-    candidates = []
-    explicit = os.environ.get("PINI_LLVM_BIN", "")
-    if explicit:
-        candidates.append(explicit)
-    try:
-        found = subprocess.run(
-            ["llvm-config", "--bindir"], capture_output=True, text=True, timeout=10)
-        if found.returncode == 0 and found.stdout.strip():
-            candidates.append(found.stdout.strip())
-    except (OSError, subprocess.SubprocessError):
-        pass
-    candidates += [entry for entry in os.environ.get("PATH", "").split(os.pathsep) if entry]
-    candidates += ["/opt/homebrew/opt/llvm/bin", "/usr/local/opt/llvm/bin"]
-    for directory in candidates:
-        if os.access(os.path.join(directory, "lli"), os.X_OK):
-            return directory
-    return None
 
 
 def entries():
@@ -181,7 +157,14 @@ def main():
             return 2
 
     path = binary()
-    llvm = llvm_bin_directory()
+    # 工具链只经 llvm_toolchain 一处解析，结果写进子进程：门禁与 pini 各认一版时，绿得没有意义。
+    state, llvm, version = llvm_toolchain.locate()
+    if state == llvm_toolchain.MISMATCH:
+        print(f"示例门禁：LLVM {llvm_toolchain.problem_text(state, llvm, version)}",
+              file=sys.stderr)
+        return 2
+    if state != llvm_toolchain.OK:
+        llvm = None
     child_env = dict(os.environ)
     if llvm:
         child_env["PINI_LLVM_BIN"] = llvm
@@ -220,7 +203,7 @@ def main():
         regression, stale = [], []
         for leg in legs:
             if leg == "run-llvm" and llvm is None:
-                reason = "找不到 lli：环境变量 / llvm-config / PATH / Homebrew 前缀都没有"
+                reason = "找不到声明版本的 lli：声明支线的目录 / llvm-config / PATH / 前缀都没有"
                 if os.environ.get("PINI_REQUIRE_TOOLCHAIN") == "1":
                     print(f"示例门禁：PINI_REQUIRE_TOOLCHAIN=1，{reason}", file=sys.stderr)
                     return 2

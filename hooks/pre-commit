@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# hooks/pre-commit — 提交前门禁：① 身份登记 ② 注释判据 ③ 格式判据 ④ 合并提交再跑整条本地 CI。
+# hooks/pre-commit — 提交前门禁：① 身份登记 ② 注释判据 ③ 工具链版本 ④ 格式判据 ⑤ 合并提交再跑整条本地 CI。
 # 启用：git config core.hooksPath "$(git rev-parse --show-toplevel)/hooks"
 set -uo pipefail
 
@@ -22,6 +22,9 @@ bash hooks/comment-lint.sh || exit 1
 
 # 宿主口径：脚本、钩子与 CI 只认 release；再写回 debug 二进制在这里先红。
 python3 tools/host-profile-check.py || exit 1
+
+# 工具链版本：声明件与实际须同支线。排在格式门禁前，便宜的先红。
+python3 tools/llvm-version-check.py || exit 1
 
 # 格式门禁：产物须与源码同批，旧产物会把新打印器的判据读成绿。
 # 切分支会刷新源码时间戳而产物不动，故本地允许门禁删产物重链；CI 里仍只读拒绝。

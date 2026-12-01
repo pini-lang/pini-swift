@@ -31,16 +31,21 @@ import subprocess
 import sys
 import tempfile
 
+import llvm_toolchain
+
 BIN = os.environ.get(
     "PINI_SWEEP_BIN", "/tmp/pini-build/arm64-apple-macosx/release/pini"
 )
-LLVM_BIN = "/opt/homebrew/opt/llvm/bin"
+# 工具链按仓库声明定位；版本不符时整条探针不跑，换一版 lli 读出来的差集不可比。
+_TOOLCHAIN_STATE, _TOOLCHAIN_DIR, _TOOLCHAIN_VERSION = llvm_toolchain.locate()
+LLVM_BIN = _TOOLCHAIN_DIR if _TOOLCHAIN_STATE == llvm_toolchain.OK else ""
 RUN_TIMEOUT = 10
 
 
 def run(args, extra_env=None, cwd=None):
     env = dict(os.environ)
-    env.setdefault("PINI_LLVM_BIN", LLVM_BIN)
+    if LLVM_BIN:
+        env.setdefault("PINI_LLVM_BIN", LLVM_BIN)
         # Drop any inherited engine: every channel states its engine explicitly, and
         # there is only one engine to label.
     if extra_env:
@@ -89,6 +94,11 @@ def probe(path):
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
+    if _TOOLCHAIN_STATE != llvm_toolchain.OK:
+        # 差集只在同一版工具链下可比：没装到声明那一版就直说，不拿环境里的版本凑。
+        sys.exit(" 行不通  [工具链] "
+                 + llvm_toolchain.problem_text(_TOOLCHAIN_STATE, _TOOLCHAIN_DIR,
+                                               _TOOLCHAIN_VERSION))
     for path in sys.argv[1:]:
         probe(path)
 

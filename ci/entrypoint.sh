@@ -183,6 +183,8 @@ fi
 # 缺工具链即失败：跳过在本地可以容忍，在 CI 不行 —— 否则「全绿」与「这批根本没跑」在读数上
 # 长得一样。示例门禁与测试读同一位：前者缺 lli 时拒跑，后者缺产物时记失败。
 export PINI_REQUIRE_TOOLCHAIN=1
+# 版本自检：声明件与镜像装到的 LLVM 须同支线，补丁号只打印；不符即停在这里。
+python3 tools/llvm-version-check.py
 step_end
 
 static_tasks=(
