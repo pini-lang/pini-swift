@@ -20,7 +20,7 @@ public struct IRValue: Hashable, CustomStringConvertible {
 
 /// IR 构建器：集中所有手写字符串 IR 的格式，产出字节级确定的指令行，使 golden IR 可逐字符比对。
 /// 不持有缓冲区——调用方持 `ir` 并 `emitLine` 落盘；temp/label 计数器由本构建器独占，避免双计数源漂移。
-/// 字段 GEP 一律走 `fmtGEP`（`i32 0, i32 N`），与 `fmtGEPByteOffset` 的 `i8*` 指针算术严格分开，防偏移误用。
+/// 字段 GEP 一律走 `fmtGEP`（`i32 0, i32 N`），与 `fmtGEPByteOffset` 的字节偏移严格分开，防偏移误用。
 public struct IRBuilder {
 
     private var tempCounter = 0
@@ -56,13 +56,18 @@ public struct IRBuilder {
 
     // MARK: - 指令格式（返回 padded 行，等价于迁移前 `emitLine(" " + ...)`）
 
+    /// 指针族进文本一律写 `ptr`：`i8*` / `%pini_array*` 这类拼写只是发射层的族标签，不过这里就漏进文本。
+    func printed(_ type: String) -> String {
+        type.hasSuffix("*") ? "ptr" : type
+    }
+
     /// 字段/元素 GEP：集中 `i32 0, i32 N` 模式，杜绝 i8 字节偏移误用。
     public func fmtGEP(name: String, aggregate: String, base: String, indices: [Int]) -> String {
         let idxList = indices.map { "i32 \($0)" }.joined(separator: ", ")
-        return " \(name) = getelementptr \(aggregate), ptr \(base), \(idxList)"
+        return " \(name) = getelementptr \(printed(aggregate)), ptr \(base), \(idxList)"
     }
 
-    /// 字节偏移 GEP（仅用于 `i8*` 指针算术，如字符串切片）：显式偏移类型，与字段 GEP 区分。
+    /// 字节偏移 GEP（仅用于字符串指针算术，如切片）：显式偏移类型，与字段 GEP 区分。
     /// `offset` 为索引表达式文本（编译期常量 `5` 或运行时值名 `%t3` 皆可），原样拼入 `i64 <offset>`，
     /// 与迁移前 `getelementptr i8, ptr BASE, i64 \(idx)` 逐字符一致。
     public func fmtGEPByteOffset(name: String, base: String, offset: String, offsetType: String = "i64") -> String {
@@ -70,26 +75,26 @@ public struct IRBuilder {
     }
 
     public func fmtAlloca(name: String, type: String) -> String {
-        " \(name) = alloca \(type)"
+        " \(name) = alloca \(printed(type))"
     }
 
     public func fmtLoad(name: String, type: String, ptr: String) -> String {
-        " \(name) = load \(type), ptr \(ptr)"
+        " \(name) = load \(printed(type)), ptr \(ptr)"
     }
 
     public func fmtStore(value: String, type: String, ptr: String) -> String {
-        " store \(type) \(value), ptr \(ptr)"
+        " store \(printed(type)) \(value), ptr \(ptr)"
     }
 
     // MARK: - 调用（callee 含 @ / 函数指针，retType 含 vararg 签名）
 
     public func fmtCall(name: String, retType: String, callee: String, args: [(type: String, value: String)]) -> String {
-        let argList = args.map { "\($0.type) \($0.value)" }.joined(separator: ", ")
-        return " \(name) = call \(retType) \(callee)(\(argList))"
+        let argList = args.map { "\(printed($0.type)) \($0.value)" }.joined(separator: ", ")
+        return " \(name) = call \(printed(retType)) \(callee)(\(argList))"
     }
 
     public func fmtCallVoid(callee: String, args: [(type: String, value: String)]) -> String {
-        let argList = args.map { "\($0.type) \($0.value)" }.joined(separator: ", ")
+        let argList = args.map { "\(printed($0.type)) \($0.value)" }.joined(separator: ", ")
         return " call void \(callee)(\(argList))"
     }
 

@@ -1809,7 +1809,7 @@ public enum IRLowerer {
             let info = nominalTypes[name], case .givenDecl = info.decl
         else {
             throw rejected(
-                "'\(callee)' 的取用参数：类型 '\(type.llvmSpelling)' 无默认实例"
+                "'\(callee)' 的取用参数：类型 '\(type.llvmTag)' 无默认实例"
                     + "（默认实例只由给定块 `[名|given]` 提供 —— ADR-001）",
                 code: noDefaultInstanceCode, at: location
             )
@@ -3197,7 +3197,7 @@ public enum IRLowerer {
                 )
             }
             // 字符串拼接 `s1 + s2`：defer 语义逐个拼串，concat 连接两个 C 串。判据是「两侧都是字符串面」而非「都是
-            // `.string`」—— `Char` 与 `String` 表示同构（都是 `i8*`），拼接语义相同，结果取 `String`
+            // `.string`」—— `Char` 与 `String` 表示同构（都是 `ptr`），拼接语义相同，结果取 `String`
             // （`c + c` 是两个字节，不是单个字素）。
             if irOp == .add, lhs.type.isStringFaced, rhs.type.isStringFaced {
                 return LoweredExpr(

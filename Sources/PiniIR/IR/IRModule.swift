@@ -117,7 +117,7 @@ public struct IRForeignFunction: Equatable {
 }
 
 extension FFIType {
-    /// 值面拼写：`cString` 与 `String` 同为 `i8*`，调用点与 declare 因此对得上。
+    /// 值面拼写：`cString` 与 `String` 同为 `ptr`，调用点与 declare 因此对得上。
     /// 指针统一 `ptr`；标量与 `IRType` 同宽。回调是 `cFunction` —— 与 Pini 函数值的 `{ptr, ptr}` 分开。
     public var irType: IRType {
         switch self {

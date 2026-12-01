@@ -1470,7 +1470,7 @@ public final class IRExecutor: DebugHookHost, @unchecked Sendable {
     private func materializeGivenInstance(_ type: IRType) throws -> Value {
         guard case .nominal(let name, _) = type else {
             throw RuntimeError.invalidOperation(
-                reason: "givenInstance 需要一个名义类型，实为 '\(type.llvmSpelling)'",
+                reason: "givenInstance 需要一个名义类型，实为 '\(type.llvmTag)'",
                 location: IRExecutor.noLocation
             )
         }

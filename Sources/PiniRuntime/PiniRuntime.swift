@@ -1126,7 +1126,7 @@ public func pini_ptr_store(_ p: UnsafeMutableRawPointer?, _ offsetBytes: Int64, 
     memcpy(p.advanced(by: Int(offsetBytes)), src, n)
 }
 
-// 字符串表示：`i8*` 指向载荷首字节，载荷前 16 字节是冻结头 {rc, len, cap, graphemes}，四个 i32。
+// 字符串表示：一个指针指向载荷首字节，载荷前 16 字节是冻结头 {rc, len, cap, graphemes}，四个 i32。
 // 载荷恒 NUL 结尾且 `cap >= len + 1` ⇒ `const char*` 零拷贝借出、`printf("%s")`、`strcmp` 照旧成立。
 // 布局随 profile 而定，不是语言属性：嵌入式通道不装这个头，因为它不需要长度与容量。
 
@@ -1768,7 +1768,7 @@ public func pini_str_handle_release(_ handle: UnsafeRawPointer?) {
 // `call`，直到 clang 才以 `use of undefined value` 拒绝。语义一律镜像解释器， 行不通  不另造第二套解释。
 
 /// 把一组 Swift 字符串装成语言层 `Array<String>`：每槽是一个 8 字节的 C 串指针 box。
-///  注意  不能把字节直接塞进槽：发射层读元素是先 `pini_array_get` 拿 box 指针、再 `load i8*`
+///  注意  不能把字节直接塞进槽：发射层读元素是先 `pini_array_get` 拿 box 指针、再按指针装填
 /// ⇒ box 内容必须是指针、宽度必须是 8。
 private func _bkStringArray(_ items: [String]) -> UnsafeMutableRawPointer {
     let box = _BkArrayBox(count: items.count)
