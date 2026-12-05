@@ -85,9 +85,10 @@ public enum Printer {
     }
 
     /// 求值上下文里不能再接后缀 / 会被更大范围吃掉的节点：作成员、调用、下标基座时加括号。
+    /// 转换不算原子：语言面要求它落在行尾或括号内，作基座时同样要套一层。
     static func isAtomic(_ expr: Expression) -> Bool {
         switch expr {
-        case .binary, .unary, .join, .tryExpression, .unsafe, .addressOf:
+        case .binary, .unary, .join, .tryExpression, .unsafe, .addressOf, .cast:
             return false
         default:
             return true
@@ -499,7 +500,7 @@ extension Printer {
         case .dotCaseRef(let name, _):
             return ".\(name)"
         case .binary(let left, let op, let right, _):
-            return binaryText(left: left, op: op, right: right, indent: indent, fileName: fileName, hints: hints)
+            return binaryText(left: left, op: op, right: right, tail: true, indent: indent, fileName: fileName, hints: hints)
         case .unary(let op, let operand, _):
             return unaryText(op: op, operand: operand, indent: indent, fileName: fileName, hints: hints)
         case .call(let callee, let arguments, _):
@@ -577,10 +578,10 @@ extension Printer {
         return head + body + "\n" + String(repeating: " ", count: column) + tail
     }
 
-    static func binaryText(left: Expression, op: BinaryOperator, right: Expression, indent: Indent, fileName: String, hints: PrintHints) -> String {
+    static func binaryText(left: Expression, op: BinaryOperator, right: Expression, tail: Bool, indent: Indent, fileName: String, hints: PrintHints) -> String {
         let level = precedence(op)
-        var leftText = expr(left, indent: indent, fileName: fileName, hints: hints)
-        var rightText = expr(right, indent: indent, fileName: fileName, hints: hints)
+        var leftText = tailOperand(left, tail: false, indent: indent, fileName: fileName, hints: hints)
+        var rightText = tailOperand(right, tail: tail, indent: indent, fileName: fileName, hints: hints)
         if case .binary(_, let childOp, _, _) = left, precedence(childOp) < level {
             leftText = "(" + leftText + ")"
         }
@@ -588,6 +589,19 @@ extension Printer {
             rightText = "(" + rightText + ")"
         }
         return leftText + " " + spelling(op) + " " + rightText
+    }
+
+    /// 转换只许落在行尾或括号内：二元子项按它右侧还有没有内容决定套不套括号。
+    /// 左子项永远不是行尾；右子项继承父节点的收尾身份，链条末尾那一处才是行尾。
+    static func tailOperand(_ node: Expression, tail: Bool, indent: Indent, fileName: String, hints: PrintHints) -> String {
+        switch node {
+        case .cast where !tail:
+            return "(" + expr(node, indent: indent, fileName: fileName, hints: hints) + ")"
+        case .binary(let left, let op, let right, _):
+            return binaryText(left: left, op: op, right: right, tail: tail, indent: indent, fileName: fileName, hints: hints)
+        default:
+            return expr(node, indent: indent, fileName: fileName, hints: hints)
+        }
     }
 
     static func unaryText(op: UnaryOperator, operand: Expression, indent: Indent, fileName: String, hints: PrintHints) -> String {

@@ -159,4 +159,42 @@ struct FormatterLayoutTests: Sendable {
             """
         #expect(格式化(源码) == 源码)
     }
+
+    /// 转换落在行尾是规范形；作二元左子时套括号，作右子树时右侧即行尾，不套。
+    @Test func 转换按落位加括号() {
+        let 源码 = """
+            甲|func(a: I32, n: I32, wide: I64,) -> (Bool,):
+                let up: I64 = a as I64
+                return n as I64 == wide
+
+            """
+        let 期望 = """
+            甲|func(a: I32, n: I32, wide: I64,) -> (Bool,):
+                let up: I64 = a as I64
+                return (n as I64) == wide
+
+            """
+        #expect(格式化(源码) == 期望)
+        #expect(格式化(期望) == 期望)
+    }
+
+    /// 右子树位置的转换不套括号：它的右侧就是行尾，套了反而不是规范形。
+    @Test func 转换作右子树不套括号() {
+        let 源码 = """
+            丙|func(x: I64, y: I64,) -> (Bool,):
+                return y == x as I32
+
+            """
+        #expect(格式化(源码) == 源码)
+    }
+
+    /// 转换作一元操作数时套括号：不套会让 `-` 落进转换的操作数里，读成「先取负再转」。
+    @Test func 转换作一元操作数加括号() {
+        let 源码 = """
+            甲|func(x: I64,) -> (I32,):
+                return -(x as I32)
+
+            """
+        #expect(格式化(源码) == 源码)
+    }
 }
