@@ -83,11 +83,12 @@ emit-gaps 1
 
 ### 码位
 
-定为 `E4-047`「此处需要类型标注：{position}的类型推不出来」，建议句「在这一行写类型标注；用法处不必写转换」。
+定为 `E4-047`「此处需要类型标注：{position}推不出来」，建议句「在这一行写类型标注；用法处不必写转换」。
+`{position}` 取「`x` 的初值类型」「返回值的类型」「形参 `n` 的类型」三种，与缺口的位一一对应。
 与 `E4-003` 分码：既有三条发码点都在初值位上，混用会让「严格模式抓到的缺口」与「默认模式本来就报的
 初值缺口」在报告与读数里分不开。
 
-落一条码要动五处：宿主 `Diagnostics.zh.toml` 与 `Diagnostics.en.toml` 各一条，升 `seed/pin.toml` 的 rev，
+落一条码要动五处：`Sources/PiniSemantics/Resources/Diagnostics.zh.toml` 与同目录的英表各一条，升 `seed/pin.toml` 的 rev，
 重跑 `tools/gen-diagnostics-table.py`（`diagnosticCodeCount` 由 121 变 122），
 `tests/parity/diagnostics.tsv` 补一行。
 
