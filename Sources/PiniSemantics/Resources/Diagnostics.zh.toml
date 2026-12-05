@@ -55,6 +55,14 @@ suggestion = "它会改变这段文字的显示顺序；注释里删掉，字符
 message = "注入别名 '{alias}' 未被使用：它把 '{targetName}' 的公开名灌进本文件裸名空间，本文件一处未引用"
 suggestion = "删掉这行 import；包内其它文件若仍需要注入，require 条目与依赖门禁不受影响"
 
+[E7-011]
+message = "隐式加宽：'{from}' 被当作 '{to}' 使用"
+suggestion = "在该处写明类型：给 let 加标注，或把值包成 `(值 as 目标类型)`；`pini fmt --strict-types` 可自动改写"
+
+[E7-012]
+message = "操作数宽度不齐：'{left}' 与 '{right}' 被提升为 '{to}'"
+suggestion = "把两侧写成同一宽度，或把较窄一侧包成 `(值 as 目标类型)`；`pini fmt --strict-types` 可自动改写"
+
 [E1-004]
 message = "源码含不可见字符 '{label}'"
 suggestion = "删除它；标识符只用字母、数字、下划线与组合附加符号"
