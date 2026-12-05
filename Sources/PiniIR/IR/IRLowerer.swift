@@ -1471,8 +1471,10 @@ public enum IRLowerer {
             )
         }
         // 实参降载按位置顺序；标签已由解析器按参数名校验过。
-        let loweredArgs = try arguments.map { argument in
-            try lowerExpr(argument.expression, expected: nil, into: &context)
+        // 期望类型取形参位：特化后的形参已定宽，窄的整数实参按它加宽。
+        let loweredArgs = try arguments.enumerated().map { index, argument in
+            let expectedParam = index < signature.paramTypes.count ? signature.paramTypes[index] : nil
+            return try lowerExpr(argument.expression, expected: expectedParam, into: &context)
         }
         guard loweredArgs.count == signature.paramTypes.count else {
             throw unsupported(
@@ -2993,7 +2995,48 @@ public enum IRLowerer {
 
     // MARK: - 表达式
 
+    /// 降载入口：值位给出更宽的整数期望时补一条转换节点，其余情形原样交出。
+    /// 收窄不在这里做 —— 那要显式 `as`，仍由调用点的可赋值检查拦住。
     private static func lowerExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        let lowered = try lowerExprCore(expression, expected: expected, into: &context)
+        return widenedInteger(lowered, to: expected)
+    }
+
+    /// 整数加宽：源与目标同为整数、目标更宽（或同宽换符号）时插一条转换节点。
+    /// 其余情形原样返回，让随后的可赋值检查按原口径报缺口。
+    private static func widenedInteger(_ value: LoweredExpr, to target: IRType?) -> LoweredExpr {
+        guard let target = target, value.type.isIntegerNumeric, target.isIntegerNumeric,
+            !value.type.isAssignable(to: target),
+            integerWidth(of: value.type) < integerWidth(of: target)
+                || value.type.llvmSpelling == target.llvmSpelling
+        else { return value }
+        return LoweredExpr(node: .unary(op: .cast, operand: value.node, type: target), type: target)
+    }
+
+    /// 整数收拢到指定宽度：加宽、收窄、同宽换符号都插一条转换节点。
+    /// 只给二元操作数用 —— 移位计数可以窄于左值，收窄在那一处是语义允许的。
+    private static func forceInteger(_ value: LoweredExpr, to target: IRType) -> LoweredExpr {
+        guard value.type.isIntegerNumeric, target.isIntegerNumeric,
+            !value.type.isAssignable(to: target)
+        else { return value }
+        return LoweredExpr(node: .unary(op: .cast, operand: value.node, type: target), type: target)
+    }
+
+    /// 整数位宽：非整数答 0，加宽判据据此比大小。
+    private static func integerWidth(of type: IRType) -> Int {
+        switch type {
+        case .i8, .u8: return 8
+        case .i32: return 32
+        case .i64, .u64: return 64
+        default: return 0
+        }
+    }
+
+    private static func lowerExprCore(
         _ expression: Expression,
         expected: IRType?,
         into context: inout FunctionContext
@@ -3179,8 +3222,16 @@ public enum IRLowerer {
             }
             // 比较操作数不带标量期望类型降载；算术操作数采纳期望的数值类型。
             let operandExpectation: IRType? = irOp.isComparison ? nil : expected
-            let lhs = try lowerExpr(left, expected: operandExpectation, into: &context)
-            let rhs = try lowerExpr(right, expected: lhs.type, into: &context)
+            var lhs = try lowerExpr(left, expected: operandExpectation, into: &context)
+            var rhs = try lowerExpr(right, expected: operandExpectation, into: &context)
+            if lhs.type.isIntegerNumeric, rhs.type.isIntegerNumeric {
+                // 同族整数按较宽的一侧收拢；移位保留左操作数宽度，计数跟着左值走。
+                let target = irOp == .leftShift || irOp == .rightShift
+                    ? lhs.type
+                    : (integerWidth(of: lhs.type) >= integerWidth(of: rhs.type) ? lhs.type : rhs.type)
+                lhs = widenedInteger(lhs, to: target)
+                rhs = forceInteger(rhs, to: target)
+            }
             if irOp.isComparison {
                 // `Char` / `String` 是**相容对**（表示同构：Char 的表示与 String 同构）⇒
                 // 「两操作数类型名必须字面相等」这条判据对这一对不适用。
@@ -3614,7 +3665,7 @@ public enum IRLowerer {
                     at: location
                 )
             }
-            let loweredArgs = try arguments.map { argument in
+            var loweredArgs = try arguments.map { argument in
                 try lowerExpr(argument.expression, expected: nil, into: &context)
             }
             // 指针内建 load/store：对应解释器的 registerPointerBuiltins 面
@@ -4100,15 +4151,17 @@ public enum IRLowerer {
                 guard loweredArgs.count == 1 else {
                     throw unsupported("'\(functionName)' expects exactly one argument", at: location)
                 }
+                let payload = functionName == "ok"
+                    ? widenedInteger(loweredArgs[0], to: okType) : loweredArgs[0]
                 if functionName == "ok" {
-                    try requireAssignable(loweredArgs[0].type, to: okType, at: location)
+                    try requireAssignable(payload.type, to: okType, at: location)
                 }
                 let info = functionName == "ok"
                     ? (base: Int32(0), tagged: false, codes: nil)
                     : Self.errorCodeInfo(for: loweredArgs[0].type, in: context)
                 return LoweredExpr(
                     node: .resultConstruct(
-                        isOk: functionName == "ok", payload: loweredArgs[0].node,
+                        isOk: functionName == "ok", payload: payload.node,
                         errorBaseCode: info.base, errorTagged: info.tagged,
                         errorCodes: info.codes,
                         type: contextType),
@@ -4125,7 +4178,9 @@ public enum IRLowerer {
                     usingParamIndices: variableUsing, argumentCount: loweredArgs.count, at: location
                 )
                 for (index, argument) in loweredArgs.enumerated() {
-                    try requireAssignable(argument.type, to: paramTypes[mapping[index]], at: location)
+                    let coerced = widenedInteger(argument, to: paramTypes[mapping[index]])
+                    try requireAssignable(coerced.type, to: paramTypes[mapping[index]], at: location)
+                    loweredArgs[index] = coerced
                 }
                 let nodes = try fillUsingArguments(
                     retypedArgs: loweredArgs, paramIndices: mapping, paramTypes: paramTypes,

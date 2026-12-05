@@ -39,7 +39,7 @@ public final class TypeInference {
 
         case .binary(let left, let op, let right, _):
             let leftType = infer(expression: left, scopedParams: scopedParams)
-            // 算术运算符返回操作数类型
+            // 算术运算符返回操作数类型；两侧同族且宽度不同时取较宽的一侧。
             switch op {
             case .plus:
                 // `Char` 参与 `+` ⇒ 结果是 `String` 面：任一操作数为 `Char` 时拼接都可能超过一个字素
@@ -50,9 +50,11 @@ public final class TypeInference {
                 {
                     return .simple(name: "String", location: SourceLocation(line: 0, column: 0, fileName: ""))
                 }
-                return leftType
+                return promotedType(leftType, other: infer(expression: right, scopedParams: scopedParams))
             case .minus, .multiply, .divide, .modulo,
-                .bitwiseAnd, .bitwiseOr, .bitwiseXor, .leftShift, .rightShift,
+                .bitwiseAnd, .bitwiseOr, .bitwiseXor:
+                return promotedType(leftType, other: infer(expression: right, scopedParams: scopedParams))
+            case .leftShift, .rightShift,
                 .assign, .plusAssign, .minusAssign, .multiplyAssign, .divideAssign,
                 .moduloAssign, .andAssign, .orAssign, .xorAssign,
                 .leftShiftAssign, .rightShiftAssign:
@@ -539,6 +541,16 @@ public final class TypeInference {
     private func isCharTyped(_ type: TypeAnnotation?) -> Bool {
         guard let type, case .simple(let name, _) = type else { return false }
         return name == "Char"
+    }
+
+    /// 同族数值取较宽的一侧：结果是 `I32 + I64 → I64` 这样的提升类型。
+    /// 推不出、不是简单类型名、跨族或同宽时回退左侧，交由检查器按原口径报错。
+    private func promotedType(_ left: TypeAnnotation?, other: TypeAnnotation?) -> TypeAnnotation? {
+        guard case .some(.simple(let leftName, let leftLocation)) = left,
+            case .some(.simple(let rightName, _)) = other,
+            let wider = NumericPromotion.widerName(leftName, rightName)
+        else { return left }
+        return .simple(name: wider, location: leftLocation)
     }
 
     // MARK: - 匿名函数（funcLiteral）双向类型推断
