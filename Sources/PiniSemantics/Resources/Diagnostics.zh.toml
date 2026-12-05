@@ -250,7 +250,7 @@ message = "'{name}' 是 C 头文件里的宏，`pini bind` 没有翻译它：{re
 suggestion = "函数式宏要写成 C shim 再声明为外部函数；Pini 侧不展开宏"
 
 [E4-047]
-message = "此处需要类型标注：{position}的类型推不出来"
+message = "此处需要类型标注：{position}推不出来"
 suggestion = "在这一行写类型标注；用法处不必写转换"
 
 [E5-001]
