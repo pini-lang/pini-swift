@@ -55,14 +55,6 @@ suggestion = "it changes how that text displays; remove it from comments, or bui
 message = "injected alias '{alias}' is unused: it pours the public names of '{targetName}' into this file's bare-name space, and this file references none of them"
 suggestion = "delete this import line; if another file in the package still needs the injection, the require entry and the dependency gate stay intact"
 
-[E7-011]
-message = "implicit widening: '{from}' is used as '{to}'"
-suggestion = "state the type here: annotate the let, or wrap the value as `(value as Target)`; `pini fmt --strict-types` rewrites these automatically"
-
-[E7-012]
-message = "operand width mismatch: '{left}' and '{right}' are promoted to '{to}'"
-suggestion = "give both sides the same width, or wrap the narrower side as `(value as Target)`; `pini fmt --strict-types` rewrites these automatically"
-
 [E1-004]
 message = "source contains an invisible character '{label}'"
 suggestion = "remove it; identifiers may only use letters, numbers, underscores, and combining marks"
