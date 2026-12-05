@@ -158,9 +158,10 @@ public enum BuiltinRegistry {
             name: "moduleRoot", group: .io, paramNames: [],
             params: [], returns: [t("String")]),
         // 命令行参数透传（脚本路径之后的裸参数；LLVM 端暂 unsupported）。
+        // 载荷是字符串数组：写裸 `Array` 会把元素类型抹掉，调用点拿到的是一个没有分量的数组。
         BuiltinDecl(
             name: "argv", group: .io, paramNames: [],
-            params: [], returns: [t("Array")]),
+            params: [], returns: [.generic(name: "Array", params: [t("String")], location: builtinLocation)]),
         BuiltinDecl(
             name: "readFile", group: .io, paramNames: ["path"],
             params: [t("String")], returns: [t("String")]),
