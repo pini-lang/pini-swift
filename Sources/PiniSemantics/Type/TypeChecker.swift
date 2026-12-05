@@ -2419,8 +2419,8 @@ public final class TypeChecker {
             try checkStatement(stmt)
         }
         if !funcDecl.returnTypes.isEmpty {
-            // 返回类型经结构等价精确比对（含元组返回与多返回）；void（`returnTypes` 为空，即 `-> ()`）
-            // 已由上方 `!isEmpty` 守卫跳过，故这里只放行带值返回。
+            // 返回类型按可赋值口径比对（与变量初始化、字段写同一把尺）：结构等价之外还收同族加宽，
+            // 返回 `I32` 值给 `I64` 返回位因此成立。void 已由 `!isEmpty` 守卫跳过；
             // `=>` 函数体内 return 的期望类型为 Result<T, Error>（错误即数据）。
             let expected = TypeChecker.bodyReturns(of: funcDecl)
 
@@ -2450,14 +2450,14 @@ public final class TypeChecker {
                 }
                 guard let actual = f.type else { continue }  // 无法推断则跳过
                 if expected.count == 1 {
-                    if !expected[0].isStructurallyEquivalent(to: actual) {
+                    if !isAssignable(actual: actual, expected: expected[0]) {
                         try report(TypeError.mismatch(expected: expected[0].describe(), got: actual.describe(), location: f.location))
                     }
                 } else {
-                    // 多返回：actual 须为同长度元组且逐分量等价
+                    // 多返回：actual 须为同长度元组且逐分量可赋值
                     if case .tuple(_, let actualElems, _) = actual, actualElems.count == expected.count {
                         for (i, exp) in expected.enumerated() {
-                            if !exp.isStructurallyEquivalent(to: actualElems[i]) {
+                            if !isAssignable(actual: actualElems[i], expected: exp) {
                                 try report(TypeError.mismatch(expected: exp.describe(), got: actualElems[i].describe(), location: f.location))
                             }
                         }
@@ -3566,7 +3566,9 @@ public final class TypeChecker {
         // `Char` / `String` 视为相容对：二者表示同构，类型名不等并不代表不可运算；放宽只覆盖这一对，
         // 二元运算对称，方向性不适用。这里只放宽「能不能运算」，支持哪些算符仍是既有事实，
         // 与 `String` 一致：`+` / `==` / `!=` 有实现，`<` 一族在运行时响亮拒绝。
-        if leftName != rightName, !isCharStringPair(leftName, rightName) {
+        if leftName != rightName, !isCharStringPair(leftName, rightName),
+            NumericPromotion.widerName(leftName, rightName) == nil
+        {
             try report(TypeError.mismatch(expected: leftName, got: rightName, location: location))
         }
     }
