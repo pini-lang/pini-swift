@@ -19,7 +19,7 @@
 
 | 项 | 默认模式 | `--strict-types` |
 |---|---|---|
-| `pini check .` | `workspace-ok 19 true`，约 91 秒 | `strict-gaps 3`（三处已归因，见探针五） |
+| `pini check .` | `workspace-ok 19 true`，约 91 秒 | `strict-gaps 0`，约 118 秒 |
 | `pini lower .` | 4348 函数、缺口 0、已定型槽 250839 | 不用这条腿 |
 | `pini check fixtures/strict-types` | `workspace-ok 1 true` | 5 条 `E4-047`（两处绑定缺标注、三处形参缺标注） |
 | 自举用例 | — | 958 通过、0 失败 |
@@ -104,15 +104,26 @@ none
 原判据只问「推得出吗」，于是 `var p = unsafe ps_trim(self)` 一路静默：它的类型推得出来，是 `*U8`，
 只是没写在声明处。判据改成「声明处必须有类型」之后，同一处报「此处缺类型标注：`p` 的初值类型是 `*U8`」。
 
-整仓首轮 12,519 条，全部由 `pini fmt --fill-types -w` 补齐（12,545 处、254 个文件）。剩下三条不补：
+整仓首轮 12,519 条，全部由 `pini fmt --fill-types -w` 补齐（12,545 处、254 个文件）。
+余下三条曾经补不上，都是内建签名在两处说法不同（不是补标注的错）。收口时两条按实情处理：
 
-| 位置 | 推导面说法 | 发射面说法 |
+| 位置 | 症的所在 | 处置 |
 |---|---|---|
-| `driver/src/api/main.pini` 的 `argv()` | `Array<String>` | 裸 `Array` |
-| `module-loader` 两处 `tryReadFile()` | `Result<String>` | `Result<String, Error>` |
+| `module-loader` 两处 `tryReadFile()` | 推导面渲染 `^String`，种子编译器只认全形 | 新增 `typeSpelling`：缺口自带可写进源码的拼写，填充写 `Result<String, Error>` |
+| `driver/src/api/main.pini` 的 `argv()` | 宿主登记表写成裸 `Array`，抹掉了元素类型 | 改宿主 `BuiltinRegistry`，声明为 `Array<String>` |
 
-三条都是内建函数签名在两处不一致，不是补标注的错：按推导面写会编译不过，按发射面写又要另造拼写。
-故它们留作缺标注，等内建签名对齐之后再补。注意 这三条正是「沿符号调用表查内建签名」欠的那一步。
+改完两处，`var x = 某内建()` 这类写法从此能直接补标注。注意 这不是「绕过」，是把两张表的口径对齐。
 
 另外一处口径观察：渲染器遇到未定分量会写 `<无效>` 这类占位符（如闭包绑定 `(<无效>,) -> I32`），
 那不是源码形态。填充在落笔前就挡掉含尖括号的文本，故这类缺口只能先补形参、后补绑定。
+
+## 探针六 收口判据改成门禁
+
+补标注的最后一步不是自撤，是门禁。理由：`fmt` 的复核只能到自举降载这一层，
+宿主拒绝它看不见 —— 自撤会让人以为「补完就安全」。门禁是判官，自撤只是猜测。
+
+`ci/entrypoint.sh` 在构建之后加一项「严格标注门禁」：跑 `check . --strict-types`，
+读数行不是 `strict-gaps 0` 即红，报错句直接给出补法（`pini fmt --fill-types -w`）。
+负向对照是夹具 `fixtures/strict-types`：它本来就该报 5 条，拿它验门禁会不会假绿。
+
+注意 这条腿只认自举产物：`--strict-types` 是自举驱动的开关，宿主 CLI 没有它。
