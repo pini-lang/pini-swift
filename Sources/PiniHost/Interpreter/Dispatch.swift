@@ -43,7 +43,9 @@ final class Dispatch {
 
     // MARK: - 帧
 
-    private func pushFrame(function: Int, args: [Value], returnSlot: Int) throws {
+    private func pushFrame(
+        function: Int, args: [Value], returnSlot: Int, captures: [Int] = [], lazyIndex: Int = -1
+    ) throws {
         guard frames.count < FrameLimits.frames else {
             throw RuntimeError.invalidOperation(
                 reason: "调用深度超过上限（\(FrameLimits.frames) 帧），疑似无限递归",
@@ -64,24 +66,42 @@ final class Dispatch {
         for (offset, argument) in args.enumerated() where offset < code.frameSize {
             slots.write(base + offset, argument)
         }
-        frames.append(Frame(function: function, pc: 0, returnSlot: returnSlot, slotBase: base))
+        frames.append(
+            Frame(
+                function: function, pc: 0, returnSlot: returnSlot, slotBase: base,
+                captures: captures, lazyIndex: lazyIndex))
     }
 
-    /// 返回：先取值、再截槽，最后写回调用方。
-    /// 顺序不能换：截槽之后被调帧的槽已不在逻辑长度内。
-    private func doReturn(value: Value, from: Int = -1, adopt: IRAdopt = .none) throws {
+    /// 返回：先按 `adopt` 定下交给调用方的那一份，再截槽，最后写回调用方。
+    /// 顺序不能换：截槽之后被调帧的槽已不在逻辑长度内，而槽里的份额正是帧要归还的那份。
+    /// `retain` / `copyStruct` 是「返回值借自帧内某槽」，那份在这里补；`take` 是新鲜值，直接交出。
+    private func doReturn(value: Value, adopt: IRAdopt = .none) throws {
         guard let done = frames.popLast() else { return }
-        releaseSlots(of: done, skipping: adopt == .take ? from : -1)
+        let outgoing: Value
+        switch adopt {
+        case .retain: outgoing = tables.adopt(.retain, on: value)
+        case .copyStruct: outgoing = tables.adopt(.copyStruct, on: value)
+        case .take, .none: outgoing = value
+        }
+        releaseSlots(of: done)
         // 出口归还的份额可能就地把计数减到零：这里补一次排空，析构体才不会丢。
         drainDeinitQueue()
         slots.popFrame(base: done.slotBase)
+        // 惰性初始化帧：结果进缓存，读取点另接一份 —— 缓存与读取点各持一份份额。
+        if done.lazyIndex >= 0 {
+            if done.returnSlot >= 0 {
+                slots.write(done.returnSlot, tables.adopt(.retain, on: outgoing))
+            }
+            tables.storeLazy(done.lazyIndex, outgoing)
+            return
+        }
         guard !frames.isEmpty else {
-            if done.returnSlot == -1 { result = value }
+            if done.returnSlot == -1 { result = outgoing }
             halted = true
             return
         }
         if done.returnSlot >= 0 {
-            slots.write(done.returnSlot, value)
+            slots.write(done.returnSlot, outgoing)
         }
     }
 
@@ -129,6 +149,8 @@ final class Dispatch {
             slots.write(base + slot, .bool(value))
         case .stringConst(let slot, let value):
             slots.write(base + slot, .string(value))
+        case .nullConst(let slot):
+            slots.write(base + slot, .null)
         case .move(let slot, let source, let adopt, let releaseOld):
             let incoming = tables.adopt(adopt, on: slots.read(base + source))
             if releaseOld { tables.release(slots.read(base + slot)) }
@@ -174,8 +196,7 @@ final class Dispatch {
                     message: text, location: IRExecutor.noLocation)
             }
         case .returnValue(let slot, let adopt):
-            try doReturn(
-                value: slot < 0 ? .null : slots.read(base + slot), from: slot, adopt: adopt)
+            try doReturn(value: slot < 0 ? .null : slots.read(base + slot), adopt: adopt)
         case .stmtEnd:
             drainDeinitQueue()
         case .makeArray(let slot, let elementBase, let count):
@@ -191,9 +212,9 @@ final class Dispatch {
         case .subscriptGet(let slot, let container, let index):
             let element = try readElement(at: slots.read(base + index), of: slots.read(base + container))
             slots.write(base + slot, element)
-        case .subscriptSet(let slot, let index, let value, let adopt):
+        case .subscriptSet(let slot, let fromCell, let index, let value, let adopt):
             try writeElement(
-                at: slots.read(base + index), intoSlot: base + slot,
+                at: slots.read(base + index), intoSlot: base + slot, fromCell: fromCell,
                 value: slots.read(base + value), adopt: adopt)
         case .length(let slot, let source):
             slots.write(base + slot, .int(try count(of: slots.read(base + source))))
@@ -217,6 +238,109 @@ final class Dispatch {
                 if !items.contains(element) { items.append(element) }
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindSet, items: items))
+        case .makeClosure(let slot, let function, let sources):
+            var captured: [Int] = []
+            captured.reserveCapacity(sources.count)
+            for source in sources {
+                switch source {
+                case .slot(let address):
+                    // 普通局部量：值搬进新盒，闭包与创建点此后各自看见自己那份。
+                    captured.append(tables.makeCell(slots.read(base + address), count: 0))
+                case .cell(let ordinal):
+                    // 外层闭包已捕获过：共用同一只盒。
+                    guard ordinal < frame.captures.count else {
+                        throw RuntimeError.invalidOperation(
+                            reason: "闭包捕获：位次 \(ordinal) 不在本帧捕获表里",
+                            location: IRExecutor.noLocation)
+                    }
+                    captured.append(frame.captures[ordinal])
+                case .holder(let address):
+                    // 本帧的局部量已装盒：共用槽里那只，创建点与闭包看见同一份。
+                    guard case .cell(let cell) = slots.read(base + address) else {
+                        throw RuntimeError.invalidOperation(
+                            reason: "闭包捕获：槽里不是盒", location: IRExecutor.noLocation)
+                    }
+                    captured.append(cell)
+                }
+            }
+            slots.write(base + slot, tables.makeClosure(function: function, cells: captured))
+        case .boxCell(let slot, let value, let adopt):
+            let cell = tables.makeCell(tables.adopt(adopt, on: slots.read(base + value)))
+            slots.write(base + slot, .cell(cell))
+        case .emptyCell(let slot):
+            slots.write(base + slot, .cell(tables.makeCell(.null)))
+        case .cellDeref(let slot, let holder):
+            guard let value = cellHeld(in: base + holder) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "读盒：槽里不是盒", location: IRExecutor.noLocation)
+            }
+            slots.write(base + slot, value)
+        case .cellWrite(let holder, let value, let adopt, let releaseOld):
+            guard case .cell(let cell) = slots.read(base + holder) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "写盒：槽里不是盒", location: IRExecutor.noLocation)
+            }
+            if releaseOld, let old = tables.cellValue(cell) { tables.release(old) }
+            tables.setCellValue(cell, tables.adopt(adopt, on: slots.read(base + value)))
+        case .releaseSlot(let slot):
+            tables.release(slots.read(base + slot))
+            slots.write(base + slot, .null)
+        case .cellGet(let slot, let ordinal):
+            guard ordinal < frame.captures.count, let value = tables.cellValue(frame.captures[ordinal])
+            else {
+                throw RuntimeError.invalidOperation(
+                    reason: "捕获盒读：位次 \(ordinal) 不在本帧捕获表里",
+                    location: IRExecutor.noLocation)
+            }
+            slots.write(base + slot, value)
+        case .cellSet(let ordinal, let value, let adopt, let releaseOld):
+            guard ordinal < frame.captures.count else {
+                throw RuntimeError.invalidOperation(
+                    reason: "捕获盒写：位次 \(ordinal) 不在本帧捕获表里",
+                    location: IRExecutor.noLocation)
+            }
+            let cell = frame.captures[ordinal]
+            if releaseOld, let old = tables.cellValue(cell) { tables.release(old) }
+            tables.setCellValue(cell, tables.adopt(adopt, on: slots.read(base + value)))
+        case .callClosure(let callee, let slot, let argumentBase, let count):
+            guard case .closure(let index) = slots.read(base + callee),
+                let function = tables.closureFunction(index)
+            else {
+                throw RuntimeError.invalidOperation(
+                    reason: "间接调用：被调值不是闭包", location: IRExecutor.noLocation)
+            }
+            var arguments: [Value] = []
+            arguments.reserveCapacity(count)
+            for offset in 0..<count {
+                arguments.append(slots.read(base + argumentBase + offset))
+            }
+            try pushFrame(
+                function: function, args: arguments, returnSlot: base + slot,
+                captures: tables.closureCells(index))
+        case .makeLazy(let slot, let initializer):
+            guard case .closure(let index) = slots.read(base + initializer) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "惰性引用：初始化器不是闭包", location: IRExecutor.noLocation)
+            }
+            slots.write(base + slot, tables.makeLazy(initializer: index))
+        case .lazyValue(let slot, let source):
+            guard case .lazyRef(let index) = slots.read(base + source) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "惰性引用读：值不是惰性引用", location: IRExecutor.noLocation)
+            }
+            if let cached = tables.lazyCached(index) {
+                slots.write(base + slot, tables.adopt(.retain, on: cached))
+                break
+            }
+            guard let closure = tables.lazyInitializer(index),
+                let function = tables.closureFunction(closure)
+            else {
+                throw RuntimeError.invalidOperation(
+                    reason: "惰性引用读：初始化闭包缺失", location: IRExecutor.noLocation)
+            }
+            try pushFrame(
+                function: function, args: [], returnSlot: base + slot,
+                captures: tables.closureCells(closure), lazyIndex: index)
         case .makeWeak(let slot, let target):
             slots.write(base + slot, tables.makeWeak(target: slots.read(base + target)))
         case .weakValue(let slot, let source):
@@ -239,10 +363,13 @@ final class Dispatch {
             arguments.reserveCapacity(count)
             for offset in 0..<count { arguments.append(slots.read(base + argumentBase + offset)) }
             slots.write(base + slot, try builtin(arguments))
-        case .makeRecord(let slot, let typeName, let isObject, let fieldNames, let zeros, let hasDeinit):
+        case .makeRecord(
+            let slot, let typeName, let isObject, let fieldNames, let valueBase, let count,
+            let hasDeinit
+        ):
             var fields: [String: Value] = [:]
-            for (index, name) in fieldNames.enumerated() where zeros.indices.contains(index) {
-                fields[name] = zeros[index]
+            for (index, name) in fieldNames.prefix(count).enumerated() {
+                fields[name] = slots.read(base + valueBase + index)
             }
             slots.write(
                 base + slot,
@@ -257,8 +384,8 @@ final class Dispatch {
                     reason: "字段读：\(name) 不在记录里", location: IRExecutor.noLocation)
             }
             slots.write(base + slot, value)
-        case .fieldWrite(let slot, let name, let value, let adopt, let releaseOld):
-            let record = slots.read(base + slot)
+        case .fieldWrite(let slot, let fromCell, let name, let value, let adopt, let releaseOld):
+            let record = fromCell ? (cellHeld(in: base + slot) ?? .null) : slots.read(base + slot)
             guard case .record = record else {
                 throw RuntimeError.invalidOperation(
                     reason: "字段写：接收者不是记录", location: IRExecutor.noLocation)
@@ -342,11 +469,23 @@ final class Dispatch {
     }
 
     /// 帧出口归还声明槽：移交出去的返回槽跳过，其余逐个归还。
-    private func releaseSlots(of frame: Frame, skipping taken: Int) {
+    private func releaseSlots(of frame: Frame) {
         let code = program[frame.function]
-        for offset in code.paramCount..<code.declCount where offset != taken {
+        for offset in code.paramCount..<code.declCount {
             tables.release(slots.read(frame.slotBase + offset))
         }
+    }
+
+    /// 盒里的值：槽里必须是盒，否则答空 —— 调用方据此报错，不猜。
+    private func cellHeld(in address: Int) -> Value? {
+        guard case .cell(let index) = slots.read(address) else { return nil }
+        return tables.cellValue(index)
+    }
+
+    /// 把值写回槽里那只盒：盒寻址的写回点用它，槽本身不动。
+    private func storeIntoCell(_ value: Value, at address: Int) {
+        guard case .cell(let index) = slots.read(address) else { return }
+        tables.setCellValue(index, value)
     }
 
     // MARK: - 聚合
@@ -400,9 +539,9 @@ final class Dispatch {
 
     /// 下标写：共享的容器先分裂再改，槽改指新盒；旧元素归还，新元素按 `adopt` 接份额。
     private func writeElement(
-        at index: Value, intoSlot address: Int, value: Value, adopt: IRAdopt
+        at index: Value, intoSlot address: Int, fromCell: Bool, value: Value, adopt: IRAdopt
     ) throws {
-        var container = slots.read(address)
+        var container = fromCell ? (cellHeld(in: address) ?? .null) : slots.read(address)
         guard case .collection(let box) = container, let current = tables.items(of: container) else {
             throw RuntimeError.invalidOperation(
                 reason: "下标写的接收者必须是数组", location: IRExecutor.noLocation)
@@ -418,7 +557,11 @@ final class Dispatch {
             for item in items { _ = tables.adopt(.retain, on: item) }
             tables.replaceItems(of: forked, with: items)
             tables.release(container)
-            slots.write(address, forked)
+            if fromCell {
+                storeIntoCell(forked, at: address)
+            } else {
+                slots.write(address, forked)
+            }
             container = forked
         }
         if case .collection(let box) = container, tables.containerKind(box) == ValueTables.kindDict {

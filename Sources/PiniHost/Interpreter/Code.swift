@@ -2,6 +2,13 @@ import Foundation
 import PiniIR
 import PiniSyntax
 
+/// 闭包捕获的来源：局部槽搬进新盒、捕获表里已有的盒、或本帧槽里那个盒。
+enum CaptureSource {
+    case slot(Int)
+    case cell(Int)
+    case holder(Int)
+}
+
 /// 一条指令：语句树翻译后的最小执行单位。
 /// 每条对应 `ir` 的一个类别，或一条纯控制流；指令层不做任何变换 ——
 /// 常量折叠、死代码消除都不在此层，真需要第二层时先改契约再动代码。
@@ -10,6 +17,8 @@ enum Instruction {
     case floatConst(slot: Int, value: Double)
     case boolConst(slot: Int, value: Bool)
     case stringConst(slot: Int, value: String)
+    /// 空值常量：字段零值与无默认值的位置用它填。
+    case nullConst(slot: Int)
     /// 槽到槽的搬运：读变量与写变量都落到这一条。
     /// 存储点带接收动作与旧值归还：`adopt` 决定新值怎么进来，`releaseOld` 决定覆盖前是否归还旧值。
     case move(slot: Int, source: Int, adopt: IRAdopt, releaseOld: Bool)
@@ -31,7 +40,7 @@ enum Instruction {
     /// 下标读：容器与下标各一槽；数组与字符串共用一条，按值的形态分派。
     case subscriptGet(slot: Int, container: Int, index: Int)
     /// 下标写：容器所在变量槽、下标槽与值槽；共享时先分裂再写回该槽。
-    case subscriptSet(slot: Int, index: Int, value: Int, adopt: IRAdopt)
+    case subscriptSet(slot: Int, fromCell: Bool, index: Int, value: Int, adopt: IRAdopt)
     /// 长度：数组、字典、集合、元组与字符串（按字素计）。
     case length(slot: Int, source: Int)
     /// 元组成员读：序号来自降载。
@@ -46,6 +55,28 @@ enum Instruction {
     case makeOptional(slot: Int, payload: Int, isSome: Bool)
     /// 枚举用例构造：载荷连续落在 base..<base+count，标签取自声明序。
     case makeEnum(slot: Int, caseName: String, tag: Int, elementBase: Int, count: Int)
+    /// 闭包构造：函数下标与捕获来源，来源按闭包的捕获序排。
+    case makeClosure(slot: Int, function: Int, captures: [CaptureSource])
+    /// 声明被捕获的局部量：槽里放一只新盒，值按 `adopt` 进盒。
+    case boxCell(slot: Int, value: Int, adopt: IRAdopt)
+    /// 声明被捕获的局部量而不带初值：槽里放一只空盒。
+    case emptyCell(slot: Int)
+    /// 读盒：`holder` 槽持盒下标，盒里的值搬到 `slot`。
+    case cellDeref(slot: Int, holder: Int)
+    /// 写盒：盒在 `holder` 槽里，旧值按 `releaseOld` 归还。
+    case cellWrite(holder: Int, value: Int, adopt: IRAdopt, releaseOld: Bool)
+    /// 释放一个变量槽并把它置空：`releaseVar` 的落点。
+    case releaseSlot(slot: Int)
+    /// 捕获盒读：`ordinal` 是本帧捕获表的位次，不是盒下标。
+    case cellGet(slot: Int, ordinal: Int)
+    /// 捕获盒写：旧值按 `releaseOld` 归还，新值按 `adopt` 接份额。
+    case cellSet(ordinal: Int, value: Int, adopt: IRAdopt, releaseOld: Bool)
+    /// 间接调用：`callee` 槽持闭包值，实参连续落在 base..<base+count。
+    case callClosure(callee: Int, slot: Int, base: Int, count: Int)
+    /// 惰性引用构造：`initializer` 槽持初始化闭包。
+    case makeLazy(slot: Int, initializer: Int)
+    /// 惰性引用读：未求值则起一帧跑初始化闭包，已求值直接读缓存。
+    case lazyValue(slot: Int, source: Int)
     /// 弱引用构造：目标必须是记录。
     case makeWeak(slot: Int, target: Int)
     /// 弱引用读：目标活着给 `some(记录)`，已释放给 `none`。
@@ -53,11 +84,11 @@ enum Instruction {
     /// 具名内建：参数连续落在 base..<base+count，实参不含接收者。
     case builtinCall(slot: Int, name: String, base: Int, count: Int)
     /// 名义构造：字段按声明序取零值，字段名与种类随记录进表。
-    case makeRecord(slot: Int, typeName: String, isObject: Bool, fieldNames: [String], zeros: [Value], hasDeinit: Bool)
+    case makeRecord(slot: Int, typeName: String, isObject: Bool, fieldNames: [String], valueBase: Int, count: Int, hasDeinit: Bool)
     /// 字段读：`name` 是声明序里那一位的字段名。
     case fieldRead(slot: Int, base: Int, name: String)
     /// 字段写：`slot` 是记录所在变量槽；旧值按 `releaseOld` 归还，新值按 `adopt` 接份额。
-    case fieldWrite(slot: Int, name: String, value: Int, adopt: IRAdopt, releaseOld: Bool)
+    case fieldWrite(slot: Int, fromCell: Bool, name: String, value: Int, adopt: IRAdopt, releaseOld: Bool)
     /// 宽容读：负下标折尾，越界与空容器答 `none`，不陷阱。
     case lenientGet(slot: Int, container: Int, index: Int)
     /// 带标签值的标签。
@@ -99,11 +130,16 @@ struct FunctionCode {
 final class Translator {
     private let module: IRModule
     private var indices: [String: Int] = [:]
+    /// 顶层与方法的条数：闭包的函数下标从这一段之后接续，故先翻模块函数再翻闭包体。
+    private let functionCount: Int
+    /// 闭包体翻出的函数码，按取号顺序追加；下标即它在表里的位置。
+    private var closureCodes: [FunctionCode] = []
     /// 类型名到析构函数下标：计数归零时执行器按它起一帧。
     private(set) var deinitFunctions: [String: Int] = [:]
 
     init(module: IRModule) {
         self.module = module
+        self.functionCount = Translator.flattened(module).count
         for (index, function) in Translator.flattened(module).enumerated() {
             indices[function.name] = index
         }
@@ -122,7 +158,8 @@ final class Translator {
     }
 
     func translateAll() -> [FunctionCode] {
-        Translator.flattened(module).map { translate($0) }
+        let heads = Translator.flattened(module).map { translate($0) }
+        return heads + closureCodes
     }
 
     /// 两遍：第一遍只为定下声明槽总数，第二遍带上临时槽起点重出指令。
@@ -130,6 +167,8 @@ final class Translator {
     private func translate(_ function: IRFunction) -> FunctionCode {
         let probe = Emitter(
             module: module, indices: indices, deinitFunctions: deinitFunctions, firstTemp: 0)
+        attachClosureHook(on: probe)
+        probe.cellBacked = boxedNames(in: function.body, params: function.params.map { $0.name })
         bindParameters(function, on: probe)
         probe.emitBlock(function.body)
 
@@ -137,12 +176,94 @@ final class Translator {
         let emitter = Emitter(
             module: module, indices: indices, deinitFunctions: deinitFunctions,
             firstTemp: declSlots)
+        attachClosureHook(on: emitter)
+        emitter.cellBacked = probe.cellBacked
         bindParameters(function, on: emitter)
         emitter.emitBlock(function.body)
         emitter.append(.returnValue(slot: -1, adopt: .none))
         var code = emitter.code
         code.frameSize = max(emitter.nextDecl, emitter.peakTemp)
         code.paramCount = function.params.count
+        code.declCount = emitter.nextDecl
+        code.gapMessage = emitter.gapMessage
+        return code
+    }
+
+    /// 给闭包体取号并翻译：先占位再翻，体内嵌套闭包才能继续往后取号。
+    private func reserveClosure(
+        paramNames: [String], captures: [IRCapture], body: IRBlock
+    ) -> Int {
+        let ordinal = closureCodes.count
+        closureCodes.append(FunctionCode())
+        closureCodes[ordinal] = translateClosure(
+            paramNames: paramNames, captures: captures, body: body)
+        return functionCount + ordinal
+    }
+
+    /// 一棵子树里被闭包捕获的变量名：捕获表与 `capture name` 标记都算。
+    /// 用反射而非手写 `switch`：IR 几十种节点，漏一种的症状是「捕获槽没装盒」，只在跨帧时炸。
+    static func capturedNames(in value: Any) -> Set<String> {
+        var names: Set<String> = []
+        collectCaptures(value, into: &names)
+        return names
+    }
+
+    private static func collectCaptures(_ value: Any, into names: inout Set<String>) {
+        if let expr = value as? IRExpr,
+            case .closureLiteral(_, _, _, _, let captures, let body, _) = expr
+        {
+            for capture in captures { names.insert(capture.name) }
+            collectCaptures(body, into: &names)
+            return
+        }
+        if let statement = value as? IRStmt, case .captureMarker(let name) = statement {
+            names.insert(name)
+            return
+        }
+        for child in Mirror(reflecting: value).children {
+            collectCaptures(child.value, into: &names)
+        }
+    }
+
+    /// 给一个翻译器实例接上闭包取号入口：顶层函数与闭包体都走同一条。
+    private func attachClosureHook(on emitter: Emitter) {
+        emitter.translateClosureBody = { [unowned self] names, captures, body in
+            self.reserveClosure(paramNames: names, captures: captures, body: body)
+        }
+    }
+
+    /// 被闭包捕获的局部量：声明时装盒，读写走盒，闭包与创建帧因此看见同一份。
+    /// 形参不在此列 —— 形参槽是借来的，装盒要另算一份份额，归闭包面。
+    private func boxedNames(in body: IRBlock, params: [String]) -> Set<String> {
+        Translator.capturedNames(in: body).subtracting(params)
+    }
+
+    /// 闭包体翻译：形参占声明槽，捕获名按位次查本帧捕获表。
+    private func translateClosure(
+        paramNames: [String], captures: [IRCapture], body: IRBlock
+    ) -> FunctionCode {
+        func makeEmitter(firstTemp: Int) -> Emitter {
+            let emitter = Emitter(
+                module: module, indices: indices, deinitFunctions: deinitFunctions,
+                firstTemp: firstTemp)
+            for (ordinal, capture) in captures.enumerated() {
+                emitter.captureOrdinals[capture.name] = ordinal
+            }
+            attachClosureHook(on: emitter)
+            emitter.cellBacked = boxedNames(in: body, params: paramNames)
+            for name in paramNames {
+                emitter.bind(name, slot: emitter.allocDecl())
+            }
+            emitter.emitBlock(body)
+            return emitter
+        }
+        let probe = makeEmitter(firstTemp: 0)
+        let declSlots = max(probe.nextDecl, paramNames.count)
+        let emitter = makeEmitter(firstTemp: declSlots)
+        emitter.append(.returnValue(slot: -1, adopt: .none))
+        var code = emitter.code
+        code.frameSize = max(emitter.nextDecl, emitter.peakTemp)
+        code.paramCount = paramNames.count
         code.declCount = emitter.nextDecl
         code.gapMessage = emitter.gapMessage
         return code
@@ -175,6 +296,13 @@ private final class Emitter {
 
     /// 类型名到析构函数下标：构造时据此标记记录要不要投递析构。
     let deinitFunctions: [String: Int]
+
+    /// 被闭包捕获的局部量：声明时装盒，读写走盒。
+    var cellBacked: Set<String> = []
+    /// 捕获名的位次：闭包体里读写的不是本帧槽，而是本帧捕获表的第几位。
+    var captureOrdinals: [String: Int] = [:]
+    /// 闭包体取号与翻译：由翻译器注入，体内嵌套闭包据此继续取号。
+    var translateClosureBody: (([String], [IRCapture], IRBlock) -> Int)? = nil
 
     private var scopes: [[String: Int]] = [[:]]
     private var loops: [LoopContext] = []
@@ -231,6 +359,22 @@ private final class Emitter {
         for scope in scopes.reversed() {
             if let slot = scope[name] { return slot }
         }
+        return nil
+    }
+
+    /// 名字落在哪：本帧的槽优先，其次才是捕获盒 —— 同名遮蔽时局部量赢。
+    /// `boxed` 是本帧的槽，但槽里放的是一只盒（被闭包捕获的局部量）。
+    enum Place {
+        case slot(Int)
+        case boxed(Int)
+        case cell(Int)
+    }
+
+    func place(_ name: String) -> Place? {
+        if let slot = resolve(name) {
+            return cellBacked.contains(name) ? .boxed(slot) : .slot(slot)
+        }
+        if let ordinal = captureOrdinals[name] { return .cell(ordinal) }
         return nil
     }
 
@@ -317,19 +461,49 @@ private final class Emitter {
             if let initializer {
                 let temp = takeTemps(1)
                 emitExpr(initializer, target: temp)
-                append(.move(slot: slot, source: temp, adopt: adopt, releaseOld: false))
+                if cellBacked.contains(name) {
+                    append(.boxCell(slot: slot, value: temp, adopt: adopt))
+                } else {
+                    append(.move(slot: slot, source: temp, adopt: adopt, releaseOld: false))
+                }
                 releaseTemps(to: temp)
+            } else if cellBacked.contains(name) {
+                append(.emptyCell(slot: slot))
             }
 
         case .storeVar(let name, _, let value, let adopt, let releaseOld):
-            guard let slot = resolve(name) else {
-                markGap("写变量：未找到 \(name)")
-                return
-            }
+            let destination = place(name)
             let temp = takeTemps(1)
             emitExpr(value, target: temp)
-            append(.move(slot: slot, source: temp, adopt: adopt, releaseOld: releaseOld))
+            switch destination {
+            case .slot(let slot):
+                append(.move(slot: slot, source: temp, adopt: adopt, releaseOld: releaseOld))
+            case .boxed(let holder):
+                append(
+                    .cellWrite(
+                        holder: holder, value: temp, adopt: adopt, releaseOld: releaseOld))
+            case .cell(let ordinal):
+                append(
+                    .cellSet(
+                        ordinal: ordinal, value: temp, adopt: adopt, releaseOld: releaseOld))
+            case nil:
+                markGap("写变量：未找到 \(name)")
+            }
             releaseTemps(to: temp)
+
+        case .captureMarker:
+            // 捕获在闭包字面量的创建点解析；标记语句本身什么也不做。
+            break
+
+        case .releaseVar(let name, _):
+            switch place(name) {
+            case .slot(let slot), .boxed(let slot):
+                append(.releaseSlot(slot: slot))
+            case .cell:
+                markGap("提前释放：经捕获盒作废变量归闭包面")
+            case nil:
+                markGap("提前释放：未找到 \(name)")
+            }
 
         case .exprStmt(let expr):
             let temp = takeTemps(1)
@@ -412,30 +586,56 @@ private final class Emitter {
             }
 
         case .fieldStore(let subject, let slot, let value, _, let adopt, let releaseOld):
-            guard case .load(let variable, _) = subject, let address = resolve(variable),
-                let name = fieldName(of: subject, at: slot)
+            guard case .load(let variable, _) = subject, let name = fieldName(of: subject, at: slot)
             else {
                 markGap("字段写：仅支持变量容器")
                 return
             }
+            let destination = place(variable)
+            var address = 0
+            var fromCell = false
+            switch destination {
+            case .slot(let slot), .boxed(let slot): address = slot
+            case .cell:
+                markGap("字段写：经捕获盒改字段归闭包面")
+                return
+            case nil:
+                markGap("字段写：未找到 \(variable)")
+                return
+            }
+            if case .boxed = destination { fromCell = true }
             let temp = takeTemps(1)
             emitExpr(value, target: temp)
             append(
                 .fieldWrite(
-                    slot: address, name: name, value: temp, adopt: adopt,
+                    slot: address, fromCell: fromCell, name: name, value: temp, adopt: adopt,
                     releaseOld: releaseOld))
             releaseTemps(to: temp)
 
         case .subscriptStore(let container, let index, let value, _, let adopt):
-            guard case .load(let name, _) = container, let base = resolve(name) else {
+            guard case .load(let name, _) = container else {
                 markGap("下标写：仅支持变量容器")
                 return
             }
+            let destination = place(name)
+            var base = 0
+            var fromCell = false
+            switch destination {
+            case .slot(let slot), .boxed(let slot): base = slot
+            case .cell:
+                markGap("下标写：经捕获盒改元素归闭包面")
+                return
+            case nil:
+                markGap("下标写：未找到 \(name)")
+                return
+            }
+            if case .boxed = destination { fromCell = true }
             let idx = takeTemps(1)
             emitExpr(index, target: idx)
             let val = takeTemps(1)
             emitExpr(value, target: val)
-            append(.subscriptSet(slot: base, index: idx, value: val, adopt: adopt))
+            append(
+                .subscriptSet(slot: base, fromCell: fromCell, index: idx, value: val, adopt: adopt))
             releaseTemps(to: idx)
 
         case .forInStmt(let pattern, _, let kind, let iterable, let body, let step):
@@ -556,6 +756,18 @@ private final class Emitter {
         return decl.fields[slot].name
     }
 
+    /// 常量落槽：按值形态分门，零值填充与字面量模式的常量都走这里。
+    private func emitConst(_ value: Value, into slot: Int) {
+        switch value {
+        case .int(let raw): append(.intConst(slot: slot, value: raw))
+        case .float(let raw): append(.floatConst(slot: slot, value: raw))
+        case .string(let raw): append(.stringConst(slot: slot, value: raw))
+        case .char(let raw): append(.stringConst(slot: slot, value: raw))
+        case .bool(let raw): append(.boolConst(slot: slot, value: raw))
+        default: append(.nullConst(slot: slot))
+        }
+    }
+
     /// 字段零值：标量与文本给空值，其余给 `null`（构造实参由后续写入补齐）。
     private func zeroValue(for type: IRType) -> Value {
         switch type {
@@ -595,12 +807,17 @@ private final class Emitter {
             append(.stringConst(slot: target, value: value))
 
         case .load(let name, _):
-            guard let slot = resolve(name) else {
+            switch place(name) {
+            case .slot(let slot):
+                // 读槽只搬指针，不接份额：份额归存储点，由 `adopt` 在那一次写入时接手。
+                append(.move(slot: target, source: slot, adopt: .none, releaseOld: false))
+            case .boxed(let holder):
+                append(.cellDeref(slot: target, holder: holder))
+            case .cell(let ordinal):
+                append(.cellGet(slot: target, ordinal: ordinal))
+            case nil:
                 markGap("读变量：未找到 \(name)")
-                return
             }
-            // 读槽只搬指针，不接份额：份额归存储点，由 `adopt` 在那一次写入时接手。
-            append(.move(slot: target, source: slot, adopt: .none, releaseOld: false))
 
         case .binary(let op, let lhs, let rhs, _):
             let base = takeTemps(2)
@@ -680,6 +897,56 @@ private final class Emitter {
             append(.makeSet(slot: target, base: base, count: elements.count))
             releaseTemps(to: base)
 
+        case .closureLiteral(_, let paramNames, _, _, let captures, let body, _):
+            var sources: [CaptureSource] = []
+            for capture in captures {
+                switch place(capture.name) {
+                case .slot(let slot): sources.append(.slot(slot))
+                case .boxed(let holder): sources.append(.holder(holder))
+                case .cell(let ordinal): sources.append(.cell(ordinal))
+                case nil:
+                    markGap("闭包：捕获 \(capture.name) 不在作用域内")
+                    return
+                }
+            }
+            guard let translateClosureBody else {
+                markGap("闭包：翻译器未接取号入口")
+                return
+            }
+            let function = translateClosureBody(paramNames, captures, body)
+            append(.makeClosure(slot: target, function: function, captures: sources))
+
+        case .functionValue(let name, _):
+            guard let index = indices[name] else {
+                markGap("函数值：未找到 \(name)")
+                return
+            }
+            append(.makeClosure(slot: target, function: index, captures: []))
+
+        case .indirectCall(let callee, let arguments, _):
+            let calleeSlot = takeTemps(1)
+            emitExpr(callee, target: calleeSlot)
+            let base = takeTemps(arguments.count)
+            for (offset, argument) in arguments.enumerated() {
+                emitExpr(argument, target: base + offset)
+            }
+            append(
+                .callClosure(
+                    callee: calleeSlot, slot: target, base: base, count: arguments.count))
+            releaseTemps(to: calleeSlot)
+
+        case .lazyRefConstruct(let closure, _):
+            let temp = takeTemps(1)
+            emitExpr(closure, target: temp)
+            append(.makeLazy(slot: target, initializer: temp))
+            releaseTemps(to: temp)
+
+        case .lazyRefValue(let handle, _):
+            let temp = takeTemps(1)
+            emitExpr(handle, target: temp)
+            append(.lazyValue(slot: target, source: temp))
+            releaseTemps(to: temp)
+
         case .weakRefConstruct(let operand, _):
             let temp = takeTemps(1)
             emitExpr(operand, target: temp)
@@ -716,11 +983,20 @@ private final class Emitter {
                 return
             }
             let names = decl.fields.map { $0.name }
-            let zeros = decl.fields.map { zeroValue(for: $0.type) }
+            let base = takeTemps(decl.fields.count)
+            for (offset, field) in decl.fields.enumerated() {
+                if let defaultValue = field.defaultValue {
+                    emitExpr(defaultValue, target: base + offset)
+                } else {
+                    emitConst(zeroValue(for: field.type), into: base + offset)
+                }
+            }
             append(
                 .makeRecord(
                     slot: target, typeName: typeName, isObject: isObject, fieldNames: names,
-                    zeros: zeros, hasDeinit: deinitFunctions[typeName] != nil))
+                    valueBase: base, count: decl.fields.count,
+                    hasDeinit: deinitFunctions[typeName] != nil))
+            releaseTemps(to: base)
 
         case .fieldGet(let subject, let slot, _):
             guard let name = fieldName(of: subject, at: slot) else {

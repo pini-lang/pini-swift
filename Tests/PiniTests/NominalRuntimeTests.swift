@@ -2,8 +2,8 @@ import Testing
 import PiniHost
 import PiniSyntax
 
-/// 名义面首段：可选的构造与宽容读、`match` 的标签分派与载荷绑定。
-/// 枚举构造尚未接，故这里只压可选与裸值两支。
+/// 名义面：可选的构造与宽容读、`match` 的标签分派与载荷绑定、枚举与名义构造、
+/// 字段默认值、析构排空、闭包与惰性引用、无主引用透传。
 struct NominalRuntimeTests: Sendable {
 
     private func 跑(_ source: String) throws -> [String] {
@@ -141,6 +141,98 @@ struct NominalRuntimeTests: Sendable {
                 return
             """
         #expect(try 跑(source) == ["析构", "体", "析构"])
+    }
+
+    @Test func 字段默认值在构造时求值() throws {
+        let source = """
+            (狗)
+            名字: String = "旺财"
+
+            main|func() -> ():
+                var d = 狗()
+                print(d.名字)
+                print(d)
+                return
+            """
+        #expect(try 跑(source) == ["旺财", "狗{名字: 旺财}"])
+    }
+
+    @Test func 闭包的引用捕获看见外层改写() throws {
+        let source = """
+            main|func() -> ():
+                var base = 10
+                var add = func (n: I32,) -> (I32,):
+                    capture base
+                    return n + base
+                print(add(5))
+                base = 100
+                print(add(5))
+                return
+            """
+        #expect(try 跑(source) == ["15", "105"])
+    }
+
+    @Test func 具名函数作实参传入高阶函数() throws {
+        let source = """
+            应用|func(f: (I32,) -> (I32,), x: I32,) -> (I32,):
+                return f(x)
+
+            加倍|func(n: I32,) -> (I32,):
+                return n * 2
+
+            main|func() -> ():
+                print(应用(f = 加倍, x = 21))
+                print(应用(f = func (n,) -> (I32,): return n + 100, x = 3))
+                return
+            """
+        #expect(try 跑(source) == ["42", "103"])
+    }
+
+    @Test func 逃逸闭包在创建帧返回后仍可读() throws {
+        let source = """
+            造|func(base: I32,) -> ((I32,) -> (I32,),):
+                var 偏 = base
+                return func (n: I32,) -> (I32,):
+                    capture 偏
+                    return n + 偏
+
+            main|func() -> ():
+                var f = 造(base = 7)
+                print(f(3))
+                return
+            """
+        #expect(try 跑(source) == ["10"])
+    }
+
+    @Test func 惰性引用只初始化一次且复制共享缓存() throws {
+        let source = """
+            main|func() -> ():
+                var r = LazyRef<I32>(func () -> (I32,):
+                    print("init")
+                    return 42
+                )
+                print(r.value)
+                var s = r
+                print(s.value)
+                return
+            """
+        #expect(try 跑(source) == ["init", "42", "42"])
+    }
+
+    @Test func 无主引用透传对象且不计份额() throws {
+        let source = """
+            {盒}
+            值: I32 = 7
+
+            {{盒}}
+
+            main|func() -> ():
+                var b = 盒()
+                let u: UnownedRef<盒> = unsafe UnownedRef(b)
+                print(unsafe u.值)
+                return
+            """
+        #expect(try 跑(source) == ["7"])
     }
 
     @Test func 裸值匹配按字面量与通配() throws {

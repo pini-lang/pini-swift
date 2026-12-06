@@ -100,9 +100,42 @@ final class ValueTables {
     }
 
     /// 造捕获盒：捕获时把槽里的值搬进盒，槽里改写成本下标。
-    func makeCell(_ value: Value) -> Int {
-        cells.append(CellEntry(value: value, count: 1))
+    /// 计数默认一；闭包构造另给零，好让闭包自己那一份成为第一份。
+    func makeCell(_ value: Value, count: Int = 1) -> Int {
+        cells.append(CellEntry(value: value, count: count))
         return cells.count - 1
+    }
+
+    func closureFunction(_ index: Int) -> Int? {
+        guard closures.indices.contains(index) else { return nil }
+        return closures[index].function
+    }
+
+    func closureCells(_ index: Int) -> [Int] {
+        guard closures.indices.contains(index) else { return [] }
+        return closures[index].cells
+    }
+
+    func lazyInitializer(_ index: Int) -> Int? {
+        guard lazies.indices.contains(index) else { return nil }
+        return lazies[index].initializer
+    }
+
+    /// 已求值就答缓存，未求值答空 —— 调用方据此决定是否起帧跑初始化闭包。
+    func lazyCached(_ index: Int) -> Value? {
+        guard lazies.indices.contains(index), lazies[index].initialized else { return nil }
+        return lazies[index].cached
+    }
+
+    func storeLazy(_ index: Int, _ value: Value) {
+        guard lazies.indices.contains(index) else { return }
+        lazies[index].cached = value
+        lazies[index].initialized = true
+    }
+
+    /// 对外加一份：缓存与读取点各持一份，任一方退场都不影响另一方。
+    func retainShare(_ value: Value) {
+        retain(value)
     }
 
     func makeWeak(target: Value) -> Value {
@@ -213,6 +246,7 @@ final class ValueTables {
         case .closure(let index): releaseClosure(index)
         case .weakRef(let index): releaseWeak(index)
         case .lazyRef(let index): releaseLazy(index)
+        case .cell(let index): releaseCell(index)
         case .tagged(_, let payloads, _): for payload in payloads { release(payload) }
         case .enumValue(_, _, let payloads): for payload in payloads { release(payload) }
         case .tuple(_, let elements): for element in elements { release(element) }
@@ -297,6 +331,16 @@ final class ValueTables {
         weaks[index].count -= 1
         guard weaks[index].count == 0 else { return }
         weaks[index].target = -1
+    }
+
+    /// 盒退场：最后一份才放盒里的值 —— 帧出口与闭包退场各持一份。
+    private func releaseCell(_ index: Int) {
+        guard cells.indices.contains(index), cells[index].count > 0 else { return }
+        cells[index].count -= 1
+        guard cells[index].count == 0 else { return }
+        let value = cells[index].value
+        cells[index].value = .null
+        release(value)
     }
 
     private func releaseLazy(_ index: Int) {

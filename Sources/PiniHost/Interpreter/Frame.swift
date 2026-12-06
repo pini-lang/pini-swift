@@ -19,6 +19,10 @@ struct Frame {
     var returnSlot: Int
     /// 本帧槽区的起始下标。
     var slotBase: Int
+    /// 本帧的捕获盒表：闭包调用时从闭包条目抄来，盒位次即闭包体的捕获序。
+    var captures: [Int] = []
+    /// 惰性引用的表下标：非负表示本帧是初始化闭包的帧，返回时把结果存进缓存。
+    var lazyIndex: Int = -1
 }
 
 /// 槽表：所有帧共用一条，按基址加偏移访问。
