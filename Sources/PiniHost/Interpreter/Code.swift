@@ -10,7 +10,8 @@ enum Instruction {
     case boolConst(slot: Int, value: Bool)
     case stringConst(slot: Int, value: String)
     /// 槽到槽的搬运：读变量与写变量都落到这一条。
-    case move(slot: Int, source: Int)
+    /// 存储点带接收动作与旧值归还：`adopt` 决定新值怎么进来，`releaseOld` 决定覆盖前是否归还旧值。
+    case move(slot: Int, source: Int, adopt: IRAdopt, releaseOld: Bool)
     case binary(op: IRBinaryOp, slot: Int, lhs: Int, rhs: Int)
     case unary(op: IRUnaryOp, slot: Int, operand: Int, type: IRType)
     case jump(target: Int)
@@ -62,7 +63,7 @@ final class Translator {
     }
 
     private func translate(_ function: IRFunction) -> FunctionCode {
-        let declSlots = function.params.count + Emitter.countDeclSlots(function.body)
+        let declSlots = function.params.count + countDeclarationSlots(function.body)
         let emitter = Emitter(module: module, indices: indices, firstTemp: declSlots)
         for param in function.params {
             let slot = emitter.allocDecl()
@@ -184,24 +185,24 @@ private final class Emitter {
         code.starts.append(here)
         code.startNodes.append(code.startNodes.count)
         switch statement {
-        case .allocVar(let name, _, _, let initializer, _):
+        case .allocVar(let name, _, _, let initializer, let adopt):
             let slot = allocDecl()
             bind(name, slot: slot)
             if let initializer {
                 let temp = takeTemps(1)
                 emitExpr(initializer, target: temp)
-                append(.move(slot: slot, source: temp))
+                append(.move(slot: slot, source: temp, adopt: adopt, releaseOld: false))
                 releaseTemps(to: temp)
             }
 
-        case .storeVar(let name, _, let value, _, _):
+        case .storeVar(let name, _, let value, let adopt, let releaseOld):
             guard let slot = resolve(name) else {
                 markGap("写变量：未找到 \(name)")
                 return
             }
             let temp = takeTemps(1)
             emitExpr(value, target: temp)
-            append(.move(slot: slot, source: temp))
+            append(.move(slot: slot, source: temp, adopt: adopt, releaseOld: releaseOld))
             releaseTemps(to: temp)
 
         case .exprStmt(let expr):
@@ -303,7 +304,8 @@ private final class Emitter {
                 markGap("读变量：未找到 \(name)")
                 return
             }
-            append(.move(slot: target, source: slot))
+            // 读槽只搬指针，不接份额：份额归存储点，由 `adopt` 在那一次写入时接手。
+            append(.move(slot: target, source: slot, adopt: .none, releaseOld: false))
 
         case .binary(let op, let lhs, let rhs, _):
             let base = takeTemps(2)
@@ -370,27 +372,31 @@ private final class Emitter {
         }
     }
 
-    // MARK: - 声明槽预扫
+}
 
-    /// 数出一个块里 `allocVar` 的总数：声明槽只增不减，故出现次数即槽数。
-    static func countDeclSlots(_ block: IRBlock) -> Int {
-        block.reduce(0) { $0 + countDeclSlots($1) }
-    }
+/// 数出一个块里 `allocVar` 的总数：声明槽只增不减，故出现次数即槽数。
+/// 递归必须覆盖所有能装语句的子块 —— 漏一种，临时槽起点就会落进声明槽区间。
+func countDeclarationSlots(_ block: IRBlock) -> Int {
+    block.reduce(0) { $0 + countDeclarationSlots($1) }
+}
 
-    static func countDeclSlots(_ statement: IRStmt) -> Int {
-        switch statement {
-        case .allocVar:
-            return 1
-        case .ifStmt(_, _, let thenBody, let elseBody):
-            return countDeclSlots(thenBody) + (elseBody.map(countDeclSlots) ?? 0)
-        case .whileStmt(_, let body, let step):
-            return countDeclSlots(body) + (step.map(countDeclSlots) ?? 0)
-        case .deferStmt(let body):
-            return countDeclSlots(body)
-        case .tryStmt(_, _, let handler, _, _):
-            return countDeclSlots(handler)
-        default:
-            return 0
-        }
+func countDeclarationSlots(_ statement: IRStmt) -> Int {
+    switch statement {
+    case .allocVar:
+        return 1
+    case .ifStmt(_, _, let thenBody, let elseBody):
+        return countDeclarationSlots(thenBody) + (elseBody.map(countDeclarationSlots) ?? 0)
+    case .whileStmt(_, let body, let step):
+        return countDeclarationSlots(body) + (step.map(countDeclarationSlots) ?? 0)
+    case .forInStmt(_, _, _, _, let body, let step):
+        return countDeclarationSlots(body) + (step.map(countDeclarationSlots) ?? 0)
+    case .matchStmt(_, let cases, _):
+        return cases.reduce(0) { $0 + countDeclarationSlots($1.body) }
+    case .deferStmt(let body):
+        return countDeclarationSlots(body)
+    case .tryStmt(_, _, let handler, _, _):
+        return countDeclarationSlots(handler)
+    default:
+        return 0
     }
 }

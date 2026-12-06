@@ -14,6 +14,12 @@ final class Dispatch {
     private var halted = false
     private var result: Value = .null
 
+    /// 值表：计数族的下标、份额与析构队列都在这里。每次起跑换一份。
+    private var tables = ValueTables()
+
+    /// 析构体的执行入口：语句边界排空时逐个交出记录。值面只排队，跑体归名义面。
+    var onDeinit: ((Value) -> Void)? = nil
+
     /// 调用深度上限：骨架取一个远高于现有语料的定值。
     /// 帧数上限要按槽表预算推，那条规则等并发段的帧快照落地后才成立。
     private let maxDepth = 100_000
@@ -28,6 +34,7 @@ final class Dispatch {
     func runCall(index: Int, args: [Value]) throws -> Value {
         slots.reset()
         frames.removeAll()
+        tables = ValueTables()
         halted = false
         result = .null
         try pushFrame(function: index, args: args, returnSlot: -1)
@@ -100,8 +107,10 @@ final class Dispatch {
             slots.write(base + slot, .bool(value))
         case .stringConst(let slot, let value):
             slots.write(base + slot, .string(value))
-        case .move(let slot, let source):
-            slots.write(base + slot, slots.read(base + source))
+        case .move(let slot, let source, let adopt, let releaseOld):
+            let incoming = tables.adopt(adopt, on: slots.read(base + source))
+            if releaseOld { tables.release(slots.read(base + slot)) }
+            slots.write(base + slot, incoming)
         case .binary(let op, let slot, let lhs, let rhs):
             let left = slots.read(base + lhs)
             let right = slots.read(base + rhs)
@@ -127,24 +136,25 @@ final class Dispatch {
             }
             try pushFrame(function: function, args: args, returnSlot: target)
         case .print(let slot):
-            outputSink(RuntimeOps.stringifyValue(slots.read(base + slot)))
+            outputSink(RuntimeOps.stringifyValue(slots.read(base + slot), tables: tables))
         case .printMulti(let argBase, let count):
             var parts: [String] = []
             parts.reserveCapacity(count)
             for offset in 0..<count {
-                parts.append(RuntimeOps.stringifyValue(slots.read(base + argBase + offset)))
+                parts.append(
+                    RuntimeOps.stringifyValue(slots.read(base + argBase + offset), tables: tables))
             }
             outputSink(parts.joined(separator: " "))
         case .assertCall(let condition, let message):
             if try !Dispatch.truth(of: slots.read(base + condition)) {
-                let text = RuntimeOps.stringifyValue(slots.read(base + message))
+                let text = RuntimeOps.stringifyValue(slots.read(base + message), tables: tables)
                 throw RuntimeError.assertionFailed(
                     message: text, location: IRExecutor.noLocation)
             }
         case .returnValue(let slot):
             try doReturn(value: slot < 0 ? .null : slots.read(base + slot))
         case .stmtEnd:
-            break
+            tables.drain { record in onDeinit?(record) }
         case .panic(let message):
             throw RuntimeError.invalidOperation(
                 reason: message, location: IRExecutor.noLocation)
