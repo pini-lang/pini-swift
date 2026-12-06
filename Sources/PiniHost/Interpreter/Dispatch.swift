@@ -199,15 +199,20 @@ final class Dispatch {
             try doReturn(value: slot < 0 ? .null : slots.read(base + slot), adopt: adopt)
         case .stmtEnd:
             drainDeinitQueue()
-        case .makeArray(let slot, let elementBase, let count):
+        case .makeArray(let slot, let elementBase, let count, let adopts):
             var items: [Value] = []
             items.reserveCapacity(count)
-            for offset in 0..<count { items.append(slots.read(base + elementBase + offset)) }
+            for offset in 0..<count {
+                items.append(
+                    tables.adopt(adoptAt(adopts, offset), on: slots.read(base + elementBase + offset)))
+            }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: items))
-        case .makeTuple(let slot, let labels, let elementBase, let count):
+        case .makeTuple(let slot, let labels, let elementBase, let count, let adopts):
             var elements: [Value] = []
             elements.reserveCapacity(count)
-            for offset in 0..<count { elements.append(slots.read(base + elementBase + offset)) }
+            for offset in 0..<count {
+                elements.append(tables.adopt(adoptAt(adopts, offset), on: slots.read(base + elementBase + offset)))
+            }
             slots.write(base + slot, .tuple(labels: labels, elements: elements))
         case .subscriptGet(let slot, let container, let index):
             let element = try readElement(at: slots.read(base + index), of: slots.read(base + container))
@@ -216,6 +221,19 @@ final class Dispatch {
             try writeElement(
                 at: slots.read(base + index), intoSlot: base + slot, fromCell: fromCell,
                 value: slots.read(base + value), adopt: adopt)
+        case .pathSet(let slot, let fromCell, let indices, let value, let adopt):
+            let root = fromCell ? (cellHeld(in: base + slot) ?? .null) : slots.read(base + slot)
+            var keys: [Value] = []
+            keys.reserveCapacity(indices.count)
+            for offset in indices { keys.append(slots.read(base + offset)) }
+            let updated = try updatePath(
+                root, keys, value: slots.read(base + value), adopt: adopt)
+            tables.release(root)
+            if fromCell {
+                storeIntoCell(updated, at: base + slot)
+            } else {
+                slots.write(base + slot, updated)
+            }
         case .length(let slot, let source):
             slots.write(base + slot, .int(try count(of: slots.read(base + source))))
         case .tupleItem(let slot, let source, let index):
@@ -226,16 +244,19 @@ final class Dispatch {
                     reason: "元组成员读：序号 \(index) 越界", location: IRExecutor.noLocation)
             }
             slots.write(base + slot, elements[index])
-        case .makeDict(let slot, let elementBase, let count):
+        case .makeDict(let slot, let elementBase, let count, let adopts):
             var items: [Value] = []
             items.reserveCapacity(count * 2)
-            for offset in 0..<(count * 2) { items.append(slots.read(base + elementBase + offset)) }
+            for offset in 0..<(count * 2) {
+                items.append(tables.adopt(adoptAt(adopts, offset), on: slots.read(base + elementBase + offset)))
+            }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindDict, items: items))
-        case .makeSet(let slot, let elementBase, let count):
+        case .makeSet(let slot, let elementBase, let count, let adopts):
             var items: [Value] = []
             for offset in 0..<count {
                 let element = slots.read(base + elementBase + offset)
-                if !items.contains(element) { items.append(element) }
+                if items.contains(element) { continue }
+                items.append(tables.adopt(adoptAt(adopts, offset), on: element))
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindSet, items: items))
         case .makeClosure(let slot, let function, let sources):
@@ -341,6 +362,112 @@ final class Dispatch {
             try pushFrame(
                 function: function, args: [], returnSlot: base + slot,
                 captures: tables.closureCells(closure), lazyIndex: index)
+        case .slice(let slot, let container, let start, let end):
+            let picked = try sliceValue(
+                of: slots.read(base + container), from: slots.read(base + start),
+                to: slots.read(base + end))
+            slots.write(base + slot, picked)
+        case .arrayLast(let slot, let receiver):
+            let items = try arrayItems(slots.read(base + receiver))
+            guard let last = items.last else { throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation) }
+            slots.write(base + slot, tables.adopt(.retain, on: last))
+        case .arrayPop(let slot, let receiver):
+            let items = try arrayItems(slots.read(base + receiver))
+            guard let last = items.last else { throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation) }
+            var kept: [Value] = []
+            kept.reserveCapacity(items.count - 1)
+            for item in items.dropLast() { kept.append(tables.adopt(.retain, on: item)) }
+            let rest = tables.makeContainer(kind: ValueTables.kindList, items: kept)
+            slots.write(
+                base + slot,
+                .tuple(labels: [nil, nil], elements: [rest, tables.adopt(.retain, on: last)]))
+        case .arrayAppend(let slot, let receiver, let element, let adopt):
+            let items = try arrayItems(slots.read(base + receiver))
+            var grown: [Value] = []
+            grown.reserveCapacity(items.count + 1)
+            for item in items { grown.append(tables.adopt(.retain, on: item)) }
+            grown.append(tables.adopt(adopt, on: slots.read(base + element)))
+            slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: grown))
+        case .stringCase(let slot, let source, let isUpper):
+            let text = try stringText(slots.read(base + source))
+            slots.write(base + slot, .string(isUpper ? text.uppercased() : text.lowercased()))
+        case .stringContains(let slot, let receiver, let needle):
+            let haystack = Array(try stringText(slots.read(base + receiver)).utf8)
+            let pin = Array(try stringText(slots.read(base + needle)).utf8)
+            slots.write(base + slot, .bool(Dispatch.byteFind(haystack, pin) != nil))
+        case .stringIndexOf(let slot, let receiver, let needle):
+            let haystack = Array(try stringText(slots.read(base + receiver)).utf8)
+            let pin = Array(try stringText(slots.read(base + needle)).utf8)
+            guard !pin.isEmpty else {
+                slots.write(base + slot, .int(0))
+                break
+            }
+            guard let offset = Dispatch.byteFind(haystack, pin) else {
+                slots.write(base + slot, .int(-1))
+                break
+            }
+            // 字节偏移折成字素下标：与运行时段同一条换算，纯 ASCII 时两者相等。
+            let prefix = String(decoding: haystack[0..<offset], as: UTF8.self)
+            slots.write(base + slot, .int(prefix.count))
+        case .stringSubstring(let slot, let receiver, let start, let length):
+            let haystack = Array(try stringText(slots.read(base + receiver)).utf8)
+            guard case .int(let from) = slots.read(base + start),
+                case .int(let count) = slots.read(base + length)
+            else {
+                throw RuntimeError.invalidOperation(
+                    reason: "取子串：起止必须是整数", location: IRExecutor.noLocation)
+            }
+            guard from >= 0, count >= 0, from + count <= haystack.count else {
+                throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
+            }
+            slots.write(
+                base + slot,
+                .string(String(decoding: haystack[from..<(from + count)], as: UTF8.self)))
+        case .stringSplit(let slot, let receiver, let delimiter):
+            let text = try stringText(slots.read(base + receiver))
+            let delimiter = try stringText(slots.read(base + delimiter))
+            var parts: [Value] = []
+            if delimiter.isEmpty {
+                for character in text { parts.append(.string(String(character))) }
+            } else {
+                let haystack = Array(text.utf8)
+                let pin = Array(delimiter.utf8)
+                var cursor = 0
+                while let hit = Dispatch.byteFind(Array(haystack[cursor...]), pin) {
+                    let segment = haystack[cursor..<(cursor + hit)]
+                    if !segment.isEmpty {
+                        parts.append(.string(String(decoding: segment, as: UTF8.self)))
+                    }
+                    cursor += hit + pin.count
+                }
+                if cursor < haystack.count {
+                    parts.append(.string(String(decoding: haystack[cursor...], as: UTF8.self)))
+                }
+            }
+            slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: parts))
+        case .stringTrim(let slot, let source, let fromLeft):
+            let text = try stringText(slots.read(base + source))
+            let spaces = Character(" ")
+            let trimmed = fromLeft ? String(text.drop(while: { $0 == spaces }))
+                : String(text.reversed().drop(while: { $0 == spaces }).reversed())
+            slots.write(base + slot, .string(trimmed))
+        case .arrayJoin(let slot, let receiver, let separator):
+            let items = try arrayItems(slots.read(base + receiver))
+            let separator = try stringText(slots.read(base + separator))
+            var pieces: [String] = []
+            pieces.reserveCapacity(items.count)
+            for item in items { pieces.append(try stringText(item)) }
+            slots.write(base + slot, .string(pieces.joined(separator: separator)))
+        case .asciiDigit(let slot, let source):
+            let text = try stringText(slots.read(base + source))
+            let first = text.utf8.first ?? 0
+            slots.write(base + slot, .bool(first >= 0x30 && first <= 0x39))
+        case .interp(let slot, let partBase, let count):
+            var text = ""
+            for offset in 0..<count {
+                text += RuntimeOps.stringifyValue(slots.read(base + partBase + offset), tables: tables)
+            }
+            slots.write(base + slot, .string(text))
         case .makeWeak(let slot, let target):
             slots.write(base + slot, tables.makeWeak(target: slots.read(base + target)))
         case .weakValue(let slot, let source):
@@ -365,11 +492,12 @@ final class Dispatch {
             slots.write(base + slot, try builtin(arguments))
         case .makeRecord(
             let slot, let typeName, let isObject, let fieldNames, let valueBase, let count,
-            let hasDeinit
+            let adopts, let hasDeinit
         ):
             var fields: [String: Value] = [:]
             for (index, name) in fieldNames.prefix(count).enumerated() {
-                fields[name] = slots.read(base + valueBase + index)
+                fields[name] = tables.adopt(
+                    adoptAt(adopts, index), on: slots.read(base + valueBase + index))
             }
             slots.write(
                 base + slot,
@@ -401,10 +529,12 @@ final class Dispatch {
             } else {
                 slots.write(base + slot, .tagged(tag: 1, payloads: [], name: "none"))
             }
-        case .makeEnum(let slot, let caseName, let tag, let elementBase, let count):
+        case .makeEnum(let slot, let caseName, let tag, let elementBase, let count, let adopts):
             var payloads: [Value] = []
             payloads.reserveCapacity(count)
-            for offset in 0..<count { payloads.append(slots.read(base + elementBase + offset)) }
+            for offset in 0..<count {
+                payloads.append(tables.adopt(adoptAt(adopts, offset), on: slots.read(base + elementBase + offset)))
+            }
             slots.write(
                 base + slot, .enumValue(caseName: caseName, tag: tag, payloads: payloads))
         case .lenientGet(let slot, let container, let index):
@@ -476,6 +606,149 @@ final class Dispatch {
         }
     }
 
+    /// 构造类的接收动作：按下标取，缺位按移交算（成员不多时只有零值）。
+    private func adoptAt(_ adopts: [IRAdopt], _ index: Int) -> IRAdopt {
+        adopts.indices.contains(index) ? adopts[index] : .take
+    }
+
+    /// 取字符串载荷：`Char` 与 `String` 同表示，两条都认。
+    private func stringText(_ value: Value) throws -> String {
+        switch value {
+        case .string(let text), .char(let text): return text
+        default:
+            throw RuntimeError.invalidOperation(
+                reason: "字符串操作：接收者不是字符串", location: IRExecutor.noLocation)
+        }
+    }
+
+    /// 字节子串查找：命中答起点偏移，未命中答空。
+    static func byteFind(_ haystack: [UInt8], _ needle: [UInt8]) -> Int? {
+        guard !needle.isEmpty else { return 0 }
+        guard needle.count <= haystack.count else { return nil }
+        for start in 0...(haystack.count - needle.count)
+        where haystack[start..<(start + needle.count)].elementsEqual(needle) {
+            return start
+        }
+        return nil
+    }
+
+    /// 沿下标链更新到底：每条链上的容器都换成一个新盒，元素各接一份 —— 语义上等价于逐层写时分裂。
+    private func updatePath(
+        _ container: Value, _ keys: [Value], value: Value, adopt: IRAdopt
+    ) throws -> Value {
+        guard case .collection(let box) = container, let items = tables.items(of: container) else {
+            throw RuntimeError.invalidOperation(
+                reason: "嵌套下标写：链上某一层不是容器", location: IRExecutor.noLocation)
+        }
+        guard let key = keys.first else {
+            throw RuntimeError.invalidOperation(
+                reason: "嵌套下标写：下标链为空", location: IRExecutor.noLocation)
+        }
+        let kind = tables.containerKind(box)
+        let rest = Array(keys.dropFirst())
+        if kind == ValueTables.kindDict {
+            var updated: [Value] = []
+            updated.reserveCapacity(items.count + 2)
+            var replaced = false
+            var index = 0
+            while index + 1 < items.count {
+                let pairKey = items[index]
+                if pairKey == key {
+                    let inner = rest.isEmpty
+                        ? tables.adopt(adopt, on: value)
+                        : try updatePath(items[index + 1], rest, value: value, adopt: adopt)
+                    updated.append(tables.adopt(.retain, on: pairKey))
+                    updated.append(inner)
+                    replaced = true
+                } else {
+                    updated.append(tables.adopt(.retain, on: pairKey))
+                    updated.append(tables.adopt(.retain, on: items[index + 1]))
+                }
+                index += 2
+            }
+            if !replaced {
+                guard rest.isEmpty else {
+                    throw RuntimeError.invalidOperation(
+                        reason: "嵌套下标写：字典缺键 \(key)", location: IRExecutor.noLocation)
+                }
+                updated.append(tables.adopt(.take, on: key))
+                updated.append(tables.adopt(adopt, on: value))
+            }
+            return tables.makeContainer(kind: kind, items: updated)
+        }
+        guard case .int(let raw) = key else {
+            throw RuntimeError.invalidOperation(
+                reason: "下标必须是整数", location: IRExecutor.noLocation)
+        }
+        let at = raw < 0 ? items.count + raw : raw
+        guard at >= 0, at < items.count else {
+            throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
+        }
+        var updated: [Value] = []
+        updated.reserveCapacity(items.count)
+        for (index, item) in items.enumerated() {
+            if index == at {
+                updated.append(
+                    rest.isEmpty
+                        ? tables.adopt(adopt, on: value)
+                        : try updatePath(item, rest, value: value, adopt: adopt))
+            } else {
+                updated.append(tables.adopt(.retain, on: item))
+            }
+        }
+        return tables.makeContainer(kind: kind, items: updated)
+    }
+
+    /// 数组元素：接收者必须是数组，其余种类报错。
+    private func arrayItems(_ value: Value) throws -> [Value] {
+        guard case .collection(let box) = value, tables.containerKind(box) == ValueTables.kindList,
+            let items = tables.items(of: value)
+        else {
+            throw RuntimeError.invalidOperation(
+                reason: "数组成员：接收者不是数组", location: IRExecutor.noLocation)
+        }
+        return items
+    }
+
+    /// 切片边界：显式下标是裸整数，开界是 `none`（取兜底值），也接受 `some(n)`。
+    /// 负值从尾部数，折完夹到 [0, total]。
+    private func sliceBound(_ value: Value, total: Int, fallback: Int) -> Int {
+        var bound: Int?
+        switch value {
+        case .int(let raw): bound = raw
+        case .tagged(let tag, let payloads, _):
+            if tag == 0, let first = payloads.first, case .int(let raw) = first { bound = raw }
+        default: break
+        }
+        guard let raw = bound else { return fallback }
+        let folded = raw < 0 ? total + raw : raw
+        return min(max(folded, 0), total)
+    }
+
+    /// 切片：数组取新容器（元素各接一份），字符串按字素取子串；`hi <= lo` 得空结果。
+    private func sliceValue(of container: Value, from start: Value, to end: Value) throws -> Value {
+        if case .collection(let box) = container {
+            let items = tables.items(of: container) ?? []
+            let lo = sliceBound(start, total: items.count, fallback: 0)
+            let hi = sliceBound(end, total: items.count, fallback: items.count)
+            guard hi > lo else {
+                return tables.makeContainer(kind: tables.containerKind(box), items: [])
+            }
+            var picked = Array(items[lo..<hi])
+            for index in picked.indices { picked[index] = tables.adopt(.retain, on: picked[index]) }
+            return tables.makeContainer(kind: tables.containerKind(box), items: picked)
+        }
+        if case .string(let text) = container {
+            let characters = Array(text)
+            let lo = sliceBound(start, total: characters.count, fallback: 0)
+            let hi = sliceBound(end, total: characters.count, fallback: characters.count)
+            guard hi > lo else { return .string("") }
+            return .string(String(characters[lo..<hi]))
+        }
+        throw RuntimeError.invalidOperation(
+            reason: "切片：接收者必须是数组或字符串", location: IRExecutor.noLocation)
+    }
+
     /// 盒里的值：槽里必须是盒，否则答空 —— 调用方据此报错，不猜。
     private func cellHeld(in address: Int) -> Value? {
         guard case .cell(let index) = slots.read(address) else { return nil }
@@ -516,10 +789,16 @@ final class Dispatch {
                 }
                 return entry
             }
-            guard case .int(let raw) = index, raw >= 0, raw < items.count else {
+            guard case .int(let raw) = index else {
+                throw RuntimeError.invalidOperation(
+                    reason: "下标必须是整数", location: IRExecutor.noLocation)
+            }
+            // 负下标从尾部数；折完仍在界外即越界 —— 直接下标不答 `none`，那是 `.get` 的事。
+            let at = raw < 0 ? items.count + raw : raw
+            guard at >= 0, at < items.count else {
                 throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
             }
-            return items[raw]
+            return items[at]
         }
         if case .string(let text) = container {
             guard case .int(let raw) = index else {
@@ -527,10 +806,11 @@ final class Dispatch {
                     reason: "下标必须是整数", location: IRExecutor.noLocation)
             }
             let total = GraphemeCursor.count(of: text)
-            guard raw >= 0, raw < total else {
+            let at = raw < 0 ? total + raw : raw
+            guard at >= 0, at < total else {
                 throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
             }
-            return .char(String(GraphemeCursor.character(in: text, at: raw)))
+            return .char(String(GraphemeCursor.character(in: text, at: at)))
         }
         throw RuntimeError.invalidOperation(
             reason: "下标读的接收者必须是数组、字典、集合或字符串",
@@ -547,7 +827,12 @@ final class Dispatch {
                 reason: "下标写的接收者必须是数组", location: IRExecutor.noLocation)
         }
         if tables.containerKind(box) != ValueTables.kindDict {
-            guard case .int(let raw) = index, raw >= 0, raw < current.count else {
+            guard case .int(let raw) = index else {
+                throw RuntimeError.invalidOperation(
+                    reason: "下标必须是整数", location: IRExecutor.noLocation)
+            }
+            let at = raw < 0 ? current.count + raw : raw
+            guard at >= 0, at < current.count else {
                 throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
             }
         }
@@ -577,8 +862,9 @@ final class Dispatch {
                 throw RuntimeError.invalidOperation(
                     reason: "下标必须是整数", location: IRExecutor.noLocation)
             }
-            tables.release(items[raw])
-            items[raw] = tables.adopt(adopt, on: value)
+            let at = raw < 0 ? items.count + raw : raw
+            tables.release(items[at])
+            items[at] = tables.adopt(adopt, on: value)
         }
         tables.replaceItems(of: container, with: items)
     }

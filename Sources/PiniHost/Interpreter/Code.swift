@@ -34,27 +34,29 @@ enum Instruction {
     case printMulti(base: Int, count: Int)
     case assertCall(condition: Int, message: Int)
     /// 数组字面量：元素连续落在 base..<base+count，结果写 slot。
-    case makeArray(slot: Int, base: Int, count: Int)
+    case makeArray(slot: Int, base: Int, count: Int, adopts: [IRAdopt])
     /// 元组构造：成员连续落在 base..<base+count，标签随构造带走。
-    case makeTuple(slot: Int, labels: [String?], base: Int, count: Int)
+    case makeTuple(slot: Int, labels: [String?], base: Int, count: Int, adopts: [IRAdopt])
     /// 下标读：容器与下标各一槽；数组与字符串共用一条，按值的形态分派。
     case subscriptGet(slot: Int, container: Int, index: Int)
     /// 下标写：容器所在变量槽、下标槽与值槽；共享时先分裂再写回该槽。
     case subscriptSet(slot: Int, fromCell: Bool, index: Int, value: Int, adopt: IRAdopt)
+    /// 嵌套下标写：沿 `indices` 逐层下钻，内层更新后逐层换盒，最后写回变量槽。
+    case pathSet(slot: Int, fromCell: Bool, indices: [Int], value: Int, adopt: IRAdopt)
     /// 长度：数组、字典、集合、元组与字符串（按字素计）。
     case length(slot: Int, source: Int)
     /// 元组成员读：序号来自降载。
     case tupleItem(slot: Int, source: Int, index: Int)
     /// 字典字面量：键值成对连续落在 base..<base+count*2。
-    case makeDict(slot: Int, base: Int, count: Int)
+    case makeDict(slot: Int, base: Int, count: Int, adopts: [IRAdopt])
     /// 集合字面量：元素连续落在 base..<base+count，构造时按值去重。
-    case makeSet(slot: Int, base: Int, count: Int)
+    case makeSet(slot: Int, base: Int, count: Int, adopts: [IRAdopt])
     /// 遍历一步：越界跳 done，否则把元素（字典为键值两支）搬到 pattern 槽。
     case forInStep(iter: Int, cursor: Int, patterns: [Int], kind: IRForIterableKind, done: Int)
     /// 可选构造：`some` 带载荷，`none` 不带；标签零为一、一为零，与结果同规。
     case makeOptional(slot: Int, payload: Int, isSome: Bool)
     /// 枚举用例构造：载荷连续落在 base..<base+count，标签取自声明序。
-    case makeEnum(slot: Int, caseName: String, tag: Int, elementBase: Int, count: Int)
+    case makeEnum(slot: Int, caseName: String, tag: Int, elementBase: Int, count: Int, adopts: [IRAdopt])
     /// 闭包构造：函数下标与捕获来源，来源按闭包的捕获序排。
     case makeClosure(slot: Int, function: Int, captures: [CaptureSource])
     /// 声明被捕获的局部量：槽里放一只新盒，值按 `adopt` 进盒。
@@ -71,6 +73,32 @@ enum Instruction {
     case cellGet(slot: Int, ordinal: Int)
     /// 捕获盒写：旧值按 `releaseOld` 归还，新值按 `adopt` 接份额。
     case cellSet(ordinal: Int, value: Int, adopt: IRAdopt, releaseOld: Bool)
+    /// 切片：`start` 与 `end` 各持一个可选（`none` 为开界）；数组得新容器，字符串按字素取子串。
+    case slice(slot: Int, container: Int, start: Int, end: Int)
+    /// 末元素：空数组即越界。
+    case arrayLast(slot: Int, receiver: Int)
+    /// 去末：结果二元组（去掉末元素的数组, 末元素）。
+    case arrayPop(slot: Int, receiver: Int)
+    /// 追加：结果新数组，接收者不动 —— 语句形态丢弃结果即无副作用，与发射通道一致。
+    case arrayAppend(slot: Int, receiver: Int, element: Int, adopt: IRAdopt)
+    /// 字符串大小写：整串折一遍，原串不动。
+    case stringCase(slot: Int, source: Int, isUpper: Bool)
+    /// 子串查找：按 UTF-8 字节序列，空针为真。
+    case stringContains(slot: Int, receiver: Int, needle: Int)
+    /// 首次位置：字节命中后折成字素下标，不存在为 -1。
+    case stringIndexOf(slot: Int, receiver: Int, needle: Int)
+    /// 按字节取段：`start` 是字节偏移，`length` 是字节数。
+    case stringSubstring(slot: Int, receiver: Int, start: Int, length: Int)
+    /// 切分：空定界符逐字素，其余按字节序列切并略去空段。
+    case stringSplit(slot: Int, receiver: Int, delimiter: Int)
+    /// 剥空格：只认 U+0020。
+    case stringTrim(slot: Int, source: Int, fromLeft: Bool)
+    /// 字符串数组拼接：元素逐个接分隔符。
+    case arrayJoin(slot: Int, receiver: Int, separator: Int)
+    /// 首字节落在 ASCII [0-9]。
+    case asciiDigit(slot: Int, source: Int)
+    /// 插值：各段连续落在 base..<base+count，按展示形态拼接。
+    case interp(slot: Int, base: Int, count: Int)
     /// 间接调用：`callee` 槽持闭包值，实参连续落在 base..<base+count。
     case callClosure(callee: Int, slot: Int, base: Int, count: Int)
     /// 惰性引用构造：`initializer` 槽持初始化闭包。
@@ -84,7 +112,7 @@ enum Instruction {
     /// 具名内建：参数连续落在 base..<base+count，实参不含接收者。
     case builtinCall(slot: Int, name: String, base: Int, count: Int)
     /// 名义构造：字段按声明序取零值，字段名与种类随记录进表。
-    case makeRecord(slot: Int, typeName: String, isObject: Bool, fieldNames: [String], valueBase: Int, count: Int, hasDeinit: Bool)
+    case makeRecord(slot: Int, typeName: String, isObject: Bool, fieldNames: [String], valueBase: Int, count: Int, adopts: [IRAdopt], hasDeinit: Bool)
     /// 字段读：`name` 是声明序里那一位的字段名。
     case fieldRead(slot: Int, base: Int, name: String)
     /// 字段写：`slot` 是记录所在变量槽；旧值按 `releaseOld` 归还，新值按 `adopt` 接份额。
@@ -612,6 +640,35 @@ private final class Emitter {
                     releaseOld: releaseOld))
             releaseTemps(to: temp)
 
+        case .subscriptStore(let container, let index, let value, _, let adopt)
+        where isNestedSubscript(container):
+            guard let step = nestedSubscript(container: container, index: index) else { return }
+            let destination = place(step.root)
+            var address = 0
+            var fromCell = false
+            switch destination {
+            case .slot(let slot), .boxed(let slot): address = slot
+            case .cell:
+                markGap("嵌套下标写：经捕获盒改元素归闭包面")
+                return
+            case nil:
+                markGap("嵌套下标写：未找到 \(step.root)")
+                return
+            }
+            if case .boxed = destination { fromCell = true }
+            let indexBase = takeTemps(step.indices.count)
+            for (offset, element) in step.indices.enumerated() {
+                emitExpr(element, target: indexBase + offset)
+            }
+            let val = takeTemps(1)
+            emitExpr(value, target: val)
+            append(
+                .pathSet(
+                    slot: address, fromCell: fromCell,
+                    indices: Array(indexBase..<(indexBase + step.indices.count)),
+                    value: val, adopt: adopt))
+            releaseTemps(to: indexBase)
+
         case .subscriptStore(let container, let index, let value, _, let adopt):
             guard case .load(let name, _) = container else {
                 markGap("下标写：仅支持变量容器")
@@ -747,6 +804,63 @@ private final class Emitter {
         }
     }
 
+    /// 容器是不是下标读：嵌套写只有这种链才走 `pathSet`。
+    private func isNestedSubscript(_ container: IRExpr) -> Bool {
+        if case .subscriptGet = container { return true }
+        return false
+    }
+
+    /// 拆出下标链：`m[0][1] = v` 拆成根变量 `m` 与下标 `[0, 1]`。
+    private func nestedSubscript(
+        container: IRExpr, index: IRExpr
+    ) -> (root: String, indices: [IRExpr])? {
+        var indices: [IRExpr] = [index]
+        var current = container
+        while case .subscriptGet(let inner, let step, _) = current {
+            indices.insert(step, at: 0)
+            current = inner
+        }
+        guard case .load(let name, _) = current else { return nil }
+        return (name, indices)
+    }
+
+    /// 存储点接收动作：本次求值新造的份额移交，借来的补一份。
+    private func adoptFor(_ expr: IRExpr) -> IRAdopt {
+        expr.shareEffect == .fresh ? .take : .retain
+    }
+
+    /// 数组三个成员：`append`、`last`、`pop` 以具名调用到达，返回新值，接收者不动。
+    private func emitArrayMember(_ name: String, _ arguments: [IRExpr], into target: Int) -> Bool {
+        switch name {
+        case "Array.last", "Array.pop":
+            guard arguments.count == 1 else { return false }
+            let receiver = takeTemps(1)
+            emitExpr(arguments[0], target: receiver)
+            if name == "Array.last" {
+                append(.arrayLast(slot: target, receiver: receiver))
+            } else {
+                append(.arrayPop(slot: target, receiver: receiver))
+            }
+            releaseTemps(to: receiver)
+            return true
+        case "Array.append":
+            guard arguments.count == 2 else { return false }
+            let receiver = takeTemps(1)
+            emitExpr(arguments[0], target: receiver)
+            let element = takeTemps(1)
+            emitExpr(arguments[1], target: element)
+            // 元素是新鲜值就移交，借来的就补一份 —— 与存储点同一条判据。
+            let adopt: IRAdopt = arguments[1].shareEffect == .fresh ? .take : .retain
+            append(
+                .arrayAppend(
+                    slot: target, receiver: receiver, element: element, adopt: adopt))
+            releaseTemps(to: receiver)
+            return true
+        default:
+            return false
+        }
+    }
+
     /// 字段名：按声明序取，类型由表达式自身的静态类型定。
     private func fieldName(of subject: IRExpr, at slot: Int) -> String? {
         guard case .nominal(let typeName, _) = subject.staticType,
@@ -843,6 +957,7 @@ private final class Emitter {
             releaseTemps(to: temp)
 
         case .call(let name, let arguments, _):
+            if indices[name] == nil, emitArrayMember(name, arguments, into: target) { return }
             if indices[name] == nil, RuntimeOps.namedBuiltins[name] != nil {
                 let base = takeTemps(arguments.count)
                 for (offset, argument) in arguments.enumerated() {
@@ -877,7 +992,10 @@ private final class Emitter {
             for (offset, element) in elements.enumerated() {
                 emitExpr(element, target: base + offset)
             }
-            append(.makeArray(slot: target, base: base, count: elements.count))
+            append(
+                .makeArray(
+                    slot: target, base: base, count: elements.count,
+                    adopts: elements.map { adoptFor($0) }))
             releaseTemps(to: base)
 
         case .dictLiteral(let entries, _):
@@ -886,7 +1004,10 @@ private final class Emitter {
                 emitExpr(entry.key, target: base + offset * 2)
                 emitExpr(entry.value, target: base + offset * 2 + 1)
             }
-            append(.makeDict(slot: target, base: base, count: entries.count))
+            append(
+                .makeDict(
+                    slot: target, base: base, count: entries.count,
+                    adopts: entries.flatMap { [adoptFor($0.key), adoptFor($0.value)] }))
             releaseTemps(to: base)
 
         case .setLiteral(let elements, _):
@@ -894,7 +1015,10 @@ private final class Emitter {
             for (offset, element) in elements.enumerated() {
                 emitExpr(element, target: base + offset)
             }
-            append(.makeSet(slot: target, base: base, count: elements.count))
+            append(
+                .makeSet(
+                    slot: target, base: base, count: elements.count,
+                    adopts: elements.map { adoptFor($0) }))
             releaseTemps(to: base)
 
         case .closureLiteral(_, let paramNames, _, _, let captures, let body, _):
@@ -947,6 +1071,84 @@ private final class Emitter {
             append(.lazyValue(slot: target, source: temp))
             releaseTemps(to: temp)
 
+        case .sliceCall(let container, let start, let end, _):
+            let base = takeTemps(3)
+            emitExpr(container, target: base)
+            emitExpr(start, target: base + 1)
+            emitExpr(end, target: base + 2)
+            append(.slice(slot: target, container: base, start: base + 1, end: base + 2))
+            releaseTemps(to: base)
+
+        case .stringCase(let isUpper, let receiver):
+            let temp = takeTemps(1)
+            emitExpr(receiver, target: temp)
+            append(.stringCase(slot: target, source: temp, isUpper: isUpper))
+            releaseTemps(to: temp)
+
+        case .stringContains(let receiver, let needle):
+            let base = takeTemps(2)
+            emitExpr(receiver, target: base)
+            emitExpr(needle, target: base + 1)
+            append(.stringContains(slot: target, receiver: base, needle: base + 1))
+            releaseTemps(to: base)
+
+        case .stringIndexOf(let receiver, let needle):
+            let base = takeTemps(2)
+            emitExpr(receiver, target: base)
+            emitExpr(needle, target: base + 1)
+            append(.stringIndexOf(slot: target, receiver: base, needle: base + 1))
+            releaseTemps(to: base)
+
+        case .stringSubstring(let receiver, let start, let length):
+            let base = takeTemps(3)
+            emitExpr(receiver, target: base)
+            emitExpr(start, target: base + 1)
+            emitExpr(length, target: base + 2)
+            append(
+                .stringSubstring(
+                    slot: target, receiver: base, start: base + 1, length: base + 2))
+            releaseTemps(to: base)
+
+        case .stringSplit(let receiver, let delimiter, _):
+            let base = takeTemps(2)
+            emitExpr(receiver, target: base)
+            emitExpr(delimiter, target: base + 1)
+            append(.stringSplit(slot: target, receiver: base, delimiter: base + 1))
+            releaseTemps(to: base)
+
+        case .stringTrimLeft(let receiver):
+            let temp = takeTemps(1)
+            emitExpr(receiver, target: temp)
+            append(.stringTrim(slot: target, source: temp, fromLeft: true))
+            releaseTemps(to: temp)
+
+        case .stringTrimRight(let receiver):
+            let temp = takeTemps(1)
+            emitExpr(receiver, target: temp)
+            append(.stringTrim(slot: target, source: temp, fromLeft: false))
+            releaseTemps(to: temp)
+
+        case .arrayJoin(let receiver, let separator):
+            let base = takeTemps(2)
+            emitExpr(receiver, target: base)
+            emitExpr(separator, target: base + 1)
+            append(.arrayJoin(slot: target, receiver: base, separator: base + 1))
+            releaseTemps(to: base)
+
+        case .isAsciiDigit(let argument):
+            let temp = takeTemps(1)
+            emitExpr(argument, target: temp)
+            append(.asciiDigit(slot: target, source: temp))
+            releaseTemps(to: temp)
+
+        case .interpString(let parts):
+            let base = takeTemps(parts.count)
+            for (offset, part) in parts.enumerated() {
+                emitExpr(part, target: base + offset)
+            }
+            append(.interp(slot: target, base: base, count: parts.count))
+            releaseTemps(to: base)
+
         case .weakRefConstruct(let operand, _):
             let temp = takeTemps(1)
             emitExpr(operand, target: temp)
@@ -995,6 +1197,9 @@ private final class Emitter {
                 .makeRecord(
                     slot: target, typeName: typeName, isObject: isObject, fieldNames: names,
                     valueBase: base, count: decl.fields.count,
+                    adopts: decl.fields.map { field in
+                        field.defaultValue.map { adoptFor($0) } ?? .take
+                    },
                     hasDeinit: deinitFunctions[typeName] != nil))
             releaseTemps(to: base)
 
@@ -1013,7 +1218,10 @@ private final class Emitter {
             for (offset, payload) in payloads.enumerated() {
                 emitExpr(payload, target: base + offset)
             }
-            append(.makeEnum(slot: target, caseName: caseName, tag: tag, elementBase: base, count: payloads.count))
+            append(
+                .makeEnum(
+                    slot: target, caseName: caseName, tag: tag, elementBase: base,
+                    count: payloads.count, adopts: payloads.map { adoptFor($0) }))
             releaseTemps(to: base)
 
         case .enumTagGet(let value):
@@ -1055,7 +1263,10 @@ private final class Emitter {
             for (offset, element) in elements.enumerated() {
                 emitExpr(element, target: base + offset)
             }
-            append(.makeTuple(slot: target, labels: labels, base: base, count: elements.count))
+            append(
+                .makeTuple(
+                    slot: target, labels: labels, base: base, count: elements.count,
+                    adopts: elements.map { adoptFor($0) }))
             releaseTemps(to: base)
 
         case .tupleIndexGet(let holder, let index, _):

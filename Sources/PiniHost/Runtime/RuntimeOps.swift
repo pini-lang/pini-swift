@@ -726,6 +726,9 @@ public enum RuntimeOps {
         "sqrt": { args in try builtinSqrt(args[0]) },
         "cos": { args in try builtinCos(args[0]) },
         "sin": { args in try builtinSin(args[0]) },
+        // 降载把 `sin` / `cos` 收成 LLVM intrinsic 名，执行器按同一张表应答这两条。
+        "llvm.sin.f64": { args in try builtinSin(args[0]) },
+        "llvm.cos.f64": { args in try builtinCos(args[0]) },
         "F64": { args in try builtinF64(args[0]) },
         "abs": { args in try builtinAbs(args[0]) },
         "min": { args in try builtinMin(args[0], args[1]) },
