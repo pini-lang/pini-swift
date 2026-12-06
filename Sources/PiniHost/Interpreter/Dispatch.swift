@@ -306,10 +306,18 @@ final class Dispatch {
                     identity: "slot:\(target)")))
     }
 
+    /// 默认实例的构造：在现有帧栈上起一帧跑完，结果取 `nestedResults`。
+    /// 构造体没有形参，故这一条只要下标；构造期抛错照常上浮，不缓存半成品。
+    private func callNestedFunction(_ index: Int) throws -> Value {
+        let depth = frames.count
+        try pushFrame(function: index, args: [], returnSlot: Dispatch.nestedReturnSlot)
+        try loop(stopDepth: depth)
+        return nestedResults.popLast() ?? .null
+    }
+
     /// 嵌套调用：C 在一条外来调用里同步回调 Pini 函数。
     /// 复用现有帧栈另起一帧，跑到它返回为止 —— 不走 `runCall`，那会清掉外层帧。
-    func callNested(closure index: Int, args: [Value]) throws -> Value {
-        guard let function = tables.closureFunction(index) else {
+    func callNested(closure index: Int, args: [Value]) throws -> Value {        guard let function = tables.closureFunction(index) else {
             throw RuntimeError.invalidOperation(
                 reason: "回调：闭包下标 \(index) 已失效", location: IRExecutor.noLocation)
         }
@@ -448,6 +456,14 @@ final class Dispatch {
         case .foreignData(let slot, let name, _):
             let address = try foreign.dataAddress(name: name, location: IRExecutor.noLocation)
             slots.write(base + slot, .rawPointer(address))
+        case .given(let slot, let function, let typeName):
+            if let cached = tables.cachedGiven(named: typeName) {
+                slots.write(base + slot, tables.given(at: cached))
+            } else {
+                let instance = try callNestedFunction(function)
+                let index = tables.rememberGiven(named: typeName, value: instance)
+                slots.write(base + slot, tables.given(at: index))
+            }
         case .addressOf(let slot, let address):
             slots.write(base + slot, slotPointer(base: base, address: address))
         case .pointerLoad(let slot, let pointer, _):
@@ -1127,7 +1143,7 @@ final class Dispatch {
             .makeClosure(let slot, _, _), .makeLazy(let slot, _), .makeWeak(let slot, _),
             .slice(let slot, _, _, _), .arrayLast(let slot, _), .arrayPop(let slot, _),
             .arrayAppend(let slot, _, _, _), .lazyValue(let slot, _),
-            .lenientGet(let slot, _, _):
+            .lenientGet(let slot, _, _), .given(let slot, _, _):
             return slot
         default:
             return nil

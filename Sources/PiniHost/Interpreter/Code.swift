@@ -39,6 +39,8 @@ enum Instruction {
     /// 脱离父任务：只解除父子关系，不等结果、不取消。
     case detach(slot: Int)    /// 外部数据符号的地址：结果是 `*T`，不是值的快照。
     case foreignData(slot: Int, name: String, type: IRType)
+    /// 默认实例取用：类型名与构造体下标；首次跑构造体，之后按名取副本。
+    case given(slot: Int, function: Int, typeName: String)
     /// 取址：指向本帧的变量槽，元素宽度取自槽里的当前值。
     case addressOf(slot: Int, address: Int)
     /// 经指针读：槽指针走槽，裸地址按元素类型解码。
@@ -193,6 +195,11 @@ final class Translator {
     /// 类型名到析构函数下标：计数归零时执行器按它起一帧。
     private(set) var deinitFunctions: [String: Int] = [:]
 
+    /// 默认实例的构造体下标：一条给定类型一份体，取用点只带下标。
+    private var givenBodies: [String: Int] = [:]
+    /// 正在构造的类型名：默认值里再取用同一类型的默认实例即视为成环。
+    private var givenBuilding: Set<String> = []
+
     init(module: IRModule) {
         self.module = module
         self.functionCount = Translator.flattened(module).count
@@ -216,6 +223,49 @@ final class Translator {
     func translateAll() -> [FunctionCode] {
         let heads = Translator.flattened(module).map { translate($0) }
         return heads + closureCodes
+    }
+
+    /// 默认实例的构造体：按声明序把字段默认值算进连续临时槽，再落一条记录构造。
+    /// 一条给定类型一份体，取用点只带下标 —— 与自举侧「构造入口随指令走」同一形状。
+    private func givenInitializerIndex(typeName: String) -> Int? {
+        if let cached = givenBodies[typeName] { return cached }
+        // 默认值是任意表达式，可能又取用自己的默认实例：重入即报缺口，不递归到底。
+        guard !givenBuilding.contains(typeName),
+            let decl = module.types.first(where: { $0.name == typeName })
+        else { return nil }
+        givenBuilding.insert(typeName)
+        defer { givenBuilding.remove(typeName) }
+        // 字段与记录都落临时槽：构造体没有声明，出口不归还任何一槽，记录随返回值交出。
+        let emitter = Emitter(
+            module: module, indices: indices, deinitFunctions: deinitFunctions, firstTemp: 0)
+        emitter.givenInitializer = { [weak self] name in
+            self?.givenInitializerIndex(typeName: name)
+        }
+        let base = emitter.takeTemps(decl.fields.count)
+        for (offset, field) in decl.fields.enumerated() {
+            if let defaultValue = field.defaultValue {
+                emitter.emitExpr(defaultValue, target: base + offset)
+            } else {
+                emitter.append(.nullConst(slot: base + offset))
+            }
+        }
+        let record = emitter.takeTemps(1)
+        emitter.append(
+            .makeRecord(
+                slot: record, typeName: decl.name, isObject: decl.isObject,
+                fieldNames: decl.fields.map(\.name), valueBase: base, count: decl.fields.count,
+                adopts: Array(repeating: IRAdopt.take, count: decl.fields.count),
+                hasDeinit: deinitFunctions[typeName] != nil))
+        emitter.append(.returnValue(slot: record, adopt: .take))
+        var code = emitter.code
+        code.frameSize = emitter.peakTemp
+        code.declCount = 0
+        code.paramCount = 0
+        code.gapMessage = emitter.gapMessage
+        let index = functionCount + closureCodes.count
+        closureCodes.append(code)
+        givenBodies[typeName] = index
+        return index
     }
 
     /// 两遍：第一遍只为定下声明槽总数，第二遍带上临时槽起点重出指令。
@@ -285,8 +335,11 @@ final class Translator {
 
     /// 给一个翻译器实例接上闭包取号入口：顶层函数与闭包体都走同一条。
     private func attachClosureHook(on emitter: Emitter) {
-        emitter.translateClosureBody = { [unowned self] names, captures, body in
-            self.reserveClosure(paramNames: names, captures: captures, body: body)
+        emitter.translateClosureBody = { [weak self] names, captures, body in
+            self?.reserveClosure(paramNames: names, captures: captures, body: body) ?? -1
+        }
+        emitter.givenInitializer = { [weak self] typeName in
+            self?.givenInitializerIndex(typeName: typeName)
         }
     }
 
@@ -375,6 +428,8 @@ private final class Emitter {
     var captureOrdinals: [String: Int] = [:]
     /// 闭包体取号与翻译：由翻译器注入，体内嵌套闭包据此继续取号。
     var translateClosureBody: (([String], [IRCapture], IRBlock) -> Int)? = nil
+    /// 默认实例构造体的取号：由翻译器注入，Emitter 只负责发指令。
+    var givenInitializer: ((String) -> Int?)? = nil
 
     private var scopes: [[String: Int]] = [[:]]
     private var loops: [LoopContext] = []
@@ -1088,6 +1143,18 @@ private final class Emitter {
 
         case .foreignDataAddress(let name, let type):
             append(.foreignData(slot: target, name: name, type: type))
+
+        // 默认实例：取用点只带类型与构造体下标，惰性与恰一次由执行器按名缓存负责。
+        case .givenInstance(let type):
+            guard case .nominal(let typeName, _) = type else {
+                markGap("默认实例：取用点不是名义类型")
+                return
+            }
+            guard let function = givenInitializer?(typeName) else {
+                markGap("默认实例：\(typeName) 没有字段声明")
+                return
+            }
+            append(.given(slot: target, function: function, typeName: typeName))
 
         // 等待任务：本后端把两种形式都兑现成阻塞，`await` 的让出留给帧序列化那一批。
         case .join(let future, _, _):

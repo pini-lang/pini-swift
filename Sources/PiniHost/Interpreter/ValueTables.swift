@@ -186,6 +186,26 @@ final class ValueTables {
         return givens.count - 1
     }
 
+    /// 默认实例的按名缓存：一次运行一份，任务之间共用，「恰一次」由此成立。
+    private var givenByName: [String: Int] = [:]
+
+    /// 已物化的默认实例下标；未物化答 nil，调用方据此决定是否求值构造体。
+    func cachedGiven(named name: String) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        return givenByName[name]
+    }
+
+    /// 记下刚物化的默认实例，答它在下标表里的位置。
+    func rememberGiven(named name: String, value: Value) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        let index = givens.count
+        givens.append(GivenEntry(value: value))
+        givenByName[name] = index
+        return index
+    }
+
     func given(at index: Int) -> Value {
         lock.lock()
         defer { lock.unlock() }
