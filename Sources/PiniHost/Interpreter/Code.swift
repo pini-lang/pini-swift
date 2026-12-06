@@ -36,8 +36,12 @@ enum Instruction {
     case length(slot: Int, source: Int)
     /// 元组成员读：序号来自降载。
     case tupleItem(slot: Int, source: Int, index: Int)
-    /// 数组遍历一步：越界跳 done，否则把元素搬到 pattern 槽。
-    case forInStep(iter: Int, cursor: Int, pattern: Int, done: Int)
+    /// 字典字面量：键值成对连续落在 base..<base+count*2。
+    case makeDict(slot: Int, base: Int, count: Int)
+    /// 集合字面量：元素连续落在 base..<base+count，构造时按值去重。
+    case makeSet(slot: Int, base: Int, count: Int)
+    /// 遍历一步：越界跳 done，否则把元素（字典为键值两支）搬到 pattern 槽。
+    case forInStep(iter: Int, cursor: Int, patterns: [Int], kind: IRForIterableKind, done: Int)
     /// 返回：slot 为 -1 表示空返回。
     case returnValue(slot: Int)
     /// 语句边界：调试回调挂在这里，份额排空后续也落在这里。
@@ -204,8 +208,9 @@ private final class Emitter {
             code.instructions[at] = .jumpIfFalse(slot: slot, target: target)
         case .jumpIfTrue(let slot, _):
             code.instructions[at] = .jumpIfTrue(slot: slot, target: target)
-        case .forInStep(let iter, let cursor, let pattern, _):
-            code.instructions[at] = .forInStep(iter: iter, cursor: cursor, pattern: pattern, done: target)
+        case .forInStep(let iter, let cursor, let patterns, let kind, _):
+            code.instructions[at] = .forInStep(
+                iter: iter, cursor: cursor, patterns: patterns, kind: kind, done: target)
         default:
             break
         }
@@ -368,8 +373,8 @@ private final class Emitter {
             releaseTemps(to: idx)
 
         case .forInStmt(let pattern, _, let kind, let iterable, let body, let step):
-            guard kind == .array else {
-                markGap("遍历：仅支持数组")
+            guard pattern.count == (kind == .dict ? 2 : 1) else {
+                markGap("遍历：模式字段与容器种类不符")
                 return
             }
             let iterSlot = takeTemps(1)
@@ -378,13 +383,14 @@ private final class Emitter {
             append(.intConst(slot: cursor, value: 0))
             let one = takeTemps(1)
             append(.intConst(slot: one, value: 1))
-            let patternSlot = allocDecl()
+            var patternSlots: [Int] = []
+            for _ in pattern { patternSlots.append(allocDecl()) }
             let loopAt = here
             let stepJump = here
-            append(.forInStep(iter: iterSlot, cursor: cursor, pattern: patternSlot, done: 0))
+            append(.forInStep(iter: iterSlot, cursor: cursor, patterns: patternSlots, kind: kind, done: 0))
             pushScope()
-            if let name = pattern.first, name != "_" {
-                bind(name, slot: patternSlot)
+            for (index, name) in pattern.enumerated() where name != "_" {
+                bind(name, slot: patternSlots[index])
             }
             loops.append(LoopContext())
             loops[loops.count - 1].deferDepth = defers.count
@@ -482,6 +488,23 @@ private final class Emitter {
                 emitExpr(element, target: base + offset)
             }
             append(.makeArray(slot: target, base: base, count: elements.count))
+            releaseTemps(to: base)
+
+        case .dictLiteral(let entries, _):
+            let base = takeTemps(entries.count * 2)
+            for (offset, entry) in entries.enumerated() {
+                emitExpr(entry.key, target: base + offset * 2)
+                emitExpr(entry.value, target: base + offset * 2 + 1)
+            }
+            append(.makeDict(slot: target, base: base, count: entries.count))
+            releaseTemps(to: base)
+
+        case .setLiteral(let elements, _):
+            let base = takeTemps(elements.count)
+            for (offset, element) in elements.enumerated() {
+                emitExpr(element, target: base + offset)
+            }
+            append(.makeSet(slot: target, base: base, count: elements.count))
             releaseTemps(to: base)
 
         case .subscriptGet(let container, let index, _):

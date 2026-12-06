@@ -73,6 +73,49 @@ struct AggregateRuntimeTests: Sendable {
         #expect(try 跑(source) == ["[3, 2]", "2"])
     }
 
+    @Test func 字典下标与长度() throws {
+        let source = """
+            main|func() -> ():
+                var ages = {"Alice" = 30, "Bob" = 25}
+                print(ages["Bob"])
+                print(len(ages))
+                ages["Bob"] = 26
+                print(ages["Bob"])
+                ages["Cara"] = 41
+                print(len(ages))
+                return
+            """
+        #expect(try 跑(source) == ["25", "2", "26", "3"])
+    }
+
+    @Test func 集合保序去重() throws {
+        let source = """
+            main|func() -> ():
+                let primes = {2, 3, 3, 5, 7, 7, 11}
+                print(primes)
+                print(len(primes))
+                return
+            """
+        #expect(try 跑(source) == ["{2, 3, 5, 7, 11}", "5"])
+    }
+
+    @Test func 遍历字典与集合() throws {
+        let source = """
+            main|func() -> ():
+                let ages = {"Alice" = 30, "Bob" = 25}
+                var total = 0
+                for (k, v,) in ages:
+                    total = total + v
+                print(total)
+                var count = 0
+                for (v,) in {2, 3, 5}:
+                    count = count + v
+                print(count)
+                return
+            """
+        #expect(try 跑(source) == ["55", "10"])
+    }
+
     @Test func 字符串下标按字素与长度() throws {
         let source = """
             main|func() -> ():

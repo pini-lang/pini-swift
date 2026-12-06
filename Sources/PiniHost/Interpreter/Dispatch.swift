@@ -192,13 +192,32 @@ final class Dispatch {
                     reason: "元组成员读：序号 \(index) 越界", location: IRExecutor.noLocation)
             }
             slots.write(base + slot, elements[index])
-        case .forInStep(let iter, let cursor, let pattern, let done):
-            let items = tables.items(of: slots.read(base + iter)) ?? []
-            guard case .int(let position) = slots.read(base + cursor), position < items.count else {
+        case .makeDict(let slot, let elementBase, let count):
+            var items: [Value] = []
+            items.reserveCapacity(count * 2)
+            for offset in 0..<(count * 2) { items.append(slots.read(base + elementBase + offset)) }
+            slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindDict, items: items))
+        case .makeSet(let slot, let elementBase, let count):
+            var items: [Value] = []
+            for offset in 0..<count {
+                let element = slots.read(base + elementBase + offset)
+                if !items.contains(element) { items.append(element) }
+            }
+            slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindSet, items: items))
+        case .forInStep(let iter, let cursor, let patterns, let kind, let done):
+            let value = slots.read(base + iter)
+            let items = tables.items(of: value) ?? []
+            let total = kind == .dict ? items.count / 2 : items.count
+            guard case .int(let position) = slots.read(base + cursor), position < total else {
                 frames[frames.count - 1].pc = done
                 break
             }
-            slots.write(base + pattern, items[position])
+            if kind == .dict {
+                slots.write(base + patterns[0], items[position * 2])
+                slots.write(base + patterns[1], items[position * 2 + 1])
+            } else {
+                slots.write(base + patterns[0], items[position])
+            }
         case .panic(let message):
             throw RuntimeError.invalidOperation(
                 reason: message, location: IRExecutor.noLocation)
@@ -210,22 +229,42 @@ final class Dispatch {
 
     // MARK: - 聚合
 
+    /// 字典按键等值找值：键只认按值可比的那些，聚合键按身份比。
+    static func pair(in items: [Value], key: Value) -> Value? {
+        guard let at = pairIndex(in: items, key: key) else { return nil }
+        return items[at + 1]
+    }
+
+    static func pairIndex(in items: [Value], key: Value) -> Int? {
+        var index = 0
+        while index + 1 < items.count {
+            if items[index] == key { return index }
+            index += 2
+        }
+        return nil
+    }
+
     /// 下标读：数组按序号取元素、字符串按字素取字符；负下标与越界都报越界，不夹界。
     private func readElement(at index: Value, of container: Value) throws -> Value {
-        guard case .int(let raw) = index else {
-            throw RuntimeError.invalidOperation(
-                reason: "下标必须是整数", location: IRExecutor.noLocation)
-        }
-        if case .collection = container {
-            guard let items = tables.items(of: container) else {
-                throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
+        if case .collection(let box) = container {
+            let items = tables.items(of: container) ?? []
+            if tables.containerKind(box) == ValueTables.kindDict {
+                guard let entry = Dispatch.pair(in: items, key: index) else {
+                    throw RuntimeError.invalidOperation(
+                        reason: "字典缺键：\(index)", location: IRExecutor.noLocation)
+                }
+                return entry
             }
-            guard raw >= 0, raw < items.count else {
+            guard case .int(let raw) = index, raw >= 0, raw < items.count else {
                 throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
             }
             return items[raw]
         }
         if case .string(let text) = container {
+            guard case .int(let raw) = index else {
+                throw RuntimeError.invalidOperation(
+                    reason: "下标必须是整数", location: IRExecutor.noLocation)
+            }
             let total = GraphemeCursor.count(of: text)
             guard raw >= 0, raw < total else {
                 throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
@@ -241,17 +280,15 @@ final class Dispatch {
     private func writeElement(
         at index: Value, intoSlot address: Int, value: Value, adopt: IRAdopt
     ) throws {
-        guard case .int(let raw) = index else {
-            throw RuntimeError.invalidOperation(
-                reason: "下标必须是整数", location: IRExecutor.noLocation)
-        }
         var container = slots.read(address)
         guard case .collection(let box) = container, let current = tables.items(of: container) else {
             throw RuntimeError.invalidOperation(
                 reason: "下标写的接收者必须是数组", location: IRExecutor.noLocation)
         }
-        guard raw >= 0, raw < current.count else {
-            throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
+        if tables.containerKind(box) != ValueTables.kindDict {
+            guard case .int(let raw) = index, raw >= 0, raw < current.count else {
+                throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
+            }
         }
         var items = current
         if tables.strongCount(container) > 1 {
@@ -262,8 +299,22 @@ final class Dispatch {
             slots.write(address, forked)
             container = forked
         }
-        tables.release(items[raw])
-        items[raw] = tables.adopt(adopt, on: value)
+        if case .collection(let box) = container, tables.containerKind(box) == ValueTables.kindDict {
+            if let at = Dispatch.pairIndex(in: items, key: index) {
+                tables.release(items[at + 1])
+                items[at + 1] = tables.adopt(adopt, on: value)
+            } else {
+                items.append(tables.adopt(.take, on: index))
+                items.append(tables.adopt(adopt, on: value))
+            }
+        } else {
+            guard case .int(let raw) = index else {
+                throw RuntimeError.invalidOperation(
+                    reason: "下标必须是整数", location: IRExecutor.noLocation)
+            }
+            tables.release(items[raw])
+            items[raw] = tables.adopt(adopt, on: value)
+        }
         tables.replaceItems(of: container, with: items)
     }
 
