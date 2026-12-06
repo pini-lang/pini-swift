@@ -381,7 +381,7 @@ entry = "tests"
 | 批次 | 射程 | 收口判据 |
 |---|---|---|
 | 值面 | 值按 `IrTypeClass` 分类；七张表与下标；计数表与析构队列；`adopt` 与 `releaseOld` 执行；语句边界排空 | 直测：表下标往返、份额加代与旧值归还、队列按投递序在边界排空；`swift test` 新增用例全绿、既有失败不增。端到端的 `deinit` 与 `cow` 分别归名义面与聚合面，不在本批兑现 |
-| 指令面 | 指令集补齐到类别码覆盖；`defer` 按五出口在翻译期展开；`match` 与 `try` 的标签布局；跳转回填；槽预扫补 `for-in` 与 `match`；PC 到位置表接 `IRBlock.positions`；错误按码、消息、位置分开报；帧数上限按槽表预算推 | 声明射程内 `gap` 为零；失败行带 `file:line:column`；超限报可捕获错误并带位置；既有失败不增 |
+| 指令面 | 指令集补齐到类别码覆盖；`defer` 按五出口在翻译期展开；`match` 与 `try` 的标签布局；跳转回填；写槽新鲜账随槽销（同址覆写作废旧账）；PC 到位置表接 `IRBlock.positions`；错误按码、消息、位置分开报；帧数上限按槽表预算推 | 声明射程内 `gap` 为零；失败行带 `file:line:column`；超限报可捕获错误并带位置；既有失败不增 |
 | 聚合面 | 数组、字典、集合、元组；下标读写与写时分裂；`len`、`slice`、`.get`；字符串族（拼接、插值、字素、切片）；`for-in` 与 `step` | `cow`、`collections`、`multidim`、`slice`、`tuple`、`stdlib-*` 的 golden 逐字节相同 |
 | 名义面 | 对象与结构体构造、字段读写、方法、析构份额；枚举构造与 `match`；给定实例；弱、无主、惰性 | `deinit`、`object`、`struct`、`trait`、`enum-*`、`lazyref` 的 golden 逐字节相同 |
 | 闭包面 | 捕获盒与捕获栈；闭包与函数值；间接调用；逃逸闭包在创建者返回后仍可读、改写对外可见 | `closures`、`higher-order`、`lambda-typed`、`lambda` 的 golden 逐字节相同；逃逸用例两侧同读数 |
