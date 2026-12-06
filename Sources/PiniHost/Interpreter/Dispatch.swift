@@ -42,6 +42,10 @@ final class Dispatch {
     private var nestedResults: [Value] = []
     /// 嵌套回调帧的返回槽号；与 -1（顶层）、-2（析构帧）分开，不互相覆盖。
     static let nestedReturnSlot = -3
+    /// 顶层函数交给 C 的地址：按函数下标缓存，同一函数只绑一次桩。
+    private var functionPointers: [Int: RawPointerValue] = [:]
+    /// 已占的常驻槽位：执行结束整套归还，下一次执行从空表起算。
+    private var permanentSlots: [(slot: Int, convention: CallbackBridge.Convention)] = []
 
     init(
         module: IRModule, program: [FunctionCode], foreign: ForeignRuntime,
@@ -57,6 +61,13 @@ final class Dispatch {
         self.outputSink = outputSink
         self.currentFuture = currentFuture
         self.programBase = programBase
+    }
+
+    /// 归还常驻槽位：C 手里的地址随之失效，故只在本次执行收尾时做。
+    deinit {
+        for entry in permanentSlots {
+            CallbackBridge.unbind(slot: entry.slot, convention: entry.convention)
+        }
     }
 
     /// 从指定函数起跑，跑到帧栈清空为止。
@@ -343,6 +354,57 @@ final class Dispatch {
         return nestedResults.popLast() ?? .null
     }
 
+    /// 嵌套调用：C 经函数地址回调 Pini 顶层函数。与闭包那条同形，只是不带捕获表。
+    func callNested(function index: Int, args: [Value]) throws -> Value {
+        let depth = frames.count
+        try pushFrame(function: index, args: args, returnSlot: Dispatch.nestedReturnSlot)
+        do {
+            try loop(stopDepth: depth)
+        } catch {
+            while frames.count > depth {
+                let abandoned = frames.removeLast()
+                slots.popFrame(base: abandoned.slotBase)
+            }
+            throw error
+        }
+        return nestedResults.popLast() ?? .null
+    }
+
+    /// 顶层函数的 C 地址：桩按签名只绑一次，地址随本次执行存活。
+    /// 签名取自节点上的 `cFunction` 类型 —— 声明面已核过它与 C 原型逐位相同。
+    private func functionAddress(function index: Int, type: IRType) throws -> RawPointerValue {
+        if let cached = functionPointers[index] { return cached }
+        guard case .cFunction(let params, let returnType) = type else {
+            throw RuntimeError.invalidOperation(
+                reason: "函数地址：节点类型不是 C 函数指针", location: IRExecutor.noLocation)
+        }
+        guard let convention = CallbackBridge.convention(params: params, returnType: returnType)
+        else {
+            throw RuntimeError.invalidOperation(
+                reason: "函数地址：整数与浮点混编的回调签名没有对应的桩（\(module.functions[index].name)）",
+                location: IRExecutor.noLocation)
+        }
+        guard
+            let bound = CallbackBridge.bind(
+                params: params, returnType: returnType, convention: convention,
+                body: { [weak self] values in
+                    guard let self else {
+                        throw RuntimeError.invalidOperation(
+                            reason: "回调：执行器已释放", location: IRExecutor.noLocation)
+                    }
+                    return try self.callNested(function: index, args: values)
+                })
+        else {
+            throw RuntimeError.invalidOperation(
+                reason: "常驻回调已达到 \(CallbackBridge.slotCount) 路（\(module.functions[index].name)）",
+                location: IRExecutor.noLocation)
+        }
+        permanentSlots.append((slot: bound.slot, convention: convention))
+        let address = RawPointerValue(pointer: bound.address, elemType: nil, freesMemory: false)
+        functionPointers[index] = address
+        return address
+    }
+
     // MARK: - 循环
 
     /// 执行循环：跑到帧栈不高于 `stopDepth` 为止，顶层为 0。
@@ -470,6 +532,9 @@ final class Dispatch {
             if slot >= 0 { slots.write(base + slot, value) }
         case .foreignData(let slot, let name, _):
             let address = try foreign.dataAddress(name: name, location: IRExecutor.noLocation)
+            slots.write(base + slot, .rawPointer(address))
+        case .cFunctionAddress(let slot, let function, let type):
+            let address = try functionAddress(function: function, type: type)
             slots.write(base + slot, .rawPointer(address))
         case .given(let slot, let function, let typeName):
             if let cached = tables.cachedGiven(named: typeName) {

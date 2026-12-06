@@ -15,6 +15,14 @@ enum CallbackBridge {
         case float
     }
 
+    /// 签名属哪套桩：参数与返回全是 `F64` 走浮点，其余走整数与指针。
+    /// 两类混编答 nil —— 没有一套桩能同时接两种寄存器类别，调用方据此报缺口。
+    static func convention(params: [IRType], returnType: IRType?) -> Convention? {
+        guard params.contains(.f64) || returnType == .f64 else { return .gpr }
+        let allFloat = params.allSatisfy { $0 == .f64 } && (returnType == nil || returnType == .f64)
+        return allFloat ? .float : nil
+    }
+
     /// 回调的 Pini 可调用体：参数已解码成 `Value`，返回值由桥再编码回去。
     typealias Body = ([Value]) throws -> Value
 

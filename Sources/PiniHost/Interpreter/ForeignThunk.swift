@@ -238,14 +238,11 @@ enum ForeignThunk {
         }
     }
 
-    /// 回调签名属哪套桩：全浮点（参数皆 `F64`，返回 `F64` 或无）走浮点桩，其余走整数桩。
-    /// 两类混编答 nil —— 没有一套桩能同时接两种寄存器类别，编组处据此拒。
+    /// 回调签名属哪套桩：交给桥那一处判，这里只把 `FFIType` 换成 `IRType`。
     private static func callbackConvention(
         params: [FFIType], returnType: FFIType?
     ) -> CallbackBridge.Convention? {
-        guard params.contains(.f64) || returnType == .f64 else { return .gpr }
-        let allFloat = params.allSatisfy { $0 == .f64 } && (returnType == nil || returnType == .f64)
-        return allFloat ? .float : nil
+        CallbackBridge.convention(params: params.map { $0.irType }, returnType: returnType?.irType)
     }
 
     /// 一个回调实参：占一个桩位、交出地址，槽位由调用方的 `defer` 归还。
@@ -256,6 +253,10 @@ enum ForeignThunk {
         invokeCallback: @escaping (Int, [Value]) throws -> Value,
         bound: inout [(slot: Int, convention: CallbackBridge.Convention)]
     ) throws -> UInt64 {
+        // 已经是 C 地址：直接交出去，不再占槽 —— 常驻绑定归取地址那一侧管，C 留着也成立。
+        if case .rawPointer(let raw) = argument {
+            return UInt64(UInt(bitPattern: raw.pointer))
+        }
         guard case .closure(let closureIndex) = argument else {
             throw RuntimeError.typeMismatch(
                 expected: declared.describe(), got: String(describing: argument), location: location)
