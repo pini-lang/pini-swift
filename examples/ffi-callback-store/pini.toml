@@ -1,0 +1,10 @@
+# FFI：顶层函数交出去之后，C 留着自己调（演示 / 对照语料）
+# 本目录含 pini.toml ⇒ 视为多文件模块；外部符号只从 vendored 的 lib/libffiret 解析。
+[package]
+name = "fficallbackstore"
+version = "0.1.0"
+
+[ffi]
+abi = "C"
+search_paths = ["lib"]
+libs = ["ffiret"]

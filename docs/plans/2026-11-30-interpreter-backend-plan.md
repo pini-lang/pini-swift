@@ -371,7 +371,7 @@ FFI 三行（动态加载、指针面、回调桥）拆成五批，按 **宿主 
 | 批 | 侧 | 改动面 | 收口判据 |
 |---|---|---|---|
 | 桩族 | 宿主 | `CallbackBridge` 增一组浮点约定的桩（八 `Double` 进、`Double` 出），槽表按约定分两套；`ForeignThunk` 的编组补「整数与浮点分置」一条：两类实参各按自身顺序占寄存器，返回按类别分两份入口 | `ffi-f64-callback` 两腿同 golden；既有整数回调用例不回归 |
-| 传出桥 | 宿主 | 新增 `cFunctionAddress` 指令（`Code`、`Dispatch` 各一处）：地址按函数下标缓存、绑定在本次执行内不解；`irCFunctionAddress` 从「与函数值同形」的分支拆出来 | 留存语料两腿同读数（C 先存地址、下一次调用里再调）；`ffi-string-callback` 不回归 |
+| 传出桥 | 宿主 | 新增 `cFunctionAddress` 指令（`Code`、`Dispatch` 各一处）：地址按函数下标缓存、绑定在本次执行内不解；`irCFunctionAddress` 从「与函数值同形」的分支拆出来 | `examples/ffi-callback-store` 两腿同读数（C 先存地址、下一次调用里再调）；`ffi-string-callback` 不回归 |
 | 声明面 | 自举 | `foreign.pini` 由按名硬编码改为「名字 + 签名」表，签名取 `IrExternFunction` 的 `params`、`returnType` 与 `isVarargs`；变参报 `E5-019`、句柄报 `E5-020`，`E5-017` 只留给真找不到的符号 | `ffi-varargs-handle` 首条错误码由 `E5-017` 变 `E5-020` |
 | 库族表 | 自举 | 首批 libc 一族逐个登记（对齐宿主十个垫片），每符号一条静态 `\|foreign` 声明加一条分发分支；调用点按签名拆参、装回；新内部码自一百七十七起排 | `ffi`、`ffi-handle`、`ffi-handwritten`、`ffi-string-callback`、`ffi_generated`、`ffi_module` 六例两通道同结论 |
 | 台账收口 | 两侧 | `runtime.tsv` 重取一次，处置表对应行改「通过」；`gate-baseline.tsv` 与 `golden/EXEMPT.tsv` 各删对应行；库语料 `ffi-callback-store` 与其台账两行同批进场（重取时才许生成行，不手改）；「保留差异只允许两类」随之收窄到变参一类 | 处置表无「补齐」；已知失败清单不再含 `ffi-varargs-handle` |
