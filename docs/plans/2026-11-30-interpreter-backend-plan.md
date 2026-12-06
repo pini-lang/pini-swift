@@ -362,7 +362,7 @@ entry = "tests"
 
 顺序固定：**先 FFI 后并发**，两侧都如此；宿主先于自举，因为自举侧要拿宿主的两通道对照。两侧的 FFI 可以并行，但每侧的并发都以本侧 FFI 通过为开工条件。
 
-兑现判据两条，机械可验：`tests/parity/runtime.tsv` 的并发九行、FFI 八行由「随执行线」「保留差异」改「通过」；`examples/gate-baseline.tsv` 里对应的十二条移出已知失败。已取读数：两族十七行里十四行「通过」；未过的三行见 **台账处置**，`gate-baseline.tsv` 只剩 `ffi-varargs-handle` 一条。
+兑现判据两条，机械可验：`tests/parity/runtime.tsv` 的并发九行、FFI 八行除规范登记的例外外改「通过」——`ffi-varargs-handle` 是那条例外，宿主按规范 9.4 在调用点拒绝变参，故它留「保留差异」而不是「通过」；`examples/gate-baseline.tsv` 里对应的行移出已知失败，例外那一行留着。已取读数：两族十七行里十四行「通过」；未过的三行见 **台账处置**，`gate-baseline.tsv` 只剩 `ffi-varargs-handle` 一条。
 
 ### FFI 批次
 
@@ -374,7 +374,7 @@ FFI 三行（动态加载、指针面、回调桥）拆成五批，按 **宿主 
 | 传出桥 | 宿主 | 新增 `cFunctionAddress` 指令（`Code`、`Dispatch` 各一处）：地址按函数下标缓存、绑定在本次执行内不解；`irCFunctionAddress` 从「与函数值同形」的分支拆出来 | `examples/ffi-callback-store` 两腿同读数（C 先存地址、下一次调用里再调）；`ffi-string-callback` 不回归 |
 | 声明面 | 自举 | `foreign.pini` 由按名硬编码改为「按声明面取签名行」（`params`、`returnType`、`isVarargs`）；变参与句柄在翻译期各报专门的码，`E5-017` 只留给真找不到的符号 | `test --target backend_eval --backend=eval` 全绿；变参与句柄的拒绝点名原因，不再落「值不可调用」 |
 | 库族表 | 自举 | `foreign.pini` 续段：首批只收「标量与文本进出」的 libc 名字（`strlen`、`atoi`、`labs` 加既有两码），每名字一条静态 `\|foreign` 声明、一条分发分支；外来码自十七接排（那是内建指令按需字段里的值，不占指令码）；指针进出的六个垫片不在此列——换成真实 C 地址要先改值模型 | `test --target backend_eval --backend=eval` 全绿，且新增的外来用例两通道同读数；指针族仍按未接入原因报缺口 |
-| 台账收口 | 两侧 | `runtime.tsv` 重取一次，处置表对应行改「通过」；`gate-baseline.tsv` 与 `golden/EXEMPT.tsv` 各删对应行；库语料 `ffi-callback-store` 与其台账两行同批进场（重取时才许生成行，不手改）；「保留差异只允许两类」随之收窄到变参一类 | 处置表无「补齐」；已知失败清单不再含 `ffi-varargs-handle` |
+| 台账收口 | 两侧 | `runtime.tsv` 重取一次，处置表对应行改「通过」；`ffi-varargs-handle` 改「保留差异」并写明规范 9.4（宿主在调用点拒绝变参是登记行为，不是缺口），`gate-baseline.tsv` 与 `golden/EXEMPT.tsv` 那一行因此留着；库语料 `ffi-callback-store` 与其台账两行同批进场（重取时才许生成行，不手改）；「保留差异只允许两类」随之收窄到「变参 + 调度次序」 | 处置表无「补齐」；`runtime.tsv` 与处置表一致；`gate-baseline.tsv` 只剩 `ffi-varargs-handle` 一条 |
 
 **传出桥的地址生命周期已定：绑上不解，按函数下标缓存。** 取过一次地址，桩与绑定在本次执行内一直有效，C 存下来在后续调用里用也成立；同一函数再取地址拿到同一个值，执行收尾时整套归还。被否备选是「随调用结束解绑」——C 把地址留到下一次调用即失效。上限照实记：桩族每约定四路，临时绑定与常驻绑定共用这四路，同时在册四路即满，第五路报缺口，不静默复用别人的槽。
 
