@@ -62,12 +62,13 @@ ROOT = os.environ.get(
 CONTRACT = os.path.join(ROOT, "docs/spec/ir-contract.md")
 NODE_FILE = os.path.join(ROOT, "Sources/PiniIR/IR/IRNode.swift")
 
-# name -> (relative paths, required). A required anchor whose files are missing is
-# an error; an optional one is simply reported as not-yet-present.
+# name -> (relative paths, required): a required anchor missing its files is an error,
+# an optional one is only reported as not-yet-present. The interpreter is split into
+# translator, frame store and dispatch loop; node dispatch lives in the translator.
 ANCHORS = [
     ("llvm", (["Sources/PiniBackendLLVM/CodeGen/IREmitter.swift"], True)),
     ("printer", (["Sources/PiniIR/IR/IRPrinter.swift"], True)),
-    ("interp-ir", (["Sources/PiniHost/Interpreter/IRExecutor.swift"], False)),
+    ("interp-ir", (["Sources/PiniHost/Interpreter/Code.swift"], False)),
 ]
 
 EXPR_HEAD = "## 2. 表达式节点"
@@ -76,7 +77,7 @@ RESERVED_HEAD = "## 4."
 
 ROW = re.compile(r"^\|\s*(\d+)\s*\|\s*`([A-Za-z_][A-Za-z0-9_]*)")
 CASE = re.compile(r"^\s+case ([A-Za-z_][A-Za-z0-9_]*)", re.M)
-DISPATCH = re.compile(r"case \.([A-Za-z_][A-Za-z0-9_]*)")
+DOT_NAME = re.compile(r"\.([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def read(path):
@@ -157,6 +158,8 @@ def parse_anchor(rel_paths):
 
     Expression and statement cases share no names, so one flat set is enough and
     keeps the script from having to understand each backend's dispatch shape.
+    One `case` line may list several patterns (`.a(x), .b(y):`); names are read
+    from the whole line so a tail pattern is not read as a missing node.
     """
     found, missing = set(), []
     for rel in rel_paths:
@@ -164,7 +167,10 @@ def parse_anchor(rel_paths):
         if not os.path.exists(path):
             missing.append(rel)
             continue
-        found |= set(DISPATCH.findall(read(path)))
+        for line in read(path).splitlines():
+            head = line.lstrip()
+            if head.startswith("case "):
+                found |= set(DOT_NAME.findall(head))
     return found, missing
 
 
