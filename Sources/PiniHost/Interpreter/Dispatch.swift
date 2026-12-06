@@ -18,8 +18,10 @@ final class Dispatch {
     /// 值表：计数族的下标、份额与析构队列都在这里。每次起跑换一份。
     private var tables = ValueTables()
 
-    /// 析构体的执行入口：语句边界排空时逐个交出记录。值面只排队，跑体归名义面。
-    var onDeinit: ((Value) -> Void)? = nil
+    /// 类型名到析构函数下标：语句边界排空时按它起帧。
+    var deinitFunctions: [String: Int] = [:]
+    /// 排队等执行的析构：语句边界投递，循环取指前起帧。
+    private var pendingDeinit: [(function: Int, record: Value)] = []
 
     init(module: IRModule, program: [FunctionCode], outputSink: @escaping (String) -> Void) {
         self.module = module
@@ -84,6 +86,11 @@ final class Dispatch {
 
     private func loop() throws {
         while !halted && !frames.isEmpty {
+            if let job = pendingDeinit.first {
+                pendingDeinit.removeFirst()
+                try pushFrame(function: job.function, args: [job.record], returnSlot: -1)
+                continue
+            }
             let top = frames.count - 1
             var frame = frames[top]
             let code = program[frame.function]
@@ -164,7 +171,13 @@ final class Dispatch {
         case .returnValue(let slot):
             try doReturn(value: slot < 0 ? .null : slots.read(base + slot))
         case .stmtEnd:
-            tables.drain { record in onDeinit?(record) }
+            tables.drain { record in
+                guard case .record = record,
+                    let name = tables.typeName(of: record),
+                    let function = deinitFunctions[name]
+                else { return }
+                pendingDeinit.append((function, record))
+            }
         case .makeArray(let slot, let elementBase, let count):
             var items: [Value] = []
             items.reserveCapacity(count)
@@ -204,7 +217,16 @@ final class Dispatch {
                 if !items.contains(element) { items.append(element) }
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindSet, items: items))
-        case .makeRecord(let slot, let typeName, let isObject, let fieldNames, let zeros):
+        case .builtinCall(let slot, let name, let argumentBase, let count):
+            guard let builtin = RuntimeOps.namedBuiltins[name] else {
+                throw RuntimeError.invalidOperation(
+                    reason: "内建未登记：\(name)", location: IRExecutor.noLocation)
+            }
+            var arguments: [Value] = []
+            arguments.reserveCapacity(count)
+            for offset in 0..<count { arguments.append(slots.read(base + argumentBase + offset)) }
+            slots.write(base + slot, try builtin(arguments))
+        case .makeRecord(let slot, let typeName, let isObject, let fieldNames, let zeros, let hasDeinit):
             var fields: [String: Value] = [:]
             for (index, name) in fieldNames.enumerated() where zeros.indices.contains(index) {
                 fields[name] = zeros[index]
@@ -213,7 +235,7 @@ final class Dispatch {
                 base + slot,
                 tables.makeRecord(
                     typeName: typeName, isObject: isObject, fields: fields,
-                    fieldNames: fieldNames, hasDeinit: false))
+                    fieldNames: fieldNames, hasDeinit: hasDeinit))
         case .fieldRead(let slot, let subject, let name):
             guard case .record(let index) = slots.read(base + subject),
                 let value = tables.fields(of: .record(index))?[name]

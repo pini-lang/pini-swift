@@ -46,8 +46,10 @@ enum Instruction {
     case makeOptional(slot: Int, payload: Int, isSome: Bool)
     /// 枚举用例构造：载荷连续落在 base..<base+count，标签取自声明序。
     case makeEnum(slot: Int, caseName: String, tag: Int, elementBase: Int, count: Int)
+    /// 具名内建：参数连续落在 base..<base+count，实参不含接收者。
+    case builtinCall(slot: Int, name: String, base: Int, count: Int)
     /// 名义构造：字段按声明序取零值，字段名与种类随记录进表。
-    case makeRecord(slot: Int, typeName: String, isObject: Bool, fieldNames: [String], zeros: [Value])
+    case makeRecord(slot: Int, typeName: String, isObject: Bool, fieldNames: [String], zeros: [Value], hasDeinit: Bool)
     /// 字段读：`name` 是声明序里那一位的字段名。
     case fieldRead(slot: Int, base: Int, name: String)
     /// 字段写：`slot` 是记录所在变量槽；旧值按 `releaseOld` 归还，新值按 `adopt` 接份额。
@@ -89,11 +91,20 @@ struct FunctionCode {
 final class Translator {
     private let module: IRModule
     private var indices: [String: Int] = [:]
+    /// 类型名到析构函数下标：计数归零时执行器按它起一帧。
+    private(set) var deinitFunctions: [String: Int] = [:]
 
     init(module: IRModule) {
         self.module = module
         for (index, function) in Translator.flattened(module).enumerated() {
             indices[function.name] = index
+        }
+        for decl in module.types {
+            for method in decl.methods where method.name.contains("deinit") {
+                if let index = indices[method.name] {
+                    deinitFunctions[decl.name] = index
+                }
+            }
         }
     }
 
@@ -109,12 +120,15 @@ final class Translator {
     /// 两遍：第一遍只为定下声明槽总数，第二遍带上临时槽起点重出指令。
     /// 延迟体在出口处会展开多次，声明槽随之多次分配；逐点预扫数不准这个量，两遍是准的。
     private func translate(_ function: IRFunction) -> FunctionCode {
-        let probe = Emitter(module: module, indices: indices, firstTemp: 0)
+        let probe = Emitter(
+            module: module, indices: indices, deinitFunctions: deinitFunctions, firstTemp: 0)
         bindParameters(function, on: probe)
         probe.emitBlock(function.body)
 
         let declSlots = max(probe.nextDecl, function.params.count)
-        let emitter = Emitter(module: module, indices: indices, firstTemp: declSlots)
+        let emitter = Emitter(
+            module: module, indices: indices, deinitFunctions: deinitFunctions,
+            firstTemp: declSlots)
         bindParameters(function, on: emitter)
         emitter.emitBlock(function.body)
         emitter.append(.returnValue(slot: -1))
@@ -149,6 +163,9 @@ private final class Emitter {
     /// 临时槽的历史峰值，即帧大小的一部分。
     var peakTemp: Int
 
+    /// 类型名到析构函数下标：构造时据此标记记录要不要投递析构。
+    let deinitFunctions: [String: Int]
+
     private var scopes: [[String: Int]] = [[:]]
     private var loops: [LoopContext] = []
     /// 每层块的延迟体：块入口登记，出口按登记逆序展开；跳出与继续只展开不截断。
@@ -166,9 +183,12 @@ private final class Emitter {
         var deferDepth: Int = 0
     }
 
-    init(module: IRModule, indices: [String: Int], firstTemp: Int) {
+    init(
+        module: IRModule, indices: [String: Int], deinitFunctions: [String: Int], firstTemp: Int
+    ) {
         self.module = module
         self.indices = indices
+        self.deinitFunctions = deinitFunctions
         self.nextTemp = max(firstTemp, 0)
         self.peakTemp = self.nextTemp
     }
@@ -596,6 +616,16 @@ private final class Emitter {
             releaseTemps(to: temp)
 
         case .call(let name, let arguments, _):
+            if indices[name] == nil, RuntimeOps.namedBuiltins[name] != nil {
+                let base = takeTemps(arguments.count)
+                for (offset, argument) in arguments.enumerated() {
+                    emitExpr(argument, target: base + offset)
+                }
+                append(
+                    .builtinCall(slot: target, name: name, base: base, count: arguments.count))
+                releaseTemps(to: base)
+                return
+            }
             guard let index = indices[name] else {
                 markGap("调用：未找到 \(name)")
                 return
@@ -662,7 +692,7 @@ private final class Emitter {
             append(
                 .makeRecord(
                     slot: target, typeName: typeName, isObject: isObject, fieldNames: names,
-                    zeros: zeros))
+                    zeros: zeros, hasDeinit: deinitFunctions[typeName] != nil))
 
         case .fieldGet(let subject, let slot, _):
             guard let name = fieldName(of: subject, at: slot) else {

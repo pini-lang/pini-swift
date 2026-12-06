@@ -720,6 +720,20 @@ public enum RuntimeOps {
         return .bool(first.isNumber)
     }
 
+    /// 按名调用的内建：降载没有把它们收成节点，执行器按名字查这张表。
+    /// 名字与签名只有一份清单，发射通道的 `pini_<名字>` 与这里逐项对齐。
+    nonisolated(unsafe) static let namedBuiltins: [String: ([Value]) throws -> Value] = [
+        "sqrt": { args in try builtinSqrt(args[0]) },
+        "cos": { args in try builtinCos(args[0]) },
+        "sin": { args in try builtinSin(args[0]) },
+        "F64": { args in try builtinF64(args[0]) },
+        "abs": { args in try builtinAbs(args[0]) },
+        "min": { args in try builtinMin(args[0], args[1]) },
+        "max": { args in try builtinMax(args[0], args[1]) },
+        "chr": builtinChr,
+        "ord": builtinOrd,
+    ]
+
     /// 字符内建，按名字索引。
     /// 一张表服务两个引擎：降载器的白名单读它，执行器经它分派。
     /// 因此一个名字不会被半支持 —— 一侧有降载规则，另一侧却没有实现。

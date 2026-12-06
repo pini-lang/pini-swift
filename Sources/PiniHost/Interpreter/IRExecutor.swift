@@ -66,6 +66,7 @@ public final class IRExecutor: DebugHookHost {
                 reason: "执行器尚未装配模块", location: IRExecutor.noLocation)
         }
         let machine = Dispatch(module: module, program: program, outputSink: outputSink)
+        machine.deinitFunctions = Translator(module: module).deinitFunctions
         return try machine.runCall(index: index, args: args)
     }
 

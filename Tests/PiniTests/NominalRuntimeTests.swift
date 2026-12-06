@@ -123,6 +123,26 @@ struct NominalRuntimeTests: Sendable {
         #expect(try 跑(source) == ["计数{名: 甲, 数: 2}"])
     }
 
+    @Test func 析构体在语句边界排空() throws {
+        let source = """
+            {资源}
+            名: String = ""
+
+            ((资源))
+            deinit|self() -> ():
+                print("析构")
+                return
+
+            main|func() -> ():
+                var a = 资源()
+                a.名 = "甲"
+                a = 资源()
+                print("体")
+                return
+            """
+        #expect(try 跑(source) == ["析构", "体"])
+    }
+
     @Test func 裸值匹配按字面量与通配() throws {
         let source = """
             main|func() -> ():

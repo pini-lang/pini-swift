@@ -385,7 +385,7 @@ entry = "tests"
 | 值面 | 值按 `IrTypeClass` 分类；七张表与下标；计数表与析构队列；`adopt` 与 `releaseOld` 执行；语句边界排空 | 直测：表下标往返、份额加代与旧值归还、队列按投递序在边界排空；`swift test` 新增用例全绿、既有失败不增。端到端的 `deinit` 与 `cow` 分别归名义面与聚合面，不在本批兑现 |
 | 指令面 | 指令集补齐到类别码覆盖：`match` 与 `try` 的标签布局、`for-in` 的字典与集合两支、字段读写、名义与容器与闭包构造；写槽新鲜账随槽销（同址覆写作废旧账） | 声明射程内 `gap` 为零；既有失败不增 |
 | 聚合面 | `last`、`pop`、`append`；`slice`；字符串族余项（插值、切片、查找）；嵌套下标写 | `cow`、`slice`、`stdlib-*` 的 golden 逐字节相同；`tuple`、`collections`、`dict-set`、`for`、`multidim`、`optional`、`optional-sugar` 已绿 |
-| 名义面 | 析构体的执行与份额排空；命名内建表（`sqrt` 一类按名调用的内建）；给定实例；弱、无主、惰性 | `deinit`、`struct`、`trait`、`lazyref` 的 golden 逐字节相同；`object`、`enum*`、`match`、`validated-match` 已绿 |
+| 名义面 | 弱引用与无主引用；惰性引用；给定实例 | `deinit`、`lazyref`、`trait` 的 golden 逐字节相同；`object`、`struct`、`enum*`、`match`、`validated-match` 已绿 |
 | 闭包面 | 捕获盒与捕获栈；闭包与函数值；间接调用；逃逸闭包在创建者返回后仍可读、改写对外可见 | `closures`、`higher-order`、`lambda-typed`、`lambda` 的 golden 逐字节相同；逃逸用例两侧同读数 |
 | 调试面 | `debugHook` 按指令回调；暂停点、调用栈与变量（槽号到名字的反查表在翻译期建）；单步；DAP 与 REPL 接线 | 断点命中、单步与变量视图可用；无钩子时不产生额外指令 |
 
