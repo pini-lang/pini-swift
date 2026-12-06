@@ -48,6 +48,7 @@ struct ValueTablesTests: Sendable {
         var 次序: [String] = []
         表.drain { 记录 in
             次序.append(表.typeName(of: 记录) ?? "?")
+            return false
         }
         #expect(次序 == ["甲", "乙"])
         #expect(表.drained.count == 2)
@@ -77,7 +78,7 @@ struct ValueTablesTests: Sendable {
         #expect(表.strongCount(元素) == 0)
 
         var 排空: [String] = []
-        表.drain { 记录 in 排空.append(表.typeName(of: 记录) ?? "?") }
+        表.drain { 记录 in 排空.append(表.typeName(of: 记录) ?? "?"); return false }
         #expect(排空 == ["元素"])
     }
 

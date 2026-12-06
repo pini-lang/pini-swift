@@ -46,6 +46,10 @@ enum Instruction {
     case makeOptional(slot: Int, payload: Int, isSome: Bool)
     /// 枚举用例构造：载荷连续落在 base..<base+count，标签取自声明序。
     case makeEnum(slot: Int, caseName: String, tag: Int, elementBase: Int, count: Int)
+    /// 弱引用构造：目标必须是记录。
+    case makeWeak(slot: Int, target: Int)
+    /// 弱引用读：目标活着给 `some(记录)`，已释放给 `none`。
+    case weakValue(slot: Int, source: Int)
     /// 具名内建：参数连续落在 base..<base+count，实参不含接收者。
     case builtinCall(slot: Int, name: String, base: Int, count: Int)
     /// 名义构造：字段按声明序取零值，字段名与种类随记录进表。
@@ -60,8 +64,8 @@ enum Instruction {
     case tagOf(slot: Int, source: Int)
     /// 带标签值的第 `index` 个载荷。
     case payloadOf(slot: Int, source: Int, index: Int)
-    /// 返回：slot 为 -1 表示空返回。
-    case returnValue(slot: Int)
+    /// 返回：slot 为 -1 表示空返回；`adopt` 为移交时该槽的份额已交给调用方，出口不再归还。
+    case returnValue(slot: Int, adopt: IRAdopt)
     /// 语句边界：调试回调挂在这里，份额排空后续也落在这里。
     case stmtEnd
     case panic(message: String)
@@ -74,6 +78,10 @@ struct FunctionCode {
     var instructions: [Instruction] = []
     /// 帧内槽数：声明槽在前，临时槽从其后起算。
     var frameSize: Int = 0
+    /// 形参个数：形参槽是借来的，出口不归还。
+    var paramCount: Int = 0
+    /// 声明槽总数：出口只归还这一段，临时槽持的是借来的值。
+    var declCount: Int = 0
     /// 与指令同序的源位置：由语句边界带入，语句内所有指令继承它；缺口指令同样带位置。
     var positions: [SourceLocation?] = []
     /// 翻译期记下的缺口；非空即表示本函数不可执行。
@@ -131,9 +139,11 @@ final class Translator {
             firstTemp: declSlots)
         bindParameters(function, on: emitter)
         emitter.emitBlock(function.body)
-        emitter.append(.returnValue(slot: -1))
+        emitter.append(.returnValue(slot: -1, adopt: .none))
         var code = emitter.code
         code.frameSize = max(emitter.nextDecl, emitter.peakTemp)
+        code.paramCount = function.params.count
+        code.declCount = emitter.nextDecl
         code.gapMessage = emitter.gapMessage
         return code
     }
@@ -388,17 +398,17 @@ private final class Emitter {
             // 延迟体不在原位发射：登记到本层，出口处按逆序展开。
             defers[defers.count - 1].append(body)
 
-        case .returnStmt(let value, _):
+        case .returnStmt(let value, let adopt):
             if let value {
                 let temp = takeTemps(1)
                 emitExpr(value, target: temp)
                 // 先求值再展开延迟体：返回值占着水位，延迟体的临时槽不会落到它上面。
                 emitDeferred(from: 0, exit: true)
-                append(.returnValue(slot: temp))
+                append(.returnValue(slot: temp, adopt: adopt))
                 releaseTemps(to: temp)
             } else {
                 emitDeferred(from: 0, exit: true)
-                append(.returnValue(slot: -1))
+                append(.returnValue(slot: -1, adopt: .none))
             }
 
         case .fieldStore(let subject, let slot, let value, _, let adopt, let releaseOld):
@@ -669,6 +679,24 @@ private final class Emitter {
             }
             append(.makeSet(slot: target, base: base, count: elements.count))
             releaseTemps(to: base)
+
+        case .weakRefConstruct(let operand, _):
+            let temp = takeTemps(1)
+            emitExpr(operand, target: temp)
+            append(.makeWeak(slot: target, target: temp))
+            releaseTemps(to: temp)
+
+        case .weakRefValue(let value, _):
+            let temp = takeTemps(1)
+            emitExpr(value, target: temp)
+            append(.weakValue(slot: target, source: temp))
+            releaseTemps(to: temp)
+
+        case .unownedRefConstruct(let value, _):
+            emitExpr(value, target: target)
+
+        case .unownedRefValue(let value, _):
+            emitExpr(value, target: target)
 
         case .optionalConstruct(let isSome, let payload, _):
             if isSome, let payload {

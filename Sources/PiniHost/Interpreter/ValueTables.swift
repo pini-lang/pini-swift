@@ -221,13 +221,14 @@ final class ValueTables {
     }
 
     /// 语句边界排空：按投递序交出记录，析构体跑完再放字段。
-    /// 析构体自己也可能归还别的记录，故排到队列空为止。
-    func drain(_ body: (Value) -> Void) {
+    /// 返回真表示调用方接下这条记录（要跑析构体），字段留给它，这里不再清。
+    func drain(_ body: (Value) -> Bool) {
         while !deinitQueue.isEmpty {
             let index = deinitQueue.removeFirst()
             guard records.indices.contains(index), records[index].count == 0 else { continue }
             drained.append(index)
-            body(.record(index))
+            let taken = body(.record(index))
+            guard !taken else { continue }
             let fields = records[index].fields
             records[index].fields.removeAll()
             for (_, field) in fields { release(field) }

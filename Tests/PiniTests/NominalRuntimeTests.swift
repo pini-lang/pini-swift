@@ -140,7 +140,7 @@ struct NominalRuntimeTests: Sendable {
                 print("体")
                 return
             """
-        #expect(try 跑(source) == ["析构", "体"])
+        #expect(try 跑(source) == ["析构", "体", "析构"])
     }
 
     @Test func 裸值匹配按字面量与通配() throws {

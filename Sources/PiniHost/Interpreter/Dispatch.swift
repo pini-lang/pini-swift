@@ -69,11 +69,14 @@ final class Dispatch {
 
     /// 返回：先取值、再截槽，最后写回调用方。
     /// 顺序不能换：截槽之后被调帧的槽已不在逻辑长度内。
-    private func doReturn(value: Value) throws {
+    private func doReturn(value: Value, from: Int = -1, adopt: IRAdopt = .none) throws {
         guard let done = frames.popLast() else { return }
+        releaseSlots(of: done, skipping: adopt == .take ? from : -1)
+        // 出口归还的份额可能就地把计数减到零：这里补一次排空，析构体才不会丢。
+        drainDeinitQueue()
         slots.popFrame(base: done.slotBase)
         guard !frames.isEmpty else {
-            result = value
+            if done.returnSlot == -1 { result = value }
             halted = true
             return
         }
@@ -85,10 +88,12 @@ final class Dispatch {
     // MARK: - 循环
 
     private func loop() throws {
-        while !halted && !frames.isEmpty {
+        while !pendingDeinit.isEmpty || (!halted && !frames.isEmpty) {
             if let job = pendingDeinit.first {
                 pendingDeinit.removeFirst()
-                try pushFrame(function: job.function, args: [job.record], returnSlot: -1)
+                // 析构帧用 -2 的返回槽：它没有调用方，结果也不覆盖顶层返回值。
+                halted = false
+                try pushFrame(function: job.function, args: [job.record], returnSlot: -2)
                 continue
             }
             let top = frames.count - 1
@@ -168,16 +173,11 @@ final class Dispatch {
                 throw RuntimeError.assertionFailed(
                     message: text, location: IRExecutor.noLocation)
             }
-        case .returnValue(let slot):
-            try doReturn(value: slot < 0 ? .null : slots.read(base + slot))
+        case .returnValue(let slot, let adopt):
+            try doReturn(
+                value: slot < 0 ? .null : slots.read(base + slot), from: slot, adopt: adopt)
         case .stmtEnd:
-            tables.drain { record in
-                guard case .record = record,
-                    let name = tables.typeName(of: record),
-                    let function = deinitFunctions[name]
-                else { return }
-                pendingDeinit.append((function, record))
-            }
+            drainDeinitQueue()
         case .makeArray(let slot, let elementBase, let count):
             var items: [Value] = []
             items.reserveCapacity(count)
@@ -217,6 +217,19 @@ final class Dispatch {
                 if !items.contains(element) { items.append(element) }
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindSet, items: items))
+        case .makeWeak(let slot, let target):
+            slots.write(base + slot, tables.makeWeak(target: slots.read(base + target)))
+        case .weakValue(let slot, let source):
+            guard case .weakRef(let index) = slots.read(base + source) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "弱引用读：值不是弱引用", location: IRExecutor.noLocation)
+            }
+            if let target = tables.weakTarget(index) {
+                slots.write(
+                    base + slot, .tagged(tag: 0, payloads: [.record(target)], name: "some"))
+            } else {
+                slots.write(base + slot, .tagged(tag: 1, payloads: [], name: "none"))
+            }
         case .builtinCall(let slot, let name, let argumentBase, let count):
             guard let builtin = RuntimeOps.namedBuiltins[name] else {
                 throw RuntimeError.invalidOperation(
@@ -313,6 +326,26 @@ final class Dispatch {
         case .gap(let message):
             throw RuntimeError.invalidOperation(
                 reason: "解释后端缺口：\(message)", location: IRExecutor.noLocation)
+        }
+    }
+
+    /// 排空析构队列：有析构体的记录转成待办帧，其余当场放字段。
+    private func drainDeinitQueue() {
+        tables.drain { record in
+            guard case .record = record,
+                let name = tables.typeName(of: record),
+                let function = deinitFunctions[name]
+            else { return false }
+            pendingDeinit.append((function, record))
+            return true
+        }
+    }
+
+    /// 帧出口归还声明槽：移交出去的返回槽跳过，其余逐个归还。
+    private func releaseSlots(of frame: Frame, skipping taken: Int) {
+        let code = program[frame.function]
+        for offset in code.paramCount..<code.declCount where offset != taken {
+            tables.release(slots.read(frame.slotBase + offset))
         }
     }
 
