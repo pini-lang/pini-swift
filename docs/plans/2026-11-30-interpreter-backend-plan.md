@@ -332,7 +332,7 @@ entry = "tests"
 |---|---|---|
 | 路线 | 照形态倒灌 | 形态已在自举侧压过八十五项语料，宿主按形态落，不另设计 |
 | 值面 | 值即表下标 | 值里只存下标，值拷贝不改计数；份额只由 `adopt` 与 `releaseOld` 动，`deinit` 时机因此可判 |
-| 宿主独有能力 | 搁置并发与 FFI | 两者是语言之外的能力，形态里没有对应物；另立项 |
+| 宿主独有能力 | 本版不兑现并发与 FFI | 两者是语言之外的能力，形态里没有对应物；预定目标与判据见 **并发与 FFI：预定目标** |
 | 门禁 | 基线不动，收口后一次性重取 | 中途改基线会把已知失败与新回归混成一张表，判据随之失效 |
 
 注意 「值即表下标」不是把自举的 `EvalValue` 抄成 Swift 枚举：分类照 `IrTypeClass`，载体是表加下标；标量、文本、带标签值与元组仍按值持载荷。
@@ -401,12 +401,36 @@ DAP 适配器与 `pini debug` 都只走这一个钩子：`stopped` 事件、断�
 
 ### 台账处置
 
-并发九行、FFI 八行在收口重取时改处置，写成「随执行线」或「保留差异」，不许写「通过」。两族的符号仍在语言面（`=>`、`await`、`Future`、`|foreign`），宿主暂时不兑现，故差异行必须带原因，不能只写分叉。
+并发九行、FFI 八行在收口重取时改处置，写成「随执行线」或「保留差异」，不许写「通过」。两族的符号仍在语言面（`=>`、`await`、`Future`、`|foreign`），本版不兑现，故差异行必须带原因，不能只写分叉。
+
+这两族的差异是**有期限的**：兑现路径与判据见 **并发与 FFI：预定目标**，兑现后这十七行改「通过」，差异行随之删掉。
+
+### 并发与 FFI：预定目标
+
+两族都是语言面符号（`=>`、`await`、`Future`、`cancel`、`|detach`、`|foreign`、`*T`）。本版按 **取向** 不兑现；兑现路径如下，逐项落完即改台账处置。
+
+**两侧都不另写调度器**：运行时段已有 `pini_task_*` 全套（spawn、join、join_all、join_within、cancel、detach、is_cancelled、yield、frame、await、scope_close），它们本身就是 `runtime-api` 里的 `|foreign` 声明 —— 所以**并发以 FFI 为前置**，自举侧尤其如此：任务族连符号都调不到，谈不上挂起。
+
+宿主现况：`Value.future` 与 `FutureValue` 的取消树还在；`libcShims` 有 malloc、free、memcpy、strlen、strcmp、toCString 一族；`CHeaderTranslator` 与宏求值在构建期可用。缺的是动态加载器、指针四条指令、`join` 与 `detach`、异步派发。
+
+自举现况：`|foreign` 的调用编不出来，故射程停在 `--target backend_eval`；`join` 与 `detachStmt` 只在契约表里登记，没有指令码。`ir` 包自身就在 `floatConstantText` 里调 `unsafe pini_double_bits`，那是第一个真实调用点。
+
+| 项 | 宿主侧目标 | 自举侧目标 | 判据 |
+|---|---|---|---|
+| 动态加载 | 落 `FFILoader`：按 `[ffi].search_paths` 与 `libs` 找 `lib<名>.{dylib,so}`，dlsym 取符号，按签名拆参装箱；libc 命中 `libcShims`，不查库 | `[块\|foreign]` 的声明编成「名字 + 签名」符号表，调用点编成取址、拆参、调用、装回；首批只支持 libc 一族 | 宿主 `ffi-handle`、`ffi-handwritten` 与指针面同批同 golden；自举 `--target ir` 全绿 |
+| 指针面 | `addressOfVar`、`pointerLoad`、`pointerStore`、`foreignDataAddress` 四条指令；`*T` 与槽地址互转只在 `unsafe` 面可达 | 同一组节点编成指针指令，越界与类型由检查面拦 | `ffi` 的 `&x`、load、store 一组读数两通道相同 |
+| 回调桥 | 顶层函数经 `cFunctionAddress` 传成 C 函数指针；C 回调进来按签名拆包后调解释器，回调期间共享同一份值表 | 先只做「传出」方向：顶层函数编成可被 C 调用的入口；「进来」一侧押后 | 宿主 `ffi-string-callback` 逐字节同 golden；回调里的值不另开表 |
+| 任务族 | 调用点按被调者 `isAsync` 发 `future`（`pini_task_spawn`）；`join` 按 `JoinForm` 分 `pini_task_await` 与 `pini_task_join`；`cancel`、`isCancel`、`joinAll`、`joinWithin`、`sleep` 按名内建接同一族；`\|detach` 接 `pini_task_detach`；值表跨任务共用一份 | 同一组节点与形态，指令码各自登记，值表同样共用 | 宿主 `concurrency-*` 八例逐字节同 golden；自举侧 `--target backend_eval` 与发射通道逐例同结论 |
+| 帧序列化 | 帧的槽区、程序计数器、捕获表与返回槽写进 `pini_task_frame` 的缓冲，恢复时读回；取消树的父子关系不随帧走 | 帧已是七项扁平记录，补「写进任务帧 / 读回」两条，捕获栈下标随帧走 | `concurrency-await` 与 `concurrency-cancel` 在挂起后恢复的读数与不挂起一致 |
+
+顺序固定：**先 FFI 后并发**，两侧都如此；宿主先于自举，因为自举侧要拿宿主的两通道对照。两侧的 FFI 可以并行，但每侧的并发都以本侧 FFI 通过为开工条件。
+
+兑现判据两条，机械可验：`tests/parity/runtime.tsv` 的并发九行、FFI 八行由「随执行线」「保留差异」改「通过」；`examples/gate-baseline.tsv` 里对应的十二条移出已知失败。
+
+保留差异只允许两类：变参调用（`ffi-varargs-handle`）与 f64 回调（`ffi-f64-callback`）。`concurrency` 那一行的「宿主≠原生（异文）」按当时读数复核：纯属措辞差异就删掉该行，带语义差异就改写成差异行并写明原因。
 
 ### 不属本版
 
-- 并发：挂起级要显式帧栈可序列化，宿主还要重建调度与挂起点；另立项，触发条件是并发族进自举。
-- FFI：`|foreign` 的解析面与回调桥；另立项，触发条件是自举侧开始解析外部符号。
 - LSP 与 REPL 的增量降载：与倒灌无依赖，按各自计划走。
 
 外派（记录在此，避免误当本批缺口）：规范第 12 章的递归条款仍待补，措辞须把「帧数上限」与「栈余量」分开写；本版 **外派待办** 表其余各项与倒灌无依赖。
@@ -414,7 +438,7 @@ DAP 适配器与 `pini debug` 都只走这一个钩子：`stopped` 事件、断�
 ## 判据
 
 - 依赖面：`tests/architecture/check-deps.py` 一条，`backend-eval` 的直接依赖不得有 `syntax`、`semantics`、`module-loader`；判据带阳性对照，抽取式失灵即判红。传递闭包不判，理由见 **终态目录**。
-- 一致性：`test --backend=eval` 与发射通道逐例同结论。射程现为 `--target backend_eval`。工作区级射程今天越过 `syntax`（一百二十二项）与 `semantics`（四百二十一项），下一堵墙是 `|foreign`——`ir` 包自身就在 `floatConstantText` 里调 `unsafe pini_double_bits`，首版不解析，跑到 `--target ir` 报「值不可调用」。故射程按 target 计，不按工作区计。命名内建表按工作区实际用到的名字增项，不追求与语义表等长。`--target` 按包筛测试目标，不兼通道选择，两者不混用。
+- 一致性：`test --backend=eval` 与发射通道逐例同结论。射程现为 `--target backend_eval`。工作区级射程今天越过 `syntax`（一百二十二项）与 `semantics`（四百二十一项），下一堵墙是 `|foreign`——`ir` 包自身就在 `floatConstantText` 里调 `unsafe pini_double_bits`，首版不解析，跑到 `--target ir` 报「值不可调用」（越过这堵墙的路径见 **并发与 FFI：预定目标**）。故射程按 target 计，不按工作区计。命名内建表按工作区实际用到的名字增项，不追求与语义表等长。`--target` 按包筛测试目标，不兼通道选择，两者不混用。
 - 诊断口径：`evalGap` 只报 IR 类别码；指令码走 `evalGapInstruction`、算子码走 `evalGapOperator`，三者措辞分开。此前三种码共用一句话，把右移算子码读成了可选构造的类别码。
 - 断言与报告：失败用例在两条通道上组头、失败行、汇总同形，退出码相同。
 - 析构：带 `deinit` 输出的用例在两条通道上逐例同输出，次序不得对调。
