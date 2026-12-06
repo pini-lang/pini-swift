@@ -183,6 +183,46 @@ struct InterpreterRuntimeTests: Sendable {
         #expect(try 跑(source) == ["ab"])
     }
 
+    @Test func 混合签名按寄存器类别分置() throws {
+        let source = """
+            [libc|foreign]
+            ldexp: (F64, I32,) -> (F64,)
+
+            main|func() -> ():
+                print(unsafe ldexp(3.0, 2))
+                return
+            """
+        #expect(try 跑(source) == ["12.0"])
+    }
+
+    @Test func 同一函数取两次地址复用一份桩() throws {
+        let source = """
+            [libc|foreign]
+            toCString: (String,) -> (*U8,)
+            free: (*U8,) -> ()
+            qsort: (*U8, U64, U64, (*U8, *U8,) -> (I32,),) -> ()
+
+            比较字节|func(左: *U8, 右: *U8,) -> (I32,):
+                if unsafe load(左) < unsafe load(右):
+                    return -1
+                if unsafe load(左) > unsafe load(右):
+                    return 1
+                return 0
+
+            main|func() -> ():
+                var a = unsafe toCString("ba")
+                unsafe qsort(a, 2, 1, 比较字节)
+                print(fromCString(a))
+                var b = unsafe toCString("dc")
+                unsafe qsort(b, 2, 1, 比较字节)
+                print(fromCString(b))
+                unsafe free(a)
+                unsafe free(b)
+                return
+            """
+        #expect(try 跑(source) == ["ab", "cd"])
+    }
+
     @Test func 异步调用急切派发并可等待() throws {
         let source = """
             慢|func(_n: I32,) => (I32,):

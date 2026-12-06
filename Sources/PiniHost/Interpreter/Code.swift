@@ -39,8 +39,13 @@ enum Instruction {
     /// 等待任务落定：结果归一成 `Result` 写回槽，错误变成数据。
     case join(slot: Int, future: Int)
     /// 脱离父任务：只解除父子关系，不等结果、不取消。
-    case detach(slot: Int)    /// 外部数据符号的地址：结果是 `*T`，不是值的快照。
+    /// 脱离父任务：只解除父子关系，不等结果、不取消。
+    case detach(slot: Int)
+    /// 外部数据符号的地址：结果是 `*T`，不是值的快照。
     case foreignData(slot: Int, name: String, type: IRType)
+    /// 顶层函数的 C 地址：结果是 `*T` 形态的裸地址，C 侧可直接调用。
+    /// 桩按函数签名只绑一次，绑定在本次执行内不解 —— C 把地址留到后续调用里用也成立。
+    case cFunctionAddress(slot: Int, function: Int, type: IRType)
     /// 默认实例取用：类型名与构造体下标；首次跑构造体，之后按名取副本。
     case given(slot: Int, function: Int, typeName: String)
     /// 写文件：路径与内容各一槽，整份截断写；失败即陷阱，无返回值。
@@ -1386,14 +1391,22 @@ private final class Emitter {
             let function = translateClosureBody(paramNames, captures, body)
             append(.makeClosure(slot: target, function: function, captures: sources))
 
-        // 函数值与函数地址同形：C 要的是地址，解释器交出去的是可调用体，
-        // 地址由回调桥在调用点按签名提供 —— 这里不另造一套。
-        case .functionValue(let name, _), .cFunctionAddress(let name, _):
+        // 函数值走闭包：`{code, env}` 胖指针，供 Pini 侧间接调用。
+        case .functionValue(let name, _):
             guard let index = indices[name] else {
                 markGap("函数值：未找到 \(name)")
                 return
             }
             append(.makeClosure(slot: target, function: index, captures: []))
+
+        // 函数地址给 C：桩由回调桥按签名提供，C 拿到的必须是能直接调的裸地址。
+        // 与函数值分开：那条路的闭包是 Pini 自己调的，C 不认它的形态。
+        case .cFunctionAddress(let name, let type):
+            guard let index = indices[name] else {
+                markGap("函数地址：未找到 \(name)")
+                return
+            }
+            append(.cFunctionAddress(slot: target, function: index, type: type))
 
         case .indirectCall(let callee, let arguments, _):
             let calleeSlot = takeTemps(1)

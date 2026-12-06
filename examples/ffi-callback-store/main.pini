@@ -1,0 +1,23 @@
+; FFI 边界：顶层函数交成 C 函数指针，C 先存下来，下一次调用里再调它（当场回调见 ffi-string-callback.pini）。
+; 运行：pini run examples/ffi-callback-store（目录模式，读物清单里的 [ffi]）。
+; 预期：5 与 16.0 —— 两次调用之间地址一直有效，不是「只在本次调用内可用」。
+[ffiret|foreign]
+ffi_store_add: ((I32, I32,) -> (I32,),) -> () ; 存起来，本次调用不调
+ffi_call_add: (I32, I32,) -> (I32,) ; 调上一次存下的那个
+ffi_store_sq: ((F64,) -> (F64,),) -> ()
+ffi_call_sq: (F64,) -> (F64,)
+
+相加|func(_a: I32, _b: I32,) -> (I32,):
+    return _a + _b
+
+平方|func(_x: F64,) -> (F64,):
+    return _x * _x
+
+main|func() -> ():
+    ; 整数约定：取地址、存下、另起一次调用再调
+    unsafe ffi_store_add(相加)
+    print(unsafe ffi_call_add(2, 3))
+    ; 浮点约定：同一个函数再取一次地址，拿到的是同一份桩
+    unsafe ffi_store_sq(平方)
+    print(unsafe ffi_call_sq(4.0))
+    return

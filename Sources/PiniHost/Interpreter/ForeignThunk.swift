@@ -17,12 +17,11 @@ enum ForeignThunk {
         invokeCallback: @escaping (Int, [Value]) throws -> Value
     ) throws -> ([Value]) throws -> Value {
         let paramKinds = try params.enumerated().map { index, type -> Kind in
-            // 浮点回调走向量寄存器，而桩是整数约定：这类签名在解释器上没有可用的桥。
+            // 回调桩只有两套约定：全整数与指针，或全浮点。混编的签名没有对应的桩。
             if case .callback(let callbackParams, let callbackReturn) = type {
-                if callbackParams.contains(.f64) || callbackReturn == .f64 {
+                if callbackConvention(params: callbackParams, returnType: callbackReturn) == nil {
                     throw RuntimeError.invalidOperation(
-                        reason: "解释器暂不支持含 F64 的回调：浮点走向量寄存器，回调桩是整数约定；"
-                            + "这条在 run-llvm 上可用（\(name)）",
+                        reason: "解释器不支持整数与浮点混编的回调签名：第 \(index + 1) 个（\(name)）",
                         location: location)
                 }
             }
@@ -57,8 +56,9 @@ enum ForeignThunk {
                 return makeFloatThunk(
                     symbol: sym, asFloat: true, name: name, paramKinds: paramKinds, location: location)
             }
-            throw RuntimeError.invalidOperation(
-                reason: "FFI 裸绑定暂不支持 GPR 与浮点混合签名：\(name)", location: location)
+            return makeMixedThunk(
+                symbol: sym, name: name, params: params, paramKinds: paramKinds, retKind: retKind,
+                retElemType: retElemType, location: location, invokeCallback: invokeCallback)
         }
 
         // GPR 路径（整数 / 指针 / void）
@@ -71,33 +71,23 @@ enum ForeignThunk {
             }
             var cargs: [UInt64] = []
             var owned: [UnsafeMutableRawPointer] = []
-            var boundSlots: [Int] = []
+            var boundSlots: [(slot: Int, convention: CallbackBridge.Convention)] = []
             defer {
                 for buffer in owned { free(buffer) }
-                for slot in boundSlots { CallbackBridge.unbind(slot: slot) }
+                for entry in boundSlots {
+                    CallbackBridge.unbind(slot: entry.slot, convention: entry.convention)
+                }
             }
             for (index, arg) in args.enumerated() {
                 let type = params[index]
                 if case .callback(let callbackParams, let callbackReturn) = type {
                     // 回调：占一个桩位，把 C 要的地址放进去。绑定只活到本次调用结束 ——
                     // C 把地址存下来在别的调用里用，属于不支持的情形。
-                    guard case .closure(let closureIndex) = arg else {
-                        throw RuntimeError.typeMismatch(
-                            expected: type.describe(), got: String(describing: arg), location: location)
-                    }
-                    guard
-                        let bound = CallbackBridge.bind(
-                            params: callbackParams.map { $0.irType },
-                            returnType: callbackReturn?.irType,
-                            body: { values in try invokeCallback(closureIndex, values) })
-                    else {
-                        throw RuntimeError.invalidOperation(
-                            reason: "同一次调用里同类回调最多 \(CallbackBridge.slotCount) 路（\(name)）；"
-                                + "C 侧没有上下文区分两个同类指针",
-                            location: location)
-                    }
-                    boundSlots.append(bound.slot)
-                    cargs.append(UInt64(UInt(bitPattern: bound.address)))
+                    let address = try callbackArgument(
+                        arg, declared: type, params: callbackParams, returnType: callbackReturn,
+                        name: name, location: location, invokeCallback: invokeCallback,
+                        bound: &boundSlots)
+                    cargs.append(address)
                     continue
                 }
                 if case .cString = type {
@@ -166,6 +156,137 @@ enum ForeignThunk {
                 return .float(r)
             }
         }
+    }
+
+    // MARK: - 混合签名
+
+    /// 混合签名：整数与指针、浮点各占一类寄存器，两类在各自类别内按序分配。
+    /// 故把两类实参分开摆即可覆盖全部混合签名，只有返回类别要分两份入口。
+    /// 八参以上走栈，与本通道的上限同口径，不在此处扩。
+    private static func makeMixedThunk(
+        symbol sym: UnsafeMutableRawPointer, name: String, params: [FFIType], paramKinds: [Kind],
+        retKind: Kind?, retElemType: TypeAnnotation?, location: SourceLocation,
+        invokeCallback: @escaping (Int, [Value]) throws -> Value
+    ) -> ([Value]) throws -> Value {
+        typealias MixedInt =
+            @convention(c) (
+                UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64,
+                Double, Double, Double, Double, Double, Double, Double, Double
+            ) -> UInt64
+        typealias MixedFloat =
+            @convention(c) (
+                UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64,
+                Double, Double, Double, Double, Double, Double, Double, Double
+            ) -> Double
+        let intFn = unsafeBitCast(sym, to: MixedInt.self)
+        let floatFn = unsafeBitCast(sym, to: MixedFloat.self)
+        return { (args: [Value]) throws -> Value in
+            guard args.count == paramKinds.count else {
+                throw RuntimeError.argumentCountMismatch(
+                    name: name, expected: paramKinds.count, got: args.count, location: location)
+            }
+            var ints: [UInt64] = []
+            var floats: [Double] = []
+            var owned: [UnsafeMutableRawPointer] = []
+            var boundSlots: [(slot: Int, convention: CallbackBridge.Convention)] = []
+            defer {
+                for buffer in owned { free(buffer) }
+                for entry in boundSlots {
+                    CallbackBridge.unbind(slot: entry.slot, convention: entry.convention)
+                }
+            }
+            for (index, arg) in args.enumerated() {
+                let type = params[index]
+                if case .callback(let callbackParams, let callbackReturn) = type {
+                    let address = try callbackArgument(
+                        arg, declared: type, params: callbackParams, returnType: callbackReturn,
+                        name: name, location: location, invokeCallback: invokeCallback,
+                        bound: &boundSlots)
+                    ints.append(address)
+                    continue
+                }
+                if case .cString = type {
+                    ints.append(try cStringPointer(arg, owned: &owned, location: location))
+                    continue
+                }
+                if paramKinds[index] == .f64 {
+                    floats.append(try doubleValue(arg, location: location))
+                } else {
+                    ints.append(try toUInt64(arg, kind: paramKinds[index], location: location))
+                }
+            }
+            while ints.count < 8 { ints.append(0) }
+            while floats.count < 8 { floats.append(0) }
+            if retKind == .f64 {
+                let result = floatFn(
+                    ints[0], ints[1], ints[2], ints[3], ints[4], ints[5], ints[6], ints[7],
+                    floats[0], floats[1], floats[2], floats[3],
+                    floats[4], floats[5], floats[6], floats[7])
+                if let error = CallbackBridge.takePendingError() { throw error }
+                return .float(result)
+            }
+            let bits = intFn(
+                ints[0], ints[1], ints[2], ints[3], ints[4], ints[5], ints[6], ints[7],
+                floats[0], floats[1], floats[2], floats[3],
+                floats[4], floats[5], floats[6], floats[7])
+            // 回调里抛出的错误在 C 返回之后浮出来：C 没有错误通道，桥只能先记下来。
+            if let error = CallbackBridge.takePendingError() { throw error }
+            if let rk = retKind {
+                return try fromUInt64(bits, kind: rk, location: location, elemType: retElemType)
+            }
+            return .null
+        }
+    }
+
+    /// 回调签名属哪套桩：交给桥那一处判，这里只把 `FFIType` 换成 `IRType`。
+    private static func callbackConvention(
+        params: [FFIType], returnType: FFIType?
+    ) -> CallbackBridge.Convention? {
+        CallbackBridge.convention(params: params.map { $0.irType }, returnType: returnType?.irType)
+    }
+
+    /// 一个回调实参：占一个桩位、交出地址，槽位由调用方的 `defer` 归还。
+    /// 只收闭包形态的值 —— 顶层函数在 IR 里就是一个无捕获闭包。
+    private static func callbackArgument(
+        _ argument: Value, declared: FFIType, params: [FFIType], returnType: FFIType?,
+        name: String, location: SourceLocation,
+        invokeCallback: @escaping (Int, [Value]) throws -> Value,
+        bound: inout [(slot: Int, convention: CallbackBridge.Convention)]
+    ) throws -> UInt64 {
+        // 已经是 C 地址：直接交出去，不再占槽 —— 常驻绑定归取地址那一侧管，C 留着也成立。
+        if case .rawPointer(let raw) = argument {
+            return UInt64(UInt(bitPattern: raw.pointer))
+        }
+        guard case .closure(let closureIndex) = argument else {
+            throw RuntimeError.typeMismatch(
+                expected: declared.describe(), got: String(describing: argument), location: location)
+        }
+        guard let convention = callbackConvention(params: params, returnType: returnType) else {
+            throw RuntimeError.invalidOperation(
+                reason: "解释器不支持整数与浮点混编的回调签名（\(name)）", location: location)
+        }
+        guard
+            let boundSlot = CallbackBridge.bind(
+                params: params.map { $0.irType }, returnType: returnType?.irType,
+                convention: convention,
+                body: { values in try invokeCallback(closureIndex, values) })
+        else {
+            throw RuntimeError.invalidOperation(
+                reason: "同一次调用里同类回调最多 \(CallbackBridge.slotCount) 路（\(name)）；"
+                    + "C 侧没有上下文区分两个同类指针",
+                location: location)
+        }
+        bound.append((slot: boundSlot.slot, convention: convention))
+        return UInt64(UInt(bitPattern: boundSlot.address))
+    }
+
+    /// 浮点实参：钉住 `F64`，不按别的数值宽度收。
+    private static func doubleValue(_ value: Value, location: SourceLocation) throws -> Double {
+        guard case .float(let number) = value else {
+            throw RuntimeError.typeMismatch(
+                expected: "F64", got: String(describing: value), location: location)
+        }
+        return number
     }
 
     // MARK: - 类型编解码
