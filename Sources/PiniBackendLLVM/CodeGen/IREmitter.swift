@@ -5433,6 +5433,13 @@ public final class IREmitter {
                 releaseOperand(rhs, rhsValue)
                 return comparison
             }
+            if case .enumeration(let enumName) = lhsType {
+                let comparison = emitEnumComparison(
+                    op: op, lhsValue: lhsValue, rhsValue: rhsValue, enumName: enumName)
+                releaseOperand(lhs, lhsValue)
+                releaseOperand(rhs, rhsValue)
+                return comparison
+            }
             let predicate = comparePredicate(
                 op: op, operandType: lhsValue.llvmType, operandIRType: lhsType, temp: temp,
                 lhs: lhsValue, rhs: rhsValue)
@@ -5604,6 +5611,121 @@ public final class IREmitter {
         default: predicate = "eq"
         }
         return "icmp \(predicate) \(operandType) \(lhs.ssaName), \(rhs.ssaName)"
+    }
+
+    /// 枚举比较：先比用例标签，标签相同再按该用例的载荷逐格比内容。
+    ///  行不通  拿 `icmp eq` 比两只箱指针：两次独立构造必然不同址，值相同也判不等。
+    /// 分派必须落成基本块：未命中用例的载荷格是无效值，提前读它会按 ptr 解一次垃圾。
+    private func emitEnumComparison(
+        op: IRBinaryOp, lhsValue: IRValue, rhsValue: IRValue, enumName: String
+    ) -> IRValue {
+        guard let aggregate = IRType.enumeration(name: enumName).nominalAggregateSpelling,
+            let enumDecl = moduleEnums.first(where: { $0.name == enumName })
+        else {
+            fatalError("IREmitter: comparison on unregistered enum (IRLowerer guarantees)")
+        }
+        let id = builder.freshLabel()
+        let resultSlot = declareLocalSlot(named: "%enum_eq_\(id)", spelling: "i1")
+        let mismatchLabel = "enum.eq.no.\(id)"
+        let checkLabel = "enum.eq.check.\(id)"
+        let defaultLabel = "enum.eq.default.\(id)"
+        let doneLabel = "enum.eq.done.\(id)"
+
+        func loadTag(_ base: IRValue) -> String {
+            let ptr = builder.freshTemp()
+            bodyIR +=
+                builder.fmtGEP(
+                    name: ptr, aggregate: aggregate, base: base.ssaName, indices: [0, layout.enumTagSlot])
+                + "\n"
+            let value = builder.freshTemp()
+            bodyIR += builder.fmtLoad(name: value, type: "i32", ptr: ptr) + "\n"
+            return value
+        }
+
+        let lhsTag = loadTag(lhsValue)
+        let rhsTag = loadTag(rhsValue)
+        let sameTag = builder.freshTemp()
+        bodyIR += " \(sameTag) = icmp eq i32 \(lhsTag), \(rhsTag)\n"
+        bodyIR += builder.fmtCondBr(cond: sameTag, thenLabelName: checkLabel, elseLabelName: mismatchLabel)
+            + "\n"
+        bodyIR += "\(mismatchLabel):\n"
+        bodyIR += " store i1 false, ptr \(resultSlot)\n"
+        bodyIR += builder.fmtBr(labelName: doneLabel) + "\n"
+        bodyIR += "\(checkLabel):\n"
+
+        for (index, enumCase) in enumDecl.cases.enumerated() {
+            let hit = builder.freshTemp()
+            bodyIR += " \(hit) = icmp eq i32 \(lhsTag), \(enumCase.tag)\n"
+            let caseLabel = "enum.eq.case.\(id).\(index)"
+            let nextLabel = "enum.eq.check.\(id).\(index + 1)"
+            bodyIR += builder.fmtCondBr(cond: hit, thenLabelName: caseLabel, elseLabelName: nextLabel) + "\n"
+            bodyIR += "\(caseLabel):\n"
+            let verdict = emitEnumPayloadComparison(
+                aggregate: aggregate, enumCase: enumCase, lhs: lhsValue, rhs: rhsValue)
+            bodyIR += " store i1 \(verdict), ptr \(resultSlot)\n"
+            bodyIR += builder.fmtBr(labelName: doneLabel) + "\n"
+            bodyIR += "\(nextLabel):\n"
+        }
+
+        // 标签落在任何用例之外：构造面产不出这种值，按相等收口，不另造语义。
+        bodyIR += builder.fmtBr(labelName: defaultLabel) + "\n"
+        bodyIR += "\(defaultLabel):\n"
+        bodyIR += " store i1 true, ptr \(resultSlot)\n"
+        bodyIR += builder.fmtBr(labelName: doneLabel) + "\n"
+        bodyIR += "\(doneLabel):\n"
+        let loaded = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: loaded, type: "i1", ptr: resultSlot) + "\n"
+        guard op == .notEqual else {
+            return IRValue(llvmType: "i1", ssaName: loaded)
+        }
+        let inverted = builder.freshTemp()
+        bodyIR += " \(inverted) = xor i1 \(loaded), true\n"
+        return IRValue(llvmType: "i1", ssaName: inverted)
+    }
+
+    /// 用例载荷逐格比较：沿用比较谓词既有口径（串先比长度再 `memcmp`，浮点走 `fcmp`），
+    /// 其余按 LLVM 拼写直接 `icmp eq`。空载荷用例答常量 `true`。
+    private func emitEnumPayloadComparison(
+        aggregate: String, enumCase: IREnumCase, lhs: IRValue, rhs: IRValue
+    ) -> String {
+        var verdict: String?
+        for (slot, payloadType) in enumCase.payloadTypes.enumerated() {
+            let spelling = payloadType.llvmSpelling
+            func loadSlot(_ base: IRValue) -> IRValue {
+                let ptr = builder.freshTemp()
+                bodyIR +=
+                    builder.fmtGEP(
+                        name: ptr, aggregate: aggregate, base: base.ssaName,
+                        indices: [0, layout.enumPayloadSlot(of: slot)])
+                    + "\n"
+                let value = builder.freshTemp()
+                bodyIR += builder.fmtLoad(name: value, type: spelling, ptr: ptr) + "\n"
+                return IRValue(llvmType: spelling, ssaName: value)
+            }
+            let left = loadSlot(lhs)
+            let right = loadSlot(rhs)
+            let predicate: String
+            if spelling == "i8*" {
+                predicate = comparePredicate(
+                    op: .equal, operandType: spelling, operandIRType: payloadType, temp: builder.freshTemp(),
+                    lhs: left, rhs: right)
+            } else if spelling == "double" {
+                predicate =
+                    "fcmp oeq double \(left.ssaName), \(right.ssaName)"
+            } else {
+                predicate = "icmp eq \(spelling) \(left.ssaName), \(right.ssaName)"
+            }
+            let term = builder.freshTemp()
+            bodyIR += " \(term) = \(predicate)\n"
+            if let previous = verdict {
+                let merged = builder.freshTemp()
+                bodyIR += " \(merged) = and i1 \(previous), \(term)\n"
+                verdict = merged
+            } else {
+                verdict = term
+            }
+        }
+        return verdict ?? "true"
     }
 
     /// 无符号整数类型：LLVM 的 `i8` / `i64` 同形，符号性只能由运算指令带出来。
