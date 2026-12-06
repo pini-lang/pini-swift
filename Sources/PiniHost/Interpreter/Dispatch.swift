@@ -165,12 +165,118 @@ final class Dispatch {
             try doReturn(value: slot < 0 ? .null : slots.read(base + slot))
         case .stmtEnd:
             tables.drain { record in onDeinit?(record) }
+        case .makeArray(let slot, let elementBase, let count):
+            var items: [Value] = []
+            items.reserveCapacity(count)
+            for offset in 0..<count { items.append(slots.read(base + elementBase + offset)) }
+            slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: items))
+        case .makeTuple(let slot, let labels, let elementBase, let count):
+            var elements: [Value] = []
+            elements.reserveCapacity(count)
+            for offset in 0..<count { elements.append(slots.read(base + elementBase + offset)) }
+            slots.write(base + slot, .tuple(labels: labels, elements: elements))
+        case .subscriptGet(let slot, let container, let index):
+            let element = try readElement(at: slots.read(base + index), of: slots.read(base + container))
+            slots.write(base + slot, element)
+        case .subscriptSet(let slot, let index, let value, let adopt):
+            try writeElement(
+                at: slots.read(base + index), intoSlot: base + slot,
+                value: slots.read(base + value), adopt: adopt)
+        case .length(let slot, let source):
+            slots.write(base + slot, .int(try count(of: slots.read(base + source))))
+        case .tupleItem(let slot, let source, let index):
+            guard case .tuple(_, let elements) = slots.read(base + source),
+                elements.indices.contains(index)
+            else {
+                throw RuntimeError.invalidOperation(
+                    reason: "元组成员读：序号 \(index) 越界", location: IRExecutor.noLocation)
+            }
+            slots.write(base + slot, elements[index])
+        case .forInStep(let iter, let cursor, let pattern, let done):
+            let items = tables.items(of: slots.read(base + iter)) ?? []
+            guard case .int(let position) = slots.read(base + cursor), position < items.count else {
+                frames[frames.count - 1].pc = done
+                break
+            }
+            slots.write(base + pattern, items[position])
         case .panic(let message):
             throw RuntimeError.invalidOperation(
                 reason: message, location: IRExecutor.noLocation)
         case .gap(let message):
             throw RuntimeError.invalidOperation(
                 reason: "解释后端缺口：\(message)", location: IRExecutor.noLocation)
+        }
+    }
+
+    // MARK: - 聚合
+
+    /// 下标读：数组按序号取元素、字符串按字素取字符；负下标与越界都报越界，不夹界。
+    private func readElement(at index: Value, of container: Value) throws -> Value {
+        guard case .int(let raw) = index else {
+            throw RuntimeError.invalidOperation(
+                reason: "下标必须是整数", location: IRExecutor.noLocation)
+        }
+        if case .collection = container {
+            guard let items = tables.items(of: container) else {
+                throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
+            }
+            guard raw >= 0, raw < items.count else {
+                throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
+            }
+            return items[raw]
+        }
+        if case .string(let text) = container {
+            let total = GraphemeCursor.count(of: text)
+            guard raw >= 0, raw < total else {
+                throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
+            }
+            return .char(String(GraphemeCursor.character(in: text, at: raw)))
+        }
+        throw RuntimeError.invalidOperation(
+            reason: "下标读的接收者必须是数组、字典、集合或字符串",
+            location: IRExecutor.noLocation)
+    }
+
+    /// 下标写：共享的容器先分裂再改，槽改指新盒；旧元素归还，新元素按 `adopt` 接份额。
+    private func writeElement(
+        at index: Value, intoSlot address: Int, value: Value, adopt: IRAdopt
+    ) throws {
+        guard case .int(let raw) = index else {
+            throw RuntimeError.invalidOperation(
+                reason: "下标必须是整数", location: IRExecutor.noLocation)
+        }
+        var container = slots.read(address)
+        guard case .collection(let box) = container, let current = tables.items(of: container) else {
+            throw RuntimeError.invalidOperation(
+                reason: "下标写的接收者必须是数组", location: IRExecutor.noLocation)
+        }
+        guard raw >= 0, raw < current.count else {
+            throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
+        }
+        var items = current
+        if tables.strongCount(container) > 1 {
+            let forked = tables.makeContainer(kind: tables.containerKind(box), items: [])
+            for item in items { _ = tables.adopt(.retain, on: item) }
+            tables.replaceItems(of: forked, with: items)
+            tables.release(container)
+            slots.write(address, forked)
+            container = forked
+        }
+        tables.release(items[raw])
+        items[raw] = tables.adopt(adopt, on: value)
+        tables.replaceItems(of: container, with: items)
+    }
+
+    private func count(of value: Value) throws -> Int {
+        switch value {
+        case .collection(let box):
+            let total = tables.items(of: .collection(box))?.count ?? 0
+            return tables.containerKind(box) == ValueTables.kindDict ? total / 2 : total
+        case .tuple(_, let elements): return elements.count
+        case .string(let text): return GraphemeCursor.count(of: text)
+        default:
+            throw RuntimeError.invalidOperation(
+                reason: "len 不支持的类型：\(value)", location: IRExecutor.noLocation)
         }
     }
 

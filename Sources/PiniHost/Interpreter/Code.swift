@@ -24,6 +24,20 @@ enum Instruction {
     case print(slot: Int)
     case printMulti(base: Int, count: Int)
     case assertCall(condition: Int, message: Int)
+    /// 数组字面量：元素连续落在 base..<base+count，结果写 slot。
+    case makeArray(slot: Int, base: Int, count: Int)
+    /// 元组构造：成员连续落在 base..<base+count，标签随构造带走。
+    case makeTuple(slot: Int, labels: [String?], base: Int, count: Int)
+    /// 下标读：容器与下标各一槽；数组与字符串共用一条，按值的形态分派。
+    case subscriptGet(slot: Int, container: Int, index: Int)
+    /// 下标写：容器所在变量槽、下标槽与值槽；共享时先分裂再写回该槽。
+    case subscriptSet(slot: Int, index: Int, value: Int, adopt: IRAdopt)
+    /// 长度：数组、字典、集合、元组与字符串（按字素计）。
+    case length(slot: Int, source: Int)
+    /// 元组成员读：序号来自降载。
+    case tupleItem(slot: Int, source: Int, index: Int)
+    /// 数组遍历一步：越界跳 done，否则把元素搬到 pattern 槽。
+    case forInStep(iter: Int, cursor: Int, pattern: Int, done: Int)
     /// 返回：slot 为 -1 表示空返回。
     case returnValue(slot: Int)
     /// 语句边界：调试回调挂在这里，份额排空后续也落在这里。
@@ -190,6 +204,8 @@ private final class Emitter {
             code.instructions[at] = .jumpIfFalse(slot: slot, target: target)
         case .jumpIfTrue(let slot, _):
             code.instructions[at] = .jumpIfTrue(slot: slot, target: target)
+        case .forInStep(let iter, let cursor, let pattern, _):
+            code.instructions[at] = .forInStep(iter: iter, cursor: cursor, pattern: pattern, done: target)
         default:
             break
         }
@@ -339,6 +355,52 @@ private final class Emitter {
                 append(.returnValue(slot: -1))
             }
 
+        case .subscriptStore(let container, let index, let value, _, let adopt):
+            guard case .load(let name, _) = container, let base = resolve(name) else {
+                markGap("下标写：仅支持变量容器")
+                return
+            }
+            let idx = takeTemps(1)
+            emitExpr(index, target: idx)
+            let val = takeTemps(1)
+            emitExpr(value, target: val)
+            append(.subscriptSet(slot: base, index: idx, value: val, adopt: adopt))
+            releaseTemps(to: idx)
+
+        case .forInStmt(let pattern, _, let kind, let iterable, let body, let step):
+            guard kind == .array else {
+                markGap("遍历：仅支持数组")
+                return
+            }
+            let iterSlot = takeTemps(1)
+            emitExpr(iterable, target: iterSlot)
+            let cursor = takeTemps(1)
+            append(.intConst(slot: cursor, value: 0))
+            let one = takeTemps(1)
+            append(.intConst(slot: one, value: 1))
+            let patternSlot = allocDecl()
+            let loopAt = here
+            let stepJump = here
+            append(.forInStep(iter: iterSlot, cursor: cursor, pattern: patternSlot, done: 0))
+            pushScope()
+            if let name = pattern.first, name != "_" {
+                bind(name, slot: patternSlot)
+            }
+            loops.append(LoopContext())
+            loops[loops.count - 1].deferDepth = defers.count
+            emitBlock(body)
+            let stepAt = here
+            if let step { emitBlock(step) }
+            append(.binary(op: .add, slot: cursor, lhs: cursor, rhs: one))
+            append(.jump(target: loopAt))
+            let endAt = here
+            let context = loops.removeLast()
+            popScope()
+            patch(stepJump, to: endAt)
+            for pending in context.breaks { patch(pending, to: endAt) }
+            for pending in context.continues { patch(pending, to: stepAt) }
+            releaseTemps(to: iterSlot)
+
         case .panicStmt(let message):
             append(.panic(message: message))
 
@@ -413,6 +475,42 @@ private final class Emitter {
             emitExpr(rhs, target: base + 1)
             append(.binary(op: .add, slot: target, lhs: base, rhs: base + 1))
             releaseTemps(to: base)
+
+        case .arrayLiteral(let elements, _):
+            let base = takeTemps(elements.count)
+            for (offset, element) in elements.enumerated() {
+                emitExpr(element, target: base + offset)
+            }
+            append(.makeArray(slot: target, base: base, count: elements.count))
+            releaseTemps(to: base)
+
+        case .subscriptGet(let container, let index, _):
+            let holder = takeTemps(1)
+            let position = takeTemps(1)
+            emitExpr(container, target: holder)
+            emitExpr(index, target: position)
+            append(.subscriptGet(slot: target, container: holder, index: position))
+            releaseTemps(to: holder)
+
+        case .lenCall(let argument):
+            let temp = takeTemps(1)
+            emitExpr(argument, target: temp)
+            append(.length(slot: target, source: temp))
+            releaseTemps(to: temp)
+
+        case .tupleConstruct(let labels, let elements, _):
+            let base = takeTemps(elements.count)
+            for (offset, element) in elements.enumerated() {
+                emitExpr(element, target: base + offset)
+            }
+            append(.makeTuple(slot: target, labels: labels, base: base, count: elements.count))
+            releaseTemps(to: base)
+
+        case .tupleIndexGet(let holder, let index, _):
+            let temp = takeTemps(1)
+            emitExpr(holder, target: temp)
+            append(.tupleItem(slot: target, source: temp, index: index))
+            releaseTemps(to: temp)
 
         case .printCall(let argument):
             let temp = takeTemps(1)
