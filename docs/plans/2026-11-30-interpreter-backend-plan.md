@@ -417,7 +417,7 @@ DAP 适配器与 `pini debug` 都只走这一个钩子：`stopped` 事件、断�
 
 宿主侧已落的部分：`FFILoader`、按签名编组的 `ForeignThunk` 与 `ForeignRuntime` 回到指令面，`foreignCall`、`foreignData`、`addressOf`、`pointerLoad`、`pointerStore` 五条指令在册；回调桥四个桩与嵌套调用接回执行循环，`cFunctionAddress` 与 `functionValue` 同形。任务族另有 `spawn`、`join`、`detach` 三条指令，值表加锁并一次运行共用一份，按名内建 `sleep`、`Error`、`CancelError`、`isCancel`、`cancel`、`joinWithin`、`joinAll` 全部应答。`pointer-address`、`ffi-handle`、`ffi-handwritten`、`ffi-string-callback` 与九个并发示例各自打出文档读数。仍缺帧序列化 —— `await` 现等价于阻塞等待，真让出与恢复不在本批；变参与句柄仍是显式拒绝。自举侧未动。
 
-自举现况：`|foreign` 的声明面与符号解析早已在（`syntax` 解析外部块，`semantics` 判 shim / 映像 / 库三种来源）。缺的只在执行面：解释后端把外来调用当成未识别的被调者。现已有 libc 一族的外来码段（`pini_parse_double`、`pini_double_bits`），`ir` 包在 `--target ir --backend=eval` 下六十项全绿，那堵墙已越过。`join` 与 `detachStmt` 仍只在契约表里登记，没有指令码。
+自举现况：`|foreign` 的声明面与符号解析早已在（`syntax` 解析外部块，`semantics` 判 shim / 映像 / 库三种来源）。缺的只在执行面：解释后端把外来调用当成未识别的被调者。现已有 libc 一族的外来码段（`pini_parse_double`、`pini_double_bits`），`ir` 包在 `--target ir --backend=eval` 下六十项全绿。十三次逐目标探测没有第二次报「值不可调用」，`backend_eval`、`ir`、`semantics`、`driver`、`hostproc`、`package`、`testkit`、`diagnostics` 与四个 `backend-*` 都在解释通道通过。`fromCString` 与 `pini_process_*` 登记为「未接入」，卡在值形态：它们要真实 C 指针，解释面的 `*T` 是槽坐标。`join` 与 `detachStmt` 仍只在契约表里登记，没有指令码。
 
 | 项 | 宿主侧目标 | 自举侧目标 | 判据 |
 |---|---|---|---|
