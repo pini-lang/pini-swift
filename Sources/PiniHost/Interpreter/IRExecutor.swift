@@ -24,6 +24,8 @@ public final class IRExecutor: DebugHookHost {
 
     private var module: IRModule?
     private var program: [FunctionCode] = []
+    /// 外来面：装配期解析一次，执行期只查表。
+    private var foreign = ForeignRuntime()
 
     public init(programBase: String? = nil, ffiConfig: FFIConfig = .default) {
         self.programBase = programBase
@@ -33,9 +35,13 @@ public final class IRExecutor: DebugHookHost {
     // MARK: - 装配与执行
 
     /// 只翻译不执行：测试收集要靠它拿到函数表，跑单条用例时再复用同一份翻译产物。
+    /// 外来符号也在这里解析 —— 装配期失败胜过首次调用点失败。
     public func prepare(module: IRModule) throws {
         self.module = module
         self.program = Translator(module: module).translateAll()
+        let runtime = ForeignRuntime()
+        try runtime.prepare(module: module, config: ffiConfig, location: IRExecutor.noLocation)
+        self.foreign = runtime
     }
 
     /// 跑模块入口。找不到 `main` 是配置错误，不是运行期陷阱。
@@ -65,7 +71,8 @@ public final class IRExecutor: DebugHookHost {
             throw RuntimeError.invalidOperation(
                 reason: "执行器尚未装配模块", location: IRExecutor.noLocation)
         }
-        let machine = Dispatch(module: module, program: program, outputSink: outputSink)
+        let machine = Dispatch(
+            module: module, program: program, foreign: foreign, outputSink: outputSink)
         machine.deinitFunctions = Translator(module: module).deinitFunctions
         machine.debugHook = debugHook
         return try machine.runCall(index: index, args: args)

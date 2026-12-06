@@ -284,6 +284,8 @@ entry = "tests"
 
 无。元组、宽容读、下标来源三项已全部收口，读数见 **现况**。扩射程时新发现的缺口按归属登记，不就地绕开；不属本批的几项见文末一段。
 
+一条小账：`src/api/backend.pini` 的族表仍报首批四族（码 0–3），与 **现况** 的「族面已收」不同步。`evalBackend()` 现无调用方 —— 驱动自造记录，解释后端经 `test --backend=eval` 与 `pini debug` 进入 —— 故它不参与执行、不参与判据，只影响将来 `inspect` 的展示。补法：下次触及该包时把族码补到实际覆盖面，并删掉「只报首批」的注释口径。
+
 不属本批的是并发四类、外部符号取址、`Char` 打印与 `try` 三缺口：前两项分别等挂起级与 `|foreign` 解析，后两项在外派。它们不阻塞扩射程。
 
 字符谓词不在本批，也不该按实现补：`is_letter`、`is_ascii_digit`、`is_number` 三个名字在语义表与 `runtime-api` 有登记，但规范没有定义，两个后端都没有实现，工作区零调用。要与不要先回规范定，定了再按定义补，不按表里的遗留条目补。
@@ -411,7 +413,9 @@ DAP 适配器与 `pini debug` 都只走这一个钩子：`stopped` 事件、断�
 
 **两侧都不另写调度器**：运行时段已有 `pini_task_*` 全套（spawn、join、join_all、join_within、cancel、detach、is_cancelled、yield、frame、await、scope_close），它们本身就是 `runtime-api` 里的 `|foreign` 声明 —— 所以**并发以 FFI 为前置**，自举侧尤其如此：任务族连符号都调不到，谈不上挂起。
 
-宿主现况：`Value.future` 与 `FutureValue` 的取消树还在；`libcShims` 有 malloc、free、memcpy、strlen、strcmp、toCString 一族；`CHeaderTranslator` 与宏求值在构建期可用。缺的是动态加载器、指针四条指令、`join` 与 `detach`、异步派发。
+宿主现况：`Value.future` 与 `FutureValue` 的取消树还在；`libcShims` 有 malloc、free、memcpy、strlen、strcmp、toCString 一族；`CHeaderTranslator` 与宏求值在构建期可用。
+
+宿主侧已落的部分：`FFILoader`、按签名编组的 `ForeignThunk` 与 `ForeignRuntime` 回到指令面，`foreignCall`、`foreignData`、`addressOf`、`pointerLoad`、`pointerStore` 五条指令在册；`pointer-address` 与 `ffi-handle` 两例已同 golden。仍缺 `cFunctionAddress`（回调桥）、变参与句柄两条拒绝之外的编译面，以及任务族。自举侧未动。
 
 自举现况：`|foreign` 的调用编不出来，故射程停在 `--target backend_eval`；`join` 与 `detachStmt` 只在契约表里登记，没有指令码。`ir` 包自身就在 `floatConstantText` 里调 `unsafe pini_double_bits`，那是第一个真实调用点。
 

@@ -30,6 +30,16 @@ enum Instruction {
     case jumpIfTrue(slot: Int, target: Int)
     /// 具名调用：实参连续落在 base..<base+count，结果写 slot；slot 为 -1 表示不接返回值。
     case call(function: Int, slot: Int, base: Int, count: Int)
+    /// 外来调用：名字在 `[名称|foreign]` 声明面里，实参排布同具名调用。
+    case foreignCall(slot: Int, name: String, base: Int, count: Int)
+    /// 外部数据符号的地址：结果是 `*T`，不是值的快照。
+    case foreignData(slot: Int, name: String, type: IRType)
+    /// 取址：指向本帧的变量槽，元素宽度取自槽里的当前值。
+    case addressOf(slot: Int, address: Int)
+    /// 经指针读：槽指针走槽，裸地址按元素类型解码。
+    case pointerLoad(slot: Int, pointer: Int, type: IRType)
+    /// 经指针写：与读对称，目标槽只落空值。
+    case pointerStore(slot: Int, pointer: Int, value: Int, type: IRType)
     case print(slot: Int)
     case printMulti(base: Int, count: Int)
     case assertCall(condition: Int, message: Int)
@@ -346,6 +356,9 @@ private final class Emitter {
     /// 类型名到析构函数下标：构造时据此标记记录要不要投递析构。
     let deinitFunctions: [String: Int]
 
+    /// 外来声明面：调用点认完模块函数与内建之后再看这一层，认出即发外来调用。
+    let foreignNames: Set<String>
+
     /// 被闭包捕获的局部量：声明时装盒，读写走盒。
     var cellBacked: Set<String> = []
     /// 装过盒的形参槽：形参槽本来由调用方持有，这几格里的盒要由本帧出口归还。
@@ -378,6 +391,7 @@ private final class Emitter {
         self.module = module
         self.indices = indices
         self.deinitFunctions = deinitFunctions
+        self.foreignNames = Set(module.foreigns.flatMap { $0.funcs.map(\.name) })
         self.nextTemp = max(firstTemp, 0)
         self.peakTemp = self.nextTemp
     }
@@ -1033,9 +1047,54 @@ private final class Emitter {
             append(.unary(op: op, slot: target, operand: temp, type: type))
             releaseTemps(to: temp)
 
+        // 取址只认本帧的直接槽：盒里的局部量与捕获量没有可解的槽地址，就地报缺口。
+        case .addressOfVar(let name, _):
+            if case .slot(let address)? = place(name) {
+                append(.addressOf(slot: target, address: address))
+            } else {
+                markGap("取址：\(name) 不是本帧的直接槽")
+            }
+
+        case .pointerLoad(let pointer, let type):
+            let temp = takeTemps(1)
+            emitExpr(pointer, target: temp)
+            append(.pointerLoad(slot: target, pointer: temp, type: type))
+            releaseTemps(to: temp)
+
+        case .pointerStore(let pointer, let value, let type):
+            let base = takeTemps(2)
+            emitExpr(pointer, target: base)
+            emitExpr(value, target: base + 1)
+            append(.pointerStore(slot: target, pointer: base, value: base + 1, type: type))
+            releaseTemps(to: base)
+
+        case .foreignDataAddress(let name, let type):
+            append(.foreignData(slot: target, name: name, type: type))
+
         case .call(let name, let arguments, _):
             if indices[name] == nil, emitArrayMember(name, arguments, into: target) { return }
+            // 声明过的外来符号优先于同名内建：声明是显式的，垫片只是省一次动态查找。
+            if indices[name] == nil, foreignNames.contains(name) {
+                let base = takeTemps(arguments.count)
+                for (offset, argument) in arguments.enumerated() {
+                    emitExpr(argument, target: base + offset)
+                }
+                append(.foreignCall(slot: target, name: name, base: base, count: arguments.count))
+                releaseTemps(to: base)
+                return
+            }
             if indices[name] == nil, RuntimeOps.namedBuiltins[name] != nil {
+                let base = takeTemps(arguments.count)
+                for (offset, argument) in arguments.enumerated() {
+                    emitExpr(argument, target: base + offset)
+                }
+                append(
+                    .builtinCall(slot: target, name: name, base: base, count: arguments.count))
+                releaseTemps(to: base)
+                return
+            }
+            // 取回：`*U8 → String`。降载给它一个具名调用，执行器按同一名字应答。
+            if indices[name] == nil, name == "fromCString" {
                 let base = takeTemps(arguments.count)
                 for (offset, argument) in arguments.enumerated() {
                     emitExpr(argument, target: base + offset)

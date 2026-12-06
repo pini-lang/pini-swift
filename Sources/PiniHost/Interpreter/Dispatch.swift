@@ -18,6 +18,9 @@ final class Dispatch {
     /// 值表：计数族的下标、份额与析构队列都在这里。每次起跑换一份。
     private var tables = ValueTables()
 
+    /// 外来面：声明表、thunk 缓存与符号地址；装配期已解析完，调用点只查表。
+    private let foreign: ForeignRuntime
+
     /// 类型名到析构函数下标：语句边界排空时按它起帧。
     var deinitFunctions: [String: Int] = [:]
     /// 调试回调：语句起点询问一次；没有挂调试器时这里为 nil，执行循环不做任何额外工作。
@@ -27,9 +30,13 @@ final class Dispatch {
     /// 新鲜账：本语句里新造、还没被接走的份额，按槽址记。语句边界与函数出口销账。
     private var freshShares: [(address: Int, value: Value)] = []
 
-    init(module: IRModule, program: [FunctionCode], outputSink: @escaping (String) -> Void) {
+    init(
+        module: IRModule, program: [FunctionCode], foreign: ForeignRuntime,
+        outputSink: @escaping (String) -> Void
+    ) {
         self.module = module
         self.program = program
+        self.foreign = foreign
         self.outputSink = outputSink
     }
 
@@ -114,6 +121,35 @@ final class Dispatch {
         }
     }
 
+    /// 变量槽指针：占位分配只让地址非空，读写一律经闭包回到槽。
+    /// 帧退出后槽被复用，读到的可能已是别的帧的值 —— 这是槽指针的已知边界。
+    private func slotPointer(base: Int, address: Int) -> Value {
+        let target = base + address
+        let current = slots.read(target)
+        let placeholder = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
+        return .rawPointer(
+            RawPointerValue(
+                pointer: placeholder,
+                elemType: RawPointerValue.elemType(for: current),
+                freesMemory: true,
+                slot: PointerSlot(
+                    read: { [weak self] in
+                        guard let self else {
+                            throw RuntimeError.invalidOperation(
+                                reason: "悬垂指针：执行器已释放", location: IRExecutor.noLocation)
+                        }
+                        return self.slots.read(target)
+                    },
+                    write: { [weak self] value in
+                        guard let self else {
+                            throw RuntimeError.invalidOperation(
+                                reason: "悬垂指针：执行器已释放", location: IRExecutor.noLocation)
+                        }
+                        self.slots.write(target, value)
+                    },
+                    identity: "slot:\(target)")))
+    }
+
     // MARK: - 循环
 
     private func loop() throws {
@@ -189,6 +225,42 @@ final class Dispatch {
                 args.append(slots.read(base + argBase + offset))
             }
             try pushFrame(function: function, args: args, returnSlot: target)
+        case .foreignCall(let slot, let name, let argBase, let count):
+            var args: [Value] = []
+            args.reserveCapacity(count)
+            for offset in 0..<count {
+                args.append(slots.read(base + argBase + offset))
+            }
+            let value = try foreign.call(
+                name: name, arguments: args, location: IRExecutor.noLocation)
+            if slot >= 0 { slots.write(base + slot, value) }
+        case .foreignData(let slot, let name, _):
+            let address = try foreign.dataAddress(name: name, location: IRExecutor.noLocation)
+            slots.write(base + slot, .rawPointer(address))
+        case .addressOf(let slot, let address):
+            slots.write(base + slot, slotPointer(base: base, address: address))
+        case .pointerLoad(let slot, let pointer, _):
+            guard case .rawPointer(let raw) = slots.read(base + pointer) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "经指针读：操作数不是 *T", location: IRExecutor.noLocation)
+            }
+            if let access = raw.slot {
+                slots.write(base + slot, try access.read())
+            } else {
+                slots.write(base + slot, try RuntimeOps.loadThrough(raw))
+            }
+        case .pointerStore(let slot, let pointer, let value, _):
+            guard case .rawPointer(let raw) = slots.read(base + pointer) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "经指针写：操作数不是 *T", location: IRExecutor.noLocation)
+            }
+            let incoming = slots.read(base + value)
+            if let access = raw.slot {
+                try access.write(incoming)
+            } else {
+                try RuntimeOps.storeThrough(raw, value: incoming)
+            }
+            if slot >= 0 { slots.write(base + slot, .null) }
         case .print(let slot):
             outputSink(RuntimeOps.stringifyValue(slots.read(base + slot), tables: tables))
         case .printMulti(let argBase, let count):
@@ -503,7 +575,12 @@ final class Dispatch {
                 slots.write(base + slot, .tagged(tag: 1, payloads: [], name: "none"))
             }
         case .builtinCall(let slot, let name, let argumentBase, let count):
-            guard let builtin = RuntimeOps.namedBuiltins[name] else {
+            let builtin: ([Value]) throws -> Value
+            if let registered = RuntimeOps.namedBuiltins[name] {
+                builtin = registered
+            } else if name == "fromCString" {
+                builtin = { args in try RuntimeOps.stringFromCString(args[0]) }
+            } else {
                 throw RuntimeError.invalidOperation(
                     reason: "内建未登记：\(name)", location: IRExecutor.noLocation)
             }

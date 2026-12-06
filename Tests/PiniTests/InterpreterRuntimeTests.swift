@@ -105,4 +105,57 @@ struct InterpreterRuntimeTests: Sendable {
             #expect(error.location.line == 4)
         }
     }
+
+    @Test func 外来函数按签名返回标量() throws {
+        let source = """
+            [libc|foreign]
+            labs: (I64,) -> (I64,)
+
+            main|func() -> ():
+                print(unsafe labs(-7))
+                return
+            """
+        #expect(try 跑(source) == ["7"])
+    }
+
+    @Test func 外来字符串形参按C字符串借出() throws {
+        let source = """
+            [libc|foreign]
+            atoi: (String,) -> (I32,)
+
+            main|func() -> ():
+                print(unsafe atoi("42"))
+                return
+            """
+        #expect(try 跑(source) == ["42"])
+    }
+
+    @Test func 外来分配的内存可经指针读写() throws {
+        let source = """
+            [libc|foreign]
+            malloc: (U64,) -> (*U8,)
+            free: (*U8,) -> ()
+
+            main|func() -> ():
+                let p = unsafe malloc(8)
+                let v: U8 = 42
+                unsafe store(p, v)
+                print(unsafe load(p))
+                unsafe free(p)
+                return
+            """
+        #expect(try 跑(source) == ["42"])
+    }
+
+    @Test func 取址之后写入经指针读得到() throws {
+        let source = """
+            main|func() -> ():
+                var x: I64 = 7
+                var p = unsafe (&x)
+                x = 9
+                print(unsafe load(p))
+                return
+            """
+        #expect(try 跑(source) == ["9"])
+    }
 }
