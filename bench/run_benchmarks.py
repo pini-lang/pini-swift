@@ -38,11 +38,11 @@ BENCHMARKS = [
     ("primes(10万) 质数",  "bench_primes.pini", "9592",     50),
 ]
 
-SINGLE_MAIN = "main|func() -> ()\n    print(compute())\n    return"
+SINGLE_MAIN = "main|func() -> ():\n    print(compute())\n    return"
 
 
 def repeat_main(r):
-    return ("main|func() -> ()\n"
+    return ("main|func() -> ():\n"
             "    var total = 0\n"
             "    var k = 0\n"
             f"    while k < {r}:\n"
@@ -55,6 +55,23 @@ def repeat_main(r):
 def which(tool):
     p = subprocess.run(["which", tool], capture_output=True, text=True)
     return p.stdout.strip() or None
+
+
+def find_runtime():
+    """运行时库：PINI_RUNTIME_LIB 优先，其次取 release 产物目录里的那份。
+
+    变体程序会带上标准库，符号全在运行时库里，lli 与 clang 都得先拿到它。
+    """
+    env = os.environ.get("PINI_RUNTIME_LIB")
+    if env and os.path.exists(env):
+        return env
+    for cand in (
+        os.path.join(REPO, ".build", "out", "Products", "Release", "libPiniRuntime.dylib"),
+        os.path.join(REPO, ".build", "release", "libPiniRuntime.dylib"),
+    ):
+        if os.path.exists(cand):
+            return cand
+    return None
 
 
 def run_wall(cmd, repeat=REPEAT):
@@ -90,6 +107,7 @@ def fmt_cpu(x):
 def main():
     lli = which("lli")
     clang = which("clang")
+    runtime = find_runtime()
     if not os.path.exists(PINI):
         print(f"[错误] 未找到 pini：{PINI}\n先 swift build -c release --disable-sandbox，或用 PINI_BIN 指定。", file=sys.stderr)
         sys.exit(1)
@@ -98,6 +116,7 @@ def main():
     print("Pini 解释器 vs LLVM 编译器后端 — 执行速度基准")
     print(f"pini : {PINI}")
     print(f"lli     : {lli or '(缺失)'}")
+    print(f"runtime : {runtime or '(缺失)'}")
     print(f"clang   : {clang or '(缺失)'}")
     print(f"端到端重复: {REPEAT} 次（wall-clock 取中位数）")
     print("=" * 84)
@@ -146,18 +165,29 @@ def main():
                 print(f"  [错误] 重复版 IR 生成失败：{e.stderr.strip()[:120]}")
                 continue
 
-            if lli:
-                cpu, out = run_cpu([lli, ir])
+            if lli and runtime:
+                cpu, out = run_cpu([lli, f"--dlopen={runtime}", ir])
                 if out == rep_expected:
                     jcpu = cpu / R
                     print(f"  [纯执行] lli JIT 单次  : {fmt_cpu(jcpu)} (CPU) [共 {R} 次]")
                 else:
                     print(f"  [警告] lli 重复版输出 {out!r} != 期望 {rep_expected!r}")
+            elif lli:
+                print("  [纯执行] lli 跳过：缺运行时库，符号无法解析")
 
             if clang:
+                link = []
+                if runtime:
+                    lib_dir = os.path.dirname(runtime)
+                    link = [f"-L{lib_dir}", "-lPiniRuntime", f"-Wl,-rpath,{lib_dir}"]
+                else:
+                    link = []
                 for opt, key in [("-O0", "a0"), ("-O2", "a2")]:
                     binp = os.path.join(td, f"rep_{key}")
-                    c = subprocess.run([clang, opt, "-o", binp, ir], capture_output=True, text=True)
+                    c = subprocess.run(
+                        [clang, opt, "-Wno-override-module", "-o", binp, ir] + link,
+                        capture_output=True, text=True,
+                    )
                     if c.returncode != 0:
                         print(f"  [纯执行] AOT {opt} 编译失败：{c.stderr.strip()[:80]}")
                         continue
