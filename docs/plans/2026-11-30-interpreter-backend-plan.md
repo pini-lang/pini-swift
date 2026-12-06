@@ -415,7 +415,7 @@ DAP 适配器与 `pini debug` 都只走这一个钩子：`stopped` 事件、断�
 
 宿主现况：`Value.future` 与 `FutureValue` 的取消树还在；`libcShims` 有 malloc、free、memcpy、strlen、strcmp、toCString 一族；`CHeaderTranslator` 与宏求值在构建期可用。
 
-宿主侧已落的部分：`FFILoader`、按签名编组的 `ForeignThunk` 与 `ForeignRuntime` 回到指令面，`foreignCall`、`foreignData`、`addressOf`、`pointerLoad`、`pointerStore` 五条指令在册；`pointer-address` 与 `ffi-handle` 两例已同 golden。仍缺 `cFunctionAddress`（回调桥）、变参与句柄两条拒绝之外的编译面，以及任务族。自举侧未动。
+宿主侧已落的部分：`FFILoader`、按签名编组的 `ForeignThunk` 与 `ForeignRuntime` 回到指令面，`foreignCall`、`foreignData`、`addressOf`、`pointerLoad`、`pointerStore` 五条指令在册；回调桥四个桩与嵌套调用接回执行循环，`cFunctionAddress` 与 `functionValue` 同形。`pointer-address`、`ffi-handle`、`ffi-handwritten`、`ffi-string-callback` 四例已同 golden。仍缺任务族与帧序列化；变参与句柄仍是显式拒绝。自举侧未动。
 
 自举现况：`|foreign` 的调用编不出来，故射程停在 `--target backend_eval`；`join` 与 `detachStmt` 只在契约表里登记，没有指令码。`ir` 包自身就在 `floatConstantText` 里调 `unsafe pini_double_bits`，那是第一个真实调用点。
 
