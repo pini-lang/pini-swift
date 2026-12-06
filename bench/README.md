@@ -28,6 +28,8 @@ REPEAT=5 python3 bench/run_benchmarks.py
 ```
 
 前置条件：`clang` / `lli` 在 PATH（或设置 `PINI_LLVM_BIN`）。缺失时脚本自动跳过对应后端。
+纯执行段要链接运行时库：脚本按 `PINI_RUNTIME_LIB` 或 release 产物目录定位 `libPiniRuntime`，
+拿到才跑 `lli` 与 `clang`；没拿到就跳过并在输出里说明，不把链接失败读成执行很慢。
 
 ## 方法学（为什么不能只看 `time`）
 

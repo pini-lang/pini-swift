@@ -6,30 +6,25 @@
 import Foundation
 import PiniSyntax
 import PiniSemantics
-import PiniIR
 
-/// 两个引擎共用的运行时操作：值级辅助函数、内建与谓词。
-/// 这里不得引用 `Interpreter`，每个成员都是对 `Value` 的纯函数。
-/// 名字表在加载时填一次、此后不再改写，闭包不捕获任何东西，故无锁读取安全。
+/// 两个引擎共用的值级操作：标量与文本的运算、内建谓词与展示。
+/// 聚合与名义族的操作随各自批次按值表重建，这里不做半套实现。
 public enum RuntimeOps {
 
-    /// 值类型拷贝：`structInstance` 逐字段递归复制，其余值原样返回。
-    /// 对象故意保持别名，这正是别名语义正确的来源；两个引擎的每个存储点都要遵守。
-    static func copyIfStruct(_ value: Value) -> Value {
-        if case .structInstance(let si) = value {
-            var copiedFields: [String: Value] = [:]
-            for (k, v) in si.fields {
-                copiedFields[k] = copyIfStruct(v)
-            }
-            return .structInstance(StructInstance(typeName: si.typeName, fields: copiedFields))
-        }
-        return value
+    /// 可接住 IO 的失败面：只带一句原因，不抛 —— 语言面把它收成 `err` 值，进程继续。
+    struct IOFailure: Error {
+        let message: String
     }
 
     static func applyReturnLabels(_ labels: [String?], to value: Value) -> Value {
         guard !labels.isEmpty else { return value }
         guard case .tuple(_, let elements) = value, elements.count == labels.count else { return value }
         return RuntimeOps.relabelled(value, with: labels)
+    }
+
+    static func relabelled(_ value: Value, with labels: [String?]) -> Value {
+        guard case .tuple(_, let elements) = value else { return value }
+        return .tuple(labels: labels, elements: elements)
     }
 
     /// 字符串判等按 UTF-8 字节序列：与编译通道的「先比长度再 `memcmp`」同一条判据，不做规范等价。
@@ -79,32 +74,32 @@ public enum RuntimeOps {
         case (.char(let a), .char(let b), .equal): return .bool(byteEqual(a, b))
         case (.char(let a), .string(let b), .equal): return .bool(byteEqual(a, b))
         case (.string(let a), .char(let b), .equal): return .bool(byteEqual(a, b))
-        // 内建双层结构 试点发现：String 缺 notEqual 分派（语言内 contains 需要）——补齐。
         case (.string(let a), .string(let b), .notEqual): return .bool(!byteEqual(a, b))
         case (.char(let a), .char(let b), .notEqual): return .bool(!byteEqual(a, b))
         case (.char(let a), .string(let b), .notEqual): return .bool(!byteEqual(a, b))
         case (.string(let a), .char(let b), .notEqual): return .bool(!byteEqual(a, b))
         case (.bool(let a), .bool(let b), .equal): return .bool(a == b)
         case (.bool(let a), .bool(let b), .notEqual): return .bool(a != b)
-        // 无主引用在编译通道就是对象指针：比较的是目标身份，同一目标的两份句柄相等。
-        //  注意  目标已销毁时比较与编译通道一样落在未定义行为上，不在这里补存活判定。
-        case (.unownedRef(let a), .unownedRef(let b), .equal): return .bool(a.target === b.target)
-        case (.unownedRef(let a), .unownedRef(let b), .notEqual): return .bool(a.target !== b.target)
         case (.bool(let a), .bool(let b), .and): return .bool(a && b)
         case (.bool(let a), .bool(let b), .or): return .bool(a || b)
-        // 枚举值的相等按用例名与载荷逐项比，复用 `Value` 的 `==`；缺这条时解释通道只能比标量，
-        // 同一份源码在编译通道算得出、在解释通道报「期望 compatible」。
-        case (.enumValue(let a), .enumValue(let b), .equal):
-            return .bool(Value.enumValue(a) == Value.enumValue(b))
-        case (.enumValue(let a), .enumValue(let b), .notEqual):
-            return .bool(Value.enumValue(a) != Value.enumValue(b))
+        // 带标签值按标签与载荷逐项比，与宿主的结构比较同向；标签的语义由静态类型定。
+        case (.tagged(let at, let ap, _), .tagged(let bt, let bp, _), .equal):
+            return .bool(at == bt && ap == bp)
+        case (.tagged(let at, let ap, _), .tagged(let bt, let bp, _), .notEqual):
+            return .bool(at != bt || ap != bp)
+        case (.enumValue(let an, let at, let ap), .enumValue(let bn, let bt, let bp), .equal):
+            return .bool(an == bn && at == bt && ap == bp)
+        case (.enumValue(let an, let at, let ap), .enumValue(let bn, let bt, let bp), .notEqual):
+            return .bool(an != bn || at != bt || ap != bp)
         case (.int(let a), .int(let b), .bitwiseAnd): return .int(a & b)
         case (.int(let a), .int(let b), .bitwiseOr): return .int(a | b)
         case (.int(let a), .int(let b), .bitwiseXor): return .int(a ^ b)
         case (.int(let a), .int(let b), .leftShift): return .int(a << b)
         case (.int(let a), .int(let b), .rightShift): return .int(a >> b)
         default:
-            throw RuntimeError.typeMismatch(expected: "compatible", got: "\(l), \(r)", location: SourceLocation(line: 0, column: 0, fileName: ""))
+            throw RuntimeError.typeMismatch(
+                expected: "compatible", got: "\(l), \(r)",
+                location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
     }
 
@@ -142,124 +137,8 @@ public enum RuntimeOps {
         }
     }
 
-    /// IR 通道按名字作答的数组成员面：接收者在先，调用实参随后。
-    /// 每条返回的都等于 AST 走查的成员分派结果，两个引擎因此不会漂移。
-    nonisolated(unsafe) static let arrayMethods: [String: ([Value]) throws -> Value] = [
-        "Array.append": builtinArrayAppend,
-        "Array.last": builtinArrayLast,
-        "Array.pop": builtinArrayPop,
-    ]
-
-    /// `xs.append(v)` —— 末尾追加 `v` 的新数组；接收者保持不动，
-    /// 值语义因此在调用点可见。
-    static func builtinArrayAppend(_ args: [Value]) throws -> Value {
-        let arr = try arrayMemberReceiver(args)
-        guard args.count == 2 else {
-            throw RuntimeError.invalidOperation(
-                reason: "append 需要一个实参",
-                location: SourceLocation(line: 0, column: 0, fileName: "")
-            )
-        }
-        return .array(arr + [args[1]])
-    }
-
-    /// 消费式追加：调用方已把槽位清空，交进来的是唯一候选。
-    /// 数组只剩这一份引用时就地增长；否则由数组自身的写时复制兜底，代价与拼接相同。
-    /// 返回 false 表示接收者不是数组，调用方走原路径报同一个错。
-    @discardableResult
-    static func appendConsuming(_ slot: inout Value, _ element: Value) -> Bool {
-        guard case .array(var items) = slot else { return false }
-        slot = .null
-        items.append(element)
-        slot = .array(items)
-        consumingAppendHits += 1
-        return true
-    }
-
-    /// 消费式追加的命中计数：只服务判据，不进语义；测试读它证明快路真在跑。
-    nonisolated(unsafe) public static var consumingAppendHits = 0
-
-    /// `xs.last()` —— 末元素。空数组走安全断言通道，与 `xs[len(xs) - 1]` 同一条退出。
-    ///  注意  返回的是元素本身而非 `Optional`：静态类型是元素类型，用 null 兜底会让类型与值脱钩。
-    static func builtinArrayLast(_ args: [Value]) throws -> Value {
-        let arr = try arrayMemberReceiver(args)
-        guard let last = arr.last else {
-            throw RuntimeError.indexOutOfRange(location: SourceLocation(line: 0, column: 0, fileName: ""))
-        }
-        return last
-    }
-
-    /// `xs.pop()` -- 一对 `(去掉末元素的数组, 末元素)`。空数组同上，走断言通道。
-    static func builtinArrayPop(_ args: [Value]) throws -> Value {
-        let arr = try arrayMemberReceiver(args)
-        guard let last = arr.last else {
-            throw RuntimeError.indexOutOfRange(location: SourceLocation(line: 0, column: 0, fileName: ""))
-        }
-        return .tuple(labels: [nil, nil], elements: [.array(Array(arr.dropLast())), last])
-    }
-
-    /// 接收者永远是第一个值；不可能来自降载层的调用直接拒绝，不猜测。
-    private static func arrayMemberReceiver(_ args: [Value]) throws -> [Value] {
-        guard let first = args.first, case .array(let a) = first else {
-            throw RuntimeError.invalidOperation(
-                reason: "该操作仅可用于数组接收者",
-                location: SourceLocation(line: 0, column: 0, fileName: "")
-            )
-        }
-        return a
-    }
-
-    static let builtinCancelErrorTypeName = "CancelError"
-
     static func builtinCos(_ value: Value) throws -> Value {
         return .float(cos(try trigArgument(value, name: "cos")))
-    }
-
-    static let builtinErrorTypeName = "Error"
-
-    static func builtinGet(
-        receiver: Value,
-        index: Value,
-        checked: Bool,
-        location: SourceLocation
-    ) throws -> Value {
-        let name = checked ? "get" : "getUnchecked"
-        let some: (Value) -> Value = { .enumValue(EnumValue(caseName: "some", associatedValues: [$0])) }
-        func outOfRange() throws -> Value {
-            guard checked else {
-                throw RuntimeError.invalidOperation(
-                    reason: "getUnchecked 越界：调用方违反前置条件（解释器以 UB 陷阱近似；LLVM 端为真 UB）",
-                    location: location
-                )
-            }
-            return .enumValue(EnumValue(caseName: "none", associatedValues: []))
-        }
-        // 类型分流，再各自校验参数，避免把键误当索引。
-        if case .dictionary(let entries) = receiver {
-            for (k, v) in entries where k == index {
-                return checked ? some(v) : v
-            }
-            return try outOfRange()
-        }
-        guard case .int(let raw) = index else {
-            throw RuntimeError.invalidOperation(reason: "\(name) 的参数必须是整数索引", location: location)
-        }
-        switch receiver {
-        case .array(let arr):
-            let idx = raw < 0 ? arr.count + raw : raw
-            guard idx >= 0, idx < arr.count else { return try outOfRange() }
-            return checked ? some(arr[idx]) : arr[idx]
-        case .string(let s):
-            // 字素簇语义不变，但「数总字数」与「定位第 i 个字素」都走 `GraphemeCursor`（均摊 O(1)、空间 O(1)）。
-            // ⇒ 逐字符扫描整体 O(n) 而非 O(n²)；语义与边界判定（含负值尾计数）不变。
-            let n = GraphemeCursor.count(of: s)
-            let idx = raw < 0 ? n + raw : raw
-            guard idx >= 0, idx < n else { return try outOfRange() }
-            let ch: Value = .string(String(GraphemeCursor.character(in: s, at: idx)))
-            return checked ? some(ch) : ch
-        default:
-            throw RuntimeError.invalidOperation(reason: "\(name) 的接收者必须是数组/字符串/字典", location: location)
-        }
     }
 
     static func builtinMax(_ a: Value, _ b: Value) throws -> Value {
@@ -286,23 +165,6 @@ public enum RuntimeOps {
         }
     }
 
-    static let builtinResultEnumName = "Result"
-
-    /// 取回：C 串复制成 Pini 串。空指针按空串处理，与运行时段 `pini_str_dup` 同一约定。
-    /// 非法 UTF-8 在解释器侧换成 U+FFFD（Swift 串只能持合法 Unicode），LLVM 侧原样搬字节。
-    static func stringFromCString(_ value: Value) throws -> Value {
-        if case .null = value { return .string("") }
-        guard case .rawPointer(let rp) = value else {
-            throw RuntimeError.typeMismatch(
-                expected: "*U8 指针", got: String(describing: value),
-                location: SourceLocation(line: 0, column: 0, fileName: ""))
-        }
-        let length = strlen(rp.pointer.assumingMemoryBound(to: CChar.self))
-        let bytes = UnsafeBufferPointer(
-            start: rp.pointer.assumingMemoryBound(to: UInt8.self), count: length)
-        return .string(String(decoding: bytes, as: UTF8.self))
-    }
-
     static func builtinSin(_ value: Value) throws -> Value {
         return .float(sin(try trigArgument(value, name: "sin")))
     }
@@ -319,25 +181,26 @@ public enum RuntimeOps {
         }
     }
 
-    static func containerLength(_ value: Value) throws -> Value {
-        switch value {
-        case .tuple(_, let elements): return .int(elements.count)
-        case .array(let elements): return .int(elements.count)
-        case .dictionary(let entries): return .int(entries.count)
-        case .set(let elements): return .int(elements.count)
-        case .string(let text): return .int(GraphemeCursor.count(of: text))
-        default:
-            throw RuntimeError.invalidOperation(
-                reason: "len 不支持的类型: \(value)",
-                location: SourceLocation(line: 0, column: 0, fileName: "")
-            )
+    /// 取回：C 串复制成 Pini 串。空指针按空串处理，与运行时段 `pini_str_dup` 同一约定。
+    /// 非法 UTF-8 在解释器侧换成 U+FFFD（Swift 串只能持合法 Unicode），LLVM 侧原样搬字节。
+    static func stringFromCString(_ value: Value) throws -> Value {
+        if case .null = value { return .string("") }
+        guard case .rawPointer(let rp) = value else {
+            throw RuntimeError.typeMismatch(
+                expected: "*U8 指针", got: String(describing: value),
+                location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
+        let length = strlen(rp.pointer.assumingMemoryBound(to: CChar.self))
+        let bytes = UnsafeBufferPointer(
+            start: rp.pointer.assumingMemoryBound(to: UInt8.self), count: length)
+        return .string(String(decoding: bytes, as: UTF8.self))
     }
 
     static func decodePointer(_ rp: RawPointerValue) throws -> Value {
         let loc = SourceLocation(line: 0, column: 0, fileName: "<builtin>")
         guard let elem = rp.elemType else {
-            throw RuntimeError.invalidOperation(reason: "load：指针元素类型未知（`&` 快照 / malloc 未标注 `*T` 元素）", location: loc)
+            throw RuntimeError.invalidOperation(
+                reason: "load：指针元素类型未知（`&` 快照 / malloc 未标注 `*T` 元素）", location: loc)
         }
         switch elem {
         case .simple(let name, _):
@@ -371,53 +234,13 @@ public enum RuntimeOps {
     }
 
     /// 经指针写：槽指针写回绑定，裸指针按元素类型编码。
-    /// 槽形态在写入点拷出值语义箱，与经内存写后源变量再改不影响读点同效。
+    /// 槽形态按值直接落槽 —— 结构体的值拷贝由存储点的 `adopt` 承担，不在这里再拷一次。
     static func storeThrough(_ rp: RawPointerValue, value: Value) throws {
         if let slot = rp.slot {
-            try slot.write(copyIfStruct(value))
+            try slot.write(value)
             return
         }
         try encode(value, to: rp.pointer, type: rp.elemType)
-    }
-
-    static func decomposePatternRow(_ element: Value, patternCount: Int, location: SourceLocation) throws -> [Value] {
-        let fields: [Value]
-        switch element {
-        case .tuple(_, let t): fields = t
-        default: fields = [element]
-        }
-        guard fields.count == patternCount else {
-            throw RuntimeError.typeMismatch(
-                expected: "\(patternCount) 字段模式元组",
-                got: "\(fields.count) 字段元素（模式元组须与集合元素一一对应）",
-                location: location
-            )
-        }
-        return fields
-    }
-
-    static func describeValueKind(_ value: Value) -> String {
-        switch value {
-        case .int: return "I32"
-        case .float: return "F64"
-        case .string: return "String"
-        case .char: return "Char"
-        case .bool: return "Bool"
-        case .tuple: return "Tuple"
-        case .array: return "Array"
-        case .dictionary: return "Dictionary"
-        case .set: return "Set"
-        case .structInstance(let si): return si.typeName
-        case .objectReference(let obj): return obj.typeName
-        case .enumValue(let ev): return ev.parentEnum ?? ev.caseName
-        case .function: return "Function"
-        case .future: return "Future"
-        case .weakRef: return "WeakRef"
-        case .unownedRef: return "UnownedRef"
-        case .lazyRef: return "LazyRef"
-        case .rawPointer: return "Pointer"
-        case .null: return "Null"
-        }
     }
 
     static func encode(_ value: Value, to ptr: UnsafeMutableRawPointer, type: TypeAnnotation?) throws {
@@ -621,44 +444,6 @@ public enum RuntimeOps {
         return shims
     }()
 
-    static func makeError(_ message: String) -> Value {
-        return .structInstance(
-            StructInstance(
-                typeName: builtinErrorTypeName,
-                fields: ["message": .string(message)]
-            ))
-    }
-
-    static func makeResult(caseName: String, payload: Value) -> Value {
-        return .enumValue(
-            EnumValue(
-                caseName: caseName,
-                associatedValues: [payload],
-                paramNames: [nil],
-                parentEnum: builtinResultEnumName
-            ))
-    }
-
-    static func matchArmMatches(caseName: String?, literal: IRMatchLiteral?, value: Value) -> Bool {
-        if let literal = literal {
-            switch literal {
-            case .int(let n):
-                if case .int(let v) = value { return v == n }
-            case .float(let f):
-                if case .float(let v) = value { return v == f }
-            case .string(let s):
-                if case .string(let v) = value { return v == s }
-            case .boolean(let b):
-                if case .bool(let v) = value { return v == b }
-            }
-            return false
-        }
-        if caseName == "_" { return true }
-        guard let caseName = caseName else { return false }
-        if case .enumValue(let ev) = value { return ev.caseName == caseName }
-        return false
-    }
-
     static func ptrArg(_ args: [Value], name: String, self: AnyObject?) throws -> RawPointerValue {
         guard !args.isEmpty else {
             throw RuntimeError.argumentCountMismatch(
@@ -679,9 +464,27 @@ public enum RuntimeOps {
         return rp
     }
 
-    static func relabelled(_ value: Value, with labels: [String?]) -> Value {
-        guard case .tuple(_, let elements) = value else { return value }
-        return .tuple(labels: labels, elements: elements)
+    /// 值的类型名，报错措辞用：只答本层读得出的，聚合答种类。
+    static func describeValueKind(_ value: Value) -> String {
+        switch value {
+        case .int: return "I32"
+        case .float: return "F64"
+        case .string: return "String"
+        case .char: return "Char"
+        case .bool: return "Bool"
+        case .tuple: return "Tuple"
+        case .tagged(_, _, let name): return name ?? "Tagged"
+        case .enumValue(let caseName, _, _): return caseName
+        case .collection: return "Collection"
+        case .record: return "Record"
+        case .closure: return "Closure"
+        case .cell: return "Cell"
+        case .weakRef: return "WeakRef"
+        case .lazyRef: return "LazyRef"
+        case .rawPointer: return "Pointer"
+        case .future: return "Future"
+        case .null: return "Null"
+        }
     }
 
     // 运行时段有一份同规则实现（`_bkResolveIOPath`），两侧必须同解：同一份源码在两通道上要落到同一个文件。
@@ -693,13 +496,137 @@ public enum RuntimeOps {
         return base + "/" + path
     }
 
-    static func stringifyValue(_ value: Value) -> String {
+    /// `writeFile(path, content)`：整份写入、就地截断。失败即陷阱，文案与运行时段同一句。
+    /// 与 `appendFile` 分成两条：目标已存在时两者语义相反，合成一个开关迟早写错一侧。
+    static func writeFile(
+        _ path: String, content: String, programBase: String?, location: SourceLocation
+    ) throws {
+        let target = resolveIOPath(path, programBase: programBase)
+        do {
+            try content.write(toFile: target, atomically: false, encoding: .utf8)
+        } catch {
+            throw RuntimeError.invalidOperation(
+                reason: "IO 错误: 无法写入文件 \(target): \(error.localizedDescription)",
+                location: location)
+        }
+    }
+
+    /// `appendFile(path, content)`：POSIX `"a"` —— 不截断，目标不存在即创建。
+    /// 打开与写出分两段报错，措辞照运行时段，两通道的失败串因此相同。
+    static func appendFile(
+        _ path: String, content: String, programBase: String?, location: SourceLocation
+    ) throws {
+        let target = resolveIOPath(path, programBase: programBase)
+        guard let handle = fopen(target, "a") else {
+            throw RuntimeError.invalidOperation(
+                reason: "IO 错误: 无法打开文件以追加 \(target): \(String(cString: strerror(errno)))",
+                location: location)
+        }
+        defer { fclose(handle) }
+        let bytes = Array(content.utf8)
+        if !bytes.isEmpty {
+            let written = bytes.withUnsafeBufferPointer {
+                fwrite($0.baseAddress, 1, bytes.count, handle)
+            }
+            if written != bytes.count {
+                throw RuntimeError.invalidOperation(
+                    reason: "IO 错误: 无法追加到文件 \(target): \(String(cString: strerror(errno)))",
+                    location: location)
+            }
+        }
+    }
+
+    /// `readFile(path)`：整份读成文本；读不到即陷阱。
+    /// 发射通道的陷阱文案是通用句（路径不进常量），这里带路径 —— 判据只看退出码与是否报错，不比逐字。
+    static func readFile(
+        _ path: String, programBase: String?, location: SourceLocation
+    ) throws -> String {
+        let target = resolveIOPath(path, programBase: programBase)
+        do {
+            return try String(contentsOfFile: target, encoding: .utf8)
+        } catch {
+            throw RuntimeError.invalidOperation(
+                reason: "IO 错误: 无法读取文件 \(target): \(error.localizedDescription)",
+                location: location)
+        }
+    }
+
+    /// `readLine()`：从标准输入读一行，保留行终止符；输入耗尽给空串。
+    /// 上限二百五十五字节，按字节截断 —— 与运行时段的 `pini_read_line` 同口径。
+    static func readLine() -> String {
+        var bytes: [UInt8] = []
+        while bytes.count < 255 {
+            let next = getchar()
+            if next == EOF { break }
+            bytes.append(UInt8(truncatingIfNeeded: next))
+            if next == 0x0A { break }
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// 可接住的读：失败把原因交回调用方，不抛 —— 语言面收 `err` 值，进程继续。
+    /// 与 `readFile` 同一条路径解析，两条路落到同一个文件。
+    static func tryReadFile(
+        _ path: String, programBase: String?
+    ) -> Result<String, IOFailure> {
+        let target = resolveIOPath(path, programBase: programBase)
+        do {
+            return .success(try String(contentsOfFile: target, encoding: .utf8))
+        } catch {
+            return .failure(
+                IOFailure(message: "IO 错误: 无法读取文件 \(target): \(error.localizedDescription)"))
+        }
+    }
+
+    /// 可接住的写：整份截断写，失败只回原因。与 `writeFile` 同一个调用，差别只在失败去向。
+    static func tryWriteFile(
+        _ path: String, content: String, programBase: String?
+    ) -> Result<Void, IOFailure> {
+        let target = resolveIOPath(path, programBase: programBase)
+        do {
+            try content.write(toFile: target, atomically: false, encoding: .utf8)
+            return .success(())
+        } catch {
+            return .failure(
+                IOFailure(message: "IO 错误: 无法写入文件 \(target): \(error.localizedDescription)"))
+        }
+    }
+
+    /// 可接住的追加：POSIX `"a"`，打开与写出分两段报错；措辞与 `appendFile` 同源。
+    static func tryAppendFile(
+        _ path: String, content: String, programBase: String?
+    ) -> Result<Void, IOFailure> {
+        let target = resolveIOPath(path, programBase: programBase)
+        guard let handle = fopen(target, "a") else {
+            return .failure(
+                IOFailure(
+                    message:
+                        "IO 错误: 无法打开文件以追加 \(target): \(String(cString: strerror(errno)))"))
+        }
+        defer { fclose(handle) }
+        let bytes = Array(content.utf8)
+        if !bytes.isEmpty {
+            let written = bytes.withUnsafeBufferPointer {
+                fwrite($0.baseAddress, 1, bytes.count, handle)
+            }
+            if written != bytes.count {
+                return .failure(
+                    IOFailure(
+                        message:
+                            "IO 错误: 无法追加到文件 \(target): \(String(cString: strerror(errno)))"))
+            }
+        }
+        return .success(())
+    }
+
+    /// 展示：标量与文本直接拼，聚合读表展开。
+    /// 带标签值只给出标签与载荷 —— 用例名在静态类型里，值本身不带。
+    static func stringifyValue(_ value: Value, tables: ValueTables) -> String {
         switch value {
         case .int(let v): return String(v)
         case .float(let v): return String(v)
         case .string(let v): return v
         // `Char` 直接打印字符本身，不加引号也不加括号；值层对 `s[i]` 一直如此。
-        // 类型换成 `Char` 因此在展示上保持了原有行为。
         case .char(let v): return v
         case .bool(let v): return String(v)
         case .null: return "null"
@@ -708,50 +635,36 @@ public enum RuntimeOps {
             return "["
                 + vs.enumerated().map { i, v in
                     let prefix = (labels.indices.contains(i) && labels[i] != nil) ? "\(labels[i]!): " : ""
-                    return (i > 0 ? ", " : "") + prefix + stringifyValue(v)
+                    return (i > 0 ? ", " : "") + prefix + stringifyValue(v, tables: tables)
                 }.joined() + "]"
-        case .array(let vs):
-            return "[" + vs.enumerated().map { i, v in (i > 0 ? ", " : "") + stringifyValue(v) }.joined() + "]"
-        case .dictionary(let entries):
-            return "{" + entries.enumerated().map { i, kv in (i > 0 ? ", " : "") + stringifyValue(kv.0) + ": " + stringifyValue(kv.1) }.joined() + "}"
-        case .set(let vs):
-            return "{" + vs.enumerated().map { i, v in (i > 0 ? ", " : "") + stringifyValue(v) }.joined() + "}"
-        case .weakRef(let box):
-            // WeakRef 引用语义承载——打印为 `WeakRef(目标类型)`（不展开内部状态）；目标已释放时如实标记。
-            return "WeakRef(\(box.target?.typeName ?? "已释放"))"
-        case .unownedRef:
-            // 无主引用不查存活：打印连目标类型都不读——读它就是要目标活着，而「持有与传递」本该安全。
-            return "UnownedRef"
+        case .tagged(let tag, let payloads, let name):
+            let shown = name ?? "\(tag)"
+            guard !payloads.isEmpty else { return shown }
+            let inner = payloads.map { stringifyValue($0, tables: tables) }.joined(separator: ", ")
+            return "\(shown)(\(inner))"
+        case .enumValue(let caseName, _, let payloads):
+            guard !payloads.isEmpty else { return caseName }
+            let inner = payloads.map { stringifyValue($0, tables: tables) }.joined(separator: ", ")
+            return "\(caseName)(\(inner))"
+        case .collection(let index):
+            guard let items = tables.items(of: .collection(index)) else { return "[]" }
+            return renderContainer(items, kind: tables.containerKind(index), tables: tables)
+        case .record(let index):
+            guard let fields = tables.fields(of: .record(index)) else { return "{}" }
+            let names = tables.fieldNames(of: .record(index))
+            return renderRecord(
+                fields, names: names, name: tables.typeName(of: .record(index)) ?? "", tables: tables)
+        case .closure: return "<closure>"
+        case .cell(let index):
+            guard let inner = tables.cellValue(index) else { return "null" }
+            return stringifyValue(inner, tables: tables)
+        case .weakRef:
+            return "WeakRef"
         case .lazyRef:
-            // LazyRef 按引用语义承载：打印为 `LazyRef`，不展开内部状态。
             return "LazyRef"
-        case .structInstance(let si):
-            // 内建 Error / CancelError 直接呈现其 message，便于 `print(<= t)` 输出 `err(boom)`
-            // 而非结构体转储；两者呈现一致，判别仍靠 isCancel(e) 而非输出文本。
-            if si.typeName == RuntimeOps.builtinErrorTypeName
-                || si.typeName == RuntimeOps.builtinCancelErrorTypeName,
-                case .string(let message)? = si.fields["message"]
-            {
-                return message
-            }
-            // 字段按名排序输出：Dictionary 迭代顺序非声明序、不确定；排序保证解释器与
-            // LLVM 后端 `generateStringifyAggregate` 的展示顺序逐字节一致。
-            let sorted = si.fields.sorted { $0.key < $1.key }
-            return "\(si.typeName){" + sorted.enumerated().map { i, kv in (i > 0 ? ", " : "") + "\(kv.key): " + stringifyValue(kv.value) }.joined() + "}"
-        case .objectReference(let oref):
-            let sorted = oref.fields.sorted { $0.key < $1.key }
-            return "\(oref.typeName){" + sorted.enumerated().map { i, kv in (i > 0 ? ", " : "") + "\(kv.key): " + stringifyValue(kv.value) }.joined() + "}"
-        case .enumValue(let ev):
-            if ev.associatedValues.isEmpty {
-                return "\(ev.caseName)"
-            }
-            // 渲染不带关联值名（`圆(5.0)` 而非 `圆(r: 5.0)`）：`paramNames` 只供 match 具名绑定按名对位，不进渲染。
-            let inner = ev.associatedValues.map { stringifyValue($0) }.joined(separator: ", ")
-            return "\(ev.caseName)(\(inner))"
-        case .function(let fv): return "<\(fv.name)>"
         case .future(let fv):
             if fv.isResolved, let result = fv.result {
-                return "Future(\(stringifyValue(result)))"
+                return "Future(\(stringifyValue(result, tables: tables)))"
             }
             return "<pending Future>"
         case .rawPointer(let rp):
@@ -759,6 +672,39 @@ public enum RuntimeOps {
             let t = rp.elemType.map { $0.describe() } ?? "?"
             return "*\(t)@\(rp.pointer)"
         }
+    }
+
+    /// 容器展示：数组方括号、字典花括号带冒号、集合花括号；字典元素表按键值成对平铺。
+    private static func renderContainer(_ items: [Value], kind: Int, tables: ValueTables) -> String {
+        if kind == ValueTables.kindDict {
+            var parts: [String] = []
+            var i = 0
+            while i + 1 < items.count {
+                let key = stringifyValue(items[i], tables: tables)
+                let value = stringifyValue(items[i + 1], tables: tables)
+                parts.append("\(key): \(value)")
+                i += 2
+            }
+            return "{" + parts.joined(separator: ", ") + "}"
+        }
+        let body = items.map { stringifyValue($0, tables: tables) }.joined(separator: ", ")
+        return kind == ValueTables.kindSet ? "{" + body + "}" : "[" + body + "]"
+    }
+
+    /// 记录展示：字段按名排序，保证两条通道逐字节一致（字典迭代序不确定）。
+    private static func renderRecord(
+        _ fields: [String: Value], names: [String], name: String, tables: ValueTables
+    ) -> String {
+        // 声明序优先；没有声明序（测试手搭）才退回按名排序，两条通道的展示顺序才稳定。
+        let ordered: [(String, Value)]
+        if names.isEmpty {
+            ordered = fields.sorted { $0.key < $1.key }
+        } else {
+            ordered = names.compactMap { key in fields[key].map { (key, $0) } }
+        }
+        let body = ordered.map { "\($0.0): " + stringifyValue($0.1, tables: tables) }
+            .joined(separator: ", ")
+        return "\(name){\(body)}"
     }
 
     static func trigArgument(_ value: Value, name: String) throws -> Double {
@@ -775,7 +721,8 @@ public enum RuntimeOps {
 
     static func tupleElement(_ value: Value, index: Int, location: SourceLocation) throws -> Value {
         guard case .tuple(_, let elements) = value else {
-            throw RuntimeError.typeMismatch(expected: "tuple", got: RuntimeOps.describeValueKind(value), location: location)
+            throw RuntimeError.typeMismatch(
+                expected: "tuple", got: RuntimeOps.describeValueKind(value), location: location)
         }
         guard index >= 0 && index < elements.count else {
             throw RuntimeError.invalidOperation(
@@ -787,7 +734,8 @@ public enum RuntimeOps {
     }
 
     static func typeMismatch(name: String, value: Value, loc: SourceLocation) -> RuntimeError {
-        RuntimeError.invalidOperation(reason: "store：期望 `\(name)`，实际 \(Self.valueKindName(value))", location: loc)
+        RuntimeError.invalidOperation(
+            reason: "store：期望 `\(name)`，实际 \(Self.valueKindName(value))", location: loc)
     }
 
     static func unaryValue(_ op: UnaryOperator, _ v: Value) throws -> Value {
@@ -801,7 +749,8 @@ public enum RuntimeOps {
         case (.minus, .float(let a)): return .float(-a)
         case (.plus, .float(let a)): return .float(a)
         default:
-            throw RuntimeError.invalidOperation(reason: "无效的一元运算", location: SourceLocation(line: 0, column: 0, fileName: ""))
+            throw RuntimeError.invalidOperation(
+                reason: "无效的一元运算", location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
     }
 
@@ -815,29 +764,6 @@ public enum RuntimeOps {
         case .rawPointer: return "指针"
         default: return "其它"
         }
-    }
-
-    /// `chars` —— 按字素簇切分（与 Swift `Character` 一致，代理对不被拆开）；空串得空数组。
-    /// `len(chars(s)) == len(s)` 由构造保证；参数仍是 `String`，换成 `Char` 会塌掉。
-    static func builtinChars(_ args: [Value]) throws -> Value {
-        guard case .string(let s) = args[0] else {
-            throw RuntimeError.invalidOperation(
-                reason: "chars 的参数必须是字符串",
-                location: SourceLocation(line: 0, column: 0, fileName: "")
-            )
-        }
-        return .array(s.map { .char(String($0)) })
-    }
-
-    /// `tempUtf8Bytes` — UTF-8 字节副本，供字节缓冲读取源码文本；不改动字符串本身。
-    static func builtinTempUtf8Bytes(_ args: [Value]) throws -> Value {
-        guard case .string(let s) = args[0] else {
-            throw RuntimeError.invalidOperation(
-                reason: "tempUtf8Bytes 的参数必须是字符串",
-                location: SourceLocation(line: 0, column: 0, fileName: "")
-            )
-        }
-        return .array(s.utf8.map { .int(Int($0)) })
     }
 
     /// `tempByteToInt` — U8 的数值（0..255）转 I32；不做符号扩展。
@@ -922,62 +848,29 @@ public enum RuntimeOps {
         return .bool(first.isNumber)
     }
 
-    /// 再进入一层函数体之前，宿主栈必须留有的字节数。
-    /// 按比例而非定值：主线程 8 MB、`Thread` 512 KB，不给总量时「够用」没有意义。
-    /// 留出八分之一给诊断与栈展开，栈小到留不出时退回固定下限。
-    static func freeStackFloor(stackSize: Int) -> Int {
-        max(stackSize / 8, 256 * 1024)
-    }
-
-    /// 读不到栈时守卫退回的调用层数上限。
-    /// 取值保守：唯一职责是让「读不到栈」也无法静默压栈。
-    /// 能读到余量时由栈决定，这个值不参与判断。
-    static let fallbackCallCeiling = 120
-
-    /// `depth` 处能否再进入一层函数体。
-    /// 帧数判不了：标量递归每帧约 47 KB，返回枚举的 `match` 约 80 KB。
-    /// 计数两头都错 —— 重形态压爆、合法深递归被误判；能判的是剩余栈。
-    static func mayEnterAnotherBody(depth: Int) -> Bool {
-        guard let stack = hostStack() else {
-            return depth < fallbackCallCeiling
-        }
-        var marker: UInt8 = 0
-        let here = withUnsafeMutablePointer(to: &marker) { Int(bitPattern: $0) }
-        return here - stack.low > freeStackFloor(stackSize: stack.size)
-    }
-
-    /// 当前线程的栈，平台报不出时返回 `nil`。
-    /// 每线程读一次并缓存到该线程结束：边界不会移动，Linux 上每次询问都要走进程映射。
-    /// 读不出边界的线程同样缓存成「读不出」，不再重复询问。
-    static func hostStack() -> (low: Int, size: Int)? {
-        let bounds: HostStackBounds
-        if let cached = hostStackBounds.value {
-            bounds = cached
-        } else {
-            let fresh = HostStackBounds(readHostStack())
-            hostStackBounds.value = fresh
-            bounds = fresh
-        }
-        guard let low = bounds.low, let size = bounds.size else { return nil }
-        return (low, size)
-    }
-
-    /// 守卫拒绝调用时抛出的错误。
-    /// 只有这一个构造点，调用方按原因匹配时只需对一份措辞。
-    /// 深度写进文本：它区分失控递归与单纯很深的递归。
-    static func recursionGuardError(depth: Int) -> RuntimeError {
-        RuntimeError.invalidOperation(
-            reason: "宿主栈余量不足，无法再进入一层调用（深度 \(depth)），疑似无限递归或递归过深",
-            location: SourceLocation(line: 0, column: 0, fileName: "")
-        )
-    }
+    /// 按名调用的内建：降载没有把它们收成节点，执行器按名字查这张表。
+    /// 名字与签名只有一份清单，发射通道的 `pini_<名字>` 与这里逐项对齐。
+    nonisolated(unsafe) static let namedBuiltins: [String: ([Value]) throws -> Value] = [
+        "sqrt": { args in try builtinSqrt(args[0]) },
+        "cos": { args in try builtinCos(args[0]) },
+        "sin": { args in try builtinSin(args[0]) },
+        // 降载把 `sin` / `cos` 收成 LLVM intrinsic 名，执行器按同一张表应答这两条。
+        "llvm.sin.f64": { args in try builtinSin(args[0]) },
+        "llvm.cos.f64": { args in try builtinCos(args[0]) },
+        "F64": { args in try builtinF64(args[0]) },
+        "abs": { args in try builtinAbs(args[0]) },
+        "min": { args in try builtinMin(args[0], args[1]) },
+        "max": { args in try builtinMax(args[0], args[1]) },
+        "chr": builtinChr,
+        "ord": builtinOrd,
+        // 行读是语言内建，源码直接写 `readLine()`；与 `.readLine` 指令共用一条实现。
+        "readLine": { _ in .string(readLine()) },
+    ]
 
     /// 字符内建，按名字索引。
     /// 一张表服务两个引擎：降载器的白名单读它，执行器经它分派。
     /// 因此一个名字不会被半支持 —— 一侧有降载规则，另一侧却没有实现。
     nonisolated(unsafe) static let characterBuiltins: [String: ([Value]) throws -> Value] = [
-        "chars": builtinChars,
-        "tempUtf8Bytes": builtinTempUtf8Bytes,
         "tempByteToInt": builtinTempByteToInt,
         "tempIntToByte": builtinTempIntToByte,
         "chr": builtinChr,
@@ -986,278 +879,72 @@ public enum RuntimeOps {
         "is_number": builtinIsNumber,
     ]
 
-    /// 内建构造器上报错误时使用的位置。
-    /// 两引擎共读一个常量，位置字段上的报错文本不会分叉。
-    static let builtinLocation = SourceLocation(line: 0, column: 0, fileName: "<builtin>")
+    // MARK: - 任务族
 
-    /// `sleep` 的实参规则。共用是为了两通道拒绝同样的输入、给出同样的措辞；
-    /// 时长以整数毫秒计。
-    static func sleepMilliseconds(_ args: [Value]) throws -> Int {
-        guard args.count == 1, case .int(let ms) = args[0] else {
-            throw RuntimeError.invalidOperation(
-                reason: "sleep 的参数必须是整数（毫秒）",
-                location: SourceLocation(line: 0, column: 0, fileName: "")
-            )
-        }
-        return ms
+    /// 内建报错的位置：并发内建没有源码位置，码与措辞才是判据。
+    static let taskLocation = SourceLocation(line: 0, column: 0, fileName: "<builtin>")
+
+    /// 协作式取消检查点：任务在入口与等待前后各查一次，拦截发生在确定的点上。
+    static func checkCancellation(_ owner: FutureValue?) throws {
+        if let owner = owner, owner.isCancelled { throw FutureValue.cancelError() }
     }
 
-    /// `sleep(ms)` —— 阻塞调用线程该时长。
-    /// 分片睡，片间检查取消，最迟一片之内停下，不必等满整段时长。
-    /// 检查点是参数：AST 通道传真检查，IR 通道在拿到任务句柄前传空操作。
-    static func builtinSleep(milliseconds ms: Int, checkpoint: () throws -> Void) throws -> Value {
-        try checkpoint()
+    /// 值是不是 `Result`：`ok` / `err` 两个标签名只服务展示，判定按它。
+    static func isResultValue(_ value: Value) -> Bool {
+        guard case .tagged(_, _, let name) = value, let name else { return false }
+        return name == "ok" || name == "err"
+    }
+
+    /// 阻塞到任务落定，把结果归一成 `Result` —— 错误变成数据，不穿过 join 抛出。
+    /// 已是 `Result` 的原样透传，普通值装箱成 `ok(v)`，取消交 `CancelError`，其余交 `Error`。
+    static func joinFuture(_ fut: FutureValue, tables: ValueTables) -> Value {
+        defer { fut.detachFromParent() }
+        do {
+            let value = try fut.wait()
+            if isResultValue(value) { return value }
+            return .tagged(tag: 0, payloads: [value], name: "ok")
+        } catch RuntimeError.taskCancelled(let reason, _) {
+            return errValue(typeName: "CancelError", message: reason, tables: tables)
+        } catch let error as RuntimeError {
+            return errValue(typeName: "Error", message: error.message, tables: tables)
+        } catch {
+            return errValue(typeName: "Error", message: "\(error)", tables: tables)
+        }
+    }
+
+    /// 错误值：`err(记录)` 形态，记录只有 `message` 一个字段。
+    /// `isCancel` 与 `pini.err.message` 都读类型名与这个字段，不读位置。
+    static func errValue(typeName: String, message: String, tables: ValueTables) -> Value {
+        let box = tables.makeRecord(
+            typeName: typeName, isObject: false, fields: ["message": .string(message)],
+            fieldNames: ["message"], hasDeinit: false)
+        return .tagged(tag: 1, payloads: [box], name: "err")
+    }
+
+    /// `sleep(毫秒)`：阻塞当前任务线程，分片睡，让取消在一段之内生效。
+    static func builtinSleep(_ args: [Value]) throws -> Value {
+        guard args.count == 1, case .int(let ms) = args[0] else {
+            throw RuntimeError.invalidOperation(
+                reason: "sleep 的参数必须是整数（毫秒）", location: taskLocation)
+        }
         var remaining = max(0, Double(ms)) / 1000.0
-        let slice = 0.02
         while remaining > 0 {
-            let step = min(slice, remaining)
+            let step = min(0.02, remaining)
             Thread.sleep(forTimeInterval: step)
             remaining -= step
-            try checkpoint()
         }
         return .null
     }
 
-    /// `Error("msg")` / `CancelError("msg")` 的实参规则。
-    /// 两个构造器都只接受一个字符串，类型结构相同 —— 靠 `isCancel` 区分，绝不靠载荷。
-    static func errorMessageArgument(_ args: [Value]) throws -> String {
-        guard args.count == 1, case .string(let message) = args[0] else {
-            throw RuntimeError.typeMismatch(
-                expected: "String",
-                got: args.first.map { describeValueKind($0) } ?? "no argument",
-                location: builtinLocation
-            )
-        }
-        return message
-    }
-
-    /// `Error("msg")` —— 内建默认错误值。
-    static func builtinErrorConstructor(_ args: [Value]) throws -> Value {
-        try makeError(try errorMessageArgument(args))
-    }
-
-    /// `CancelError("msg")` —— 取消错误值。
-    static func builtinCancelErrorConstructor(_ args: [Value]) throws -> Value {
-        try makeCancelError(try errorMessageArgument(args))
-    }
-
-    /// 取消错误值。
-    /// 两个调用方（AST 通道的按名链与 IR 执行器的表）都在此构造，规则只有一处。
-    static func makeCancelError(_ message: String) -> Value {
-        .structInstance(
-            StructInstance(
-                typeName: builtinCancelErrorTypeName,
-                fields: ["message": .string(message)]
-            ))
-    }
-
-    /// 这张表同步作答的并发内建，按名字索引。
-    /// 契约同 `characterBuiltins`：降载器白名单读它，执行器经它分派。
-    /// 只收普通调用能表达的：`sleep` 阻塞，`Error` / `CancelError` 造值；join 需要任务句柄。
+    /// 并发内建：不持有任务句柄的同步调用。
+    /// 任务句柄相关的名字走指令，不进这张表 —— 那里要读 `FutureValue`，按名查不到它。
     nonisolated(unsafe) static let concurrencyBuiltins: [String: ([Value]) throws -> Value] = [
-        "sleep": { args in
-            try builtinSleep(milliseconds: try sleepMilliseconds(args), checkpoint: {})
-        },
-        "Error": builtinErrorConstructor,
-        "CancelError": builtinCancelErrorConstructor,
+        "sleep": { args in try builtinSleep(args) }
     ]
 
-    // MARK: - 返回 Future 的并发语义，两引擎共用
-
-    /// 值是否为取消错误 —— `isCancel(e)` 谓词。
-    /// `Error` 与 `CancelError` 结构相同，区分它们的只有类型名。
-    static func isCancelErrorValue(_ value: Value) -> Bool {
-        guard case .structInstance(let si) = value else { return false }
-        return si.typeName == builtinCancelErrorTypeName
-    }
-
-    /// err 槽的**消息** —— 两引擎共用的读口（LLVM 侧对应 `pini_error_message`）。
-    /// 解释器侧的错误值是 `StructInstance`（字段 `message`），IR 里 err 槽是类型擦除的字 ⇒ 表示不同，读出的是同一件事。
-    /// 非错误值 ⇒ 空串，与 LLVM 侧对「无载荷字」的处置同义：读一个不是错误的槽不该让进程炸掉。
-    static func errorMessage(_ value: Value) -> String {
-        guard case .structInstance(let si) = value,
-            si.typeName == builtinErrorTypeName || si.typeName == builtinCancelErrorTypeName,
-            case .string(let message)? = si.fields["message"]
-        else { return "" }
-        return message
-    }
-
-    /// 值是否已经是 `Result` 的 `ok` / `err` 用例。
-    /// 它决定 join 是装箱还是原样透传；两种答案会让两引擎结果不同。
-    static func isResultValue(_ value: Value) -> Bool {
-        guard case .enumValue(let ev) = value else { return false }
-        return ev.parentEnum == builtinResultEnumName
-    }
-
-    /// 值是否为 `Result` 的 `err` 用例（`ok` 返回 false）。
-    static func isErrResultValue(_ value: Value) -> Bool {
-        guard case .enumValue(let ev) = value else { return false }
-        return ev.parentEnum == builtinResultEnumName && ev.caseName == "err"
-    }
-
-    /// 协作式取消检查点：等待中被取消的任务停在这里，而不是停在任意指令。
-    /// 共用使规则不依赖具体引擎即可断言：只在一边取消就是语言差异。
-    /// 内联：它在每个异步体入口，同步路径上只是判空，不能有开销。
-    @inline(__always)
-    static func checkCancellation(_ owner: FutureValue?) throws {
-        if let owner = owner, owner.isCancelled {
-            throw FutureValue.cancelError()
-        }
-    }
-
-    /// 阻塞到 `fut` 落定，把结果归一成 `Result` 值 —— 错误变成数据，绝不穿过 join 抛出。
-    /// 已是 `Result` 的原样透传，普通值装箱成 `ok(v)`，抛出或超时变成 `err`。
-    /// `form` 记录关键字；两种形式都阻塞，因为让出需要可恢复的体，树遍历器没有。
-    static func joinFuture(_ fut: FutureValue, timeoutMs: Int?, form: JoinForm = .waits) -> Value {
-        // 被 join 的子任务脱离父任务：它的生命周期已被显式消费完，
-        // 父任务返回时不该再取消它。
-        defer { fut.detachFromParent() }
-        do {
-            let value: Value
-            if let timeoutMs = timeoutMs {
-                guard let joined = try fut.wait(timeout: Double(max(0, timeoutMs)) / 1000.0) else {
-                    fut.cancel()
-                    return makeResult(
-                        caseName: "err",
-                        payload: makeCancelError("任务超时: \(timeoutMs)ms")
-                    )
-                }
-                value = joined
-            } else {
-                value = try fut.wait()
-            }
-            if isResultValue(value) { return value }
-            return makeResult(caseName: "ok", payload: value)
-        } catch RuntimeError.taskCancelled(let reason, _) {
-            return makeResult(caseName: "err", payload: makeCancelError(reason))
-        } catch let runtimeError as RuntimeError {
-            return makeResult(caseName: "err", payload: makeError(runtimeError.description))
-        } catch {
-            return makeResult(caseName: "err", payload: makeError("\(error)"))
-        }
-    }
-
-    /// `joinAll([a, b, c])` → 覆盖全部成员的聚合 future。
-    /// 快速失败：第一个 `err` 决定聚合结果，其余成员被取消，因为没人在等它们。
-    /// 成员保留自己的父任务，聚合只为取消而链接；调度器与钩子由参数传入。
-    static func makeJoinAllFuture(
-        argument: Value,
-        scheduler: Scheduler,
-        owner: FutureValue?,
-        enterTask: @escaping (FutureValue) -> () -> Void,
-        checkpoint: @escaping (FutureValue) throws -> Void
-    ) throws -> Value {
-        guard case .array(let items) = argument else {
-            throw RuntimeError.typeMismatch(
-                expected: "Array<Future<T, Error>>",
-                got: describeValueKind(argument),
-                location: builtinLocation
-            )
-        }
-        var members: [FutureValue] = []
-        for item in items {
-            guard case .future(let fut) = item else {
-                throw RuntimeError.typeMismatch(
-                    expected: "Future<T, Error>",
-                    got: describeValueKind(item),
-                    location: builtinLocation
-                )
-            }
-            members.append(fut)
-        }
-
-        let aggregate = FutureValue()
-        owner?.addChild(aggregate)
-        aggregate.onCancel { members.forEach { $0.cancel() } }
-
-        let captured = members
-        let work = WorkHandoff {
-            let restore = enterTask(aggregate)
-            // 登记顺序与 AST 侧一致：作用域关闭先于任务句柄恢复，
-            // 关闭时看到的仍是聚合任务。
-            defer { restore() }
-            defer { aggregate.cancelUnjoinedChildren() }
-
-            var values: [Value] = []
-            for (index, member) in captured.enumerated() {
-                try checkpoint(aggregate)
-                let joined = joinFuture(member, timeoutMs: nil)
-                guard case .enumValue(let ev) = joined else { continue }
-                if ev.caseName == "err" {
-                    for rest in captured.dropFirst(index + 1) where !rest.isFinished {
-                        rest.cancel()
-                    }
-                    // 用显式 resolve 而非靠返回：本任务在决策点定下自己的结果。
-                    // 之后再报 `.finished` 无害，future 一旦落定，第二次 `resolve` 会被忽略。
-                    aggregate.resolve(joined)
-                    return .finished(.null)
-                }
-                values.append(ev.associatedValues.first ?? .null)
-            }
-            aggregate.resolve(makeResult(caseName: "ok", payload: .array(values)))
-            return .finished(.null)
-        }
-        scheduler.spawn(aggregate) { try work.run() }
-        return .future(aggregate)
-    }
-
-    /// 结构化规则的有限覆盖：体以 `ok` 结束却带着未 join 的失败子任务时，结果为 `err`。
-    /// 有界是有意的 —— 体自己产出的 `err` 保留，否则真正发生的失败会丢。
-    /// 翻转在返回边界以值的形式发生，`match` 能检视到；不进入调用栈。
-    static func flipIfLeaked(_ result: Value, leaked: [Value]) -> Value {
-        guard !leaked.isEmpty else { return result }
-        if isErrResultValue(result) { return result }
-        let detail = leaked.map { stringifyValue($0) }.joined(separator: "; ")
-        return makeResult(
-            caseName: "err",
-            payload: makeError("未 join 子任务失败（结构化并发兜底）: " + detail)
-        )
-    }
-}
-
-/// 一个线程的栈边界，随该线程存活缓存。
-/// 两个字段都是可选的，「答不出」本身也是可缓存的值，否则每次调用都会再问一遍。
-private final class HostStackBounds {
-    let low: Int?
-    let size: Int?
-
-    init(_ bounds: (low: Int, size: Int)?) {
-        self.low = bounds?.low
-        self.size = bounds?.size
-    }
-}
-
-/// 每线程一份缓存 —— 由 `RuntimeOps.hostStack()` 读取。
-private let hostStackBounds = ThreadLocal<HostStackBounds>()
-
-#if canImport(Glibc)
-    // Glibc 的 Swift 模块不导出这个 GNU 扩展；按符号名直连，签名与 <pthread.h> 一致。
-    @_silgen_name("pthread_getattr_np")
-    private func piniPthreadGetattrNp(
-        _ thread: pthread_t, _ attributes: UnsafeMutablePointer<pthread_attr_t>
-    ) -> Int32
-#endif
-
-/// 向平台询问当前线程栈的起点与大小。
-/// `low` 是栈能到达的最低地址：栈向低处生长，越靠近 `low` 的帧剩余空间越小。
-private func readHostStack() -> (low: Int, size: Int)? {
-    #if canImport(Darwin)
-        let thread = pthread_self()
-        let size = Int(pthread_get_stacksize_np(thread))
-        let high = Int(bitPattern: pthread_get_stackaddr_np(thread))
-        guard size > 0, high > 0 else { return nil }
-        return (high - size, size)
-    #elseif canImport(Glibc)
-        var attributes = pthread_attr_t()
-        guard piniPthreadGetattrNp(pthread_self(), &attributes) == 0 else { return nil }
-        defer { pthread_attr_destroy(&attributes) }
-        var base: UnsafeMutableRawPointer?
-        var size = 0
-        guard pthread_attr_getstack(&attributes, &base, &size) == 0,
-            let low = base, size > 0
-        else { return nil }
-        return (Int(bitPattern: low), size)
-    #else
-        return nil
-    #endif
+    /// 任务族按名应答的名字：要读 `FutureValue`、值表或调度器，进不了纯值表。
+    /// 翻译期据它决定发内建调用而不是报缺口；执行器据它分流到对应实现。
+    static let taskCallNames: Set<String> = [
+        "Error", "CancelError", "isCancel", "cancel", "joinWithin", "joinAll",
+    ]
 }

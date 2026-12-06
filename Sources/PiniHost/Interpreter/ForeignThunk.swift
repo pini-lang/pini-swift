@@ -1,30 +1,23 @@
 import Foundation
+import PiniIR
 import PiniSemantics
 import PiniSyntax
-import PiniIR
 
-/// thunk 工厂：foreign 注册期为每个函数按精确 C 签名生成 `([Value]) throws -> Value` 闭包，
-/// 经 `@convention(c)` 函数指针调用 `dlsym` 拿到的裸地址。签名来自 `FFIType`：类型面已在语义期收口，
-/// 这里只决定走哪条寄存器路径。整数与指针走 GPR，`F64`/`F32` 走浮点，混用则拒绝。
+/// thunk 工厂：声明期为每个外来函数按精确 C 签名生成 `([Value]) throws -> Value`，
+/// 经 `@convention(c)` 函数指针调用 `dlsym` 拿到的裸地址。
+/// 签名来自 `FFIType`，这里只决定走哪条寄存器路径：整数与指针走 GPR，`F64`/`F32` 走向量寄存器。
 enum ForeignThunk {
-    /// 按「已展开的签名」生成调用闭包 —— 唯一实现，两条通道共用。
-    ///
-    /// - Parameter params: 与形参位置对齐的 FFI 类型，顺序即 C 原型顺序。
-    /// - Parameter returnType: nil 表示 void；其余至多一项。
+    /// 按签名生成调用闭包；同一名字只生成一次，由调用方缓存。
+    /// 参数顺序即 C 原型顺序；`returnType` 为 nil 表示 void。
+    /// `invokeCallback` 把回调值（闭包下标）变回一次 Pini 调用 —— 由执行机提供，桥只负责编解码。
     static func make(
         symbol sym: UnsafeMutableRawPointer, name: String,
         params: [FFIType], returnType: FFIType?,
         location: SourceLocation,
-        invokeCallback: @escaping (FunctionValue, [Value]) throws -> Value
+        invokeCallback: @escaping (Int, [Value]) throws -> Value
     ) throws -> ([Value]) throws -> Value {
         let paramKinds = try params.enumerated().map { index, type -> Kind in
-            guard let kind = kind(of: type) else {
-                throw RuntimeError.invalidOperation(
-                    reason: "FFI 裸绑定参数类型不可作为 C 顶层类型：第 \(index + 1) 个（\(name)）",
-                    location: location)
-            }
-            // 浮点走向量寄存器，而桩是整数约定：含 F64 的回调在解释器上没有可用的桥。
-            // 这与「GPR 与浮点混合签名」是同一条既有边界，落点写在报错里。
+            // 浮点回调走向量寄存器，而桩是整数约定：这类签名在解释器上没有可用的桥。
             if case .callback(let callbackParams, let callbackReturn) = type {
                 if callbackParams.contains(.f64) || callbackReturn == .f64 {
                     throw RuntimeError.invalidOperation(
@@ -33,32 +26,39 @@ enum ForeignThunk {
                         location: location)
                 }
             }
+            guard let kind = kind(of: type) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "FFI 裸绑定参数类型不可作为 C 顶层类型：第 \(index + 1) 个（\(name)）",
+                    location: location)
+            }
             return kind
         }
         let retKind = returnType.flatMap { kind(of: $0) }
-        // 声明了返回却说不出宽度 ⇒ 报错，不许退化成「无返回」：静默降级会让调用点读到垃圾。
+        // 声明了返回却说不出宽度 ⇒ 报错，不退化成「无返回」：静默降级会让调用点读到垃圾。
         if returnType != nil, retKind == nil, let declared = returnType {
             throw RuntimeError.invalidOperation(
                 reason: "FFI 裸绑定暂不支持这个返回类型：`\(declared.describe())`（\(name)）",
                 location: location)
         }
-        // 指针返回：把 `*T` 的元素类型回填到运行时指针值，使 store/load 等原语可用。
+        // 指针返回：把 `*T` 的元素类型回填到运行时指针值，store/load 才有读写宽度。
         let retElemType: TypeAnnotation? = {
             guard retKind == .ptr, let declared = returnType else { return nil }
             if case .pointer(let target) = declared { return elemAnnotation(for: target) }
             return nil
         }()
 
-        // 浮点签名（参数 + 返回同宽）
         let hasFloat = paramKinds.contains { $0 == .f32 || $0 == .f64 } || retKind == .f32 || retKind == .f64
         if hasFloat {
             if retKind == .f64, paramKinds.allSatisfy({ $0 == .f64 }) {
-                return makeFloatThunk(symbol: sym, asFloat: false, name: name, paramKinds: paramKinds, location: location)
+                return makeFloatThunk(
+                    symbol: sym, asFloat: false, name: name, paramKinds: paramKinds, location: location)
             }
             if retKind == .f32, paramKinds.allSatisfy({ $0 == .f32 }) {
-                return makeFloatThunk(symbol: sym, asFloat: true, name: name, paramKinds: paramKinds, location: location)
+                return makeFloatThunk(
+                    symbol: sym, asFloat: true, name: name, paramKinds: paramKinds, location: location)
             }
-            throw RuntimeError.invalidOperation(reason: "FFI 裸绑定暂不支持 GPR 与浮点混合签名：\(name)", location: location)
+            throw RuntimeError.invalidOperation(
+                reason: "FFI 裸绑定暂不支持 GPR 与浮点混合签名：\(name)", location: location)
         }
 
         // GPR 路径（整数 / 指针 / void）
@@ -66,7 +66,8 @@ enum ForeignThunk {
         let fn = unsafeBitCast(sym, to: GPRFn.self)
         return { (args: [Value]) throws -> Value in
             guard args.count == paramKinds.count else {
-                throw RuntimeError.argumentCountMismatch(name: name, expected: paramKinds.count, got: args.count, location: location)
+                throw RuntimeError.argumentCountMismatch(
+                    name: name, expected: paramKinds.count, got: args.count, location: location)
             }
             var cargs: [UInt64] = []
             var owned: [UnsafeMutableRawPointer] = []
@@ -80,16 +81,16 @@ enum ForeignThunk {
                 if case .callback(let callbackParams, let callbackReturn) = type {
                     // 回调：占一个桩位，把 C 要的地址放进去。绑定只活到本次调用结束 ——
                     // C 把地址存下来在别的调用里用，属于不支持的情形。
-                    guard case .function(let function) = arg else {
+                    guard case .closure(let closureIndex) = arg else {
                         throw RuntimeError.typeMismatch(
                             expected: type.describe(), got: String(describing: arg), location: location)
                     }
-                    let bound = CallbackBridge.bind(
-                        params: callbackParams.map { $0.irType },
-                        returnType: callbackReturn?.irType,
-                        body: { values in try invokeCallback(function, values) }
-                    )
-                    guard let bound else {
+                    guard
+                        let bound = CallbackBridge.bind(
+                            params: callbackParams.map { $0.irType },
+                            returnType: callbackReturn?.irType,
+                            body: { values in try invokeCallback(closureIndex, values) })
+                    else {
                         throw RuntimeError.invalidOperation(
                             reason: "同一次调用里同类回调最多 \(CallbackBridge.slotCount) 路（\(name)）；"
                                 + "C 侧没有上下文区分两个同类指针",
@@ -109,25 +110,34 @@ enum ForeignThunk {
             let result = fn(cargs[0], cargs[1], cargs[2], cargs[3], cargs[4], cargs[5], cargs[6], cargs[7])
             // 回调里抛出的错误在 C 返回之后浮出来：C 没有错误通道，桥只能先记下来。
             if let error = CallbackBridge.takePendingError() { throw error }
-            if let rk = retKind { return try fromUInt64(result, kind: rk, location: location, elemType: retElemType) }
+            if let rk = retKind {
+                return try fromUInt64(result, kind: rk, location: location, elemType: retElemType)
+            }
             return .null
         }
     }
 
     // MARK: - 浮点路径
 
-    private static func makeFloatThunk(symbol sym: UnsafeMutableRawPointer, asFloat: Bool, name: String, paramKinds: [Kind], location: SourceLocation) -> ([Value]) throws -> Value {
+    /// 浮点路径：八个位置都按 `Float` 或 `Double` 传，返回同宽。
+    /// 混宽签名（F32 与 F64 同列）在上游被拒，这里不重复判定。
+    private static func makeFloatThunk(
+        symbol sym: UnsafeMutableRawPointer, asFloat: Bool, name: String,
+        paramKinds: [Kind], location: SourceLocation
+    ) -> ([Value]) throws -> Value {
         if asFloat {
             typealias Fn = @convention(c) (Float, Float, Float, Float, Float, Float, Float, Float) -> Float
             let fn = unsafeBitCast(sym, to: Fn.self)
             return { (args: [Value]) throws -> Value in
                 guard args.count == paramKinds.count else {
-                    throw RuntimeError.argumentCountMismatch(name: name, expected: paramKinds.count, got: args.count, location: location)
+                    throw RuntimeError.argumentCountMismatch(
+                        name: name, expected: paramKinds.count, got: args.count, location: location)
                 }
                 var dargs: [Float] = []
                 for arg in args {
                     guard case .float(let d) = arg else {
-                        throw RuntimeError.typeMismatch(expected: "F32", got: String(describing: arg), location: location)
+                        throw RuntimeError.typeMismatch(
+                            expected: "F32", got: String(describing: arg), location: location)
                     }
                     dargs.append(Float(d))
                 }
@@ -140,12 +150,14 @@ enum ForeignThunk {
             let fn = unsafeBitCast(sym, to: Fn.self)
             return { (args: [Value]) throws -> Value in
                 guard args.count == paramKinds.count else {
-                    throw RuntimeError.argumentCountMismatch(name: name, expected: paramKinds.count, got: args.count, location: location)
+                    throw RuntimeError.argumentCountMismatch(
+                        name: name, expected: paramKinds.count, got: args.count, location: location)
                 }
                 var dargs: [Double] = []
                 for arg in args {
                     guard case .float(let d) = arg else {
-                        throw RuntimeError.typeMismatch(expected: "F64", got: String(describing: arg), location: location)
+                        throw RuntimeError.typeMismatch(
+                            expected: "F64", got: String(describing: arg), location: location)
                     }
                     dargs.append(d)
                 }
@@ -158,8 +170,8 @@ enum ForeignThunk {
 
     // MARK: - 类型编解码
 
-    /// `IRType` → 类型标注的桥：只给外部**数据**符号用（读写宽度来自声明）。
-    /// 调用签名不再经过它——那条路由 `FFIType` 决定 ABI 路径。
+    /// `IRType` → 类型标注的桥：给外部数据符号用，读写宽度来自声明。
+    /// 调用签名的 ABI 路径由 `FFIType` 决定，不经过这里。
     static func annotation(for type: IRType) -> TypeAnnotation? {
         let location = SourceLocation(line: 0, column: 0, fileName: "<ir>")
         switch type {
@@ -198,8 +210,8 @@ enum ForeignThunk {
         }
     }
 
-    /// 借出的 `String` 形参：按 UTF-8 编码成临时 C 缓冲，指针交给 `owned`，
-    /// 由调用方在本次调用结束后统一释放。分配早于调用 ⇒ 抛错路径也必须归还。
+    /// 借出的 `String` 形参：按 UTF-8 编码成临时 C 缓冲，指针交给 `owned`，调用结束后统一释放。
+    /// 分配早于调用 ⇒ 抛错路径也必须归还，故由调用方的 `defer` 统一兜底。
     private static func cStringPointer(
         _ v: Value, owned: inout [UnsafeMutableRawPointer], location: SourceLocation
     ) throws -> UInt64 {
@@ -220,8 +232,8 @@ enum ForeignThunk {
 
     private enum Kind { case ptr, i8, u8, i32, i64, u64, f32, f64, bool, cString, callback }
 
-    /// C 标量 / 指针 → Kind；借出的 `String` 走 `cString`，在 GPR 路径里换成临时缓冲。
-    /// 回调走 `callback`：它在同一条路径里换成桩地址，不走标量编码。
+    /// C 标量与指针 → Kind；借出的 `String` 走 `cString`，在 GPR 路径里换成临时缓冲。
+    /// 句柄在解释器上没有实现路径：它的符号只活在运行时段，这里挡在 thunk 之外。
     private static func kind(of type: FFIType) -> Kind? {
         switch type {
         case .i8: return .i8
@@ -234,8 +246,6 @@ enum ForeignThunk {
         case .pointer: return .ptr
         case .cString: return .cString
         case .callback: return .callback
-        // 句柄在解释器上没有实现路径：符号只活在运行时段，`pini` 进程里解析不到。
-        // 调用点（`IRExecutor`）先一步报 E5-020，这里只是把它挡在 thunk 之外。
         case .stringHandle: return nil
         }
     }
@@ -274,9 +284,11 @@ enum ForeignThunk {
         return i
     }
 
-    /// 把 GPR 返回的 `UInt64` 位模式按目标 C 类型回填为 `Value`。
-    /// - Parameter elemType：指针返回时携带的 `*T` 元素类型（来自签名），`nil` 表示未知。
-    private static func fromUInt64(_ bits: UInt64, kind: Kind, location: SourceLocation, elemType: TypeAnnotation? = nil) throws -> Value {
+    /// 把 GPR 返回的位模式按目标 C 类型回填为 `Value`。
+    /// `elemType` 是指针返回携带的 `*T` 元素类型，nil 表示未知。
+    private static func fromUInt64(
+        _ bits: UInt64, kind: Kind, location: SourceLocation, elemType: TypeAnnotation? = nil
+    ) throws -> Value {
         switch kind {
         case .ptr:
             if bits == 0 { return .null }

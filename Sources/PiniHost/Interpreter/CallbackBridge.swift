@@ -1,11 +1,11 @@
 import Foundation
 import PiniIR
 
-/// 解释器侧的回调桥：C 拿到的地址必须真的能执行，所以这里备一组固定签名的桩。
-/// 一组四个槽位，按线程局部登记「槽位 → Pini 可调用体」；调用前压入、返回即弹出，嵌套自然成栈。
-/// 桩的签名固定为八个 GPR —— 含 `F64` 的回调不走这里，浮点走向量寄存器，与整数桩不是一个约定。
+/// 解释器侧的回调桥：C 拿到的地址必须真的能执行，这里备一组固定签名的桩。
+/// 四个槽位按线程局部登记「槽位 → Pini 可调用体」；调用前压入、返回即弹出，嵌套自然成栈。
+/// 桩签名固定为八个 GPR —— 含 `F64` 的回调走向量寄存器，与整数桩不是一个约定。
 enum CallbackBridge {
-    /// 槽位数。C 侧没有上下文区分两个同类指针，所以同一次调用里同类回调最多这么多路。
+    /// 槽位数。C 侧没有上下文区分两个同类指针，故同一次调用里同类回调最多这么多路。
     static let slotCount = 4
 
     /// 回调的 Pini 可调用体：参数已解码成 `Value`，返回值由桥再编码回去。
@@ -30,7 +30,7 @@ enum CallbackBridge {
     }
 
     /// 回调体抛出的错误。C 没有错误通道，先记在这里，等外层调用返回后由 thunk 抛出 ——
-    /// 这样 Pini 的程序错误仍然是一条正常诊断，而不是把进程杀掉。
+    /// 这样 Pini 的程序错误仍是一条正常诊断，不把进程杀掉。
     private final class PendingError {
         var error: Error?
     }
@@ -56,7 +56,7 @@ enum CallbackBridge {
 
     // MARK: - 绑定
 
-    /// 占一个槽位并返回桩的地址。没有空槽时返回 nil —— 调用方据此报错，不静默复用别人的槽。
+    /// 占一个槽位并返回桩地址。没有空槽时答 nil —— 调用方据此报错，不静默复用别人的槽。
     static func bind(
         params: [IRType], returnType: IRType?, body: @escaping Body
     ) -> (slot: Int, address: UnsafeMutableRawPointer)? {
@@ -94,14 +94,15 @@ enum CallbackBridge {
 
     typealias Trampoline = @convention(c) (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64
 
-    /// 桩体：查槽位、解码参数、调 Pini、编码返回。错误记进 `pendingError` 并返回 0 ——
-    /// 让 C 侧走完它自己的流程，外层调用返回后 Pini 侧照常抛错。
+    /// 桩体：查槽位、解码参数、调 Pini、编码返回。
+    /// 错误记进 `pendingError` 并返回 0 —— 让 C 走完自己的流程，外层调用返回后 Pini 侧照常抛错。
     fileprivate static func invoke(
         slot: Int, _ bits: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64)
     ) -> UInt64 {
         guard let binding = table.slots[slot] else {
-            fail("Pini 回调桩：槽位 \(slot) 没有登记。C 在另一个线程调用了这个地址，"
-                + "或地址在本次调用之外被保存了下来。")
+            fail(
+                "Pini 回调桩：槽位 \(slot) 没有登记。C 在另一个线程调用了这个地址，"
+                    + "或地址在本次调用之外被保存了下来。")
         }
         let all = [bits.0, bits.1, bits.2, bits.3, bits.4, bits.5, bits.6, bits.7]
         do {

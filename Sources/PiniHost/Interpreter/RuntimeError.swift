@@ -54,6 +54,14 @@ public enum RuntimeError: Error, CustomStringConvertible {
     /// 与变参同一条性质 —— 换通道，或把句柄留在 C 侧。
     case stringHandleCallUnsupported(name: String, location: SourceLocation)
 
+    /// 不带位置的措辞：装进错误值时用的是这一份，位置由诊断行单独承担。
+    public var message: String {
+        let suffix = " at \(location)"
+        let text = description
+        guard text.hasSuffix(suffix) else { return text }
+        return String(text.dropLast(suffix.count))
+    }
+
     public var description: String {
         switch self {
         case .undefinedVariable(let name, let loc):

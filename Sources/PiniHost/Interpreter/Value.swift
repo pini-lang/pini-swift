@@ -102,13 +102,9 @@ public final class FutureValue: @unchecked Sendable {
             guard kid.isFinished else { kid.cancel(); continue }
             if let e = kid.error {
                 // reject（运行时错误 / 取消）→ 以错误值形式计入 leaked
-                leaked.append(RuntimeOps.makeError(e.description))
-            } else if let r = kid.result,
-                case .enumValue(let ev) = r,
-                ev.parentEnum == RuntimeOps.builtinResultEnumName,
-                ev.caseName == "err"
-            {
-                // resolve 成 `err(...)` 值（errors-as-data 的失败）→ 计入 leaked
+                leaked.append(.tagged(tag: 1, payloads: [.string(e.description)], name: "err"))
+            } else if let r = kid.result, case .tagged(let tag, _, _) = r, tag == 1 {
+                // resolve 成 err 值（errors-as-data 的失败）→ 计入 leaked；Result 的标签约定是一为 err
                 leaked.append(r)
             }
         }
@@ -273,6 +269,8 @@ public final class FutureValue: @unchecked Sendable {
     }
 }
 
+/// 值：按静态类型分派；标量与文本按值，聚合按值持载荷，计数族按下标进 `ValueTables`。
+/// 值里只存下标，故值的拷贝不改计数；份额只随存储点的 `adopt` 与 `releaseOld` 动。
 public enum Value {
     case int(Int)
     case float(Double)
@@ -285,22 +283,24 @@ public enum Value {
     /// 元组值。`labels[i]` 对应 `elements[i]` 的可选标签（nil 为位置元素；位置元组全为 nil 或空数组）。
     /// 与 `TypeAnnotation.tuple(labels:)` / `Expression.tuple(labels:)` 对齐，供 `.名称` 标签访问。
     case tuple(labels: [String?], elements: [Value])
-    case array([Value])
-    case dictionary([(Value, Value)])
-    case set([Value])
-    case structInstance(StructInstance)
-    case objectReference(ObjectReference)
-    case enumValue(EnumValue)
-    case function(FunctionValue)
-    case future(FutureValue)
-    /// 弱引用包装——引用语义承载（class），复制共享同一 box。
-    case weakRef(WeakRefBox)
-    /// 无主引用包装——引用语义承载（class），复制共享同一指针；不增加目标计数。
-    case unownedRef(UnownedRefBox)
-    /// 懒加载包装——引用语义承载（class），复制共享同一「锁 + once 标志 + 缓存」。
-    case lazyRef(LazyRefBox)
+    /// 可选与结果：标签含义由静态类型定，运行期不再分派类型，载荷逐项持值。
+    /// `name` 只服务展示（`some` / `none` / `ok` / `err`），不参与判等与分派。
+    case tagged(tag: Int, payloads: [Value], name: String?)
+    /// 用户枚举：除标签与载荷外带用例名，展示与判等可直接读，不必回查类型表。
+    case enumValue(caseName: String, tag: Int, payloads: [Value])
+    /// 容器盒下标：数组、字典、集合各带种类码，盒在 `ValueTables.containers`。
+    case collection(Int)
+    /// 名义实例下标：对象与结构体同表，种类码区分，字段表在表项里。
+    case record(Int)
+    /// 闭包下标：函数体与捕获的捕获盒列表在表项里。
+    case closure(Int)
+    /// 捕获盒下标：被捕获的局部量搬进盒，槽里改写成本值，读写穿透到盒里。
+    case cell(Int)
+    case weakRef(Int)
+    case lazyRef(Int)
     /// 原始指针 `*T` —— 引用语义承载（class），复制共享同一地址。
     case rawPointer(RawPointerValue)
+    case future(FutureValue)
     case null
 }
 
@@ -372,159 +372,9 @@ public final class RawPointerValue {
     }
 }
 
-/// `LazyRef<T>` 的引用语义承载：独立 class box（非 `.structInstance`），`var b = a` 复制共享同一 box，
-/// 锁、once 标志、缓存、初始化闭包全部共享。`.value` 同步阻塞获取，首访加锁执行初始化闭包并缓存，
-/// 后续返回缓存；多线程首访竞争只有一个线程执行初始化。
-public final class LazyRefBox {
-    public let initializer: FunctionValue
-    private let lock = NSLock()
-    private var initialized = false
-    private var cached: Value = .null
-
-    public init(initializer: FunctionValue) {
-        self.initializer = initializer
-    }
-
-    /// 同步阻塞获取（once）：未初始化则加锁执行 `compute`（初始化闭包求值）并缓存，已初始化直接返回缓存。
-    /// 锁在临界区持有期间调用 compute——初始化闭包内**不得**再访问同一 LazyRef 的 `.value`（NSLock 非重入）。
-    public func value(compute: (FunctionValue) throws -> Value) rethrows -> Value {
-        lock.lock()
-        defer { lock.unlock() }
-        if !initialized {
-            cached = try compute(initializer)
-            initialized = true
-        }
-        return cached
-    }
-
-    public var isInitialized: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return initialized
-    }
-}
-
-/// `WeakRef` 的引用语义承载：独立 class box 而非 `StructInstance`——后者会被 `copyIfStruct` 深拷贝，
-/// 复制出值语义分裂的新包装。`target` 是 Swift 弱引用：box 不拖住对象，对象销毁后自动归零。
-public final class WeakRefBox {
-    public weak var target: ObjectReference?
-
-    public init(target: ObjectReference) {
-        self.target = target
-    }
-}
-
-/// `UnownedRef` 的引用语义承载：`unowned` 目标既不拖住对象、也不查存活 —— 对象销毁后再解引用
-/// 就是未定义行为，解释器按 Swift 的规则当场停住，不假装读到空值。
-public final class UnownedRefBox {
-    public unowned let target: ObjectReference
-
-    public init(target: ObjectReference) {
-        self.target = target
-    }
-}
-
-public class StructInstance {
-    public let typeName: String
-    public var fields: [String: Value]
-
-    public init(typeName: String, fields: [String: Value] = [:]) {
-        self.typeName = typeName
-        self.fields = fields
-    }
-}
-
-public final class ObjectReference {
-    public let typeName: String
-    public var fields: [String: Value]
-    public var refCount: Int
-
-    /// 归零投递口：只有类型声明了 `deinit` 才会被装上，没有析构的对象照原生方式释放、不产生任何记录。
-    /// 弱持有：引擎先于对象消失时（进程收尾、宿主提前释放执行器）只是跑不了析构，不该把执行器拖住不放。
-    weak var deinitQueue: DeinitQueue?
-
-    public init(typeName: String, fields: [String: Value] = [:]) {
-        self.typeName = typeName
-        self.fields = fields
-        self.refCount = 1
-    }
-
-    /// 最后一份强引用消失的那一刻：把字段交割给释放队列，等引擎在安全点跑完析构再随替身一起释放。
-    /// 这里只做交接，不调用解释器 —— 对象已在销毁途中，此时重入求值会让 `self` 在被使用时失效。
-    ///  注意  没有投递口就没有析构：环与全局持有都和编译侧一样到不了归零点，区别只在那边也不跑。
-    deinit {
-        guard let deinitQueue else { return }
-        deinitQueue.enqueue(PendingDestruction(typeName: typeName, fields: fields))
-    }
-}
-
-public struct EnumValue {
-    public let caseName: String
-    public let associatedValues: [Value]
-    public let paramNames: [String?]
-    public let parentEnum: String?
-
-    public init(caseName: String, associatedValues: [Value] = [], paramNames: [String?] = [], parentEnum: String? = nil) {
-        self.caseName = caseName
-        self.associatedValues = associatedValues
-        self.paramNames = paramNames
-        self.parentEnum = parentEnum
-    }
-}
-
-public class FunctionValue {
-    public let name: String
-    public let params: [Parameter]
-    public let returnTypes: [TypeAnnotation]
-    public let body: Block?
-    public let decl: FuncDecl?
-    public let closure: Environment
-    public var isTypeConstructor: Bool = false
-    public var typeKind: TypeKind? = nil
-    public var typeName: String = ""
-    public var isEnumCaseConstructor: Bool = false
-    public var enumCaseName: String = ""
-    /// 枚举 case 关联值默认表达式（字面量默认，注册期原样保留）。
-    public var enumParamDefaults: [PiniSyntax.Expression?] = []
-    public var enumIsGeneric: Bool = false
-    public var enumParentName: String = ""
-    public var enumGenericParamCount: Int = 0
-    /// 裸名 case 消歧（静态收敛版）：关联参数声明类型名（describe），供歧义 case 裸名构造的动态消歧计分
-    public var enumCaseParamTypeNames: [String] = []
-    private var _isAsync: Bool = false
-
-    public var isAsync: Bool {
-        if let decl = decl { return decl.isAsync }
-        return _isAsync
-    }
-
-    public enum TypeKind { case structKind, objectKind }
-
-    /// foreign / native 函数的 Swift 实现（`[名称|foreign]` 声明经原生函数表解析）。
-    public var nativeImpl: (([Value]) throws -> Value)? = nil
-
-    public init(
-        name: String,
-        params: [Parameter],
-        returnTypes: [TypeAnnotation] = [],
-        body: Block? = nil,
-        decl: FuncDecl? = nil,
-        closure: Environment
-    ) {
-        self.name = name
-        self.params = params
-        self.returnTypes = returnTypes
-        self.body = body
-        self.decl = decl
-        self.closure = closure
-    }
-
-    public func markAsync() {
-        _isAsync = true
-    }
-}
-
 extension Value: Equatable {
+    /// 只比本层能直接比的部分：带标签值与元组按标签、载荷逐项比；计数族按下标比身份 ——
+    /// 结构相等要读表，语言判等由 `ValueTables` 承担，不在这里猜。
     public static func == (lhs: Value, rhs: Value) -> Bool {
         switch (lhs, rhs) {
         case (.int(let l), .int(let r)): return l == r
@@ -538,40 +388,23 @@ extension Value: Equatable {
         case (.string(let l), .char(let r)): return l.utf8.elementsEqual(r.utf8)
         case (.bool(let l), .bool(let r)): return l == r
         case (.tuple(_, let l), .tuple(_, let r)): return l == r
-        case (.structInstance(let l), .structInstance(let r)):
-            return l === r || (l.typeName == r.typeName && l.fields == r.fields)
-        case (.objectReference(let l), .objectReference(let r)):
-            return l === r
-        case (.enumValue(let l), .enumValue(let r)):
-            return l.caseName == r.caseName && l.associatedValues == r.associatedValues
-        case (.function(let l), .function(let r)):
-            return l === r
-        case (.future(let l), .future(let r)):
-            return l === r
-        case (.array(let l), .array(let r)):
-            return l == r
-        case (.dictionary(let l), .dictionary(let r)):
-            guard l.count == r.count else { return false }
-            for (lk, lv) in l {
-                guard let rv = r.first(where: { $0.0 == lk })?.1 else { return false }
-                if lv != rv { return false }
-            }
-            return true
-        case (.set(let l), .set(let r)):
-            return l == r
+        case (.tagged(let lt, let lp, _), .tagged(let rt, let rp, _)): return lt == rt && lp == rp
+        case (.enumValue(let ln, let lt, let lp), .enumValue(let rn, let rt, let rp)):
+            return ln == rn && lt == rt && lp == rp
+        case (.collection(let l), .collection(let r)): return l == r
+        case (.record(let l), .record(let r)): return l == r
+        case (.closure(let l), .closure(let r)): return l == r
+        case (.cell(let l), .cell(let r)): return l == r
+        case (.weakRef(let l), .weakRef(let r)): return l == r
+        case (.lazyRef(let l), .lazyRef(let r)): return l == r
         case (.rawPointer(let l), .rawPointer(let r)):
             // 槽指针按变量身份比：槽形态没有可比的内存地址，按占位地址比会让两个不同变量相等。
             if let ls = l.slot, let rs = r.slot { return ls.identity == rs.identity }
             if l.slot != nil || r.slot != nil { return false }
             return l.pointer == r.pointer
+        case (.future(let l), .future(let r)): return l === r
         case (.null, .null): return true
         default: return false
         }
-    }
-}
-
-extension StructInstance: Equatable {
-    public static func == (lhs: StructInstance, rhs: StructInstance) -> Bool {
-        lhs === rhs || (lhs.typeName == rhs.typeName && lhs.fields == rhs.fields)
     }
 }

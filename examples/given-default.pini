@@ -1,0 +1,18 @@
+; 默认实例：省略取用位时由给定块提供，惰性物化、恰一次。
+; 运行：pini run examples/given-default.pini / pini run-llvm examples/given-default.pini
+; 预期：1 / 2 / 0 —— 每次取用拿到的都是副本，改它不动缓存里的那一份。
+[计数|given]
+次数: I32 = 0
+
+取用|func(using 配: 计数, 加: I32,) -> (I32,):
+    配.次数 = 配.次数 + 加
+    return 配.次数
+
+观察|func(using 配: 计数,) -> (I32,):
+    return 配.次数
+
+main|func() -> ():
+    print(取用(加 = 1))
+    print(取用(加 = 2))
+    print(观察())
+    return
