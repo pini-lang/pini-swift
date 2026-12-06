@@ -235,6 +235,49 @@ struct NominalRuntimeTests: Sendable {
         #expect(try 跑(source) == ["7"])
     }
 
+    @Test func try语句位与表达式位两条路径() throws {
+        let source = """
+            取|func() -> (Result<I32>,):
+                return ok(7)
+
+            坏|func() -> (Result<I32>,):
+                return err("坏了")
+
+            main|func() -> ():
+                let v: I32 = try 取() else e:
+                    return
+                print(v)
+                try 坏() else 错误:
+                    print("处理")
+                    pass
+                let w: I32 = try 坏() else e:
+                    print("解包失败")
+                    return
+                print(w)
+                return
+            """
+        #expect(try 跑(source) == ["7", "处理", "解包失败"])
+    }
+
+    @Test func 丢弃的聚合在语句边界析构() throws {
+        let source = """
+            {资源}
+            名: String = "x"
+
+            ((资源))
+            deinit|self() -> ():
+                print("析构")
+                return
+
+            main|func() -> ():
+                print("前")
+                print(资源())
+                print("后")
+                return
+            """
+        #expect(try 跑(source) == ["前", "资源{名: x}", "析构", "后"])
+    }
+
     @Test func 裸值匹配按字面量与通配() throws {
         let source = """
             main|func() -> ():

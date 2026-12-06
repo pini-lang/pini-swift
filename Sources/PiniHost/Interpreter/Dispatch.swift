@@ -22,6 +22,8 @@ final class Dispatch {
     var deinitFunctions: [String: Int] = [:]
     /// 排队等执行的析构：语句边界投递，循环取指前起帧。
     private var pendingDeinit: [(function: Int, record: Value)] = []
+    /// 新鲜账：本语句里新造、还没被接走的份额，按槽址记。语句边界与函数出口销账。
+    private var freshShares: [(address: Int, value: Value)] = []
 
     init(module: IRModule, program: [FunctionCode], outputSink: @escaping (String) -> Void) {
         self.module = module
@@ -34,6 +36,7 @@ final class Dispatch {
         slots.reset()
         frames.removeAll()
         tables = ValueTables()
+        freshShares.removeAll()
         halted = false
         result = .null
         try pushFrame(function: index, args: args, returnSlot: -1)
@@ -69,20 +72,23 @@ final class Dispatch {
         frames.append(
             Frame(
                 function: function, pc: 0, returnSlot: returnSlot, slotBase: base,
-                captures: captures, lazyIndex: lazyIndex))
+                captures: captures, lazyIndex: lazyIndex, freshBase: freshShares.count))
     }
 
     /// 返回：先按 `adopt` 定下交给调用方的那一份，再截槽，最后写回调用方。
     /// 顺序不能换：截槽之后被调帧的槽已不在逻辑长度内，而槽里的份额正是帧要归还的那份。
     /// `retain` / `copyStruct` 是「返回值借自帧内某槽」，那份在这里补；`take` 是新鲜值，直接交出。
-    private func doReturn(value: Value, adopt: IRAdopt = .none) throws {
+    private func doReturn(value: Value, adopt: IRAdopt = .none, from: Int = -1) throws {
         guard let done = frames.popLast() else { return }
+        // 移交的返回值已被调用方接走：源槽的账当场销掉，出口不再归还它。
+        if adopt == .take, from >= 0 { voidFresh(at: from) }
         let outgoing: Value
         switch adopt {
         case .retain: outgoing = tables.adopt(.retain, on: value)
         case .copyStruct: outgoing = tables.adopt(.copyStruct, on: value)
         case .take, .none: outgoing = value
         }
+        releaseFresh(from: done.freshBase)
         releaseSlots(of: done)
         // 出口归还的份额可能就地把计数减到零：这里补一次排空，析构体才不会丢。
         drainDeinitQueue()
@@ -102,6 +108,7 @@ final class Dispatch {
         }
         if done.returnSlot >= 0 {
             slots.write(done.returnSlot, outgoing)
+            registerReturned(outgoing, at: done.returnSlot)
         }
     }
 
@@ -130,6 +137,7 @@ final class Dispatch {
             frames[top] = frame
             do {
                 try step(instruction, frame: frame)
+                registerFresh(instruction, frame: frame)
             } catch let error as RuntimeError {
                 // 位置在翻页之前取：语句内的指令都继承该语句的位置，越界与断言据此报行。
                 guard let location = code.position(at: at) else { throw error }
@@ -152,7 +160,7 @@ final class Dispatch {
         case .nullConst(let slot):
             slots.write(base + slot, .null)
         case .move(let slot, let source, let adopt, let releaseOld):
-            let incoming = tables.adopt(adopt, on: slots.read(base + source))
+            let incoming = adoptFrom(adopt, at: base + source)
             if releaseOld { tables.release(slots.read(base + slot)) }
             slots.write(base + slot, incoming)
         case .binary(let op, let slot, let lhs, let rhs):
@@ -196,22 +204,28 @@ final class Dispatch {
                     message: text, location: IRExecutor.noLocation)
             }
         case .returnValue(let slot, let adopt):
-            try doReturn(value: slot < 0 ? .null : slots.read(base + slot), adopt: adopt)
+            try doReturn(
+                value: slot < 0 ? .null : slots.read(base + slot), adopt: adopt,
+                from: slot < 0 ? -1 : base + slot)
+        case .stmtStart:
+            frames[frames.count - 1].freshBase = freshShares.count
         case .stmtEnd:
+            releaseFresh(from: frame.freshBase)
             drainDeinitQueue()
         case .makeArray(let slot, let elementBase, let count, let adopts):
             var items: [Value] = []
             items.reserveCapacity(count)
             for offset in 0..<count {
                 items.append(
-                    tables.adopt(adoptAt(adopts, offset), on: slots.read(base + elementBase + offset)))
+                    adoptFrom(adoptAt(adopts, offset), at: base + elementBase + offset))
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: items))
         case .makeTuple(let slot, let labels, let elementBase, let count, let adopts):
             var elements: [Value] = []
             elements.reserveCapacity(count)
             for offset in 0..<count {
-                elements.append(tables.adopt(adoptAt(adopts, offset), on: slots.read(base + elementBase + offset)))
+                elements.append(
+                    adoptFrom(adoptAt(adopts, offset), at: base + elementBase + offset))
             }
             slots.write(base + slot, .tuple(labels: labels, elements: elements))
         case .subscriptGet(let slot, let container, let index):
@@ -220,14 +234,14 @@ final class Dispatch {
         case .subscriptSet(let slot, let fromCell, let index, let value, let adopt):
             try writeElement(
                 at: slots.read(base + index), intoSlot: base + slot, fromCell: fromCell,
-                value: slots.read(base + value), adopt: adopt)
+                value: adoptFrom(adopt, at: base + value))
         case .pathSet(let slot, let fromCell, let indices, let value, let adopt):
             let root = fromCell ? (cellHeld(in: base + slot) ?? .null) : slots.read(base + slot)
             var keys: [Value] = []
             keys.reserveCapacity(indices.count)
             for offset in indices { keys.append(slots.read(base + offset)) }
             let updated = try updatePath(
-                root, keys, value: slots.read(base + value), adopt: adopt)
+                root, keys, value: adoptFrom(adopt, at: base + value))
             tables.release(root)
             if fromCell {
                 storeIntoCell(updated, at: base + slot)
@@ -248,7 +262,8 @@ final class Dispatch {
             var items: [Value] = []
             items.reserveCapacity(count * 2)
             for offset in 0..<(count * 2) {
-                items.append(tables.adopt(adoptAt(adopts, offset), on: slots.read(base + elementBase + offset)))
+                items.append(
+                    adoptFrom(adoptAt(adopts, offset), at: base + elementBase + offset))
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindDict, items: items))
         case .makeSet(let slot, let elementBase, let count, let adopts):
@@ -256,7 +271,7 @@ final class Dispatch {
             for offset in 0..<count {
                 let element = slots.read(base + elementBase + offset)
                 if items.contains(element) { continue }
-                items.append(tables.adopt(adoptAt(adopts, offset), on: element))
+                items.append(adoptFrom(adoptAt(adopts, offset), at: base + elementBase + offset))
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindSet, items: items))
         case .makeClosure(let slot, let function, let sources):
@@ -286,7 +301,7 @@ final class Dispatch {
             }
             slots.write(base + slot, tables.makeClosure(function: function, cells: captured))
         case .boxCell(let slot, let value, let adopt):
-            let cell = tables.makeCell(tables.adopt(adopt, on: slots.read(base + value)))
+            let cell = tables.makeCell(adoptFrom(adopt, at: base + value))
             slots.write(base + slot, .cell(cell))
         case .emptyCell(let slot):
             slots.write(base + slot, .cell(tables.makeCell(.null)))
@@ -302,7 +317,7 @@ final class Dispatch {
                     reason: "写盒：槽里不是盒", location: IRExecutor.noLocation)
             }
             if releaseOld, let old = tables.cellValue(cell) { tables.release(old) }
-            tables.setCellValue(cell, tables.adopt(adopt, on: slots.read(base + value)))
+            tables.setCellValue(cell, adoptFrom(adopt, at: base + value))
         case .releaseSlot(let slot):
             tables.release(slots.read(base + slot))
             slots.write(base + slot, .null)
@@ -322,7 +337,7 @@ final class Dispatch {
             }
             let cell = frame.captures[ordinal]
             if releaseOld, let old = tables.cellValue(cell) { tables.release(old) }
-            tables.setCellValue(cell, tables.adopt(adopt, on: slots.read(base + value)))
+            tables.setCellValue(cell, adoptFrom(adopt, at: base + value))
         case .callClosure(let callee, let slot, let argumentBase, let count):
             guard case .closure(let index) = slots.read(base + callee),
                 let function = tables.closureFunction(index)
@@ -386,7 +401,7 @@ final class Dispatch {
             var grown: [Value] = []
             grown.reserveCapacity(items.count + 1)
             for item in items { grown.append(tables.adopt(.retain, on: item)) }
-            grown.append(tables.adopt(adopt, on: slots.read(base + element)))
+            grown.append(adoptFrom(adopt, at: base + element))
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: grown))
         case .stringCase(let slot, let source, let isUpper):
             let text = try stringText(slots.read(base + source))
@@ -496,8 +511,7 @@ final class Dispatch {
         ):
             var fields: [String: Value] = [:]
             for (index, name) in fieldNames.prefix(count).enumerated() {
-                fields[name] = tables.adopt(
-                    adoptAt(adopts, index), on: slots.read(base + valueBase + index))
+                fields[name] = adoptFrom(adoptAt(adopts, index), at: base + valueBase + index)
             }
             slots.write(
                 base + slot,
@@ -521,8 +535,11 @@ final class Dispatch {
             if releaseOld, let old = tables.fields(of: record)?[name] {
                 tables.release(old)
             }
-            let incoming = tables.adopt(adopt, on: slots.read(base + value))
+            let incoming = adoptFrom(adopt, at: base + value)
             tables.setField(name, to: incoming, of: record)
+        case .makeTagged(let slot, let payload, let tag, let name, let adopt):
+            let value = adoptFrom(adopt, at: base + payload)
+            slots.write(base + slot, .tagged(tag: tag, payloads: [value], name: name))
         case .makeOptional(let slot, let payload, let isSome):
             if isSome {
                 slots.write(base + slot, .tagged(tag: 0, payloads: [slots.read(base + payload)], name: "some"))
@@ -533,7 +550,8 @@ final class Dispatch {
             var payloads: [Value] = []
             payloads.reserveCapacity(count)
             for offset in 0..<count {
-                payloads.append(tables.adopt(adoptAt(adopts, offset), on: slots.read(base + elementBase + offset)))
+                payloads.append(
+                    adoptFrom(adoptAt(adopts, offset), at: base + elementBase + offset))
             }
             slots.write(
                 base + slot, .enumValue(caseName: caseName, tag: tag, payloads: payloads))
@@ -633,9 +651,7 @@ final class Dispatch {
     }
 
     /// 沿下标链更新到底：每条链上的容器都换成一个新盒，元素各接一份 —— 语义上等价于逐层写时分裂。
-    private func updatePath(
-        _ container: Value, _ keys: [Value], value: Value, adopt: IRAdopt
-    ) throws -> Value {
+    private func updatePath(_ container: Value, _ keys: [Value], value: Value) throws -> Value {
         guard case .collection(let box) = container, let items = tables.items(of: container) else {
             throw RuntimeError.invalidOperation(
                 reason: "嵌套下标写：链上某一层不是容器", location: IRExecutor.noLocation)
@@ -655,8 +671,8 @@ final class Dispatch {
                 let pairKey = items[index]
                 if pairKey == key {
                     let inner = rest.isEmpty
-                        ? tables.adopt(adopt, on: value)
-                        : try updatePath(items[index + 1], rest, value: value, adopt: adopt)
+                        ? value
+                        : try updatePath(items[index + 1], rest, value: value)
                     updated.append(tables.adopt(.retain, on: pairKey))
                     updated.append(inner)
                     replaced = true
@@ -672,7 +688,7 @@ final class Dispatch {
                         reason: "嵌套下标写：字典缺键 \(key)", location: IRExecutor.noLocation)
                 }
                 updated.append(tables.adopt(.take, on: key))
-                updated.append(tables.adopt(adopt, on: value))
+                updated.append(value)
             }
             return tables.makeContainer(kind: kind, items: updated)
         }
@@ -690,8 +706,8 @@ final class Dispatch {
             if index == at {
                 updated.append(
                     rest.isEmpty
-                        ? tables.adopt(adopt, on: value)
-                        : try updatePath(item, rest, value: value, adopt: adopt))
+                        ? value
+                        : try updatePath(item, rest, value: value))
             } else {
                 updated.append(tables.adopt(.retain, on: item))
             }
@@ -747,6 +763,68 @@ final class Dispatch {
         }
         throw RuntimeError.invalidOperation(
             reason: "切片：接收者必须是数组或字符串", location: IRExecutor.noLocation)
+    }
+
+    /// 账上只记按份额计数的值。函数值在 IR 里是聚合但不握份额（胖指针），宿主按槽持有即释放，
+    /// 账若记它，语句边界那份释放会把闭包的捕获盒一起收掉。
+    private func ledgerHolds(_ value: Value) -> Bool {
+        if case .closure = value { return false }
+        return tables.strongCount(value) > 0
+    }
+
+    /// 存储点接收：移交要销账（那份已被接走），其余照抄。
+    private func adoptFrom(_ action: IRAdopt, at address: Int) -> Value {
+        if action == .take { voidFresh(at: address) }
+        return tables.adopt(action, on: slots.read(address))
+    }
+
+    /// 指令把新造的份额写进哪个槽：语句边界按它销账；不在此列的按借用处理。
+    private func freshSlot(of instruction: Instruction) -> Int? {
+        switch instruction {
+        case .makeArray(let slot, _, _, _), .makeDict(let slot, _, _, _),
+            .makeSet(let slot, _, _, _), .makeTuple(let slot, _, _, _, _),
+            .makeEnum(let slot, _, _, _, _, _), .makeRecord(let slot, _, _, _, _, _, _, _),
+            .makeOptional(let slot, _, _), .makeTagged(let slot, _, _, _, _),
+            .makeClosure(let slot, _, _), .makeLazy(let slot, _), .makeWeak(let slot, _),
+            .slice(let slot, _, _, _), .arrayLast(let slot, _), .arrayPop(let slot, _),
+            .arrayAppend(let slot, _, _, _), .lazyValue(let slot, _),
+            .lenientGet(let slot, _, _):
+            return slot
+        default:
+            return nil
+        }
+    }
+
+    /// 指令执行完把新造的计数份额记进账：只记临时槽，声明槽的份额由帧出口归还。
+    private func registerFresh(_ instruction: Instruction, frame: Frame) {
+        guard let slot = freshSlot(of: instruction) else { return }
+        guard slot >= program[frame.function].declCount else { return }
+        let value = slots.read(frame.slotBase + slot)
+        guard ledgerHolds(value) else { return }
+        freshShares.append((frame.slotBase + slot, value))
+    }
+
+    /// 调用返回：结果落在调用方的临时槽时同样入账。
+    private func registerReturned(_ value: Value, at address: Int) {
+        guard let caller = frames.last else { return }
+        guard address - caller.slotBase >= program[caller.function].declCount else { return }
+        guard ledgerHolds(value) else { return }
+        freshShares.append((address, value))
+    }
+
+    /// 销账并归还：槽里仍是账上那个值才算没被接走。
+    /// 槽已被覆写 ⇒ 旧账作废、不归还 —— 那条份额归产生它的指令，按旧账还只会多还一次。
+    private func releaseFresh(from index: Int) {
+        guard index < freshShares.count else { return }
+        for entry in freshShares[index...] where slots.read(entry.address) == entry.value {
+            tables.release(entry.value)
+        }
+        freshShares.removeSubrange(index...)
+    }
+
+    /// 同址新账入账前先销旧账：一条写槽动作只留最新一条。
+    private func voidFresh(at address: Int) {
+        freshShares.removeAll { $0.address == address }
     }
 
     /// 盒里的值：槽里必须是盒，否则答空 —— 调用方据此报错，不猜。
@@ -819,7 +897,7 @@ final class Dispatch {
 
     /// 下标写：共享的容器先分裂再改，槽改指新盒；旧元素归还，新元素按 `adopt` 接份额。
     private func writeElement(
-        at index: Value, intoSlot address: Int, fromCell: Bool, value: Value, adopt: IRAdopt
+        at index: Value, intoSlot address: Int, fromCell: Bool, value: Value
     ) throws {
         var container = fromCell ? (cellHeld(in: address) ?? .null) : slots.read(address)
         guard case .collection(let box) = container, let current = tables.items(of: container) else {
@@ -852,10 +930,10 @@ final class Dispatch {
         if case .collection(let box) = container, tables.containerKind(box) == ValueTables.kindDict {
             if let at = Dispatch.pairIndex(in: items, key: index) {
                 tables.release(items[at + 1])
-                items[at + 1] = tables.adopt(adopt, on: value)
+                items[at + 1] = value
             } else {
                 items.append(tables.adopt(.take, on: index))
-                items.append(tables.adopt(adopt, on: value))
+                items.append(value)
             }
         } else {
             guard case .int(let raw) = index else {
@@ -864,7 +942,7 @@ final class Dispatch {
             }
             let at = raw < 0 ? items.count + raw : raw
             tables.release(items[at])
-            items[at] = tables.adopt(adopt, on: value)
+            items[at] = value
         }
         tables.replaceItems(of: container, with: items)
     }

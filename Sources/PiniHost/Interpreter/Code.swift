@@ -55,6 +55,8 @@ enum Instruction {
     case forInStep(iter: Int, cursor: Int, patterns: [Int], kind: IRForIterableKind, done: Int)
     /// 可选构造：`some` 带载荷，`none` 不带；标签零为一、一为零，与结果同规。
     case makeOptional(slot: Int, payload: Int, isSome: Bool)
+    /// 结果构造：标签零为 `ok`、一为 `err`，用例名只服务展示。
+    case makeTagged(slot: Int, payload: Int, tag: Int, name: String?, adopt: IRAdopt)
     /// 枚举用例构造：载荷连续落在 base..<base+count，标签取自声明序。
     case makeEnum(slot: Int, caseName: String, tag: Int, elementBase: Int, count: Int, adopts: [IRAdopt])
     /// 闭包构造：函数下标与捕获来源，来源按闭包的捕获序排。
@@ -125,6 +127,8 @@ enum Instruction {
     case payloadOf(slot: Int, source: Int, index: Int)
     /// 返回：slot 为 -1 表示空返回；`adopt` 为移交时该槽的份额已交给调用方，出口不再归还。
     case returnValue(slot: Int, adopt: IRAdopt)
+    /// 语句起点：新鲜账在这里划段，本语句造出的份额到边界一次归还。
+    case stmtStart
     /// 语句边界：调试回调挂在这里，份额排空后续也落在这里。
     case stmtEnd
     case panic(message: String)
@@ -482,6 +486,7 @@ private final class Emitter {
     }
 
     func emitStmt(_ statement: IRStmt) {
+        append(.stmtStart)
         switch statement {
         case .allocVar(let name, _, _, let initializer, let adopt):
             let slot = allocDecl()
@@ -775,6 +780,44 @@ private final class Emitter {
             append(.panic(message: "match 未穷尽"))
             let matchEnd = here
             for pending in endJumps { patch(pending, to: matchEnd) }
+            releaseTemps(to: subject)
+
+        case .tryStmt(let operand, let errorVar, let handler, let okTarget, _):
+            // 操作数求值一次，按标签分两支：ok 直落，err 绑错误值后跑处理块。
+            let subject = takeTemps(1)
+            emitExpr(operand, target: subject)
+            let tagSlot = takeTemps(1)
+            append(.tagOf(slot: tagSlot, source: subject))
+            let zero = takeTemps(1)
+            append(.intConst(slot: zero, value: 0))
+            let condition = takeTemps(1)
+            append(.binary(op: .notEqual, slot: condition, lhs: tagSlot, rhs: zero))
+            let errorJump = here
+            append(.jumpIfTrue(slot: condition, target: 0))
+            // ok 路径：表达式位把载荷交给已声明的目标变量，语句位丢弃。
+            if let okTarget {
+                switch place(okTarget) {
+                case .slot(let slot):
+                    append(.payloadOf(slot: slot, source: subject, index: 0))
+                case .boxed(let holder):
+                    let temp = takeTemps(1)
+                    append(.payloadOf(slot: temp, source: subject, index: 0))
+                    append(.cellWrite(holder: holder, value: temp, adopt: .take, releaseOld: true))
+                    releaseTemps(to: temp)
+                case .cell, nil:
+                    markGap("try：ok 载荷目标 \\(okTarget) 不可写")
+                    return
+                }
+            }
+            let okJump = here
+            append(.jump(target: 0))
+            patch(errorJump, to: here)
+            // 错误路径：错误值绑在错误变量上，作用域随处理块。
+            let errorSlot = allocDecl()
+            bind(errorVar, slot: errorSlot)
+            append(.payloadOf(slot: errorSlot, source: subject, index: 0))
+            emitBlock(handler)
+            patch(okJump, to: here)
             releaseTemps(to: subject)
 
         case .panicStmt(let message):
@@ -1166,6 +1209,15 @@ private final class Emitter {
 
         case .unownedRefValue(let value, _):
             emitExpr(value, target: target)
+
+        case .resultConstruct(let isOk, let payload, _, _, _, _):
+            let temp = takeTemps(1)
+            emitExpr(payload, target: temp)
+            append(
+                .makeTagged(
+                    slot: target, payload: temp, tag: isOk ? 0 : 1, name: isOk ? "ok" : "err",
+                    adopt: adoptFor(payload)))
+            releaseTemps(to: temp)
 
         case .optionalConstruct(let isSome, let payload, _):
             if isSome, let payload {

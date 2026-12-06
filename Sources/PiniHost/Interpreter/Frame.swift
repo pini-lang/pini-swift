@@ -23,6 +23,8 @@ struct Frame {
     var captures: [Int] = []
     /// 惰性引用的表下标：非负表示本帧是初始化闭包的帧，返回时把结果存进缓存。
     var lazyIndex: Int = -1
+    /// 本帧新鲜账的起点：语句边界与出口只销自己这一段，调用方的账不动。
+    var freshBase: Int = 0
 }
 
 /// 槽表：所有帧共用一条，按基址加偏移访问。
