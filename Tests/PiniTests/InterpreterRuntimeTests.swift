@@ -245,4 +245,48 @@ struct InterpreterRuntimeTests: Sendable {
             """
         #expect(try 跑(source) == ["2", "4"])
     }
+
+    /// 无主引用在运行期就是目标记录：字段写要落到目标上，句柄相等按目标身份比。
+    @Test func 无主引用字段写与句柄相等() throws {
+        let source = """
+            {节点}
+            值: I32 = 7
+
+            {{节点}}
+            加|self(_量: I32,) -> (I32,):
+                return self.值 + _量
+
+            写|unsafe(_目标: UnownedRef<节点>, _新值: I32,) -> ():
+                _目标.值 = _新值
+                return
+
+            main|func() -> ():
+                var 强 = 节点()
+                let 无主 = unsafe UnownedRef(强)
+                写(无主, 9)
+                print(unsafe 无主.值)
+                let 甲 = 无主
+                let 乙 = unsafe UnownedRef(强)
+                let 丙 = unsafe UnownedRef(节点())
+                print(甲 == 乙)
+                print(甲 == 丙)
+                return
+            """
+        #expect(try 跑(source) == ["9", "true", "false"])
+    }
+
+    /// 模块根答注入的程序基准，不按进程目录猜。
+    @Test func 模块根取注入的程序基准() throws {
+        let source = """
+            main|func() -> ():
+                print(moduleRoot())
+                return
+            """
+        let module = try FrontEnd.parse(source: source, fileName: "/tmp/prog.pini")
+        let runner = ProgramRunner(programBase: "/tmp/某个包")
+        var lines: [String] = []
+        runner.outputSink = { lines.append($0) }
+        try runner.run(module: module)
+        #expect(lines == ["/tmp/某个包"])
+    }
 }

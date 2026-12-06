@@ -400,6 +400,15 @@ final class Dispatch {
             let left = slots.read(base + lhs)
             let right = slots.read(base + rhs)
             slots.write(base + slot, try Dispatch.applyBinary(op, left, right))
+        case .handleIdentity(let slot, let lhs, let rhs, let negate):
+            // 无主引用比的是目标：两只句柄指向同一记录即相等，不同记录不等；不读目标内容。
+            guard case .record(let left) = slots.read(base + lhs),
+                case .record(let right) = slots.read(base + rhs)
+            else {
+                throw RuntimeError.invalidOperation(
+                    reason: "无主引用比较：句柄不是记录", location: IRExecutor.noLocation)
+            }
+            slots.write(base + slot, .bool(negate ? left != right : left == right))
         case .unary(let op, let slot, let operand, let type):
             slots.write(base + slot, try Dispatch.applyUnary(op, slots.read(base + operand), type))
         case .jump(let target):
@@ -855,6 +864,15 @@ final class Dispatch {
                 builtin = taskBuiltin
             } else if name == "fromCString" {
                 builtin = { args in try RuntimeOps.stringFromCString(args[0]) }
+            } else if name == "moduleRoot" {
+                // 模块根即注入的程序基准；未注入时不伪造，如实回落到进程目录。
+                builtin = { [programBase] args in
+                    guard args.isEmpty else {
+                        throw RuntimeError.invalidOperation(
+                            reason: "moduleRoot 不带参数", location: IRExecutor.noLocation)
+                    }
+                    return .string(programBase ?? FileManager.default.currentDirectoryPath)
+                }
             } else if name == "pini.err.message" {
                 builtin = { [tables] args in
                     Dispatch.errorMessage(args.first ?? .null, tables: tables)
