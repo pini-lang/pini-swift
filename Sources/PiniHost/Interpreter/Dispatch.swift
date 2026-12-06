@@ -20,6 +20,8 @@ final class Dispatch {
 
     /// 类型名到析构函数下标：语句边界排空时按它起帧。
     var deinitFunctions: [String: Int] = [:]
+    /// 调试回调：语句起点询问一次；没有挂调试器时这里为 nil，执行循环不做任何额外工作。
+    var debugHook: ((DebugContext) throws -> DebugAction)? = nil
     /// 排队等执行的析构：语句边界投递，循环取指前起帧。
     private var pendingDeinit: [(function: Int, record: Value)] = []
     /// 新鲜账：本语句里新造、还没被接走的份额，按槽址记。语句边界与函数出口销账。
@@ -207,8 +209,9 @@ final class Dispatch {
             try doReturn(
                 value: slot < 0 ? .null : slots.read(base + slot), adopt: adopt,
                 from: slot < 0 ? -1 : base + slot)
-        case .stmtStart:
+        case .stmtStart(let ordinal):
             frames[frames.count - 1].freshBase = freshShares.count
+            try consultDebugger(ordinal: ordinal, frame: frame, base: base, at: frame.pc - 1)
         case .stmtEnd:
             releaseFresh(from: frame.freshBase)
             drainDeinitQueue()
@@ -770,6 +773,29 @@ final class Dispatch {
     private func ledgerHolds(_ value: Value) -> Bool {
         if case .closure = value { return false }
         return tables.strongCount(value) > 0
+    }
+
+    /// 语句起点询问调试器：位置、深度、调用栈与可见变量都从当前帧现取。
+    private func consultDebugger(ordinal: Int, frame: Frame, base: Int, at: Int) throws {
+        guard let debugHook else { return }
+        let code = program[frame.function]
+        let bindings =
+            code.visibleBindings.indices.contains(ordinal) ? code.visibleBindings[ordinal] : []
+        var variables: [(name: String, value: String)] = []
+        variables.reserveCapacity(bindings.count)
+        for binding in bindings {
+            var value = slots.read(base + binding.slot)
+            // 被捕获的局部量在槽里放的是盒，视图要的是盒里的值。
+            if case .cell(let index) = value, let inner = tables.cellValue(index) { value = inner }
+            variables.append((binding.name, RuntimeOps.stringifyValue(value, tables: tables)))
+        }
+        var stack: [String] = []
+        stack.reserveCapacity(frames.count)
+        for active in frames.reversed() { stack.append(program[active.function].name) }
+        let context = DebugContext(
+            location: code.position(at: at) ?? IRExecutor.noLocation,
+            depth: frames.count, callStack: stack, variables: variables)
+        if try debugHook(context) == .quit { throw DebuggerError.quit }
     }
 
     /// 存储点接收：移交要销账（那份已被接走），其余照抄。

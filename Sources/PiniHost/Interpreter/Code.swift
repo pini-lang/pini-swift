@@ -127,8 +127,9 @@ enum Instruction {
     case payloadOf(slot: Int, source: Int, index: Int)
     /// 返回：slot 为 -1 表示空返回；`adopt` 为移交时该槽的份额已交给调用方，出口不再归还。
     case returnValue(slot: Int, adopt: IRAdopt)
-    /// 语句起点：新鲜账在这里划段，本语句造出的份额到边界一次归还。
-    case stmtStart
+    /// 语句起点：新鲜账在这里划段，本语句造出的份额到边界一次归还；
+    /// `ordinal` 是语句序号，调试暂停时按它取可见变量表。
+    case stmtStart(ordinal: Int)
     /// 语句边界：调试回调挂在这里，份额排空后续也落在这里。
     case stmtEnd
     case panic(message: String)
@@ -147,6 +148,10 @@ struct FunctionCode {
     var declCount: Int = 0
     /// 与指令同序的源位置：由语句边界带入，语句内所有指令继承它；缺口指令同样带位置。
     var positions: [SourceLocation?] = []
+    /// 函数名：暂停时调用栈按它显示（方法给源码写法，顶层函数给名字）。
+    var name: String = ""
+    /// 语句序号到停下时可见的变量：名字与声明槽，按作用域由内向外去重。
+    var visibleBindings: [[(name: String, slot: Int)]] = []
     /// 翻译期记下的缺口；非空即表示本函数不可执行。
     var gapMessage: String? = nil
 
@@ -214,6 +219,7 @@ final class Translator {
         emitter.emitBlock(function.body)
         emitter.append(.returnValue(slot: -1, adopt: .none))
         var code = emitter.code
+        code.name = function.displayName.isEmpty ? function.name : function.displayName
         code.frameSize = max(emitter.nextDecl, emitter.peakTemp)
         code.paramCount = function.params.count
         code.declCount = emitter.nextDecl
@@ -294,6 +300,7 @@ final class Translator {
         let emitter = makeEmitter(firstTemp: declSlots)
         emitter.append(.returnValue(slot: -1, adopt: .none))
         var code = emitter.code
+        code.name = "func@\(closureCodes.count + functionCount)"
         code.frameSize = max(emitter.nextDecl, emitter.peakTemp)
         code.paramCount = paramNames.count
         code.declCount = emitter.nextDecl
@@ -394,6 +401,19 @@ private final class Emitter {
         return nil
     }
 
+    /// 停下时可见的变量：由内向外收集，同名只留最内层那一份。
+    private func visibleBindings() -> [(name: String, slot: Int)] {
+        var seen: Set<String> = []
+        var pairs: [(name: String, slot: Int)] = []
+        for scope in scopes.reversed() {
+            for (name, slot) in scope.sorted(by: { $0.value < $1.value }) where !seen.contains(name) {
+                seen.insert(name)
+                pairs.append((name, slot))
+            }
+        }
+        return pairs.sorted { $0.slot < $1.slot }
+    }
+
     /// 名字落在哪：本帧的槽优先，其次才是捕获盒 —— 同名遮蔽时局部量赢。
     /// `boxed` 是本帧的槽，但槽里放的是一只盒（被闭包捕获的局部量）。
     enum Place {
@@ -486,7 +506,9 @@ private final class Emitter {
     }
 
     func emitStmt(_ statement: IRStmt) {
-        append(.stmtStart)
+        let ordinal = code.visibleBindings.count
+        code.visibleBindings.append(visibleBindings())
+        append(.stmtStart(ordinal: ordinal))
         switch statement {
         case .allocVar(let name, _, _, let initializer, let adopt):
             let slot = allocDecl()

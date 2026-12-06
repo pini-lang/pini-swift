@@ -67,6 +67,7 @@ public final class IRExecutor: DebugHookHost {
         }
         let machine = Dispatch(module: module, program: program, outputSink: outputSink)
         machine.deinitFunctions = Translator(module: module).deinitFunctions
+        machine.debugHook = debugHook
         return try machine.runCall(index: index, args: args)
     }
 
