@@ -373,7 +373,7 @@ FFI 三行（动态加载、指针面、回调桥）拆成五批，按 **宿主 
 | 桩族 | 宿主 | `CallbackBridge` 增一组浮点约定的桩（八 `Double` 进、`Double` 出），槽表按约定分两套；`ForeignThunk` 的编组补「整数与浮点分置」一条：两类实参各按自身顺序占寄存器，返回按类别分两份入口 | `ffi-f64-callback` 两腿同 golden；既有整数回调用例不回归 |
 | 传出桥 | 宿主 | 新增 `cFunctionAddress` 指令（`Code`、`Dispatch` 各一处）：地址按函数下标缓存、绑定在本次执行内不解；`irCFunctionAddress` 从「与函数值同形」的分支拆出来 | `examples/ffi-callback-store` 两腿同读数（C 先存地址、下一次调用里再调）；`ffi-string-callback` 不回归 |
 | 声明面 | 自举 | `foreign.pini` 由按名硬编码改为「按声明面取签名行」（`params`、`returnType`、`isVarargs`）；变参与句柄在翻译期各报专门的码，`E5-017` 只留给真找不到的符号 | `test --target backend_eval --backend=eval` 全绿；变参与句柄的拒绝点名原因，不再落「值不可调用」 |
-| 库族表 | 自举 | 首批 libc 一族逐个登记（对齐宿主十个垫片），每符号一条静态 `\|foreign` 声明加一条分发分支；调用点按签名拆参、装回；新内部码自一百七十七起排 | `ffi`、`ffi-handle`、`ffi-handwritten`、`ffi-string-callback`、`ffi_generated`、`ffi_module` 六例两通道同结论 |
+| 库族表 | 自举 | `foreign.pini` 续段：首批只收「标量与文本进出」的 libc 名字（`strlen`、`atoi`、`labs` 加既有两码），每名字一条静态 `\|foreign` 声明、一条分发分支；外来码自十七接排（那是内建指令按需字段里的值，不占指令码）；指针进出的六个垫片不在此列——换成真实 C 地址要先改值模型 | `test --target backend_eval --backend=eval` 全绿，且新增的外来用例两通道同读数；指针族仍按未接入原因报缺口 |
 | 台账收口 | 两侧 | `runtime.tsv` 重取一次，处置表对应行改「通过」；`gate-baseline.tsv` 与 `golden/EXEMPT.tsv` 各删对应行；库语料 `ffi-callback-store` 与其台账两行同批进场（重取时才许生成行，不手改）；「保留差异只允许两类」随之收窄到变参一类 | 处置表无「补齐」；已知失败清单不再含 `ffi-varargs-handle` |
 
 **传出桥的地址生命周期已定：绑上不解，按函数下标缓存。** 取过一次地址，桩与绑定在本次执行内一直有效，C 存下来在后续调用里用也成立；同一函数再取地址拿到同一个值，执行收尾时整套归还。被否备选是「随调用结束解绑」——C 把地址留到下一次调用即失效。上限照实记：桩族每约定四路，临时绑定与常驻绑定共用这四路，同时在册四路即满，第五路报缺口，不静默复用别人的槽。
