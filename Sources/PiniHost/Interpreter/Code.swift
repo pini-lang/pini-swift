@@ -46,6 +46,12 @@ enum Instruction {
     case makeOptional(slot: Int, payload: Int, isSome: Bool)
     /// 枚举用例构造：载荷连续落在 base..<base+count，标签取自声明序。
     case makeEnum(slot: Int, caseName: String, tag: Int, elementBase: Int, count: Int)
+    /// 名义构造：字段按声明序取零值，字段名与种类随记录进表。
+    case makeRecord(slot: Int, typeName: String, isObject: Bool, fieldNames: [String], zeros: [Value])
+    /// 字段读：`name` 是声明序里那一位的字段名。
+    case fieldRead(slot: Int, base: Int, name: String)
+    /// 字段写：`slot` 是记录所在变量槽；旧值按 `releaseOld` 归还，新值按 `adopt` 接份额。
+    case fieldWrite(slot: Int, name: String, value: Int, adopt: IRAdopt, releaseOld: Bool)
     /// 宽容读：负下标折尾，越界与空容器答 `none`，不陷阱。
     case lenientGet(slot: Int, container: Int, index: Int)
     /// 带标签值的标签。
@@ -86,13 +92,18 @@ final class Translator {
 
     init(module: IRModule) {
         self.module = module
-        for (index, function) in module.functions.enumerated() {
+        for (index, function) in Translator.flattened(module).enumerated() {
             indices[function.name] = index
         }
     }
 
+    /// 函数表：顶层函数在前，各名义类型的方法随后 —— 方法也是函数，调用按名字落到同一张表。
+    static func flattened(_ module: IRModule) -> [IRFunction] {
+        module.functions + module.types.flatMap { $0.methods }
+    }
+
     func translateAll() -> [FunctionCode] {
-        module.functions.map { translate($0) }
+        Translator.flattened(module).map { translate($0) }
     }
 
     /// 两遍：第一遍只为定下声明槽总数，第二遍带上临时槽起点重出指令。
@@ -370,6 +381,21 @@ private final class Emitter {
                 append(.returnValue(slot: -1))
             }
 
+        case .fieldStore(let subject, let slot, let value, _, let adopt, let releaseOld):
+            guard case .load(let variable, _) = subject, let address = resolve(variable),
+                let name = fieldName(of: subject, at: slot)
+            else {
+                markGap("字段写：仅支持变量容器")
+                return
+            }
+            let temp = takeTemps(1)
+            emitExpr(value, target: temp)
+            append(
+                .fieldWrite(
+                    slot: address, name: name, value: temp, adopt: adopt,
+                    releaseOld: releaseOld))
+            releaseTemps(to: temp)
+
         case .subscriptStore(let container, let index, let value, _, let adopt):
             guard case .load(let name, _) = container, let base = resolve(name) else {
                 markGap("下标写：仅支持变量容器")
@@ -491,6 +517,27 @@ private final class Emitter {
         }
     }
 
+    /// 字段名：按声明序取，类型由表达式自身的静态类型定。
+    private func fieldName(of subject: IRExpr, at slot: Int) -> String? {
+        guard case .nominal(let typeName, _) = subject.staticType,
+            let decl = module.types.first(where: { $0.name == typeName }),
+            decl.fields.indices.contains(slot)
+        else { return nil }
+        return decl.fields[slot].name
+    }
+
+    /// 字段零值：标量与文本给空值，其余给 `null`（构造实参由后续写入补齐）。
+    private func zeroValue(for type: IRType) -> Value {
+        switch type {
+        case .i8, .u8, .i32, .i64, .u64: return .int(0)
+        case .f64: return .float(0)
+        case .boolean: return .bool(false)
+        case .string: return .string("")
+        case .char: return .char("")
+        default: return .null
+        }
+    }
+
     /// 字面量模式：常量落一个槽，供按值比较。
     private func emitLiteral(_ literal: IRMatchLiteral, into slot: Int) {
         switch literal {
@@ -602,6 +649,30 @@ private final class Emitter {
             } else {
                 append(.makeOptional(slot: target, payload: -1, isSome: false))
             }
+
+        case .construct(let type):
+            guard case .nominal(let typeName, let isObject) = type,
+                let decl = module.types.first(where: { $0.name == typeName })
+            else {
+                markGap("构造：类型 \(type) 不在降载的类型表里")
+                return
+            }
+            let names = decl.fields.map { $0.name }
+            let zeros = decl.fields.map { zeroValue(for: $0.type) }
+            append(
+                .makeRecord(
+                    slot: target, typeName: typeName, isObject: isObject, fieldNames: names,
+                    zeros: zeros))
+
+        case .fieldGet(let subject, let slot, _):
+            guard let name = fieldName(of: subject, at: slot) else {
+                markGap("字段读：\(subject.staticType) 的第 \(slot) 位没有字段名")
+                return
+            }
+            let temp = takeTemps(1)
+            emitExpr(subject, target: temp)
+            append(.fieldRead(slot: target, base: temp, name: name))
+            releaseTemps(to: temp)
 
         case .enumConstruct(_, let caseName, let tag, let payloads, _, _):
             let base = takeTemps(payloads.count)

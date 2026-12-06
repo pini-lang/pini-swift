@@ -204,6 +204,35 @@ final class Dispatch {
                 if !items.contains(element) { items.append(element) }
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindSet, items: items))
+        case .makeRecord(let slot, let typeName, let isObject, let fieldNames, let zeros):
+            var fields: [String: Value] = [:]
+            for (index, name) in fieldNames.enumerated() where zeros.indices.contains(index) {
+                fields[name] = zeros[index]
+            }
+            slots.write(
+                base + slot,
+                tables.makeRecord(
+                    typeName: typeName, isObject: isObject, fields: fields,
+                    fieldNames: fieldNames, hasDeinit: false))
+        case .fieldRead(let slot, let subject, let name):
+            guard case .record(let index) = slots.read(base + subject),
+                let value = tables.fields(of: .record(index))?[name]
+            else {
+                throw RuntimeError.invalidOperation(
+                    reason: "字段读：\(name) 不在记录里", location: IRExecutor.noLocation)
+            }
+            slots.write(base + slot, value)
+        case .fieldWrite(let slot, let name, let value, let adopt, let releaseOld):
+            let record = slots.read(base + slot)
+            guard case .record = record else {
+                throw RuntimeError.invalidOperation(
+                    reason: "字段写：接收者不是记录", location: IRExecutor.noLocation)
+            }
+            if releaseOld, let old = tables.fields(of: record)?[name] {
+                tables.release(old)
+            }
+            let incoming = tables.adopt(adopt, on: slots.read(base + value))
+            tables.setField(name, to: incoming, of: record)
         case .makeOptional(let slot, let payload, let isSome):
             if isSome {
                 slots.write(base + slot, .tagged(tag: 0, payloads: [slots.read(base + payload)], name: "some"))

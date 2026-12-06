@@ -523,7 +523,9 @@ public enum RuntimeOps {
             return renderContainer(items, kind: tables.containerKind(index), tables: tables)
         case .record(let index):
             guard let fields = tables.fields(of: .record(index)) else { return "{}" }
-            return renderRecord(fields, name: tables.typeName(of: .record(index)) ?? "", tables: tables)
+            let names = tables.fieldNames(of: .record(index))
+            return renderRecord(
+                fields, names: names, name: tables.typeName(of: .record(index)) ?? "", tables: tables)
         case .closure: return "<closure>"
         case .cell(let index):
             guard let inner = tables.cellValue(index) else { return "null" }
@@ -563,10 +565,16 @@ public enum RuntimeOps {
 
     /// 记录展示：字段按名排序，保证两条通道逐字节一致（字典迭代序不确定）。
     private static func renderRecord(
-        _ fields: [String: Value], name: String, tables: ValueTables
+        _ fields: [String: Value], names: [String], name: String, tables: ValueTables
     ) -> String {
-        let sorted = fields.sorted { $0.key < $1.key }
-        let body = sorted.map { "\($0.key): " + stringifyValue($0.value, tables: tables) }
+        // 声明序优先；没有声明序（测试手搭）才退回按名排序，两条通道的展示顺序才稳定。
+        let ordered: [(String, Value)]
+        if names.isEmpty {
+            ordered = fields.sorted { $0.key < $1.key }
+        } else {
+            ordered = names.compactMap { key in fields[key].map { (key, $0) } }
+        }
+        let body = ordered.map { "\($0.0): " + stringifyValue($0.1, tables: tables) }
             .joined(separator: ", ")
         return "\(name){\(body)}"
     }

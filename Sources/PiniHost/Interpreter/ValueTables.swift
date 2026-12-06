@@ -6,6 +6,8 @@ struct RecordEntry {
     let isObject: Bool
     var count: Int
     var fields: [String: Value]
+    /// 声明序的字段名：下标读写按它换算，展示也按它排。
+    var fieldNames: [String]
     var hasDeinit: Bool
 }
 
@@ -73,12 +75,13 @@ final class ValueTables {
     // MARK: - 造值
 
     func makeRecord(
-        typeName: String, isObject: Bool, fields: [String: Value], hasDeinit: Bool
+        typeName: String, isObject: Bool, fields: [String: Value], fieldNames: [String] = [],
+        hasDeinit: Bool
     ) -> Value {
         records.append(
             RecordEntry(
                 typeName: typeName, isObject: isObject, count: 1, fields: fields,
-                hasDeinit: hasDeinit))
+                fieldNames: fieldNames, hasDeinit: hasDeinit))
         return .record(records.count - 1)
     }
 
@@ -134,6 +137,11 @@ final class ValueTables {
     func setField(_ name: String, to value: Value, of record: Value) {
         guard case .record(let index) = record, records.indices.contains(index) else { return }
         records[index].fields[name] = value
+    }
+
+    func fieldNames(of value: Value) -> [String] {
+        guard case .record(let index) = value, records.indices.contains(index) else { return [] }
+        return records[index].fieldNames
     }
 
     func typeName(of value: Value) -> String? {
@@ -314,6 +322,6 @@ final class ValueTables {
         }
         return makeRecord(
             typeName: records[index].typeName, isObject: false, fields: fields,
-            hasDeinit: records[index].hasDeinit)
+            fieldNames: records[index].fieldNames, hasDeinit: records[index].hasDeinit)
     }
 }

@@ -89,6 +89,40 @@ struct NominalRuntimeTests: Sendable {
         #expect(try 跑(source) == ["some(7)", "none"])
     }
 
+    @Test func 结构体构造与字段读写() throws {
+        let source = """
+            {点}
+            x: I32 = 0
+            y: I32 = 0
+
+            main|func() -> ():
+                var p = 点()
+                p.x = 3
+                p.y = p.x + 4
+                print(p.x)
+                print(p.y)
+                print(p)
+                return
+            """
+        #expect(try 跑(source) == ["3", "7", "点{x: 3, y: 7}"])
+    }
+
+    @Test func 对象按声明序打印() throws {
+        let source = """
+            (计数)
+            名: String = ""
+            数: I32 = 0
+
+            main|func() -> ():
+                var c = 计数()
+                c.名 = "甲"
+                c.数 = 2
+                print(c)
+                return
+            """
+        #expect(try 跑(source) == ["计数{名: 甲, 数: 2}"])
+    }
+
     @Test func 裸值匹配按字面量与通配() throws {
         let source = """
             main|func() -> ():
