@@ -1,5 +1,6 @@
 import Foundation
 import PiniIR
+import PiniSyntax
 
 /// 一条指令：语句树翻译后的最小执行单位。
 /// 每条对应 `ir` 的一个类别，或一条纯控制流；指令层不做任何变换 ——
@@ -32,16 +33,20 @@ enum Instruction {
     case gap(String)
 }
 
-/// 一个函数翻译后的产物：指令序列与帧大小，首次调用时建、之后只读。
+/// 一个函数翻译后的产物：指令序列、源位置与帧大小，首次调用时建、之后只读。
 struct FunctionCode {
     var instructions: [Instruction] = []
     /// 帧内槽数：声明槽在前，临时槽从其后起算。
     var frameSize: Int = 0
-    /// 语句起点：指令下标与来源节点号同序，停点查精确、位置报区间。
-    var starts: [Int] = []
-    var startNodes: [Int] = []
+    /// 与指令同序的源位置：由语句边界带入，语句内所有指令继承它；缺口指令同样带位置。
+    var positions: [SourceLocation?] = []
     /// 翻译期记下的缺口；非空即表示本函数不可执行。
     var gapMessage: String? = nil
+
+    func position(at index: Int) -> SourceLocation? {
+        guard positions.indices.contains(index) else { return nil }
+        return positions[index]
+    }
 }
 
 /// 翻译器：`ir` 的语句树进，指令序列出。
@@ -62,19 +67,29 @@ final class Translator {
         module.functions.map { translate($0) }
     }
 
+    /// 两遍：第一遍只为定下声明槽总数，第二遍带上临时槽起点重出指令。
+    /// 延迟体在出口处会展开多次，声明槽随之多次分配；逐点预扫数不准这个量，两遍是准的。
     private func translate(_ function: IRFunction) -> FunctionCode {
-        let declSlots = function.params.count + countDeclarationSlots(function.body)
+        let probe = Emitter(module: module, indices: indices, firstTemp: 0)
+        bindParameters(function, on: probe)
+        probe.emitBlock(function.body)
+
+        let declSlots = max(probe.nextDecl, function.params.count)
         let emitter = Emitter(module: module, indices: indices, firstTemp: declSlots)
-        for param in function.params {
-            let slot = emitter.allocDecl()
-            emitter.bind(param.name, slot: slot)
-        }
+        bindParameters(function, on: emitter)
         emitter.emitBlock(function.body)
         emitter.append(.returnValue(slot: -1))
         var code = emitter.code
         code.frameSize = max(emitter.nextDecl, emitter.peakTemp)
         code.gapMessage = emitter.gapMessage
         return code
+    }
+
+    private func bindParameters(_ function: IRFunction, on emitter: Emitter) {
+        for param in function.params {
+            let slot = emitter.allocDecl()
+            emitter.bind(param.name, slot: slot)
+        }
     }
 }
 
@@ -85,6 +100,8 @@ private final class Emitter {
     let indices: [String: Int]
     var code = FunctionCode()
     var gapMessage: String? = nil
+    /// 当前语句的源位置：块级位置随语句带入，语句内所有指令继承它。
+    var currentPosition: SourceLocation? = nil
 
     /// 声明槽分配器：0 起，按 `allocVar` 与形参的出现序。
     var nextDecl: Int = 0
@@ -95,6 +112,10 @@ private final class Emitter {
 
     private var scopes: [[String: Int]] = [[:]]
     private var loops: [LoopContext] = []
+    /// 每层块的延迟体：块入口登记，出口按登记逆序展开；跳出与继续只展开不截断。
+    private var defers: [[IRBlock]] = []
+    /// 正在展开的体：层号到它在倒序表里的下标。延迟体内的返回据此跳过已跑过的部分。
+    private var expandingDefers: [Int: Int] = [:]
 
     /// 循环上下文：跳出与继续的待回填位置。
     private struct LoopContext {
@@ -102,6 +123,8 @@ private final class Emitter {
         var continues: [Int] = []
         /// 继续的目标：有 step 块时指 step 入口，否则指条件复测处。
         var continueTarget: Int = 0
+        /// 循环体那一层的作用域下标：跳出与继续要展开到这一层为止。
+        var deferDepth: Int = 0
     }
 
     init(module: IRModule, indices: [String: Int], firstTemp: Int) {
@@ -149,6 +172,7 @@ private final class Emitter {
 
     func append(_ instruction: Instruction) {
         code.instructions.append(instruction)
+        code.positions.append(currentPosition)
     }
 
     func markGap(_ message: String) {
@@ -173,17 +197,47 @@ private final class Emitter {
 
     // MARK: - 语句
 
+    /// 块：进入即开一层作用域与一张延迟体表，退出时先展开本层延迟体，再收作用域。
+    /// 每条语句末尾落一条边界指令，析构排空与调试停点都挂在那里。
     func emitBlock(_ block: IRBlock) {
         pushScope()
-        for statement in block {
+        defers.append([])
+        for (index, statement) in block.statements.enumerated() {
+            let saved = currentPosition
+            if block.positions.indices.contains(index) {
+                currentPosition = block.positions[index]
+            }
             emitStmt(statement)
+            append(.stmtEnd)
+            currentPosition = saved
         }
+        emitDeferred(from: defers.count - 1)
+        defers.removeLast()
         popScope()
     }
 
+    /// 展开延迟体：从最内层起逐层按登记逆序，只展开不截断 —— 同一条登记还要留给块尾。
+    /// `exit` 为真表示由跳出或返回触发：正展开的那一具身体已跑过的部分跳过，其余的照跑。
+    private func emitDeferred(from lowest: Int, exit: Bool = false) {
+        guard lowest < defers.count else { return }
+        for scope in stride(from: defers.count - 1, through: lowest, by: -1) {
+            let bodies = Array(defers[scope].reversed())
+            let start = exit ? (expandingDefers[scope].map { $0 + 1 } ?? 0) : 0
+            guard start < bodies.count else { continue }
+            for index in start..<bodies.count {
+                let saved = expandingDefers[scope]
+                expandingDefers[scope] = index
+                emitBlock(bodies[index])
+                if let saved {
+                    expandingDefers[scope] = saved
+                } else {
+                    expandingDefers.removeValue(forKey: scope)
+                }
+            }
+        }
+    }
+
     func emitStmt(_ statement: IRStmt) {
-        code.starts.append(here)
-        code.startNodes.append(code.startNodes.count)
         switch statement {
         case .allocVar(let name, _, _, let initializer, let adopt):
             let slot = allocDecl()
@@ -236,6 +290,7 @@ private final class Emitter {
             releaseTemps(to: slot)
 
             loops.append(LoopContext())
+            loops[loops.count - 1].deferDepth = defers.count
             emitBlock(body)
             let stepAt = here
             if let step { emitBlock(step) }
@@ -252,6 +307,7 @@ private final class Emitter {
                 append(.gap("跳出：深度 \(depth) 越界"))
                 return
             }
+            emitDeferred(from: loops[index].deferDepth, exit: true)
             let pending = here
             append(.jump(target: 0))
             loops[index].breaks.append(pending)
@@ -261,17 +317,25 @@ private final class Emitter {
                 append(.gap("继续：深度 \(depth) 越界"))
                 return
             }
+            emitDeferred(from: loops[index].deferDepth, exit: true)
             let pending = here
             append(.jump(target: 0))
             loops[index].continues.append(pending)
+
+        case .deferStmt(let body):
+            // 延迟体不在原位发射：登记到本层，出口处按逆序展开。
+            defers[defers.count - 1].append(body)
 
         case .returnStmt(let value, _):
             if let value {
                 let temp = takeTemps(1)
                 emitExpr(value, target: temp)
+                // 先求值再展开延迟体：返回值占着水位，延迟体的临时槽不会落到它上面。
+                emitDeferred(from: 0, exit: true)
                 append(.returnValue(slot: temp))
                 releaseTemps(to: temp)
             } else {
+                emitDeferred(from: 0, exit: true)
                 append(.returnValue(slot: -1))
             }
 
@@ -342,6 +406,14 @@ private final class Emitter {
             append(.call(function: index, slot: target, base: base, count: arguments.count))
             releaseTemps(to: base)
 
+        case .stringConcat(let lhs, let rhs):
+            // 拼接在运行时段就是 `+`：两个临时槽求值后走二元运算，字素语义与发射通道同一条。
+            let base = takeTemps(2)
+            emitExpr(lhs, target: base)
+            emitExpr(rhs, target: base + 1)
+            append(.binary(op: .add, slot: target, lhs: base, rhs: base + 1))
+            releaseTemps(to: base)
+
         case .printCall(let argument):
             let temp = takeTemps(1)
             emitExpr(argument, target: temp)
@@ -374,29 +446,4 @@ private final class Emitter {
 
 }
 
-/// 数出一个块里 `allocVar` 的总数：声明槽只增不减，故出现次数即槽数。
-/// 递归必须覆盖所有能装语句的子块 —— 漏一种，临时槽起点就会落进声明槽区间。
-func countDeclarationSlots(_ block: IRBlock) -> Int {
-    block.reduce(0) { $0 + countDeclarationSlots($1) }
-}
 
-func countDeclarationSlots(_ statement: IRStmt) -> Int {
-    switch statement {
-    case .allocVar:
-        return 1
-    case .ifStmt(_, _, let thenBody, let elseBody):
-        return countDeclarationSlots(thenBody) + (elseBody.map(countDeclarationSlots) ?? 0)
-    case .whileStmt(_, let body, let step):
-        return countDeclarationSlots(body) + (step.map(countDeclarationSlots) ?? 0)
-    case .forInStmt(_, _, _, _, let body, let step):
-        return countDeclarationSlots(body) + (step.map(countDeclarationSlots) ?? 0)
-    case .matchStmt(_, let cases, _):
-        return cases.reduce(0) { $0 + countDeclarationSlots($1.body) }
-    case .deferStmt(let body):
-        return countDeclarationSlots(body)
-    case .tryStmt(_, _, let handler, _, _):
-        return countDeclarationSlots(handler)
-    default:
-        return 0
-    }
-}

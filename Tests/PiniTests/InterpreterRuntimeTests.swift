@@ -1,0 +1,108 @@
+import Testing
+import PiniHost
+import PiniSyntax
+
+/// 执行器端到端：延迟体的出口展开、失败行位置、运行期错误码与位置。
+/// 语料用源码字符串就地装配，断言落在可观察的输出与位置上，不依赖命令行产物。
+struct InterpreterRuntimeTests: Sendable {
+
+    private func 跑(_ source: String) throws -> [String] {
+        let module = try FrontEnd.parse(source: source, fileName: "/tmp/prog.pini")
+        let runner = ProgramRunner()
+        var lines: [String] = []
+        runner.outputSink = { lines.append($0) }
+        try runner.run(module: module)
+        return lines
+    }
+
+    @Test func 延迟体在继续与跳出前展开() throws {
+        let source = """
+            main|func() -> ():
+                var log = 0
+                var i = 0
+                while i < 2:
+                    defer log = log * 10 + 1
+                    i = i + 1
+                    continue
+                print(log)
+                var j = 0
+                while j < 2:
+                    defer log = log * 10 + 2
+                    j = j + 1
+                    break
+                print(log)
+                return
+            """
+        #expect(try 跑(source) == ["11", "112"])
+    }
+
+    @Test func 延迟体在返回前展开且含局部声明() throws {
+        let source = """
+            helper|func() -> (I32,):
+                defer:
+                    print("d")
+                return 5
+
+            main|func() -> ():
+                print(helper())
+                var log = 0
+                var i = 0
+                while i < 2:
+                    defer:
+                        var t = 7
+                        log = log * 10 + t
+                    i = i + 1
+                print(log)
+                return
+            """
+        #expect(try 跑(source) == ["d", "5", "77"])
+    }
+
+    @Test func 延迟体内的返回先跑完同层剩余() throws {
+        let source = """
+            main|func() -> ():
+                defer print("outer")
+                defer:
+                    print("inner")
+                    return
+                print("body")
+                return
+            """
+        #expect(try 跑(source) == ["body", "inner", "outer"])
+    }
+
+    @Test func 断言失败带语句位置() throws {
+        let source = """
+            测试|test() -> ():
+                let a: I32 = 1
+                assert(a == 2, "boom")
+                return
+            """
+        let module = try FrontEnd.parse(source: source, fileName: "/tmp/t.pini")
+        let runner = ProgramRunner()
+        let results = try runner.runTests(module: module)
+        #expect(results.count == 1)
+        #expect(results.first?.passed == false)
+        #expect(results.first?.location?.line == 3)
+        #expect(results.first?.location?.column == 5)
+    }
+
+    @Test func 运行期错误带码与位置() throws {
+        let source = """
+            main|func() -> ():
+                let a: I32 = 1
+                let b: I32 = 0
+                print(a / b)
+                return
+            """
+        let module = try FrontEnd.parse(source: source, fileName: "/tmp/e.pini")
+        let runner = ProgramRunner()
+        do {
+            try runner.run(module: module)
+            Issue.record("除以零没有报错")
+        } catch let error as RuntimeError {
+            #expect(error.diagnosticCode == "E5-004")
+            #expect(error.location.line == 4)
+        }
+    }
+}

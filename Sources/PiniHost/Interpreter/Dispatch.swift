@@ -1,5 +1,6 @@
 import Foundation
 import PiniIR
+import PiniSyntax
 
 /// 执行机：翻译产物、槽表、帧栈与输出口。
 /// 循环只有四步 —— 取指、拆字段、分派、写回；不设兜底分支：
@@ -19,10 +20,6 @@ final class Dispatch {
 
     /// 析构体的执行入口：语句边界排空时逐个交出记录。值面只排队，跑体归名义面。
     var onDeinit: ((Value) -> Void)? = nil
-
-    /// 调用深度上限：骨架取一个远高于现有语料的定值。
-    /// 帧数上限要按槽表预算推，那条规则等并发段的帧快照落地后才成立。
-    private let maxDepth = 100_000
 
     init(module: IRModule, program: [FunctionCode], outputSink: @escaping (String) -> Void) {
         self.module = module
@@ -45,15 +42,21 @@ final class Dispatch {
     // MARK: - 帧
 
     private func pushFrame(function: Int, args: [Value], returnSlot: Int) throws {
-        guard frames.count < maxDepth else {
+        guard frames.count < FrameLimits.frames else {
             throw RuntimeError.invalidOperation(
-                reason: "调用深度超过上限（\(maxDepth)），疑似无限递归",
+                reason: "调用深度超过上限（\(FrameLimits.frames) 帧），疑似无限递归",
                 location: IRExecutor.noLocation)
         }
         let code = program[function]
         if let gap = code.gapMessage {
             throw RuntimeError.invalidOperation(
                 reason: "解释后端缺口：\(gap)", location: IRExecutor.noLocation)
+        }
+        // 槽表按预算封顶：帧数上限由同一个预算推出，两处不各拍一个数。
+        guard slots.top + code.frameSize <= FrameLimits.slots else {
+            throw RuntimeError.invalidOperation(
+                reason: "槽表预算不足：本帧需 \(code.frameSize) 槽，余 \(FrameLimits.slots - slots.top) 槽",
+                location: IRExecutor.noLocation)
         }
         let base = slots.pushFrame(size: code.frameSize)
         for (offset, argument) in args.enumerated() where offset < code.frameSize {
@@ -90,9 +93,16 @@ final class Dispatch {
                 continue
             }
             let instruction = code.instructions[frame.pc]
+            let at = frame.pc
             frame.pc += 1
             frames[top] = frame
-            try step(instruction, frame: frame)
+            do {
+                try step(instruction, frame: frame)
+            } catch let error as RuntimeError {
+                // 位置在翻页之前取：语句内的指令都继承该语句的位置，越界与断言据此报行。
+                guard let location = code.position(at: at) else { throw error }
+                throw error.fillingLocation(location)
+            }
         }
     }
 

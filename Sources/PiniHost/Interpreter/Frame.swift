@@ -1,5 +1,13 @@
 import Foundation
 
+/// 槽表预算：容量、每帧预留与由此推出的帧数上限。三个数同源，改预算时一起改。
+/// 帧数上限 = 容量 ÷ 每帧预留，不另拍一个孤立数值。
+enum FrameLimits {
+    static let slots = 1 << 20
+    static let slotsPerFrame = 8
+    static let frames = slots / slotsPerFrame
+}
+
 /// 帧：一次函数调用的执行状态，七个字段里骨架用四个。
 /// 槽号是帧内偏移而非槽表绝对下标：实际位置由基址加偏移算出，故字段宽度只限单帧，不限槽表总量。
 struct Frame {
