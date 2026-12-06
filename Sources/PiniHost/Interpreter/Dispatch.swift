@@ -485,6 +485,31 @@ final class Dispatch {
             let text = try RuntimeOps.readFile(
                 target, programBase: programBase, location: IRExecutor.noLocation)
             slots.write(base + slot, .string(text))
+        case .readLine(let slot):
+            slots.write(base + slot, .string(RuntimeOps.readLine()))
+        case .fileTryRead(let slot, let path):
+            let target = try stringText(slots.read(base + path))
+            switch RuntimeOps.tryReadFile(target, programBase: programBase) {
+            case .success(let text):
+                slots.write(base + slot, .tagged(tag: 0, payloads: [.string(text)], name: "ok"))
+            case .failure(let failure):
+                slots.write(
+                    base + slot,
+                    RuntimeOps.errValue(
+                        typeName: "Error", message: failure.message, tables: tables))
+            }
+        case .fileTryWrite(let slot, let path, let content):
+            let target = try stringText(slots.read(base + path))
+            let text = try stringText(slots.read(base + content))
+            writeTryOutcome(
+                slot: slot, base: base,
+                outcome: RuntimeOps.tryWriteFile(target, content: text, programBase: programBase))
+        case .fileTryAppend(let slot, let path, let content):
+            let target = try stringText(slots.read(base + path))
+            let text = try stringText(slots.read(base + content))
+            writeTryOutcome(
+                slot: slot, base: base,
+                outcome: RuntimeOps.tryAppendFile(target, content: text, programBase: programBase))
         case .addressOf(let slot, let address):
             slots.write(base + slot, slotPointer(base: base, address: address))
         case .pointerLoad(let slot, let pointer, _):
@@ -989,6 +1014,21 @@ final class Dispatch {
         default:
             throw RuntimeError.invalidOperation(
                 reason: "字符串操作：接收者不是字符串", location: IRExecutor.noLocation)
+        }
+    }
+
+    /// 试写类结局：成功落 `ok(())`，失败落 `err(错误值)`；两种结局都写槽，进程继续。
+    private func writeTryOutcome(slot: Int, base: Int, outcome: Result<Void, RuntimeOps.IOFailure>) {
+        switch outcome {
+        case .success:
+            slots.write(
+                base + slot,
+                .tagged(tag: 0, payloads: [.tuple(labels: [], elements: [])], name: "ok"))
+        case .failure(let failure):
+            slots.write(
+                base + slot,
+                RuntimeOps.errValue(
+                    typeName: "Error", message: failure.message, tables: tables))
         }
     }
 

@@ -11,6 +11,11 @@ import PiniSemantics
 /// 聚合与名义族的操作随各自批次按值表重建，这里不做半套实现。
 public enum RuntimeOps {
 
+    /// 可接住 IO 的失败面：只带一句原因，不抛 —— 语言面把它收成 `err` 值，进程继续。
+    struct IOFailure: Error {
+        let message: String
+    }
+
     static func applyReturnLabels(_ labels: [String?], to value: Value) -> Value {
         guard !labels.isEmpty else { return value }
         guard case .tuple(_, let elements) = value, elements.count == labels.count else { return value }
@@ -546,6 +551,74 @@ public enum RuntimeOps {
         }
     }
 
+    /// `readLine()`：从标准输入读一行，保留行终止符；输入耗尽给空串。
+    /// 上限二百五十五字节，按字节截断 —— 与运行时段的 `pini_read_line` 同口径。
+    static func readLine() -> String {
+        var bytes: [UInt8] = []
+        while bytes.count < 255 {
+            let next = getchar()
+            if next == EOF { break }
+            bytes.append(UInt8(truncatingIfNeeded: next))
+            if next == 0x0A { break }
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// 可接住的读：失败把原因交回调用方，不抛 —— 语言面收 `err` 值，进程继续。
+    /// 与 `readFile` 同一条路径解析，两条路落到同一个文件。
+    static func tryReadFile(
+        _ path: String, programBase: String?
+    ) -> Result<String, IOFailure> {
+        let target = resolveIOPath(path, programBase: programBase)
+        do {
+            return .success(try String(contentsOfFile: target, encoding: .utf8))
+        } catch {
+            return .failure(
+                IOFailure(message: "IO 错误: 无法读取文件 \(target): \(error.localizedDescription)"))
+        }
+    }
+
+    /// 可接住的写：整份截断写，失败只回原因。与 `writeFile` 同一个调用，差别只在失败去向。
+    static func tryWriteFile(
+        _ path: String, content: String, programBase: String?
+    ) -> Result<Void, IOFailure> {
+        let target = resolveIOPath(path, programBase: programBase)
+        do {
+            try content.write(toFile: target, atomically: false, encoding: .utf8)
+            return .success(())
+        } catch {
+            return .failure(
+                IOFailure(message: "IO 错误: 无法写入文件 \(target): \(error.localizedDescription)"))
+        }
+    }
+
+    /// 可接住的追加：POSIX `"a"`，打开与写出分两段报错；措辞与 `appendFile` 同源。
+    static func tryAppendFile(
+        _ path: String, content: String, programBase: String?
+    ) -> Result<Void, IOFailure> {
+        let target = resolveIOPath(path, programBase: programBase)
+        guard let handle = fopen(target, "a") else {
+            return .failure(
+                IOFailure(
+                    message:
+                        "IO 错误: 无法打开文件以追加 \(target): \(String(cString: strerror(errno)))"))
+        }
+        defer { fclose(handle) }
+        let bytes = Array(content.utf8)
+        if !bytes.isEmpty {
+            let written = bytes.withUnsafeBufferPointer {
+                fwrite($0.baseAddress, 1, bytes.count, handle)
+            }
+            if written != bytes.count {
+                return .failure(
+                    IOFailure(
+                        message:
+                            "IO 错误: 无法追加到文件 \(target): \(String(cString: strerror(errno)))"))
+            }
+        }
+        return .success(())
+    }
+
     /// 展示：标量与文本直接拼，聚合读表展开。
     /// 带标签值只给出标签与载荷 —— 用例名在静态类型里，值本身不带。
     static func stringifyValue(_ value: Value, tables: ValueTables) -> String {
@@ -790,6 +863,8 @@ public enum RuntimeOps {
         "max": { args in try builtinMax(args[0], args[1]) },
         "chr": builtinChr,
         "ord": builtinOrd,
+        // 行读是语言内建，源码直接写 `readLine()`；与 `.readLine` 指令共用一条实现。
+        "readLine": { _ in .string(readLine()) },
     ]
 
     /// 字符内建，按名字索引。

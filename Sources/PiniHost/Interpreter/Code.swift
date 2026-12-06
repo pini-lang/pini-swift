@@ -47,6 +47,13 @@ enum Instruction {
     case fileAppend(path: Int, content: Int)
     /// 整份读：结果写槽，读不到即陷阱。
     case fileRead(slot: Int, path: Int)
+    /// 行读：从标准输入取一行写槽；保留行终止符，读到末尾给空串。
+    case readLine(slot: Int)
+    /// 可接住的读：成功落 `ok(内容)`，失败落 `err(错误值)`，两种结局都写槽。
+    case fileTryRead(slot: Int, path: Int)
+    /// 可接住的写：成功落 `ok(())`，失败落 `err`；截断与追加各一条，语义同陷阱版。
+    case fileTryWrite(slot: Int, path: Int, content: Int)
+    case fileTryAppend(slot: Int, path: Int, content: Int)
     /// 取址：指向本帧的变量槽，元素宽度取自槽里的当前值。
     case addressOf(slot: Int, address: Int)
     /// 经指针读：槽指针走槽，裸地址按元素类型解码。
@@ -1170,6 +1177,29 @@ private final class Emitter {
             emitExpr(path, target: temp)
             append(.fileRead(slot: target, path: temp))
             releaseTemps(to: temp)
+
+        case .readLine:
+            append(.readLine(slot: target))
+
+        case .fileTryRead(let path):
+            let temp = takeTemps(1)
+            emitExpr(path, target: temp)
+            append(.fileTryRead(slot: target, path: temp))
+            releaseTemps(to: temp)
+
+        case .fileTryWrite(let path, let content):
+            let base = takeTemps(2)
+            emitExpr(path, target: base)
+            emitExpr(content, target: base + 1)
+            append(.fileTryWrite(slot: target, path: base, content: base + 1))
+            releaseTemps(to: base)
+
+        case .fileTryAppend(let path, let content):
+            let base = takeTemps(2)
+            emitExpr(path, target: base)
+            emitExpr(content, target: base + 1)
+            append(.fileTryAppend(slot: target, path: base, content: base + 1))
+            releaseTemps(to: base)
 
         // 默认实例：取用点只带类型与构造体下标，惰性与恰一次由执行器按名缓存负责。
         case .givenInstance(let type):
