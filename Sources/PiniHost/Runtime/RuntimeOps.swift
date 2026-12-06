@@ -1137,69 +1137,6 @@ public enum RuntimeOps {
         }
     }
 
-    /// `joinAll([a, b, c])` → 覆盖全部成员的聚合 future。
-    /// 快速失败：第一个 `err` 决定聚合结果，其余成员被取消，因为没人在等它们。
-    /// 成员保留自己的父任务，聚合只为取消而链接；调度器与钩子由参数传入。
-    static func makeJoinAllFuture(
-        argument: Value,
-        scheduler: Scheduler,
-        owner: FutureValue?,
-        enterTask: @escaping (FutureValue) -> () -> Void,
-        checkpoint: @escaping (FutureValue) throws -> Void
-    ) throws -> Value {
-        guard case .array(let items) = argument else {
-            throw RuntimeError.typeMismatch(
-                expected: "Array<Future<T, Error>>",
-                got: describeValueKind(argument),
-                location: builtinLocation
-            )
-        }
-        var members: [FutureValue] = []
-        for item in items {
-            guard case .future(let fut) = item else {
-                throw RuntimeError.typeMismatch(
-                    expected: "Future<T, Error>",
-                    got: describeValueKind(item),
-                    location: builtinLocation
-                )
-            }
-            members.append(fut)
-        }
-
-        let aggregate = FutureValue()
-        owner?.addChild(aggregate)
-        aggregate.onCancel { members.forEach { $0.cancel() } }
-
-        let captured = members
-        let work = WorkHandoff {
-            let restore = enterTask(aggregate)
-            // 登记顺序与 AST 侧一致：作用域关闭先于任务句柄恢复，
-            // 关闭时看到的仍是聚合任务。
-            defer { restore() }
-            defer { aggregate.cancelUnjoinedChildren() }
-
-            var values: [Value] = []
-            for (index, member) in captured.enumerated() {
-                try checkpoint(aggregate)
-                let joined = joinFuture(member, timeoutMs: nil)
-                guard case .enumValue(let ev) = joined else { continue }
-                if ev.caseName == "err" {
-                    for rest in captured.dropFirst(index + 1) where !rest.isFinished {
-                        rest.cancel()
-                    }
-                    // 用显式 resolve 而非靠返回：本任务在决策点定下自己的结果。
-                    // 之后再报 `.finished` 无害，future 一旦落定，第二次 `resolve` 会被忽略。
-                    aggregate.resolve(joined)
-                    return .finished(.null)
-                }
-                values.append(ev.associatedValues.first ?? .null)
-            }
-            aggregate.resolve(makeResult(caseName: "ok", payload: .array(values)))
-            return .finished(.null)
-        }
-        scheduler.spawn(aggregate) { try work.run() }
-        return .future(aggregate)
-    }
 
     /// 结构化规则的有限覆盖：体以 `ok` 结束却带着未 join 的失败子任务时，结果为 `err`。
     /// 有界是有意的 —— 体自己产出的 `err` 保留，否则真正发生的失败会丢。

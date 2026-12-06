@@ -1,0 +1,190 @@
+import Foundation
+import PiniIR
+
+/// 执行机：翻译产物、槽表、帧栈与输出口。
+/// 循环只有四步 —— 取指、拆字段、分派、写回；不设兜底分支：
+/// 遇到未实现的指令即报缺口并中止，不静默返回空值。
+final class Dispatch {
+    private let module: IRModule
+    private let program: [FunctionCode]
+    private let outputSink: (String) -> Void
+
+    private var slots = SlotTable()
+    private var frames: [Frame] = []
+    private var halted = false
+    private var result: Value = .null
+
+    /// 调用深度上限：骨架取一个远高于现有语料的定值。
+    /// 帧数上限要按槽表预算推，那条规则等并发段的帧快照落地后才成立。
+    private let maxDepth = 100_000
+
+    init(module: IRModule, program: [FunctionCode], outputSink: @escaping (String) -> Void) {
+        self.module = module
+        self.program = program
+        self.outputSink = outputSink
+    }
+
+    /// 从指定函数起跑，跑到帧栈清空为止。
+    func runCall(index: Int, args: [Value]) throws -> Value {
+        slots.reset()
+        frames.removeAll()
+        halted = false
+        result = .null
+        try pushFrame(function: index, args: args, returnSlot: -1)
+        try loop()
+        return result
+    }
+
+    // MARK: - 帧
+
+    private func pushFrame(function: Int, args: [Value], returnSlot: Int) throws {
+        guard frames.count < maxDepth else {
+            throw RuntimeError.invalidOperation(
+                reason: "调用深度超过上限（\(maxDepth)），疑似无限递归",
+                location: IRExecutor.noLocation)
+        }
+        let code = program[function]
+        if let gap = code.gapMessage {
+            throw RuntimeError.invalidOperation(
+                reason: "解释后端缺口：\(gap)", location: IRExecutor.noLocation)
+        }
+        let base = slots.pushFrame(size: code.frameSize)
+        for (offset, argument) in args.enumerated() where offset < code.frameSize {
+            slots.write(base + offset, argument)
+        }
+        frames.append(Frame(function: function, pc: 0, returnSlot: returnSlot, slotBase: base))
+    }
+
+    /// 返回：先取值、再截槽，最后写回调用方。
+    /// 顺序不能换：截槽之后被调帧的槽已不在逻辑长度内。
+    private func doReturn(value: Value) throws {
+        guard let done = frames.popLast() else { return }
+        slots.popFrame(base: done.slotBase)
+        guard !frames.isEmpty else {
+            result = value
+            halted = true
+            return
+        }
+        if done.returnSlot >= 0 {
+            slots.write(done.returnSlot, value)
+        }
+    }
+
+    // MARK: - 循环
+
+    private func loop() throws {
+        while !halted && !frames.isEmpty {
+            let top = frames.count - 1
+            var frame = frames[top]
+            let code = program[frame.function]
+            if frame.pc < 0 || frame.pc >= code.instructions.count {
+                // 体跑完即隐式返回：语言面允许省略末句 return。
+                try doReturn(value: .null)
+                continue
+            }
+            let instruction = code.instructions[frame.pc]
+            frame.pc += 1
+            frames[top] = frame
+            try step(instruction, frame: frame)
+        }
+    }
+
+    private func step(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
+        case .intConst(let slot, let value):
+            slots.write(base + slot, .int(value))
+        case .floatConst(let slot, let value):
+            slots.write(base + slot, .float(value))
+        case .boolConst(let slot, let value):
+            slots.write(base + slot, .bool(value))
+        case .stringConst(let slot, let value):
+            slots.write(base + slot, .string(value))
+        case .move(let slot, let source):
+            slots.write(base + slot, slots.read(base + source))
+        case .binary(let op, let slot, let lhs, let rhs):
+            let left = slots.read(base + lhs)
+            let right = slots.read(base + rhs)
+            slots.write(base + slot, try Dispatch.applyBinary(op, left, right))
+        case .unary(let op, let slot, let operand, let type):
+            slots.write(base + slot, try Dispatch.applyUnary(op, slots.read(base + operand), type))
+        case .jump(let target):
+            frames[frames.count - 1].pc = target
+        case .jumpIfFalse(let slot, let target):
+            if try !Dispatch.truth(of: slots.read(base + slot)) {
+                frames[frames.count - 1].pc = target
+            }
+        case .jumpIfTrue(let slot, let target):
+            if try Dispatch.truth(of: slots.read(base + slot)) {
+                frames[frames.count - 1].pc = target
+            }
+        case .call(let function, let slot, let argBase, let count):
+            let target = slot < 0 ? -1 : base + slot
+            var args: [Value] = []
+            args.reserveCapacity(count)
+            for offset in 0..<count {
+                args.append(slots.read(base + argBase + offset))
+            }
+            try pushFrame(function: function, args: args, returnSlot: target)
+        case .print(let slot):
+            outputSink(RuntimeOps.stringifyValue(slots.read(base + slot)))
+        case .printMulti(let argBase, let count):
+            var parts: [String] = []
+            parts.reserveCapacity(count)
+            for offset in 0..<count {
+                parts.append(RuntimeOps.stringifyValue(slots.read(base + argBase + offset)))
+            }
+            outputSink(parts.joined(separator: " "))
+        case .assertCall(let condition, let message):
+            if try !Dispatch.truth(of: slots.read(base + condition)) {
+                let text = RuntimeOps.stringifyValue(slots.read(base + message))
+                throw RuntimeError.assertionFailed(
+                    message: text, location: IRExecutor.noLocation)
+            }
+        case .returnValue(let slot):
+            try doReturn(value: slot < 0 ? .null : slots.read(base + slot))
+        case .stmtEnd:
+            break
+        case .panic(let message):
+            throw RuntimeError.invalidOperation(
+                reason: message, location: IRExecutor.noLocation)
+        case .gap(let message):
+            throw RuntimeError.invalidOperation(
+                reason: "解释后端缺口：\(message)", location: IRExecutor.noLocation)
+        }
+    }
+
+    // MARK: - 运算符
+
+    /// 条件位：语言要求 `Bool`；其余形态是降载缺陷，报缺口而不是按真值折算。
+    static func truth(of value: Value) throws -> Bool {
+        if case .bool(let flag) = value { return flag }
+        throw RuntimeError.invalidOperation(
+            reason: "条件位不是 Bool：\(value)", location: IRExecutor.noLocation)
+    }
+
+    /// 二元运算：`min`/`max` 在 IR 里是运算符、在解释通道上是内建调用，故单独接。
+    static func applyBinary(_ op: IRBinaryOp, _ left: Value, _ right: Value) throws -> Value {
+        switch op {
+        case .minOf: return try RuntimeOps.builtinMin(left, right)
+        case .maxOf: return try RuntimeOps.builtinMax(left, right)
+        default:
+            guard let mapped = IRExecutor.operatorFor(op) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "二元运算符无解释器对应：\(op)", location: IRExecutor.noLocation)
+            }
+            return try RuntimeOps.binaryValue(left, mapped, right)
+        }
+    }
+
+    /// 一元运算：`cast` 与 `abs` 走各自的入口，其余交共享表。
+    static func applyUnary(_ op: IRUnaryOp, _ value: Value, _ type: IRType) throws -> Value {
+        if case .cast = op { return IRExecutor.castValue(value, to: type) }
+        if case .abs = op { return try RuntimeOps.builtinAbs(value) }
+        guard let mapped = IRExecutor.operatorFor(op) else {
+            throw RuntimeError.invalidOperation(
+                reason: "一元运算符无解释器对应：\(op)", location: IRExecutor.noLocation)
+        }
+        return try RuntimeOps.unaryValue(mapped, value)
+    }
+}
