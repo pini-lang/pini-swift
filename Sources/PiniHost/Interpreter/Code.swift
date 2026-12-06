@@ -63,6 +63,8 @@ enum Instruction {
     case makeClosure(slot: Int, function: Int, captures: [CaptureSource])
     /// 声明被捕获的局部量：槽里放一只新盒，值按 `adopt` 进盒。
     case boxCell(slot: Int, value: Int, adopt: IRAdopt)
+    /// 就地装盒：槽里那个借来的值先按 `adopt` 接一份，再换成持它的盒。
+    case boxSlot(slot: Int, adopt: IRAdopt)
     /// 声明被捕获的局部量而不带初值：槽里放一只空盒。
     case emptyCell(slot: Int)
     /// 读盒：`holder` 槽持盒下标，盒里的值搬到 `slot`。
@@ -152,6 +154,8 @@ struct FunctionCode {
     var name: String = ""
     /// 语句序号到停下时可见的变量：名字与声明槽，按作用域由内向外去重。
     var visibleBindings: [[(name: String, slot: Int)]] = []
+    /// 装过盒的形参槽：出口除声明槽外还要归还这几格里的盒。
+    var boxedParams: [Int] = []
     /// 翻译期记下的缺口；非空即表示本函数不可执行。
     var gapMessage: String? = nil
 
@@ -223,6 +227,7 @@ final class Translator {
         code.frameSize = max(emitter.nextDecl, emitter.peakTemp)
         code.paramCount = function.params.count
         code.declCount = emitter.nextDecl
+        code.boxedParams = emitter.boxedParams
         code.gapMessage = emitter.gapMessage
         return code
     }
@@ -271,9 +276,9 @@ final class Translator {
     }
 
     /// 被闭包捕获的局部量：声明时装盒，读写走盒，闭包与创建帧因此看见同一份。
-    /// 形参不在此列 —— 形参槽是借来的，装盒要另算一份份额，归闭包面。
+    /// 形参同样装盒 —— 入口那一步给借来的值补一份份额，出口连盒归还。
     private func boxedNames(in body: IRBlock, params: [String]) -> Set<String> {
-        Translator.capturedNames(in: body).subtracting(params)
+        Translator.capturedNames(in: body)
     }
 
     /// 闭包体翻译：形参占声明槽，捕获名按位次查本帧捕获表。
@@ -312,6 +317,11 @@ final class Translator {
         for param in function.params {
             let slot = emitter.allocDecl()
             emitter.bind(param.name, slot: slot)
+            // 被闭包捕获的形参在入口就地装盒：槽里借来的那份先接一份，闭包与帧才看见同一只盒。
+            if emitter.cellBacked.contains(param.name) {
+                emitter.append(.boxSlot(slot: slot, adopt: .retain))
+                emitter.boxedParams.append(slot)
+            }
         }
     }
 }
@@ -338,6 +348,8 @@ private final class Emitter {
 
     /// 被闭包捕获的局部量：声明时装盒，读写走盒。
     var cellBacked: Set<String> = []
+    /// 装过盒的形参槽：形参槽本来由调用方持有，这几格里的盒要由本帧出口归还。
+    var boxedParams: [Int] = []
     /// 捕获名的位次：闭包体里读写的不是本帧槽，而是本帧捕获表的第几位。
     var captureOrdinals: [String: Int] = [:]
     /// 闭包体取号与翻译：由翻译器注入，体内嵌套闭包据此继续取号。

@@ -306,6 +306,9 @@ final class Dispatch {
         case .boxCell(let slot, let value, let adopt):
             let cell = tables.makeCell(adoptFrom(adopt, at: base + value))
             slots.write(base + slot, .cell(cell))
+        case .boxSlot(let slot, let adopt):
+            let boxed = tables.makeCell(adoptFrom(adopt, at: base + slot))
+            slots.write(base + slot, .cell(boxed))
         case .emptyCell(let slot):
             slots.write(base + slot, .cell(tables.makeCell(.null)))
         case .cellDeref(let slot, let holder):
@@ -623,6 +626,10 @@ final class Dispatch {
     private func releaseSlots(of frame: Frame) {
         let code = program[frame.function]
         for offset in code.paramCount..<code.declCount {
+            tables.release(slots.read(frame.slotBase + offset))
+        }
+        // 装过盒的形参：盒由本帧持有，这里连盒归还；未装盒的形参仍是借来的，不碰。
+        for offset in code.boxedParams {
             tables.release(slots.read(frame.slotBase + offset))
         }
     }

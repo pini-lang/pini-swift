@@ -188,6 +188,75 @@ struct NominalRuntimeTests: Sendable {
         #expect(try 跑(source) == ["42", "103"])
     }
 
+    @Test func 形参捕获双向可见() throws {
+        let source = """
+            算|func(基: I32,) -> (I32,):
+                var 取 = func () -> (I32,):
+                    capture 基
+                    return 基
+                基 = 基 + 10
+                print(取())
+                return 基
+
+            改|func(计数: I32,) -> (I32,):
+                var 加 = func () -> (I32,):
+                    capture 计数
+                    计数 = 计数 + 1
+                    return 计数
+                print(加())
+                print(加())
+                return 计数
+
+            main|func() -> ():
+                print(算(基 = 5))
+                print(改(计数 = 0))
+                return
+            """
+        #expect(try 跑(source) == ["15", "15", "1", "2", "2"])
+    }
+
+    @Test func 逃逸闭包改写形参状态跨调用保持() throws {
+        let source = """
+            造|func(起: I32,) -> ((I32,) -> (I32,),):
+                return func (n: I32,) -> (I32,):
+                    capture 起
+                    起 = 起 + n
+                    return 起
+
+            main|func() -> ():
+                var f = 造(起 = 100)
+                print(f(1))
+                print(f(2))
+                return
+            """
+        #expect(try 跑(source) == ["101", "103"])
+    }
+
+    @Test func 形参装盒不改变析构次数() throws {
+        let source = """
+            {盒}
+            值: I32 = 7
+
+            ((盒))
+            deinit|self() -> ():
+                print("析构")
+                return
+
+            取|func(b: 盒,) -> (I32,):
+                var f = func () -> (I32,):
+                    capture b
+                    return b.值
+                return f()
+
+            main|func() -> ():
+                var b = 盒()
+                print(取(b = b))
+                print("体")
+                return
+            """
+        #expect(try 跑(source) == ["7", "体", "析构"])
+    }
+
     @Test func 逃逸闭包在创建帧返回后仍可读() throws {
         let source = """
             造|func(base: I32,) -> ((I32,) -> (I32,),):
