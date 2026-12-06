@@ -204,6 +204,30 @@ final class Dispatch {
                 if !items.contains(element) { items.append(element) }
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindSet, items: items))
+        case .makeOptional(let slot, let payload, let isSome):
+            if isSome {
+                slots.write(base + slot, .tagged(tag: 0, payloads: [slots.read(base + payload)]))
+            } else {
+                slots.write(base + slot, .tagged(tag: 1, payloads: []))
+            }
+        case .lenientGet(let slot, let container, let index):
+            let element = try lenientElement(
+                at: slots.read(base + index), of: slots.read(base + container))
+            slots.write(base + slot, element)
+        case .tagOf(let slot, let source):
+            guard case .tagged(let tag, _) = slots.read(base + source) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "标签读：值不是带标签值", location: IRExecutor.noLocation)
+            }
+            slots.write(base + slot, .int(tag))
+        case .payloadOf(let slot, let source, let index):
+            guard case .tagged(_, let payloads) = slots.read(base + source),
+                payloads.indices.contains(index)
+            else {
+                throw RuntimeError.invalidOperation(
+                    reason: "载荷读：序号 \(index) 越界", location: IRExecutor.noLocation)
+            }
+            slots.write(base + slot, payloads[index])
         case .forInStep(let iter, let cursor, let patterns, let kind, let done):
             let value = slots.read(base + iter)
             let items = tables.items(of: value) ?? []
@@ -316,6 +340,29 @@ final class Dispatch {
             items[raw] = tables.adopt(adopt, on: value)
         }
         tables.replaceItems(of: container, with: items)
+    }
+
+    /// 宽容读：负下标先折尾（不夹界），折后仍在界外或空容器答 `none`，命中把元素接进载荷。
+    private func lenientElement(at index: Value, of container: Value) throws -> Value {
+        guard case .int(let raw) = index else {
+            throw RuntimeError.invalidOperation(
+                reason: "下标必须是整数", location: IRExecutor.noLocation)
+        }
+        if case .collection(let box) = container, tables.containerKind(box) != ValueTables.kindDict {
+            let items = tables.items(of: container) ?? []
+            let at = raw < 0 ? items.count + raw : raw
+            guard at >= 0, at < items.count else { return .tagged(tag: 1, payloads: []) }
+            return .tagged(tag: 0, payloads: [items[at]])
+        }
+        if case .string(let text) = container {
+            let total = GraphemeCursor.count(of: text)
+            let at = raw < 0 ? total + raw : raw
+            guard at >= 0, at < total else { return .tagged(tag: 1, payloads: []) }
+            let character = String(GraphemeCursor.character(in: text, at: at))
+            return .tagged(tag: 0, payloads: [.char(character)])
+        }
+        throw RuntimeError.invalidOperation(
+            reason: "宽容读的接收者必须是数组或字符串", location: IRExecutor.noLocation)
     }
 
     private func count(of value: Value) throws -> Int {

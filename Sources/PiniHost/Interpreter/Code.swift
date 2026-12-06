@@ -42,6 +42,14 @@ enum Instruction {
     case makeSet(slot: Int, base: Int, count: Int)
     /// 遍历一步：越界跳 done，否则把元素（字典为键值两支）搬到 pattern 槽。
     case forInStep(iter: Int, cursor: Int, patterns: [Int], kind: IRForIterableKind, done: Int)
+    /// 可选构造：`some` 带载荷，`none` 不带；标签零为一、一为零，与结果同规。
+    case makeOptional(slot: Int, payload: Int, isSome: Bool)
+    /// 宽容读：负下标折尾，越界与空容器答 `none`，不陷阱。
+    case lenientGet(slot: Int, container: Int, index: Int)
+    /// 带标签值的标签。
+    case tagOf(slot: Int, source: Int)
+    /// 带标签值的第 `index` 个载荷。
+    case payloadOf(slot: Int, source: Int, index: Int)
     /// 返回：slot 为 -1 表示空返回。
     case returnValue(slot: Int)
     /// 语句边界：调试回调挂在这里，份额排空后续也落在这里。
@@ -407,11 +415,87 @@ private final class Emitter {
             for pending in context.continues { patch(pending, to: stepAt) }
             releaseTemps(to: iterSlot)
 
+        case .matchStmt(let scrutinee, let cases, let scrutineeType):
+            let subject = takeTemps(1)
+            emitExpr(scrutinee, target: subject)
+            let tagSlot = takeTemps(1)
+            var endJumps: [Int] = []
+            for matchCase in cases {
+                var jumpToNext: Int? = nil
+                if let literal = matchCase.literal {
+                    let constant = takeTemps(1)
+                    emitLiteral(literal, into: constant)
+                    let condition = takeTemps(1)
+                    append(.binary(op: .equal, slot: condition, lhs: subject, rhs: constant))
+                    jumpToNext = here
+                    append(.jumpIfFalse(slot: condition, target: 0))
+                } else if matchCase.caseName != "_" {
+                    guard let wanted = tagNumber(of: matchCase.caseName, in: scrutineeType) else {
+                        markGap("match：用例 \(matchCase.caseName) 不在 \(scrutineeType) 的标签表里")
+                        return
+                    }
+                    append(.tagOf(slot: tagSlot, source: subject))
+                    let constant = takeTemps(1)
+                    append(.intConst(slot: constant, value: wanted))
+                    let condition = takeTemps(1)
+                    append(.binary(op: .equal, slot: condition, lhs: tagSlot, rhs: constant))
+                    jumpToNext = here
+                    append(.jumpIfFalse(slot: condition, target: 0))
+                }
+                pushScope()
+                for (index, name) in matchCase.bindings.enumerated() {
+                    guard let name, name != "_" else { continue }
+                    let slot = allocDecl()
+                    bind(name, slot: slot)
+                    append(.payloadOf(slot: slot, source: subject, index: index))
+                }
+                emitBlock(matchCase.body)
+                popScope()
+                endJumps.append(here)
+                append(.jump(target: 0))
+                if let jump = jumpToNext {
+                    patch(jump, to: here)
+                }
+            }
+            append(.panic(message: "match 未穷尽"))
+            let matchEnd = here
+            for pending in endJumps { patch(pending, to: matchEnd) }
+            releaseTemps(to: subject)
+
         case .panicStmt(let message):
             append(.panic(message: message))
 
         default:
             markGap("语句未覆盖：\(statement)")
+        }
+    }
+
+    // MARK: - 标签
+
+    /// 用例名到标签：可选与结果按固定约定，枚举查降载给定的类型表。
+    private func tagNumber(of caseName: String, in type: IRType) -> Int? {
+        switch type {
+        case .optional:
+            if caseName == "some" { return 0 }
+            return caseName == "none" ? 1 : nil
+        case .result:
+            if caseName == "ok" { return 0 }
+            return caseName == "err" ? 1 : nil
+        case .enumeration(let name):
+            guard let decl = module.enums.first(where: { $0.name == name }) else { return nil }
+            return decl.cases.first(where: { $0.name == caseName })?.tag
+        default:
+            return nil
+        }
+    }
+
+    /// 字面量模式：常量落一个槽，供按值比较。
+    private func emitLiteral(_ literal: IRMatchLiteral, into slot: Int) {
+        switch literal {
+        case .int(let value): append(.intConst(slot: slot, value: value))
+        case .float(let value): append(.floatConst(slot: slot, value: value))
+        case .string(let value): append(.stringConst(slot: slot, value: value))
+        case .boolean(let value): append(.boolConst(slot: slot, value: value))
         }
     }
 
@@ -506,6 +590,24 @@ private final class Emitter {
             }
             append(.makeSet(slot: target, base: base, count: elements.count))
             releaseTemps(to: base)
+
+        case .optionalConstruct(let isSome, let payload, _):
+            if isSome, let payload {
+                let temp = takeTemps(1)
+                emitExpr(payload, target: temp)
+                append(.makeOptional(slot: target, payload: temp, isSome: true))
+                releaseTemps(to: temp)
+            } else {
+                append(.makeOptional(slot: target, payload: -1, isSome: false))
+            }
+
+        case .optionalGet(let container, let index, _):
+            let holder = takeTemps(1)
+            let position = takeTemps(1)
+            emitExpr(container, target: holder)
+            emitExpr(index, target: position)
+            append(.lenientGet(slot: target, container: holder, index: position))
+            releaseTemps(to: holder)
 
         case .subscriptGet(let container, let index, _):
             let holder = takeTemps(1)
