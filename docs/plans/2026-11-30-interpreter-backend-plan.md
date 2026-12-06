@@ -286,7 +286,7 @@ entry = "tests"
 | `Char` 赋给 `String` | `semantics` / `backend-llvm` | 检查面放过，发射面在 `pini_str_retain` 上报 i64 与 ptr 不符；成字改走 `"" + 字` 拼接 |
 | 发射通道的整读失败 | `backend-llvm` | 自举发射器直接 `call ptr @pini_read_file` 不判空，缺失文件被当 `(null)` 打出来还判通过；宿主 `IREmitter.emitFileRead` 已用 `emitNullGuard` 折陷阱，照它补 |
 | 字符谓词三项的归属 | 规范 / `semantics` | `is_letter`、`is_ascii_digit`、`is_number` 有签名无定义：规范未写，两个后端未实现，工作区零调用；留或删先回规范定 |
-| 发射通道的枚举比较 | `backend-llvm` | 同名用例的枚举值判不等：等号实际按盒身份比，异名用例恒假，与宿主的结构比较不一致。解释面按用例与载荷比，故该形态不进两通道语料，等它收口再补 |
+| 枚举比较的发射面 | 宿主 `IREmitter` / 自举 `backend-llvm` | 两侧发射器都按盒身份比：宿主 `test` 打 `true`、`test-llvm` 打 `false`，自举两条通道同样一真一假。宿主解释器的判等按枚举名、用例标签与逐项载荷比，两侧发射器照它补；顺序先宿主后自举 |
 
 规范补递归条款时，措辞要防两处滑脱：只写「超限报可捕获错误」，发射通道兑现不了——它是原生栈；写成「尽力而为」，解释通道的帧数上限失去意义。两层的机制不同、行为相同，条款按行为写。
 
