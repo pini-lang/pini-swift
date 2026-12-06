@@ -183,6 +183,18 @@ struct InterpreterRuntimeTests: Sendable {
         #expect(try 跑(source) == ["ab"])
     }
 
+    @Test func 混合签名按寄存器类别分置() throws {
+        let source = """
+            [libc|foreign]
+            ldexp: (F64, I32,) -> (F64,)
+
+            main|func() -> ():
+                print(unsafe ldexp(3.0, 2))
+                return
+            """
+        #expect(try 跑(source) == ["12.0"])
+    }
+
     @Test func 异步调用急切派发并可等待() throws {
         let source = """
             慢|func(_n: I32,) => (I32,):
