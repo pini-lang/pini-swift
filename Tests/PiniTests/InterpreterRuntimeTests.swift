@@ -158,4 +158,28 @@ struct InterpreterRuntimeTests: Sendable {
             """
         #expect(try 跑(source) == ["9"])
     }
+
+    @Test func 顶层函数可作C回调() throws {
+        let source = """
+            [libc|foreign]
+            toCString: (String,) -> (*U8,)
+            free: (*U8,) -> ()
+            qsort: (*U8, U64, U64, (*U8, *U8,) -> (I32,),) -> ()
+
+            比较字节|func(左: *U8, 右: *U8,) -> (I32,):
+                if unsafe load(左) < unsafe load(右):
+                    return -1
+                if unsafe load(左) > unsafe load(右):
+                    return 1
+                return 0
+
+            main|func() -> ():
+                var p = unsafe toCString("ba")
+                unsafe qsort(p, 2, 1, 比较字节)
+                print(fromCString(p))
+                unsafe free(p)
+                return
+            """
+        #expect(try 跑(source) == ["ab"])
+    }
 }

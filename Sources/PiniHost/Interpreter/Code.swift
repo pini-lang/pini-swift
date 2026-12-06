@@ -1176,7 +1176,9 @@ private final class Emitter {
             let function = translateClosureBody(paramNames, captures, body)
             append(.makeClosure(slot: target, function: function, captures: sources))
 
-        case .functionValue(let name, _):
+        // 函数值与函数地址同形：C 要的是地址，解释器交出去的是可调用体，
+        // 地址由回调桥在调用点按签名提供 —— 这里不另造一套。
+        case .functionValue(let name, _), .cFunctionAddress(let name, _):
             guard let index = indices[name] else {
                 markGap("函数值：未找到 \(name)")
                 return

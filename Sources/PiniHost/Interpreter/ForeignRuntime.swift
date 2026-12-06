@@ -47,7 +47,11 @@ final class ForeignRuntime {
 
     /// 调用一个外来函数：先 libc 垫片，再按签名生成的 thunk。
     /// 变参与句柄都在求值之后、真正调用之前拒绝，消息与两条通道的判据同源。
-    func call(name: String, arguments: [Value], location: SourceLocation) throws -> Value {
+    /// 带回调的签名不缓存：桩要绑到本次执行机上，换一个执行机就绑错了。
+    func call(
+        name: String, arguments: [Value], location: SourceLocation,
+        invokeCallback: @escaping (Int, [Value]) throws -> Value
+    ) throws -> Value {
         guard let function = functions[name] else {
             throw RuntimeError.invalidOperation(reason: "未声明的外来函数：\(name)", location: location)
         }
@@ -61,7 +65,14 @@ final class ForeignRuntime {
         if let shim = RuntimeOps.libcShim(named: name, params: function.params) {
             return try shim(arguments)
         }
-        let thunk = try cachedThunk(name: name, function: function, location: location)
+        if hasCallback(function) {
+            let thunk = try makeThunk(
+                name: name, function: function, location: location,
+                invokeCallback: invokeCallback)
+            return try thunk(arguments)
+        }
+        let thunk = try cachedThunk(
+            name: name, function: function, location: location, invokeCallback: invokeCallback)
         return try thunk(arguments)
     }
 
@@ -76,15 +87,33 @@ final class ForeignRuntime {
 
     /// thunk 缓存：首次调用时按签名生成，之后同一份复用。
     private func cachedThunk(
-        name: String, function: IRForeignFunction, location: SourceLocation
+        name: String, function: IRForeignFunction, location: SourceLocation,
+        invokeCallback: @escaping (Int, [Value]) throws -> Value
     ) throws -> ([Value]) throws -> Value {
         if let cached = thunks[name] { return cached }
-        let symbol = try loader.resolve(symbol: name, location: location)
-        let thunk = try ForeignThunk.make(
-            symbol: symbol, name: name,
-            params: function.params, returnType: function.returnType,
-            location: location)
+        let thunk = try makeThunk(
+            name: name, function: function, location: location, invokeCallback: invokeCallback)
         thunks[name] = thunk
         return thunk
+    }
+
+    /// 按签名生成一份 thunk：解析符号、编组调用。
+    private func makeThunk(
+        name: String, function: IRForeignFunction, location: SourceLocation,
+        invokeCallback: @escaping (Int, [Value]) throws -> Value
+    ) throws -> ([Value]) throws -> Value {
+        let symbol = try loader.resolve(symbol: name, location: location)
+        return try ForeignThunk.make(
+            symbol: symbol, name: name,
+            params: function.params, returnType: function.returnType,
+            location: location, invokeCallback: invokeCallback)
+    }
+
+    /// 签名里是否有回调形参：这类 thunk 与执行机绑定，不进缓存。
+    private func hasCallback(_ function: IRForeignFunction) -> Bool {
+        for param in function.params {
+            if case .callback = param { return true }
+        }
+        return false
     }
 }

@@ -9,17 +9,22 @@ import PiniSyntax
 enum ForeignThunk {
     /// 按签名生成调用闭包；同一名字只生成一次，由调用方缓存。
     /// 参数顺序即 C 原型顺序；`returnType` 为 nil 表示 void。
+    /// `invokeCallback` 把回调值（闭包下标）变回一次 Pini 调用 —— 由执行机提供，桥只负责编解码。
     static func make(
         symbol sym: UnsafeMutableRawPointer, name: String,
         params: [FFIType], returnType: FFIType?,
-        location: SourceLocation
+        location: SourceLocation,
+        invokeCallback: @escaping (Int, [Value]) throws -> Value
     ) throws -> ([Value]) throws -> Value {
         let paramKinds = try params.enumerated().map { index, type -> Kind in
-            // 回调桥与句柄没有解释器侧的实现路径：拒绝早于求值实参，消息写清是哪一路。
-            if case .callback = type {
-                throw RuntimeError.invalidOperation(
-                    reason: "回调桥尚未接到指令面：第 \(index + 1) 个参数（\(name)）",
-                    location: location)
+            // 浮点回调走向量寄存器，而桩是整数约定：这类签名在解释器上没有可用的桥。
+            if case .callback(let callbackParams, let callbackReturn) = type {
+                if callbackParams.contains(.f64) || callbackReturn == .f64 {
+                    throw RuntimeError.invalidOperation(
+                        reason: "解释器暂不支持含 F64 的回调：浮点走向量寄存器，回调桩是整数约定；"
+                            + "这条在 run-llvm 上可用（\(name)）",
+                        location: location)
+                }
             }
             guard let kind = kind(of: type) else {
                 throw RuntimeError.invalidOperation(
@@ -66,9 +71,35 @@ enum ForeignThunk {
             }
             var cargs: [UInt64] = []
             var owned: [UnsafeMutableRawPointer] = []
-            defer { for buffer in owned { free(buffer) } }
+            var boundSlots: [Int] = []
+            defer {
+                for buffer in owned { free(buffer) }
+                for slot in boundSlots { CallbackBridge.unbind(slot: slot) }
+            }
             for (index, arg) in args.enumerated() {
                 let type = params[index]
+                if case .callback(let callbackParams, let callbackReturn) = type {
+                    // 回调：占一个桩位，把 C 要的地址放进去。绑定只活到本次调用结束 ——
+                    // C 把地址存下来在别的调用里用，属于不支持的情形。
+                    guard case .closure(let closureIndex) = arg else {
+                        throw RuntimeError.typeMismatch(
+                            expected: type.describe(), got: String(describing: arg), location: location)
+                    }
+                    guard
+                        let bound = CallbackBridge.bind(
+                            params: callbackParams.map { $0.irType },
+                            returnType: callbackReturn?.irType,
+                            body: { values in try invokeCallback(closureIndex, values) })
+                    else {
+                        throw RuntimeError.invalidOperation(
+                            reason: "同一次调用里同类回调最多 \(CallbackBridge.slotCount) 路（\(name)）；"
+                                + "C 侧没有上下文区分两个同类指针",
+                            location: location)
+                    }
+                    boundSlots.append(bound.slot)
+                    cargs.append(UInt64(UInt(bitPattern: bound.address)))
+                    continue
+                }
                 if case .cString = type {
                     cargs.append(try cStringPointer(arg, owned: &owned, location: location))
                 } else {
@@ -77,6 +108,8 @@ enum ForeignThunk {
             }
             while cargs.count < 8 { cargs.append(0) }
             let result = fn(cargs[0], cargs[1], cargs[2], cargs[3], cargs[4], cargs[5], cargs[6], cargs[7])
+            // 回调里抛出的错误在 C 返回之后浮出来：C 没有错误通道，桥只能先记下来。
+            if let error = CallbackBridge.takePendingError() { throw error }
             if let rk = retKind {
                 return try fromUInt64(result, kind: rk, location: location, elemType: retElemType)
             }
@@ -197,7 +230,7 @@ enum ForeignThunk {
         return UInt64(UInt(bitPattern: buffer))
     }
 
-    private enum Kind { case ptr, i8, u8, i32, i64, u64, f32, f64, bool, cString }
+    private enum Kind { case ptr, i8, u8, i32, i64, u64, f32, f64, bool, cString, callback }
 
     /// C 标量与指针 → Kind；借出的 `String` 走 `cString`，在 GPR 路径里换成临时缓冲。
     /// 句柄在解释器上没有实现路径：它的符号只活在运行时段，这里挡在 thunk 之外。
@@ -212,7 +245,7 @@ enum ForeignThunk {
         case .boolean: return .bool
         case .pointer: return .ptr
         case .cString: return .cString
-        case .callback: return nil
+        case .callback: return .callback
         case .stringHandle: return nil
         }
     }
@@ -239,6 +272,8 @@ enum ForeignThunk {
             throw RuntimeError.invalidOperation(reason: "浮点参数不应进入 GPR 路径", location: location)
         case .cString:
             throw RuntimeError.invalidOperation(reason: "借出的 String 应先换成临时缓冲", location: location)
+        case .callback:
+            throw RuntimeError.invalidOperation(reason: "回调应先换成桩地址", location: location)
         }
     }
 
@@ -270,6 +305,8 @@ enum ForeignThunk {
             throw RuntimeError.invalidOperation(reason: "浮点返回不应进入 GPR 路径", location: location)
         case .cString:
             throw RuntimeError.invalidOperation(reason: "借出的 String 不出现在返回位", location: location)
+        case .callback:
+            throw RuntimeError.invalidOperation(reason: "外部函数不返回函数指针", location: location)
         }
     }
 }

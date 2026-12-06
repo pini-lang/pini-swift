@@ -29,6 +29,10 @@ final class Dispatch {
     private var pendingDeinit: [(function: Int, record: Value)] = []
     /// 新鲜账：本语句里新造、还没被接走的份额，按槽址记。语句边界与函数出口销账。
     private var freshShares: [(address: Int, value: Value)] = []
+    /// 嵌套回调帧的返回值：C 回调没有调用方槽，结果先落到这里再交回桥。
+    private var nestedResults: [Value] = []
+    /// 嵌套回调帧的返回槽号；与 -1（顶层）、-2（析构帧）分开，不互相覆盖。
+    static let nestedReturnSlot = -3
 
     init(
         module: IRModule, program: [FunctionCode], foreign: ForeignRuntime,
@@ -46,6 +50,7 @@ final class Dispatch {
         frames.removeAll()
         tables = ValueTables()
         freshShares.removeAll()
+        nestedResults.removeAll()
         halted = false
         result = .null
         try pushFrame(function: index, args: args, returnSlot: -1)
@@ -115,6 +120,11 @@ final class Dispatch {
             halted = true
             return
         }
+        // 嵌套回调帧：结果交给 `nestedResults`，不写调用方槽，也不改顶层返回值。
+        if done.returnSlot == Dispatch.nestedReturnSlot {
+            nestedResults.append(outgoing)
+            return
+        }
         if done.returnSlot >= 0 {
             slots.write(done.returnSlot, outgoing)
             registerReturned(outgoing, at: done.returnSlot)
@@ -150,10 +160,36 @@ final class Dispatch {
                     identity: "slot:\(target)")))
     }
 
+    /// 嵌套调用：C 在一条外来调用里同步回调 Pini 函数。
+    /// 复用现有帧栈另起一帧，跑到它返回为止 —— 不走 `runCall`，那会清掉外层帧。
+    func callNested(closure index: Int, args: [Value]) throws -> Value {
+        guard let function = tables.closureFunction(index) else {
+            throw RuntimeError.invalidOperation(
+                reason: "回调：闭包下标 \(index) 已失效", location: IRExecutor.noLocation)
+        }
+        let depth = frames.count
+        try pushFrame(
+            function: function, args: args, returnSlot: Dispatch.nestedReturnSlot,
+            captures: tables.closureCells(index))
+        do {
+            try loop(stopDepth: depth)
+        } catch {
+            // 回调里抛错：把没跑完的嵌套帧截掉，错误交回外层调用点。
+            while frames.count > depth {
+                let abandoned = frames.removeLast()
+                slots.popFrame(base: abandoned.slotBase)
+            }
+            throw error
+        }
+        return nestedResults.popLast() ?? .null
+    }
+
     // MARK: - 循环
 
-    private func loop() throws {
-        while !pendingDeinit.isEmpty || (!halted && !frames.isEmpty) {
+    /// 执行循环：跑到帧栈不高于 `stopDepth` 为止，顶层为 0。
+    /// 回调桥的嵌套调用把 `stopDepth` 定在调用前的栈深，循环因此在嵌套帧返回处停下。
+    private func loop(stopDepth: Int = 0) throws {
+        while !pendingDeinit.isEmpty || (!halted && frames.count > stopDepth) {
             if let job = pendingDeinit.first {
                 pendingDeinit.removeFirst()
                 // 析构帧用 -2 的返回槽：它没有调用方，结果也不覆盖顶层返回值。
@@ -232,7 +268,10 @@ final class Dispatch {
                 args.append(slots.read(base + argBase + offset))
             }
             let value = try foreign.call(
-                name: name, arguments: args, location: IRExecutor.noLocation)
+                name: name, arguments: args, location: IRExecutor.noLocation,
+                invokeCallback: { [unowned self] index, values in
+                    try self.callNested(closure: index, args: values)
+                })
             if slot >= 0 { slots.write(base + slot, value) }
         case .foreignData(let slot, let name, _):
             let address = try foreign.dataAddress(name: name, location: IRExecutor.noLocation)
