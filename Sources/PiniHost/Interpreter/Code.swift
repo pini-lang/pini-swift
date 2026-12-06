@@ -41,6 +41,12 @@ enum Instruction {
     case foreignData(slot: Int, name: String, type: IRType)
     /// 默认实例取用：类型名与构造体下标；首次跑构造体，之后按名取副本。
     case given(slot: Int, function: Int, typeName: String)
+    /// 写文件：路径与内容各一槽，整份截断写；失败即陷阱，无返回值。
+    case fileWrite(path: Int, content: Int)
+    /// 追加：与写分成两条，目标已存在时语义相反。
+    case fileAppend(path: Int, content: Int)
+    /// 整份读：结果写槽，读不到即陷阱。
+    case fileRead(slot: Int, path: Int)
     /// 取址：指向本帧的变量槽，元素宽度取自槽里的当前值。
     case addressOf(slot: Int, address: Int)
     /// 经指针读：槽指针走槽，裸地址按元素类型解码。
@@ -1143,6 +1149,27 @@ private final class Emitter {
 
         case .foreignDataAddress(let name, let type):
             append(.foreignData(slot: target, name: name, type: type))
+
+        // 文件三条：路径与内容各自算进临时槽，路径解析与失败形态在执行器一侧。
+        case .fileWrite(let path, let content):
+            let base = takeTemps(2)
+            emitExpr(path, target: base)
+            emitExpr(content, target: base + 1)
+            append(.fileWrite(path: base, content: base + 1))
+            releaseTemps(to: base)
+
+        case .fileAppend(let path, let content):
+            let base = takeTemps(2)
+            emitExpr(path, target: base)
+            emitExpr(content, target: base + 1)
+            append(.fileAppend(path: base, content: base + 1))
+            releaseTemps(to: base)
+
+        case .fileRead(let path):
+            let temp = takeTemps(1)
+            emitExpr(path, target: temp)
+            append(.fileRead(slot: target, path: temp))
+            releaseTemps(to: temp)
 
         // 默认实例：取用点只带类型与构造体下标，惰性与恰一次由执行器按名缓存负责。
         case .givenInstance(let type):

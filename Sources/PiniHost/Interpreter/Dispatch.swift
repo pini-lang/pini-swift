@@ -24,6 +24,9 @@ final class Dispatch {
     /// 本帧所属任务；同步顶层为 nil。嵌套派发据此挂到父任务上。
     private var currentFuture: FutureValue?
 
+    /// 程序基准：无前缀的相对路径按它解析，与运行时段同一口径。
+    private let programBase: String?
+
     /// 外来面：声明表、thunk 缓存与符号地址；装配期已解析完，调用点只查表。
     private let foreign: ForeignRuntime
 
@@ -43,7 +46,8 @@ final class Dispatch {
     init(
         module: IRModule, program: [FunctionCode], foreign: ForeignRuntime,
         tables: ValueTables, scheduler: TaskScheduler = .shared,
-        outputSink: @escaping (String) -> Void, currentFuture: FutureValue? = nil
+        outputSink: @escaping (String) -> Void, currentFuture: FutureValue? = nil,
+        programBase: String? = nil
     ) {
         self.module = module
         self.program = program
@@ -52,6 +56,7 @@ final class Dispatch {
         self.scheduler = scheduler
         self.outputSink = outputSink
         self.currentFuture = currentFuture
+        self.programBase = programBase
     }
 
     /// 从指定函数起跑，跑到帧栈清空为止。
@@ -426,7 +431,8 @@ final class Dispatch {
             // 任务体用自己的槽表与帧栈，值表与本机共用 —— 共享的对象因此跨任务可见。
             let child = Dispatch(
                 module: module, program: program, foreign: foreign, tables: tables,
-                scheduler: scheduler, outputSink: outputSink, currentFuture: future)
+                scheduler: scheduler, outputSink: outputSink, currentFuture: future,
+                programBase: programBase)
             child.deinitFunctions = deinitFunctions
             let handoff = TaskHandoff { child.runAsync(function: function, args: args, future: future) }
             scheduler.spawn { handoff.run() }
@@ -464,6 +470,21 @@ final class Dispatch {
                 let index = tables.rememberGiven(named: typeName, value: instance)
                 slots.write(base + slot, tables.given(at: index))
             }
+        case .fileWrite(let path, let content):
+            let target = try stringText(slots.read(base + path))
+            let text = try stringText(slots.read(base + content))
+            try RuntimeOps.writeFile(
+                target, content: text, programBase: programBase, location: IRExecutor.noLocation)
+        case .fileAppend(let path, let content):
+            let target = try stringText(slots.read(base + path))
+            let text = try stringText(slots.read(base + content))
+            try RuntimeOps.appendFile(
+                target, content: text, programBase: programBase, location: IRExecutor.noLocation)
+        case .fileRead(let slot, let path):
+            let target = try stringText(slots.read(base + path))
+            let text = try RuntimeOps.readFile(
+                target, programBase: programBase, location: IRExecutor.noLocation)
+            slots.write(base + slot, .string(text))
         case .addressOf(let slot, let address):
             slots.write(base + slot, slotPointer(base: base, address: address))
         case .pointerLoad(let slot, let pointer, _):

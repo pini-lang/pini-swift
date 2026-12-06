@@ -491,6 +491,61 @@ public enum RuntimeOps {
         return base + "/" + path
     }
 
+    /// `writeFile(path, content)`：整份写入、就地截断。失败即陷阱，文案与运行时段同一句。
+    /// 与 `appendFile` 分成两条：目标已存在时两者语义相反，合成一个开关迟早写错一侧。
+    static func writeFile(
+        _ path: String, content: String, programBase: String?, location: SourceLocation
+    ) throws {
+        let target = resolveIOPath(path, programBase: programBase)
+        do {
+            try content.write(toFile: target, atomically: false, encoding: .utf8)
+        } catch {
+            throw RuntimeError.invalidOperation(
+                reason: "IO 错误: 无法写入文件 \(target): \(error.localizedDescription)",
+                location: location)
+        }
+    }
+
+    /// `appendFile(path, content)`：POSIX `"a"` —— 不截断，目标不存在即创建。
+    /// 打开与写出分两段报错，措辞照运行时段，两通道的失败串因此相同。
+    static func appendFile(
+        _ path: String, content: String, programBase: String?, location: SourceLocation
+    ) throws {
+        let target = resolveIOPath(path, programBase: programBase)
+        guard let handle = fopen(target, "a") else {
+            throw RuntimeError.invalidOperation(
+                reason: "IO 错误: 无法打开文件以追加 \(target): \(String(cString: strerror(errno)))",
+                location: location)
+        }
+        defer { fclose(handle) }
+        let bytes = Array(content.utf8)
+        if !bytes.isEmpty {
+            let written = bytes.withUnsafeBufferPointer {
+                fwrite($0.baseAddress, 1, bytes.count, handle)
+            }
+            if written != bytes.count {
+                throw RuntimeError.invalidOperation(
+                    reason: "IO 错误: 无法追加到文件 \(target): \(String(cString: strerror(errno)))",
+                    location: location)
+            }
+        }
+    }
+
+    /// `readFile(path)`：整份读成文本；读不到即陷阱。
+    /// 发射通道的陷阱文案是通用句（路径不进常量），这里带路径 —— 判据只看退出码与是否报错，不比逐字。
+    static func readFile(
+        _ path: String, programBase: String?, location: SourceLocation
+    ) throws -> String {
+        let target = resolveIOPath(path, programBase: programBase)
+        do {
+            return try String(contentsOfFile: target, encoding: .utf8)
+        } catch {
+            throw RuntimeError.invalidOperation(
+                reason: "IO 错误: 无法读取文件 \(target): \(error.localizedDescription)",
+                location: location)
+        }
+    }
+
     /// 展示：标量与文本直接拼，聚合读表展开。
     /// 带标签值只给出标签与载荷 —— 用例名在静态类型里，值本身不带。
     static func stringifyValue(_ value: Value, tables: ValueTables) -> String {
