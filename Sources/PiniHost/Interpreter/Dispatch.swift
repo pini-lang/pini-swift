@@ -15,8 +15,14 @@ final class Dispatch {
     private var halted = false
     private var result: Value = .null
 
-    /// 值表：计数族的下标、份额与析构队列都在这里。每次起跑换一份。
-    private var tables = ValueTables()
+    /// 值表：计数族的下标、份额与析构队列都在这里。一次运行一份，任务之间共用。
+    private let tables: ValueTables
+
+    /// 任务派发：有界池；任务体用自己的槽表与帧栈，值表与本机共用。
+    private let scheduler: TaskScheduler
+
+    /// 本帧所属任务；同步顶层为 nil。嵌套派发据此挂到父任务上。
+    private var currentFuture: FutureValue?
 
     /// 外来面：声明表、thunk 缓存与符号地址；装配期已解析完，调用点只查表。
     private let foreign: ForeignRuntime
@@ -36,19 +42,22 @@ final class Dispatch {
 
     init(
         module: IRModule, program: [FunctionCode], foreign: ForeignRuntime,
-        outputSink: @escaping (String) -> Void
+        tables: ValueTables, scheduler: TaskScheduler = .shared,
+        outputSink: @escaping (String) -> Void, currentFuture: FutureValue? = nil
     ) {
         self.module = module
         self.program = program
         self.foreign = foreign
+        self.tables = tables
+        self.scheduler = scheduler
         self.outputSink = outputSink
+        self.currentFuture = currentFuture
     }
 
     /// 从指定函数起跑，跑到帧栈清空为止。
     func runCall(index: Int, args: [Value]) throws -> Value {
         slots.reset()
         frames.removeAll()
-        tables = ValueTables()
         freshShares.removeAll()
         nestedResults.removeAll()
         halted = false
@@ -129,6 +138,143 @@ final class Dispatch {
             slots.write(done.returnSlot, outgoing)
             registerReturned(outgoing, at: done.returnSlot)
         }
+    }
+
+    /// 任务体：在自己的槽表与帧栈上跑完，把结果交给 future。
+    /// 取消在入口查一次；`await` 的挂起与恢复留给帧序列化那一批。
+    func runAsync(function: Int, args: [Value], future: FutureValue) {
+        do {
+            try RuntimeOps.checkCancellation(future)
+            let value = try runCall(index: function, args: args)
+            future.cancelUnjoinedChildren()
+            future.resolve(value)
+        } catch let error as RuntimeError {
+            future.cancelUnjoinedChildren()
+            future.reject(error)
+        } catch {
+            future.cancelUnjoinedChildren()
+            future.reject(
+                RuntimeError.invalidOperation(
+                    reason: "任务失败：\(error)", location: IRExecutor.noLocation))
+        }
+    }
+
+    /// err 字的消息：解释器把错误建模成值 —— 串直接用，记录读 `message`，其余按展示文本兜底。
+    static func errorMessage(_ value: Value, tables: ValueTables) -> Value {        switch value {
+        case .string(let text):
+            return .string(text)
+        case .record:
+            if let message = tables.fields(of: value)?["message"] { return message }
+            return .string(RuntimeOps.stringifyValue(value, tables: tables))
+        case .tagged(_, let payloads, _):
+            guard let payload = payloads.first else { return .string("") }
+            return errorMessage(payload, tables: tables)
+        default:
+            return .string(RuntimeOps.stringifyValue(value, tables: tables))
+        }
+    }
+
+    /// `Error("消息")` / `CancelError("消息")`：两者结构相同，只靠类型名区分。
+    /// 进 `isCancel` 与 `pini.err.message` 都读这个类型名，不读载荷。
+    func builtinErrorValue(_ name: String, _ args: [Value]) throws -> Value {
+        let text: String
+        if let first = args.first, case .string(let message) = first {
+            text = message
+        } else if args.isEmpty {
+            text = ""
+        } else {
+            throw RuntimeError.typeMismatch(
+                expected: "String", got: RuntimeOps.describeValueKind(args[0]),
+                location: RuntimeOps.taskLocation)
+        }
+        return tables.makeRecord(
+            typeName: name, isObject: false, fields: ["message": .string(text)],
+            fieldNames: ["message"], hasDeinit: false)
+    }
+
+    /// `cancel(句柄)`：标记取消并唤醒等待者，子任务随之向下传播。
+    static func builtinCancel(_ args: [Value]) throws -> Value {
+        guard let first = args.first, case .future(let fut) = first else {
+            throw RuntimeError.typeMismatch(
+                expected: "Future<T, Error>",
+                got: args.first.map { RuntimeOps.describeValueKind($0) } ?? "no argument",
+                location: RuntimeOps.taskLocation)
+        }
+        fut.cancel()
+        return .null
+    }
+
+    /// `joinWithin(句柄, 毫秒)`：限时等待；超时取消该任务并交 `err(CancelError)`。
+    func builtinJoinWithin(_ args: [Value]) throws -> Value {
+        guard args.count == 2, case .future(let fut) = args[0], case .int(let ms) = args[1] else {
+            throw RuntimeError.typeMismatch(
+                expected: "(Future<T, Error>, I64)", got: "\(args.count) 个实参",
+                location: RuntimeOps.taskLocation)
+        }
+        defer { fut.detachFromParent() }
+        do {
+            guard let value = try fut.wait(timeout: Double(max(0, ms)) / 1000.0) else {
+                fut.cancel()
+                return RuntimeOps.errValue(
+                    typeName: "CancelError", message: "任务超时: \(ms)ms", tables: tables)
+            }
+            if RuntimeOps.isResultValue(value) { return value }
+            return .tagged(tag: 0, payloads: [value], name: "ok")
+        } catch let error as RuntimeError {
+            return RuntimeOps.errValue(
+                typeName: "Error", message: error.message, tables: tables)
+        } catch {
+            return RuntimeOps.errValue(typeName: "Error", message: "\(error)", tables: tables)
+        }
+    }
+
+    /// `joinAll(数组)`：聚合成一个任务；全体落定后交 `ok([值...])`，首个失败即交该 `err` 并取消余下。
+    func builtinJoinAll(_ args: [Value]) throws -> Value {
+        guard args.count == 1, case .collection = args[0], let items = tables.items(of: args[0])
+        else {
+            throw RuntimeError.typeMismatch(
+                expected: "Array<Future<T, Error>>",
+                got: args.first.map { RuntimeOps.describeValueKind($0) } ?? "no argument",
+                location: RuntimeOps.taskLocation)
+        }
+        var members: [FutureValue] = []
+        for item in items {
+            guard case .future(let fut) = item else {
+                throw RuntimeError.typeMismatch(
+                    expected: "Future<T, Error>", got: RuntimeOps.describeValueKind(item),
+                    location: RuntimeOps.taskLocation)
+            }
+            members.append(fut)
+        }
+        let aggregate = FutureValue()
+        currentFuture?.addChild(aggregate)
+        aggregate.onCancel { for member in members { member.cancel() } }
+        let handoff = TaskHandoff { [tables] in
+            var values: [Value] = []
+            for member in members {
+                let joined = RuntimeOps.joinFuture(member, tables: tables)
+                if case .tagged(let tag, _, _) = joined, tag == 1 {
+                    aggregate.cancelUnjoinedChildren()
+                    aggregate.resolve(joined)
+                    return
+                }
+                if case .tagged(_, let payloads, _) = joined, let payload = payloads.first {
+                    values.append(payload)
+                }
+            }
+            let collected = tables.makeContainer(kind: ValueTables.kindList, items: values)
+            aggregate.resolve(.tagged(tag: 0, payloads: [collected], name: "ok"))
+        }
+        scheduler.spawn { handoff.run() }
+        return .future(aggregate)
+    }
+
+    /// 输出口：任务并发打印时按行串行，两行不会拼在一起。
+    private static let outputLock = NSLock()
+    private func emitLine(_ line: String) {
+        Dispatch.outputLock.lock()
+        defer { Dispatch.outputLock.unlock() }
+        outputSink(line)
     }
 
     /// 变量槽指针：占位分配只让地址非空，读写一律经闭包回到槽。
@@ -261,6 +407,32 @@ final class Dispatch {
                 args.append(slots.read(base + argBase + offset))
             }
             try pushFrame(function: function, args: args, returnSlot: target)
+        case .spawn(let function, let slot, let argBase, let count):
+            var args: [Value] = []
+            args.reserveCapacity(count)
+            for offset in 0..<count {
+                args.append(slots.read(base + argBase + offset))
+            }
+            let future = FutureValue()
+            currentFuture?.addChild(future)
+            // 任务体用自己的槽表与帧栈，值表与本机共用 —— 共享的对象因此跨任务可见。
+            let child = Dispatch(
+                module: module, program: program, foreign: foreign, tables: tables,
+                scheduler: scheduler, outputSink: outputSink, currentFuture: future)
+            child.deinitFunctions = deinitFunctions
+            let handoff = TaskHandoff { child.runAsync(function: function, args: args, future: future) }
+            scheduler.spawn { handoff.run() }
+            slots.write(base + slot, .future(future))
+        case .join(let slot, let future):
+            let operand = slots.read(base + future)
+            guard case .future(let fut) = operand else {
+                throw RuntimeError.typeMismatch(
+                    expected: "Future<T, Error>", got: RuntimeOps.describeValueKind(operand),
+                    location: IRExecutor.noLocation)
+            }
+            slots.write(base + slot, RuntimeOps.joinFuture(fut, tables: tables))
+        case .detach(let slot):
+            if case .future(let fut) = slots.read(base + slot) { fut.detachFromParent() }
         case .foreignCall(let slot, let name, let argBase, let count):
             var args: [Value] = []
             args.reserveCapacity(count)
@@ -301,7 +473,7 @@ final class Dispatch {
             }
             if slot >= 0 { slots.write(base + slot, .null) }
         case .print(let slot):
-            outputSink(RuntimeOps.stringifyValue(slots.read(base + slot), tables: tables))
+            emitLine(RuntimeOps.stringifyValue(slots.read(base + slot), tables: tables))
         case .printMulti(let argBase, let count):
             var parts: [String] = []
             parts.reserveCapacity(count)
@@ -309,7 +481,7 @@ final class Dispatch {
                 parts.append(
                     RuntimeOps.stringifyValue(slots.read(base + argBase + offset), tables: tables))
             }
-            outputSink(parts.joined(separator: " "))
+            emitLine(parts.joined(separator: " "))
         case .assertCall(let condition, let message):
             if try !Dispatch.truth(of: slots.read(base + condition)) {
                 let text = RuntimeOps.stringifyValue(slots.read(base + message), tables: tables)
@@ -617,8 +789,26 @@ final class Dispatch {
             let builtin: ([Value]) throws -> Value
             if let registered = RuntimeOps.namedBuiltins[name] {
                 builtin = registered
+            } else if let taskBuiltin = RuntimeOps.concurrencyBuiltins[name] {
+                builtin = taskBuiltin
             } else if name == "fromCString" {
                 builtin = { args in try RuntimeOps.stringFromCString(args[0]) }
+            } else if name == "pini.err.message" {
+                builtin = { [tables] args in
+                    Dispatch.errorMessage(args.first ?? .null, tables: tables)
+                }
+            } else if name == "Error" || name == "CancelError" {
+                builtin = { [unowned self] args in try self.builtinErrorValue(name, args) }
+            } else if name == "isCancel" {
+                builtin = { [tables] args in
+                    .bool(tables.typeName(of: args.first ?? .null) == "CancelError")
+                }
+            } else if name == "cancel" {
+                builtin = { args in try Dispatch.builtinCancel(args) }
+            } else if name == "joinWithin" {
+                builtin = { [unowned self] args in try self.builtinJoinWithin(args) }
+            } else if name == "joinAll" {
+                builtin = { [unowned self] args in try self.builtinJoinAll(args) }
             } else {
                 throw RuntimeError.invalidOperation(
                     reason: "内建未登记：\(name)", location: IRExecutor.noLocation)

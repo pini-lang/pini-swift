@@ -748,4 +748,73 @@ public enum RuntimeOps {
         "is_letter": builtinIsLetter,
         "is_number": builtinIsNumber,
     ]
+
+    // MARK: - 任务族
+
+    /// 内建报错的位置：并发内建没有源码位置，码与措辞才是判据。
+    static let taskLocation = SourceLocation(line: 0, column: 0, fileName: "<builtin>")
+
+    /// 协作式取消检查点：任务在入口与等待前后各查一次，拦截发生在确定的点上。
+    static func checkCancellation(_ owner: FutureValue?) throws {
+        if let owner = owner, owner.isCancelled { throw FutureValue.cancelError() }
+    }
+
+    /// 值是不是 `Result`：`ok` / `err` 两个标签名只服务展示，判定按它。
+    static func isResultValue(_ value: Value) -> Bool {
+        guard case .tagged(_, _, let name) = value, let name else { return false }
+        return name == "ok" || name == "err"
+    }
+
+    /// 阻塞到任务落定，把结果归一成 `Result` —— 错误变成数据，不穿过 join 抛出。
+    /// 已是 `Result` 的原样透传，普通值装箱成 `ok(v)`，取消交 `CancelError`，其余交 `Error`。
+    static func joinFuture(_ fut: FutureValue, tables: ValueTables) -> Value {
+        defer { fut.detachFromParent() }
+        do {
+            let value = try fut.wait()
+            if isResultValue(value) { return value }
+            return .tagged(tag: 0, payloads: [value], name: "ok")
+        } catch RuntimeError.taskCancelled(let reason, _) {
+            return errValue(typeName: "CancelError", message: reason, tables: tables)
+        } catch let error as RuntimeError {
+            return errValue(typeName: "Error", message: error.message, tables: tables)
+        } catch {
+            return errValue(typeName: "Error", message: "\(error)", tables: tables)
+        }
+    }
+
+    /// 错误值：`err(记录)` 形态，记录只有 `message` 一个字段。
+    /// `isCancel` 与 `pini.err.message` 都读类型名与这个字段，不读位置。
+    static func errValue(typeName: String, message: String, tables: ValueTables) -> Value {
+        let box = tables.makeRecord(
+            typeName: typeName, isObject: false, fields: ["message": .string(message)],
+            fieldNames: ["message"], hasDeinit: false)
+        return .tagged(tag: 1, payloads: [box], name: "err")
+    }
+
+    /// `sleep(毫秒)`：阻塞当前任务线程，分片睡，让取消在一段之内生效。
+    static func builtinSleep(_ args: [Value]) throws -> Value {
+        guard args.count == 1, case .int(let ms) = args[0] else {
+            throw RuntimeError.invalidOperation(
+                reason: "sleep 的参数必须是整数（毫秒）", location: taskLocation)
+        }
+        var remaining = max(0, Double(ms)) / 1000.0
+        while remaining > 0 {
+            let step = min(0.02, remaining)
+            Thread.sleep(forTimeInterval: step)
+            remaining -= step
+        }
+        return .null
+    }
+
+    /// 并发内建：不持有任务句柄的同步调用。
+    /// 任务句柄相关的名字走指令，不进这张表 —— 那里要读 `FutureValue`，按名查不到它。
+    nonisolated(unsafe) static let concurrencyBuiltins: [String: ([Value]) throws -> Value] = [
+        "sleep": { args in try builtinSleep(args) }
+    ]
+
+    /// 任务族按名应答的名字：要读 `FutureValue`、值表或调度器，进不了纯值表。
+    /// 翻译期据它决定发内建调用而不是报缺口；执行器据它分流到对应实现。
+    static let taskCallNames: Set<String> = [
+        "Error", "CancelError", "isCancel", "cancel", "joinWithin", "joinAll",
+    ]
 }

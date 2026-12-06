@@ -182,4 +182,67 @@ struct InterpreterRuntimeTests: Sendable {
             """
         #expect(try 跑(source) == ["ab"])
     }
+
+    @Test func 异步调用急切派发并可等待() throws {
+        let source = """
+            慢|func(_n: I32,) => (I32,):
+                sleep(5)
+                return ok(_n)
+
+            main|func() -> ():
+                var a = 慢(1)
+                var b = 慢(2)
+                match wait a:
+                    case .ok(va,):
+                        print(va)
+                    case .err(e,):
+                        print(e)
+                match wait b:
+                    case .ok(vb,):
+                        print(vb)
+                    case .err(e,):
+                        print(e)
+                return
+            """
+        #expect(try 跑(source) == ["1", "2"])
+    }
+
+    @Test func 限时等待超时归约为取消() throws {
+        let source = """
+            慢|func() => (I32,):
+                sleep(400)
+                return ok(1)
+
+            main|func() -> ():
+                var t = 慢()
+                var r = joinWithin(t, 20)
+                match r:
+                    case .ok(v,):
+                        print(v)
+                    case .err(e,):
+                        if isCancel(e):
+                            print("超时")
+                return
+            """
+        #expect(try 跑(source) == ["超时"])
+    }
+
+    @Test func 聚合等待收集各成员结果() throws {
+        let source = """
+            双倍|func(_n: I32,) => (I32,):
+                return ok(_n * 2)
+
+            main|func() -> ():
+                var xs = [双倍(1), 双倍(2),]
+                var r = wait joinAll(xs)
+                match r:
+                    case .ok(vs,):
+                        for (v,) in vs:
+                            print(v)
+                    case .err(e,):
+                        print(e)
+                return
+            """
+        #expect(try 跑(source) == ["2", "4"])
+    }
 }

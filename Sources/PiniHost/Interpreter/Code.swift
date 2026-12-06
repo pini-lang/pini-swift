@@ -32,7 +32,12 @@ enum Instruction {
     case call(function: Int, slot: Int, base: Int, count: Int)
     /// 外来调用：名字在 `[名称|foreign]` 声明面里，实参排布同具名调用。
     case foreignCall(slot: Int, name: String, base: Int, count: Int)
-    /// 外部数据符号的地址：结果是 `*T`，不是值的快照。
+    /// 异步调用：急切派发，返回 Future 句柄；实参排布同具名调用。
+    case spawn(function: Int, slot: Int, base: Int, count: Int)
+    /// 等待任务落定：结果归一成 `Result` 写回槽，错误变成数据。
+    case join(slot: Int, future: Int)
+    /// 脱离父任务：只解除父子关系，不等结果、不取消。
+    case detach(slot: Int)    /// 外部数据符号的地址：结果是 `*T`，不是值的快照。
     case foreignData(slot: Int, name: String, type: IRType)
     /// 取址：指向本帧的变量槽，元素宽度取自槽里的当前值。
     case addressOf(slot: Int, address: Int)
@@ -359,6 +364,9 @@ private final class Emitter {
     /// 外来声明面：调用点认完模块函数与内建之后再看这一层，认出即发外来调用。
     let foreignNames: Set<String>
 
+    /// 异步函数名：调用点据此发派发而不是同步调用。
+    let asyncNames: Set<String>
+
     /// 被闭包捕获的局部量：声明时装盒，读写走盒。
     var cellBacked: Set<String> = []
     /// 装过盒的形参槽：形参槽本来由调用方持有，这几格里的盒要由本帧出口归还。
@@ -392,6 +400,9 @@ private final class Emitter {
         self.indices = indices
         self.deinitFunctions = deinitFunctions
         self.foreignNames = Set(module.foreigns.flatMap { $0.funcs.map(\.name) })
+        self.asyncNames = Set(
+            (module.functions + module.types.flatMap { $0.methods })
+                .filter { $0.isAsync }.map(\.name))
         self.nextTemp = max(firstTemp, 0)
         self.peakTemp = self.nextTemp
     }
@@ -589,6 +600,13 @@ private final class Emitter {
         case .exprStmt(let expr):
             let temp = takeTemps(1)
             emitExpr(expr, target: temp)
+            releaseTemps(to: temp)
+
+        // 脱离：操作数是一次异步调用，派发照常发生，随后解除父子关系，不等结局。
+        case .detachStmt(let inner):
+            let temp = takeTemps(1)
+            emitExpr(inner, target: temp)
+            append(.detach(slot: temp))
             releaseTemps(to: temp)
 
         case .ifStmt(_, let condition, let thenBody, let elseBody):
@@ -1071,6 +1089,13 @@ private final class Emitter {
         case .foreignDataAddress(let name, let type):
             append(.foreignData(slot: target, name: name, type: type))
 
+        // 等待任务：本后端把两种形式都兑现成阻塞，`await` 的让出留给帧序列化那一批。
+        case .join(let future, _, _):
+            let temp = takeTemps(1)
+            emitExpr(future, target: temp)
+            append(.join(slot: target, future: temp))
+            releaseTemps(to: temp)
+
         case .call(let name, let arguments, _):
             if indices[name] == nil, emitArrayMember(name, arguments, into: target) { return }
             // 声明过的外来符号优先于同名内建：声明是显式的，垫片只是省一次动态查找。
@@ -1104,6 +1129,30 @@ private final class Emitter {
                 releaseTemps(to: base)
                 return
             }
+            // err 字取消息：`print(e)` 与 `e.message` 都降成这一条，解释器把它当值读。
+            if indices[name] == nil, name == "pini.err.message" {
+                let base = takeTemps(arguments.count)
+                for (offset, argument) in arguments.enumerated() {
+                    emitExpr(argument, target: base + offset)
+                }
+                append(
+                    .builtinCall(slot: target, name: name, base: base, count: arguments.count))
+                releaseTemps(to: base)
+                return
+            }
+            // 并发内建：`sleep` 这类不持有任务句柄的同步调用，按名应答。
+            if indices[name] == nil,
+                RuntimeOps.concurrencyBuiltins[name] != nil || RuntimeOps.taskCallNames.contains(name)
+            {
+                let base = takeTemps(arguments.count)
+                for (offset, argument) in arguments.enumerated() {
+                    emitExpr(argument, target: base + offset)
+                }
+                append(
+                    .builtinCall(slot: target, name: name, base: base, count: arguments.count))
+                releaseTemps(to: base)
+                return
+            }
             guard let index = indices[name] else {
                 markGap("调用：未找到 \(name)")
                 return
@@ -1112,7 +1161,12 @@ private final class Emitter {
             for (offset, argument) in arguments.enumerated() {
                 emitExpr(argument, target: base + offset)
             }
-            append(.call(function: index, slot: target, base: base, count: arguments.count))
+            // 异步体调用即派发：句柄先返回，函数体在池里跑。
+            if asyncNames.contains(name) {
+                append(.spawn(function: index, slot: target, base: base, count: arguments.count))
+            } else {
+                append(.call(function: index, slot: target, base: base, count: arguments.count))
+            }
             releaseTemps(to: base)
 
         case .stringConcat(let lhs, let rhs):

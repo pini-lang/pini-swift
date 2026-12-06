@@ -1,3 +1,4 @@
+import Foundation
 import PiniIR
 
 /// 名义实例的条目：类型名、种类码、份额计数、字段表与是否有析构体。
@@ -54,6 +55,10 @@ struct GivenEntry {
 /// 值表：计数族各一张表，值里只存下标；份额只在这里改，析构只在这里排队。
 /// 表只增不回收 —— 回收是内存表示的取舍，不参与份额语义的判据。
 final class ValueTables {
+    /// 跨任务共用一份：每个公开入口都在同一把递归锁下读写。
+    /// 递归是必要的 —— `release` 会递归到成员的归还，而 `drain` 在锁内跑析构帧。
+    private let lock = NSRecursiveLock()
+
     private(set) var records: [RecordEntry] = []
     private(set) var containers: [ContainerEntry] = []
     private(set) var closures: [ClosureEntry] = []
@@ -78,6 +83,8 @@ final class ValueTables {
         typeName: String, isObject: Bool, fields: [String: Value], fieldNames: [String] = [],
         hasDeinit: Bool
     ) -> Value {
+        lock.lock()
+        defer { lock.unlock() }
         records.append(
             RecordEntry(
                 typeName: typeName, isObject: isObject, count: 1, fields: fields,
@@ -86,12 +93,16 @@ final class ValueTables {
     }
 
     func makeContainer(kind: Int, items: [Value]) -> Value {
+        lock.lock()
+        defer { lock.unlock() }
         containers.append(ContainerEntry(kind: kind, count: 1, items: items))
         return .collection(containers.count - 1)
     }
 
     /// 造闭包：捕获盒各加一份共享计数，盒在最后一个闭包退场时才放值。
     func makeClosure(function: Int, cells captured: [Int]) -> Value {
+        lock.lock()
+        defer { lock.unlock() }
         for cell in captured where cells.indices.contains(cell) {
             cells[cell].count += 1
         }
@@ -102,32 +113,44 @@ final class ValueTables {
     /// 造捕获盒：捕获时把槽里的值搬进盒，槽里改写成本下标。
     /// 计数默认一；闭包构造另给零，好让闭包自己那一份成为第一份。
     func makeCell(_ value: Value, count: Int = 1) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
         cells.append(CellEntry(value: value, count: count))
         return cells.count - 1
     }
 
     func closureFunction(_ index: Int) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
         guard closures.indices.contains(index) else { return nil }
         return closures[index].function
     }
 
     func closureCells(_ index: Int) -> [Int] {
+        lock.lock()
+        defer { lock.unlock() }
         guard closures.indices.contains(index) else { return [] }
         return closures[index].cells
     }
 
     func lazyInitializer(_ index: Int) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
         guard lazies.indices.contains(index) else { return nil }
         return lazies[index].initializer
     }
 
     /// 已求值就答缓存，未求值答空 —— 调用方据此决定是否起帧跑初始化闭包。
     func lazyCached(_ index: Int) -> Value? {
+        lock.lock()
+        defer { lock.unlock() }
         guard lazies.indices.contains(index), lazies[index].initialized else { return nil }
         return lazies[index].cached
     }
 
     func storeLazy(_ index: Int, _ value: Value) {
+        lock.lock()
+        defer { lock.unlock() }
         guard lazies.indices.contains(index) else { return }
         lazies[index].cached = value
         lazies[index].initialized = true
@@ -135,27 +158,37 @@ final class ValueTables {
 
     /// 对外加一份：缓存与读取点各持一份，任一方退场都不影响另一方。
     func retainShare(_ value: Value) {
+        lock.lock()
+        defer { lock.unlock() }
         retain(value)
     }
 
     func makeWeak(target: Value) -> Value {
+        lock.lock()
+        defer { lock.unlock() }
         guard case .record(let index) = target else { return .null }
         weaks.append(WeakEntry(target: index, count: 1))
         return .weakRef(weaks.count - 1)
     }
 
     func makeLazy(initializer: Int) -> Value {
+        lock.lock()
+        defer { lock.unlock() }
         lazies.append(LazyEntry(initializer: initializer, initialized: false, cached: .null, count: 1))
         return .lazyRef(lazies.count - 1)
     }
 
     /// 登记给定实例：缓存一份，取用点经 `given(at:)` 各复制一份。
     func putGiven(_ value: Value) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
         givens.append(GivenEntry(value: value))
         return givens.count - 1
     }
 
     func given(at index: Int) -> Value {
+        lock.lock()
+        defer { lock.unlock() }
         guard givens.indices.contains(index) else { return .null }
         return copyValue(givens[index].value)
     }
@@ -163,57 +196,79 @@ final class ValueTables {
     // MARK: - 读表
 
     func fields(of value: Value) -> [String: Value]? {
+        lock.lock()
+        defer { lock.unlock() }
         guard case .record(let index) = value, records.indices.contains(index) else { return nil }
         return records[index].fields
     }
 
     func setField(_ name: String, to value: Value, of record: Value) {
+        lock.lock()
+        defer { lock.unlock() }
         guard case .record(let index) = record, records.indices.contains(index) else { return }
         records[index].fields[name] = value
     }
 
     func fieldNames(of value: Value) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
         guard case .record(let index) = value, records.indices.contains(index) else { return [] }
         return records[index].fieldNames
     }
 
     func typeName(of value: Value) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
         guard case .record(let index) = value, records.indices.contains(index) else { return nil }
         return records[index].typeName
     }
 
     func items(of value: Value) -> [Value]? {
+        lock.lock()
+        defer { lock.unlock() }
         guard case .collection(let index) = value, containers.indices.contains(index) else { return nil }
         return containers[index].items
     }
 
     func containerKind(_ index: Int) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
         guard containers.indices.contains(index) else { return ValueTables.kindList }
         return containers[index].kind
     }
 
     func replaceItems(of value: Value, with items: [Value]) {
+        lock.lock()
+        defer { lock.unlock() }
         guard case .collection(let index) = value, containers.indices.contains(index) else { return }
         containers[index].items = items
     }
 
     func cellValue(_ index: Int) -> Value? {
+        lock.lock()
+        defer { lock.unlock() }
         guard cells.indices.contains(index) else { return nil }
         return cells[index].value
     }
 
     func setCellValue(_ index: Int, _ value: Value) {
+        lock.lock()
+        defer { lock.unlock() }
         guard cells.indices.contains(index) else { return }
         cells[index].value = value
     }
 
     func weakTarget(_ index: Int) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
         guard weaks.indices.contains(index), weaks[index].target >= 0 else { return nil }
         return weaks[index].target
     }
 
     /// 份额读数：计数族答表里那一份，其余答零。
     func strongCount(_ value: Value) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
         switch value {
         case .record(let index): return records.indices.contains(index) ? records[index].count : 0
         case .collection(let index): return containers.indices.contains(index) ? containers[index].count : 0
@@ -229,6 +284,8 @@ final class ValueTables {
 
     /// 存储点的接收动作：移交与不接不加计数，保留加一，值拷贝为结构体开出独立的一份。
     func adopt(_ action: IRAdopt, on value: Value) -> Value {
+        lock.lock()
+        defer { lock.unlock() }
         switch action {
         case .none, .take: return value
         case .retain:
@@ -240,6 +297,8 @@ final class ValueTables {
 
     /// 归还一份份额：计数归零的记录投递析构，容器与闭包在此递归归还成员。
     func release(_ value: Value) {
+        lock.lock()
+        defer { lock.unlock() }
         switch value {
         case .record(let index): releaseRecord(index)
         case .collection(let index): releaseContainer(index)
@@ -257,6 +316,8 @@ final class ValueTables {
     /// 语句边界排空：按投递序交出记录，析构体跑完再放字段。
     /// 返回真表示调用方接下这条记录（要跑析构体），字段留给它，这里不再清。
     func drain(_ body: (Value) -> Bool) {
+        lock.lock()
+        defer { lock.unlock() }
         while !deinitQueue.isEmpty {
             let index = deinitQueue.removeFirst()
             guard records.indices.contains(index), records[index].count == 0 else { continue }
