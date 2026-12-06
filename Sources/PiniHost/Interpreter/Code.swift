@@ -44,6 +44,8 @@ enum Instruction {
     case forInStep(iter: Int, cursor: Int, patterns: [Int], kind: IRForIterableKind, done: Int)
     /// 可选构造：`some` 带载荷，`none` 不带；标签零为一、一为零，与结果同规。
     case makeOptional(slot: Int, payload: Int, isSome: Bool)
+    /// 枚举用例构造：载荷连续落在 base..<base+count，标签取自声明序。
+    case makeEnum(slot: Int, caseName: String, tag: Int, elementBase: Int, count: Int)
     /// 宽容读：负下标折尾，越界与空容器答 `none`，不陷阱。
     case lenientGet(slot: Int, container: Int, index: Int)
     /// 带标签值的标签。
@@ -600,6 +602,26 @@ private final class Emitter {
             } else {
                 append(.makeOptional(slot: target, payload: -1, isSome: false))
             }
+
+        case .enumConstruct(_, let caseName, let tag, let payloads, _, _):
+            let base = takeTemps(payloads.count)
+            for (offset, payload) in payloads.enumerated() {
+                emitExpr(payload, target: base + offset)
+            }
+            append(.makeEnum(slot: target, caseName: caseName, tag: tag, elementBase: base, count: payloads.count))
+            releaseTemps(to: base)
+
+        case .enumTagGet(let value):
+            let temp = takeTemps(1)
+            emitExpr(value, target: temp)
+            append(.tagOf(slot: target, source: temp))
+            releaseTemps(to: temp)
+
+        case .enumPayloadGet(let value, _, let index, _):
+            let temp = takeTemps(1)
+            emitExpr(value, target: temp)
+            append(.payloadOf(slot: target, source: temp, index: index))
+            releaseTemps(to: temp)
 
         case .optionalGet(let container, let index, _):
             let holder = takeTemps(1)

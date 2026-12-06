@@ -78,10 +78,14 @@ public enum RuntimeOps {
         case (.bool(let a), .bool(let b), .and): return .bool(a && b)
         case (.bool(let a), .bool(let b), .or): return .bool(a || b)
         // 带标签值按标签与载荷逐项比，与宿主的结构比较同向；标签的语义由静态类型定。
-        case (.tagged(let at, let ap), .tagged(let bt, let bp), .equal):
+        case (.tagged(let at, let ap, _), .tagged(let bt, let bp, _), .equal):
             return .bool(at == bt && ap == bp)
-        case (.tagged(let at, let ap), .tagged(let bt, let bp), .notEqual):
+        case (.tagged(let at, let ap, _), .tagged(let bt, let bp, _), .notEqual):
             return .bool(at != bt || ap != bp)
+        case (.enumValue(let an, let at, let ap), .enumValue(let bn, let bt, let bp), .equal):
+            return .bool(an == bn && at == bt && ap == bp)
+        case (.enumValue(let an, let at, let ap), .enumValue(let bn, let bt, let bp), .notEqual):
+            return .bool(an != bn || at != bt || ap != bp)
         case (.int(let a), .int(let b), .bitwiseAnd): return .int(a & b)
         case (.int(let a), .int(let b), .bitwiseOr): return .int(a | b)
         case (.int(let a), .int(let b), .bitwiseXor): return .int(a ^ b)
@@ -464,7 +468,8 @@ public enum RuntimeOps {
         case .char: return "Char"
         case .bool: return "Bool"
         case .tuple: return "Tuple"
-        case .tagged: return "Tagged"
+        case .tagged(_, _, let name): return name ?? "Tagged"
+        case .enumValue(let caseName, _, _): return caseName
         case .collection: return "Collection"
         case .record: return "Record"
         case .closure: return "Closure"
@@ -504,10 +509,15 @@ public enum RuntimeOps {
                     let prefix = (labels.indices.contains(i) && labels[i] != nil) ? "\(labels[i]!): " : ""
                     return (i > 0 ? ", " : "") + prefix + stringifyValue(v, tables: tables)
                 }.joined() + "]"
-        case .tagged(let tag, let payloads):
-            guard !payloads.isEmpty else { return "\(tag)" }
+        case .tagged(let tag, let payloads, let name):
+            let shown = name ?? "\(tag)"
+            guard !payloads.isEmpty else { return shown }
             let inner = payloads.map { stringifyValue($0, tables: tables) }.joined(separator: ", ")
-            return "\(tag)(\(inner))"
+            return "\(shown)(\(inner))"
+        case .enumValue(let caseName, _, let payloads):
+            guard !payloads.isEmpty else { return caseName }
+            let inner = payloads.map { stringifyValue($0, tables: tables) }.joined(separator: ", ")
+            return "\(caseName)(\(inner))"
         case .collection(let index):
             guard let items = tables.items(of: .collection(index)) else { return "[]" }
             return renderContainer(items, kind: tables.containerKind(index), tables: tables)

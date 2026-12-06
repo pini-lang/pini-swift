@@ -102,8 +102,8 @@ public final class FutureValue: @unchecked Sendable {
             guard kid.isFinished else { kid.cancel(); continue }
             if let e = kid.error {
                 // reject（运行时错误 / 取消）→ 以错误值形式计入 leaked
-                leaked.append(.tagged(tag: 1, payloads: [.string(e.description)]))
-            } else if let r = kid.result, case .tagged(let tag, _) = r, tag == 1 {
+                leaked.append(.tagged(tag: 1, payloads: [.string(e.description)], name: "err"))
+            } else if let r = kid.result, case .tagged(let tag, _, _) = r, tag == 1 {
                 // resolve 成 err 值（errors-as-data 的失败）→ 计入 leaked；Result 的标签约定是一为 err
                 leaked.append(r)
             }
@@ -283,8 +283,11 @@ public enum Value {
     /// 元组值。`labels[i]` 对应 `elements[i]` 的可选标签（nil 为位置元素；位置元组全为 nil 或空数组）。
     /// 与 `TypeAnnotation.tuple(labels:)` / `Expression.tuple(labels:)` 对齐，供 `.名称` 标签访问。
     case tuple(labels: [String?], elements: [Value])
-    /// 枚举、可选与结果共用：标签含义由静态类型定，运行期不再分派类型，载荷逐项持值。
-    case tagged(tag: Int, payloads: [Value])
+    /// 可选与结果：标签含义由静态类型定，运行期不再分派类型，载荷逐项持值。
+    /// `name` 只服务展示（`some` / `none` / `ok` / `err`），不参与判等与分派。
+    case tagged(tag: Int, payloads: [Value], name: String?)
+    /// 用户枚举：除标签与载荷外带用例名，展示与判等可直接读，不必回查类型表。
+    case enumValue(caseName: String, tag: Int, payloads: [Value])
     /// 容器盒下标：数组、字典、集合各带种类码，盒在 `ValueTables.containers`。
     case collection(Int)
     /// 名义实例下标：对象与结构体同表，种类码区分，字段表在表项里。
@@ -385,7 +388,9 @@ extension Value: Equatable {
         case (.string(let l), .char(let r)): return l.utf8.elementsEqual(r.utf8)
         case (.bool(let l), .bool(let r)): return l == r
         case (.tuple(_, let l), .tuple(_, let r)): return l == r
-        case (.tagged(let lt, let lp), .tagged(let rt, let rp)): return lt == rt && lp == rp
+        case (.tagged(let lt, let lp, _), .tagged(let rt, let rp, _)): return lt == rt && lp == rp
+        case (.enumValue(let ln, let lt, let lp), .enumValue(let rn, let rt, let rp)):
+            return ln == rn && lt == rt && lp == rp
         case (.collection(let l), .collection(let r)): return l == r
         case (.record(let l), .record(let r)): return l == r
         case (.closure(let l), .closure(let r)): return l == r

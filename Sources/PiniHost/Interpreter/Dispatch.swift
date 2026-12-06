@@ -206,24 +206,38 @@ final class Dispatch {
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindSet, items: items))
         case .makeOptional(let slot, let payload, let isSome):
             if isSome {
-                slots.write(base + slot, .tagged(tag: 0, payloads: [slots.read(base + payload)]))
+                slots.write(base + slot, .tagged(tag: 0, payloads: [slots.read(base + payload)], name: "some"))
             } else {
-                slots.write(base + slot, .tagged(tag: 1, payloads: []))
+                slots.write(base + slot, .tagged(tag: 1, payloads: [], name: "none"))
             }
+        case .makeEnum(let slot, let caseName, let tag, let elementBase, let count):
+            var payloads: [Value] = []
+            payloads.reserveCapacity(count)
+            for offset in 0..<count { payloads.append(slots.read(base + elementBase + offset)) }
+            slots.write(
+                base + slot, .enumValue(caseName: caseName, tag: tag, payloads: payloads))
         case .lenientGet(let slot, let container, let index):
             let element = try lenientElement(
                 at: slots.read(base + index), of: slots.read(base + container))
             slots.write(base + slot, element)
         case .tagOf(let slot, let source):
-            guard case .tagged(let tag, _) = slots.read(base + source) else {
+            switch slots.read(base + source) {
+            case .tagged(let tag, _, _): slots.write(base + slot, .int(tag))
+            case .enumValue(_, let tag, _): slots.write(base + slot, .int(tag))
+            default:
                 throw RuntimeError.invalidOperation(
                     reason: "标签读：值不是带标签值", location: IRExecutor.noLocation)
             }
-            slots.write(base + slot, .int(tag))
         case .payloadOf(let slot, let source, let index):
-            guard case .tagged(_, let payloads) = slots.read(base + source),
-                payloads.indices.contains(index)
-            else {
+            let payloads: [Value]
+            switch slots.read(base + source) {
+            case .tagged(_, let list, _): payloads = list
+            case .enumValue(_, _, let list): payloads = list
+            default:
+                throw RuntimeError.invalidOperation(
+                    reason: "载荷读：值不是带标签值", location: IRExecutor.noLocation)
+            }
+            guard payloads.indices.contains(index) else {
                 throw RuntimeError.invalidOperation(
                     reason: "载荷读：序号 \(index) 越界", location: IRExecutor.noLocation)
             }
@@ -351,15 +365,15 @@ final class Dispatch {
         if case .collection(let box) = container, tables.containerKind(box) != ValueTables.kindDict {
             let items = tables.items(of: container) ?? []
             let at = raw < 0 ? items.count + raw : raw
-            guard at >= 0, at < items.count else { return .tagged(tag: 1, payloads: []) }
-            return .tagged(tag: 0, payloads: [items[at]])
+            guard at >= 0, at < items.count else { return .tagged(tag: 1, payloads: [], name: "none") }
+            return .tagged(tag: 0, payloads: [items[at]], name: "some")
         }
         if case .string(let text) = container {
             let total = GraphemeCursor.count(of: text)
             let at = raw < 0 ? total + raw : raw
-            guard at >= 0, at < total else { return .tagged(tag: 1, payloads: []) }
+            guard at >= 0, at < total else { return .tagged(tag: 1, payloads: [], name: "none") }
             let character = String(GraphemeCursor.character(in: text, at: at))
-            return .tagged(tag: 0, payloads: [.char(character)])
+            return .tagged(tag: 0, payloads: [.char(character)], name: "some")
         }
         throw RuntimeError.invalidOperation(
             reason: "宽容读的接收者必须是数组或字符串", location: IRExecutor.noLocation)

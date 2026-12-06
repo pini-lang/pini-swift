@@ -205,7 +205,8 @@ final class ValueTables {
         case .closure(let index): releaseClosure(index)
         case .weakRef(let index): releaseWeak(index)
         case .lazyRef(let index): releaseLazy(index)
-        case .tagged(_, let payloads): for payload in payloads { release(payload) }
+        case .tagged(_, let payloads, _): for payload in payloads { release(payload) }
+        case .enumValue(_, _, let payloads): for payload in payloads { release(payload) }
         case .tuple(_, let elements): for element in elements { release(element) }
         default: break
         }
@@ -235,7 +236,8 @@ final class ValueTables {
         case .weakRef(let index): if weaks.indices.contains(index) { weaks[index].count += 1 }
         case .lazyRef(let index): if lazies.indices.contains(index) { lazies[index].count += 1 }
         case .cell(let index): if cells.indices.contains(index) { cells[index].count += 1 }
-        case .tagged(_, let payloads): for payload in payloads { retain(payload) }
+        case .tagged(_, let payloads, _): for payload in payloads { retain(payload) }
+        case .enumValue(_, _, let payloads): for payload in payloads { retain(payload) }
         case .tuple(_, let elements): for element in elements { retain(element) }
         default: break
         }

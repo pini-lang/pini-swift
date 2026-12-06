@@ -58,6 +58,37 @@ struct NominalRuntimeTests: Sendable {
         #expect(try 跑(source) == ["e", "none"])
     }
 
+    @Test func 枚举构造匹配与打印() throws {
+        let source = """
+            [形状]
+            圆(F64,)
+            方(F64,)
+
+            main|func() -> ():
+                let a: 形状 = .圆(2.0)
+                print(a)
+                match a:
+                    case .圆(r,):
+                        print(r)
+                    case _:
+                        print(0.0)
+                return
+            """
+        #expect(try 跑(source) == ["圆(2.0)", "2.0"])
+    }
+
+    @Test func 可选值打印带用例名() throws {
+        let source = """
+            main|func() -> ():
+                let x: Optional<I32> = .some(7)
+                print(x)
+                let y: Optional<I32> = .none
+                print(y)
+                return
+            """
+        #expect(try 跑(source) == ["some(7)", "none"])
+    }
+
     @Test func 裸值匹配按字面量与通配() throws {
         let source = """
             main|func() -> ():

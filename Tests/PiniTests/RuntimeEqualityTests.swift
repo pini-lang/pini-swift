@@ -7,7 +7,7 @@ import PiniSyntax
 struct RuntimeEqualityTests: Sendable {
 
     private func 甲(_ 标签: Int, _ 载荷: [Value] = []) -> Value {
-        .tagged(tag: 标签, payloads: 载荷)
+        .tagged(tag: 标签, payloads: 载荷, name: nil)
     }
 
     @Test func 标签相等比标签() throws {
