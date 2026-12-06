@@ -23,6 +23,8 @@ enum Instruction {
     /// 存储点带接收动作与旧值归还：`adopt` 决定新值怎么进来，`releaseOld` 决定覆盖前是否归还旧值。
     case move(slot: Int, source: Int, adopt: IRAdopt, releaseOld: Bool)
     case binary(op: IRBinaryOp, slot: Int, lhs: Int, rhs: Int)
+    /// 无主引用比较：两份句柄按目标身份比，不读目标内容；`negate` 承接 `!=`。
+    case handleIdentity(slot: Int, lhs: Int, rhs: Int, negate: Bool)
     case unary(op: IRUnaryOp, slot: Int, operand: Int, type: IRType)
     case jump(target: Int)
     /// 条件跳转是「假才跳」：成立支直落，不成立才跳到目标。
@@ -753,7 +755,8 @@ private final class Emitter {
             }
 
         case .fieldStore(let subject, let slot, let value, _, let adopt, let releaseOld):
-            guard case .load(let variable, _) = subject, let name = fieldName(of: subject, at: slot)
+            guard let root = storageRoot(of: subject), case .load(let variable, _) = root,
+                let name = fieldName(of: subject, at: slot)
             else {
                 markGap("字段写：仅支持变量容器")
                 return
@@ -809,7 +812,7 @@ private final class Emitter {
             releaseTemps(to: indexBase)
 
         case .subscriptStore(let container, let index, let value, _, let adopt):
-            guard case .load(let name, _) = container else {
+            guard let root = storageRoot(of: container), case .load(let name, _) = root else {
                 markGap("下标写：仅支持变量容器")
                 return
             }
@@ -1038,6 +1041,20 @@ private final class Emitter {
         }
     }
 
+    /// 无主引用在运行期就是目标记录本身：句柄只活在静态类型里，比较按记录身份比，不读内容。
+    private func isUnownedHandle(_ expr: IRExpr) -> Bool {
+        if case .unownedRef = expr.staticType { return true }
+        return false
+    }
+
+    /// 存储点的变量根：无主引用这层逐层剥掉再认变量；句柄不是变量，剥完还不是就交回 nil。
+    private func storageRoot(of expr: IRExpr) -> IRExpr? {
+        var current = expr
+        while case .unownedRefValue(let inner, _) = current { current = inner }
+        if case .load = current { return current }
+        return nil
+    }
+
     /// 字段名：按声明序取，类型由表达式自身的静态类型定。
     private func fieldName(of subject: IRExpr, at slot: Int) -> String? {
         guard case .nominal(let typeName, _) = subject.staticType,
@@ -1111,6 +1128,16 @@ private final class Emitter {
             }
 
         case .binary(let op, let lhs, let rhs, _):
+            if (op == .equal || op == .notEqual), isUnownedHandle(lhs) || isUnownedHandle(rhs) {
+                let base = takeTemps(2)
+                emitExpr(lhs, target: base)
+                emitExpr(rhs, target: base + 1)
+                append(
+                    .handleIdentity(
+                        slot: target, lhs: base, rhs: base + 1, negate: op == .notEqual))
+                releaseTemps(to: base)
+                return
+            }
             let base = takeTemps(2)
             emitExpr(lhs, target: base)
             emitExpr(rhs, target: base + 1)
@@ -1240,6 +1267,11 @@ private final class Emitter {
                 append(
                     .builtinCall(slot: target, name: name, base: base, count: arguments.count))
                 releaseTemps(to: base)
+                return
+            }
+            // 模块根：执行器按注入的程序基准应答，取用点没有对应函数体，故在此按名放行。
+            if indices[name] == nil, name == "moduleRoot", arguments.isEmpty {
+                append(.builtinCall(slot: target, name: name, base: 0, count: 0))
                 return
             }
             // 取回：`*U8 → String`。降载给它一个具名调用，执行器按同一名字应答。
