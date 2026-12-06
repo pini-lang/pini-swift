@@ -417,7 +417,7 @@ DAP 适配器与 `pini debug` 都只走这一个钩子：`stopped` 事件、断�
 
 宿主侧已落的部分：`FFILoader`、按签名编组的 `ForeignThunk` 与 `ForeignRuntime` 回到指令面，`foreignCall`、`foreignData`、`addressOf`、`pointerLoad`、`pointerStore` 五条指令在册；回调桥四个桩与嵌套调用接回执行循环，`cFunctionAddress` 与 `functionValue` 同形。任务族另有 `spawn`、`join`、`detach` 三条指令，值表加锁并一次运行共用一份，按名内建 `sleep`、`Error`、`CancelError`、`isCancel`、`cancel`、`joinWithin`、`joinAll` 全部应答。`pointer-address`、`ffi-handle`、`ffi-handwritten`、`ffi-string-callback` 与九个并发示例各自打出文档读数。仍缺帧序列化 —— `await` 现等价于阻塞等待，真让出与恢复不在本批；变参与句柄仍是显式拒绝。自举侧未动。
 
-自举现况：`|foreign` 的调用编不出来，故射程停在 `--target backend_eval`；`join` 与 `detachStmt` 只在契约表里登记，没有指令码。`ir` 包自身就在 `floatConstantText` 里调 `unsafe pini_double_bits`，那是第一个真实调用点。
+自举现况：`|foreign` 的声明面与符号解析早已在（`syntax` 解析外部块，`semantics` 判 shim / 映像 / 库三种来源）。缺的只在执行面：解释后端把外来调用当成未识别的被调者。现已有 libc 一族的外来码段（`pini_parse_double`、`pini_double_bits`），`ir` 包在 `--target ir --backend=eval` 下六十项全绿，那堵墙已越过。`join` 与 `detachStmt` 仍只在契约表里登记，没有指令码。
 
 | 项 | 宿主侧目标 | 自举侧目标 | 判据 |
 |---|---|---|---|
@@ -442,7 +442,7 @@ DAP 适配器与 `pini debug` 都只走这一个钩子：`stopped` 事件、断�
 ## 判据
 
 - 依赖面：`tests/architecture/check-deps.py` 一条，`backend-eval` 的直接依赖不得有 `syntax`、`semantics`、`module-loader`；判据带阳性对照，抽取式失灵即判红。传递闭包不判，理由见 **终态目录**。
-- 一致性：`test --backend=eval` 与发射通道逐例同结论。射程现为 `--target backend_eval`。工作区级射程今天越过 `syntax`（一百二十二项）与 `semantics`（四百二十一项），下一堵墙是 `|foreign`——`ir` 包自身就在 `floatConstantText` 里调 `unsafe pini_double_bits`，首版不解析，跑到 `--target ir` 报「值不可调用」（越过这堵墙的路径见 **并发与 FFI：预定目标**）。故射程按 target 计，不按工作区计。命名内建表按工作区实际用到的名字增项，不追求与语义表等长。`--target` 按包筛测试目标，不兼通道选择，两者不混用。
+- 一致性：`test --backend=eval` 与发射通道逐例同结论。射程现为 `--target backend_eval`，`ir` 目标已在解释面全绿。再往外的墙是运行时段符号面：`runtime-api` 声明的 `pini_array_*`、`pini_task_*` 一族要按名逐个接进外来码段，接不到的仍报缺口（越过这堵墙的路径见 **并发与 FFI：预定目标**）。故射程按 target 计，不按工作区计。命名内建表按工作区实际用到的名字增项，不追求与语义表等长。`--target` 按包筛测试目标，不兼通道选择，两者不混用。
 - 诊断口径：`evalGap` 只报 IR 类别码；指令码走 `evalGapInstruction`、算子码走 `evalGapOperator`，三者措辞分开。此前三种码共用一句话，把右移算子码读成了可选构造的类别码。
 - 断言与报告：失败用例在两条通道上组头、失败行、汇总同形，退出码相同。
 - 析构：带 `deinit` 输出的用例在两条通道上逐例同输出，次序不得对调。
