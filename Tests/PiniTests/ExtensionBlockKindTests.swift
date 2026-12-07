@@ -69,6 +69,20 @@ struct ExtensionBlockKindTests: Sendable {
         #expect(errors.map(\.diagnosticCode) == ["E4-048"])
     }
 
+    @Test("特征扩展指向未登记的名字：E4-048")
+    func traitExtensionRejectsUnresolvedTarget() throws {
+        let errors = try typeErrors(
+            """
+            <<不存在>>
+            取|self() -> (I32,):
+                return 0
+
+            main|func() -> ():
+                return
+            """)
+        #expect(errors.map(\.diagnosticCode) == ["E4-048"])
+    }
+
     @Test("结构扩展指向枚举与给定块：E4-048")
     func structExtensionRejectsEnumAndGivenTargets() throws {
         let enumErrors = try typeErrors(

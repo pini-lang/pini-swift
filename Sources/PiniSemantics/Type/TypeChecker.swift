@@ -2074,7 +2074,6 @@ public final class TypeChecker {
     /// `[[ ]]` 是通用形，六类目标全收。未登记的目标不在本处判，留给归并层报「无法归并」。
     private func checkExtensionKindMatchesTarget(_ x: ExtensionDecl) throws {
         let target = extensionTargetKind(x.targetType)
-        guard target != .unresolved else { return }
         var required: ExtensionTargetKind? = nil
         switch x.kind {
         case .structExt: required = .structure
@@ -2082,7 +2081,8 @@ public final class TypeChecker {
         case .traitExt: required = .trait
         case .bracketExt: required = nil
         }
-        if let required, required != target {
+        // 块形写死了目标类别时，未登记的目标同样不符；通用形留给归并层报「无法归并」。
+        if let required, target != required {
             throw TypeError.extensionKindMismatch(
                 block: extensionBlockSpelling(x), location: x.location)
         }
