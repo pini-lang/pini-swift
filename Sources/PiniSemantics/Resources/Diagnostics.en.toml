@@ -376,7 +376,7 @@ message = "package '{name}' has no public name '{detail}'"
 suggestion = "a cross-package reference can only name an export of the target package; check the spelling or export it"
 
 [E4-048]
-message = "extension block `{block}` targets something other than its block form allows: `(( ))` takes structs, `{{ }}` takes objects, `<< >>` takes traits"
+message = "extension block `{block}` takes only the target its form admits: `(( ))` structs, `{{ }}` objects, `<< >>` traits"
 suggestion = "use the universal form `[[name]]` for every other target kind"
 
 [E4-049]

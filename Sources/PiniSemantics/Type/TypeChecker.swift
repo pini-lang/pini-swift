@@ -2038,7 +2038,7 @@ public final class TypeChecker {
         }
     }
 
-    /// 扩展块目标的实际类别：块形互斥与「签名有没有体」都按它判。
+    /// 扩展块目标的实际类别：块形收受面与「签名有没有体」都按它判。
     /// 类型层把 struct / object / 给定块都注册成 `defineStruct`，故类别靠上面三个名字集合分辨。
     private enum ExtensionTargetKind {
         case structure
@@ -2047,6 +2047,8 @@ public final class TypeChecker {
         case givenBlock
         case builtin
         case trait
+        /// 已登记但未细分的名义类型（泛型枚举模板等）：通用形收，定形不收。
+        case nominalOther
         case unresolved
     }
 
@@ -2057,6 +2059,7 @@ public final class TypeChecker {
         if typeEnv.isEnum(name: name) { return .enumeration }
         if givenTypeNames.contains(name) { return .givenBlock }
         if TypeChecker.builtinTypesWithMembers.contains(name) { return .builtin }
+        if typeEnv.isNominalType(name: name) { return .nominalOther }
         return .unresolved
     }
 
@@ -2070,23 +2073,29 @@ public final class TypeChecker {
         }
     }
 
-    /// 块形与目标类别互斥：`(( ))` 只接结构、`{{ }}` 只接对象、`<< >>` 只接特征；
-    /// `[[ ]]` 是通用形，六类目标全收。未登记的目标不在本处判，留给归并层报「无法归并」。
-    private func checkExtensionKindMatchesTarget(_ x: ExtensionDecl) throws {
-        let target = extensionTargetKind(x.targetType)
-        var required: ExtensionTargetKind? = nil
-        switch x.kind {
-        case .structExt: required = .structure
-        case .objectExt: required = .objectType
-        case .traitExt: required = .trait
-        case .bracketExt: required = nil
+    /// 块形的收受面：每形只收本形目标，面外的目标一律排异。
+    /// `(( ))` 收结构、`{{ }}` 收对象、`<< >>` 收特征；`[[ ]]` 是通用形，六类目标都在面内。
+    private func extensionFormAccepts(_ kind: ExtensionDecl.Kind, target: ExtensionTargetKind) -> Bool {
+        switch kind {
+        case .structExt: return target == .structure
+        case .objectExt: return target == .objectType
+        case .traitExt: return target == .trait
+        case .bracketExt: return true
         }
-        // 块形写死了目标类别时，未登记的目标同样不符；通用形留给归并层报「无法归并」。
-        if let required, target != required {
-            throw TypeError.extensionKindMismatch(
+    }
+
+    /// 按收受面排异：面外的目标、面外的签名形态都在落点处拒掉，不必再查别的东西。
+    /// 未登记的通用形目标留待归并层报「无法归并」；无体成员只有特征收得下。
+    private func admitExtension(_ x: ExtensionDecl) throws {
+        let target = extensionTargetKind(x.targetType)
+        // 目标必须在场：扩展没有可挂的地方，比「归并不了」更早说清楚。
+        guard target != .unresolved else {
+            throw TypeError.undefined(name: x.targetType, location: x.location)
+        }
+        guard extensionFormAccepts(x.kind, target: target) else {
+            throw TypeError.extensionFormRejectsTarget(
                 block: extensionBlockSpelling(x), location: x.location)
         }
-        // 抽象签名只在特征目标上成立；其余目标的成员都是完整方法，缺体即拒。
         guard target != .trait else { return }
         for method in x.methods where method.body == nil {
             throw TypeError.abstractMemberOutsideTrait(
@@ -2156,8 +2165,8 @@ public final class TypeChecker {
             try checkStableCodeTrait(
                 typeName: e.name, traits: e.traits, isEnum: true, location: e.location)
         case .extensionDecl(let x):
-            // 块形与目标类别互斥、抽象签名的位置规则，都在这一层判（此时类型表已完整）。
-            try checkExtensionKindMatchesTarget(x)
+            // 块形按收受面排异、抽象签名的位置规则，都在这一层判（此时类型表已完整）。
+            try admitExtension(x)
             // 扩展方法体检查：注入目标类型字段（同文件扩展块可访问私有字段）。
             let targetFields = typeFieldsByName[x.targetType] ?? []
             for method in x.methods {
