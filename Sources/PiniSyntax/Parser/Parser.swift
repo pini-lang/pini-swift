@@ -13,9 +13,11 @@ public struct ParseResult {
 }
 
 public class Parser {
-    private let tokens: [Token]
+    private var tokens: [Token]
     private let fileName: String
     private var position: Int = 0
+    /// 类型位闭合拆开 `>>` 的位置记录：前瞻失败时据此合回，避免回退路径看丢移位记号。
+    private var splitPoints: [Int] = []
 
     // 错误收集模式状态（panic-mode 恢复）：收集模式下语句级错误就地记录并跳过恢复，
     // 而非向上冒泡导致整个声明体丢失并生成伪顶级声明。
@@ -55,6 +57,53 @@ public class Parser {
             return .eof(SourceLocation(line: 0, column: 0, fileName: fileName))
         }
         return tokens[idx]
+    }
+
+    // MARK: - 右尖号闭合
+
+    /// 类型位与块头的闭合记号：词法层把 `>>` 并成一条右移记号，类型位须按两颗 `>` 供给。
+    /// 拆分在游标处插入后一颗，幂等；拆分点记入 `splitPoints`，供前瞻失败时合回。
+    private func splitCurrentRightShift() {
+        guard position < tokens.count, case .rightShift(let location) = tokens[position] else { return }
+        tokens[position] = .greaterThan(location)
+        let tail = SourceLocation(line: location.line, column: location.column + 1, fileName: location.fileName)
+        tokens.insert(.greaterThan(tail), at: position + 1)
+        splitPoints.append(position)
+    }
+
+    /// 当前记号能否充当类型位闭合的 `>`：单记号，或并写 `>>` 的前一颗。
+    private var isAtTypeCloseAngle: Bool {
+        if case .greaterThan = currentToken { return true }
+        if case .rightShift = currentToken { return true }
+        return false
+    }
+
+    /// 消费一颗闭合 `>`；并写 `>>` 只吃前一颗，后一颗留在原位给外层闭合。
+    @discardableResult
+    private func consumeTypeCloseAngle() -> Bool {
+        if case .greaterThan = currentToken {
+            advance()
+            return true
+        }
+        guard case .rightShift = currentToken else { return false }
+        splitCurrentRightShift()
+        advance()
+        return true
+    }
+
+    /// 前瞻回滚：把本次前瞻新增的拆分合回右移记号，再把游标放回起点。
+    /// 只合 `keepingSplits` 之后新增的拆分；已定稿的拆分保持不动。
+    private func rollbackLookahead(to savedPosition: Int, keepingSplits splitCount: Int) {
+        while splitPoints.count > splitCount {
+            let index = splitPoints.removeLast()
+            guard index + 1 < tokens.count,
+                case .greaterThan(let head) = tokens[index],
+                case .greaterThan = tokens[index + 1]
+            else { continue }
+            tokens[index] = .rightShift(head)
+            tokens.remove(at: index + 1)
+        }
+        position = savedPosition
     }
 
     private func check(_ expected: Token) -> Bool {
@@ -787,13 +836,9 @@ public class Parser {
         case .bracketExt:
             _ = try expectBlockEnd(.rightBracket(loc)); _ = try expectBlockEnd(.rightBracket(loc))
         case .traitExt:
-            // `>>` 闭合双态：词法合并的 `.rightShift`（`<<T>>` 紧邻形态，行内 `>>` 恒合并）与
-            // 空格分隔的 `.greaterThan` ×2（`<<T >>`）都接受。
-            if case .rightShift(_) = currentToken {
-                advance()
-            } else {
-                _ = try expectBlockEnd(.greaterThan(loc))
-                _ = try expectBlockEnd(.greaterThan(loc))
+            // 闭合两颗 `>`：并写 `>>` 由拆分让出前一颗，`<<T >>` 的空格形态本就是两条单记号。
+            for _ in 0..<2 {
+                if !consumeTypeCloseAngle() { _ = try expectBlockEnd(.greaterThan(loc)) }
             }
         }
 
@@ -810,8 +855,10 @@ public class Parser {
                     // 类型扩展：顶格非 `|self`/`|own`（如 `main|func`、字段）→ 扩展块结束
                     break
                 }
-                let funcDecl = try parseBareFuncDecl(position: .typeBodyMethod, allowEmptyBody: isTraitExt)
-                // 类型扩展内只允许 |self/|own 方法；特征扩展保持 trait-body 宽松
+                // 成员体可缺省：特征扩展按特征体文法收抽象签名，通用扩展交语义期按目标类别裁
+                let allowsEmptyBody = isTraitExt || kind == .bracketExt
+                let funcDecl = try parseBareFuncDecl(position: .typeBodyMethod, allowEmptyBody: allowsEmptyBody)
+                // 类型扩展与通用扩展都只收 `|self`/`|own` 成员；特征扩展保持 trait-body 宽松
                 if !isTraitExt {
                     let hasSelfModifier = funcDecl.modifiers.contains("self") || funcDecl.modifiers.contains("own")
                     if !hasSelfModifier {
@@ -2995,8 +3042,9 @@ public class Parser {
     /// 判定条件：< 后跟合法类型注解，且以 > 闭合，且 > 后跟 ( 或 .
     /// 若判定失败返回 nil，调用方回退为比较运算符
     private func parseGenericConstructLookahead(typeName: String, location: SourceLocation) throws -> Expression? {
-        // 保存当前位置以便回溯
+        // 保存当前位置与拆分计数，回退时一并还原
         let savedPosition = position
+        let splitSnapshot = splitPoints.count
 
         // 消费 <
         advance()  // lessThan
@@ -3009,29 +3057,22 @@ public class Parser {
                 advance()
                 continue
             }
-            // 遇到 > 表示列表结束
-            if case .greaterThan(_) = currentToken {
+            // 遇到闭合 `>` 表示列表结束；并写 `>>` 同样算闭合，嵌套实参靠它收尾
+            if isAtTypeCloseAngle {
                 break
             }
-            // 遇到 rightShift（>>）表示嵌套泛型闭合——本计划不支持嵌套，回退
-            if case .rightShift(_) = currentToken {
-                position = savedPosition
-                return nil
-            }
-            // 尝试解析类型注解
-            guard let typeArg = try? parseTypeAnnotationForLookahead() else {
-                position = savedPosition
+            // 类型实参按完整类型文法解析；解析不动就整体回滚成比较运算
+            guard let typeArg = try? parseTypeAnnotation() else {
+                rollbackLookahead(to: savedPosition, keepingSplits: splitSnapshot)
                 return nil
             }
             typeArgs.append(typeArg)
         }
 
-        // 期望 > 闭合
-        guard case .greaterThan(_) = currentToken else {
-            position = savedPosition
+        guard consumeTypeCloseAngle() else {
+            rollbackLookahead(to: savedPosition, keepingSplits: splitSnapshot)
             return nil
         }
-        advance()  // 消费 >
 
         // > 后必须跟 ( 或 . 才认定为泛型构造调用
         let nextTok = currentToken
@@ -3042,7 +3083,7 @@ public class Parser {
         }()
 
         guard isConstructCall else {
-            position = savedPosition
+            rollbackLookahead(to: savedPosition, keepingSplits: splitSnapshot)
             return nil
         }
 
@@ -3077,24 +3118,6 @@ public class Parser {
         }
 
         return .genericConstruct(typeName: typeName, typeArgs: typeArgs, arguments: arguments, location: location)
-    }
-
-    /// 前瞻用类型注解解析（不消费 >，由调用方处理）
-    private func parseTypeAnnotationForLookahead() throws -> TypeAnnotation? {
-        let loc = currentLocation
-
-        // 简单类型（可能带嵌套泛型，但嵌套回退已在调用方处理）
-        guard case .identifier(let name, _) = currentToken else {
-            return nil
-        }
-        advance()
-
-        // 检查是否是嵌套泛型——本计划不支持，返回 nil 触发回退
-        if case .lessThan(_) = currentToken {
-            return nil
-        }
-
-        return .simple(name: name, location: loc)
     }
 
     /// 表达式起点：能进入主表达式或一元前缀的记号集合。
@@ -3476,14 +3499,11 @@ public class Parser {
                 return .qualified(owner: name, name: member, location: loc)
             }
 
-            // 检查是否是泛型类型
+            // 泛型实参：`<类型 {, 类型}>`；闭合的 `>` 可能是并写 `>>` 的前一颗（嵌套实参）。
             if case .lessThan = currentToken {
-                // 注意：这里的 < 可能是泛型参数，需要检查后续是否是 >
-                // 但由于 < 也是比较运算符，需要特殊处理
-                // 暂时简化处理：假设是泛型类型
                 advance()
                 var params: [TypeAnnotation] = []
-                while !check(.greaterThan(loc)) {
+                while !isAtTypeCloseAngle {
                     let paramType = try parseTypeAnnotation()
                     params.append(paramType)
                     if case .comma(_) = currentToken {
@@ -3492,11 +3512,7 @@ public class Parser {
                         break
                     }
                 }
-                // 这里需要检查 greaterThan token，但Token中没有 greaterThan 作为闭合符
-                // 暂时跳过
-                if case .greaterThan = currentToken {
-                    advance()
-                }
+                _ = consumeTypeCloseAngle()
 
                 return .generic(name: name, params: params, location: loc)
             }
@@ -3616,15 +3632,13 @@ public class Parser {
             }
 
             // 检查是否到达结束
-            if case .greaterThan = currentToken {
+            if isAtTypeCloseAngle {
                 break
             }
         }
 
-        // 结束符 >
-        if case .greaterThan = currentToken {
-            advance()
-        }
+        // 结束符 `>`：并写 `>>` 的第一颗在此消费，其余留给块头闭合。
+        _ = consumeTypeCloseAngle()
 
         return params
     }
@@ -3749,13 +3763,10 @@ public class Parser {
             //（`{name|func}` 函数块或 `{name}` 对象块），不再需要方法缺省假定区分。
             return true
         case .lessThan(_):
-            // 特征体声明头：<identifier>
-            let token1 = peek(offset: 1)
-            if case .identifier(_, _) = token1 {
-                let token2 = peek(offset: 2)
-                if case .greaterThan(_) = token2 {
-                    return true
-                }
+            // 行首 `<` 起两条顶级形态：特征声明头 `<名>` 与特征扩展头 `<<名>>`。
+            if case .lessThan(_) = peek(offset: 1) { return true }
+            if case .identifier(_, _) = peek(offset: 1), case .greaterThan(_) = peek(offset: 2) {
+                return true
             }
             return false
         case .identifier:

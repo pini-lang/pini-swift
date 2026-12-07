@@ -478,9 +478,9 @@ public class Lexer {
         case "<":
             _ = advance()
             // 行首 `<<` 是特征扩展：只消费第一个 `<` 返回 `.lessThan`，第二个由下一轮正常路径产出，
-            // 恰为 `parseTopLevelDecl` 分派期望的 lessThan 对；行内 `<<` 仍按移位合并。
+            // 恰为 `parseTopLevelDecl` 分派期望的 lessThan 对；括号内续行的 `<<` 仍是移位。
             // 排除 `<<=`（行首 `<<=` 在合法语句中不可达），词法层最长匹配契约不变。
-            if awaitingFirstTokenOfLine, currentChar == "<", peekAfter(offset: 1) != "=" {
+            if awaitingFirstTokenOfLine, !suppressesLayout, currentChar == "<", peekAfter(offset: 1) != "=" {
                 return .lessThan(loc)
             }
             if match("<") {
