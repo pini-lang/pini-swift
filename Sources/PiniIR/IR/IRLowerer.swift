@@ -277,6 +277,20 @@ public enum IRLowerer {
             default: break
             }
         }
+        // 特征扩展块（`<<T>>` 与通用形 `[[T]]`）的成员并入特征体：默认回退按这张表找同名带体签名，
+        // 只留 `<T>` 体内那一份，扩展块写的默认实现就永远命中不到。
+        for decl in module.declarations {
+            guard case .extensionDecl(let ext) = decl,
+                ext.kind == .traitExt || ext.kind == .bracketExt,
+                let trait = traits[ext.targetType]
+            else { continue }
+            traits[ext.targetType] = TraitDecl(
+                name: trait.name,
+                genericParams: trait.genericParams,
+                signatures: trait.signatures + ext.methods,
+                location: trait.location
+            )
+        }
         let traitRegistry = TraitRegistry(traits: traits, typeTraits: typeTraits)
         let traitDefaultsCollector = TraitDefaultCollector()
         // 名义类型登记前置扫描：struct / object，加上从扩展块 `((T))` / `{{T}}` 并入的方法。
