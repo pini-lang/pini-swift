@@ -128,7 +128,7 @@ struct NominalRuntimeTests: Sendable {
             {资源}
             名: String = ""
 
-            ((资源))
+            {{资源}}
             deinit|self() -> ():
                 print("析构")
                 return
@@ -237,7 +237,7 @@ struct NominalRuntimeTests: Sendable {
             {盒}
             值: I32 = 7
 
-            ((盒))
+            {{盒}}
             deinit|self() -> ():
                 print("析构")
                 return
@@ -333,7 +333,7 @@ struct NominalRuntimeTests: Sendable {
             {资源}
             名: String = "x"
 
-            ((资源))
+            {{资源}}
             deinit|self() -> ():
                 print("析构")
                 return

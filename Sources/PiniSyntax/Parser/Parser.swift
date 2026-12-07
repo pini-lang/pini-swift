@@ -855,8 +855,10 @@ public class Parser {
                     // 类型扩展：顶格非 `|self`/`|own`（如 `main|func`、字段）→ 扩展块结束
                     break
                 }
-                let funcDecl = try parseBareFuncDecl(position: .typeBodyMethod, allowEmptyBody: isTraitExt)
-                // 类型扩展内只允许 |self/|own 方法；特征扩展保持 trait-body 宽松
+                // 成员体可缺省：特征扩展按特征体文法收抽象签名，通用扩展交语义期按目标类别裁
+                let allowsEmptyBody = isTraitExt || kind == .bracketExt
+                let funcDecl = try parseBareFuncDecl(position: .typeBodyMethod, allowEmptyBody: allowsEmptyBody)
+                // 类型扩展与通用扩展都只收 `|self`/`|own` 成员；特征扩展保持 trait-body 宽松
                 if !isTraitExt {
                     let hasSelfModifier = funcDecl.modifiers.contains("self") || funcDecl.modifiers.contains("own")
                     if !hasSelfModifier {

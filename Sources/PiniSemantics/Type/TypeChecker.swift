@@ -34,6 +34,13 @@ public final class TypeChecker {
     /// 无法凭类型名区分，故显式维护此集合（registerTopLevelDeclSignature 按 objectDecl 名填充）。
     private var referenceTypeNames: Set<String> = []
 
+    /// 结构类型的名字（含泛型结构模板）。类型层把 struct/object/给定块都注册为 `defineStruct`，
+    /// 无法凭类型名区分，故显式维护；扩展块的块形互斥判定要靠它。
+    private var structTypeNames: Set<String> = []
+
+    /// 给定块的名字。同上，供扩展块形与目标类别比对。
+    private var givenTypeNames: Set<String> = []
+
     /// `=>` 并发进程的函数名 → 形参名列表。只登记 async 函数：隔离规则只约束跨任务边界，
     /// 同步调用完全不受影响。形参名单独存是因为 `TypeEnvironment.FunctionSignature` 只保留类型，
     /// 而一条好的隔离报错必须指名道姓说出是哪个形参。
@@ -1723,6 +1730,7 @@ public final class TypeChecker {
                 )
             }
         case .structDecl(let s):
+            structTypeNames.insert(s.name)
             typeFieldsByName[s.name] = s.fields.map { ($0.name, $0.typeAnnotation ?? .simple(name: "_", location: $0.location)) }
             if !s.genericParams.isEmpty {
                 let fieldInfos = s.fields.map { (name: $0.name, type: $0.typeAnnotation) }
@@ -1780,6 +1788,7 @@ public final class TypeChecker {
                 registerTraitMethods(for: o.name, traits: o.traits, location: loc)
             }
         case .givenDecl(let g):
+            givenTypeNames.insert(g.name)
             // 给定块与对象同规注册（字段表 / 类型环境 / `实现: T` 的方法）。
             //  注意  不登记 `referenceTypeNames`：值 / 引用语义尚未裁定，只落声明面，
             // 不预设语义（登记与否会改变构造与赋值的行为）。
@@ -2016,8 +2025,9 @@ public final class TypeChecker {
             registerMethodSignature(method, typeName: x.targetType, paramTypes: paramTypes)
             if method.isAsync { asyncMethodParamNames["\(x.targetType).\(method.name)"] = method.params.map { $0.name } }
         }
-        // trait 扩展（<<T>>）：方法追加进 trait 签名，供后续 conformance 校验可见。
-        if x.kind == .traitExt, let trait = typeEnv.lookupTrait(name: x.targetType) {
+        // 目标为特征：方法追加进特征签名（抽象签名与默认实现并存），供 conformance 校验可见。
+        // 特征扩展 `<<T>>` 与通用扩展 `[[T]]` 在这一层同归，块形差异已在目标比对时判过。
+        if x.kind == .traitExt || x.kind == .bracketExt, let trait = typeEnv.lookupTrait(name: x.targetType) {
             let merged = TraitDecl(
                 name: trait.name,
                 genericParams: trait.genericParams,
@@ -2025,6 +2035,62 @@ public final class TypeChecker {
                 location: trait.location
             )
             typeEnv.defineTrait(name: x.targetType, trait: merged)
+        }
+    }
+
+    /// 扩展块目标的实际类别：块形互斥与「签名有没有体」都按它判。
+    /// 类型层把 struct / object / 给定块都注册成 `defineStruct`，故类别靠上面三个名字集合分辨。
+    private enum ExtensionTargetKind {
+        case structure
+        case objectType
+        case enumeration
+        case givenBlock
+        case builtin
+        case trait
+        case unresolved
+    }
+
+    private func extensionTargetKind(_ name: String) -> ExtensionTargetKind {
+        if typeEnv.lookupTrait(name: name) != nil { return .trait }
+        if structTypeNames.contains(name) { return .structure }
+        if referenceTypeNames.contains(name) { return .objectType }
+        if typeEnv.isEnum(name: name) { return .enumeration }
+        if givenTypeNames.contains(name) { return .givenBlock }
+        if TypeChecker.builtinTypesWithMembers.contains(name) { return .builtin }
+        return .unresolved
+    }
+
+    /// 扩展块形的源码写法，报错时原样回显。
+    private func extensionBlockSpelling(_ x: ExtensionDecl) -> String {
+        switch x.kind {
+        case .structExt: return "((\(x.targetType)))"
+        case .objectExt: return "{{\(x.targetType)}}"
+        case .bracketExt: return "[[\(x.targetType)]]"
+        case .traitExt: return "<<\(x.targetType)>>"
+        }
+    }
+
+    /// 块形与目标类别互斥：`(( ))` 只接结构、`{{ }}` 只接对象、`<< >>` 只接特征；
+    /// `[[ ]]` 是通用形，六类目标全收。未登记的目标不在本处判，留给归并层报「无法归并」。
+    private func checkExtensionKindMatchesTarget(_ x: ExtensionDecl) throws {
+        let target = extensionTargetKind(x.targetType)
+        guard target != .unresolved else { return }
+        var required: ExtensionTargetKind? = nil
+        switch x.kind {
+        case .structExt: required = .structure
+        case .objectExt: required = .objectType
+        case .traitExt: required = .trait
+        case .bracketExt: required = nil
+        }
+        if let required, required != target {
+            throw TypeError.extensionKindMismatch(
+                block: extensionBlockSpelling(x), location: x.location)
+        }
+        // 抽象签名只在特征目标上成立；其余目标的成员都是完整方法，缺体即拒。
+        guard target != .trait else { return }
+        for method in x.methods where method.body == nil {
+            throw TypeError.abstractMemberOutsideTrait(
+                targetType: x.targetType, methodName: method.name, location: method.location)
         }
     }
 
@@ -2090,6 +2156,8 @@ public final class TypeChecker {
             try checkStableCodeTrait(
                 typeName: e.name, traits: e.traits, isEnum: true, location: e.location)
         case .extensionDecl(let x):
+            // 块形与目标类别互斥、抽象签名的位置规则，都在这一层判（此时类型表已完整）。
+            try checkExtensionKindMatchesTarget(x)
             // 扩展方法体检查：注入目标类型字段（同文件扩展块可访问私有字段）。
             let targetFields = typeFieldsByName[x.targetType] ?? []
             for method in x.methods {

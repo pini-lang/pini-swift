@@ -85,4 +85,10 @@ public enum TypeError: Error, Equatable {
     case weakOperandNotObject(type: String, location: SourceLocation)
     /// `UnownedRef` 的操作数不是对象：无主引用指向 ARC 对象，结构 / 枚举 / 标量没有可借的箱。
     case unownedOperandNotObject(type: String, location: SourceLocation)
+    /// 扩展块形与目标实际类别不符：`(( ))` 只接结构、`{{ }}` 只接对象、`<< >>` 只接特征。
+    /// 放行的后果是方法落到目标名下却与块形宣称的类别无关，读者无从判断该用哪种写法。
+    case extensionKindMismatch(block: String, location: SourceLocation)
+    /// 抽象签名出现在非特征目标的扩展块里：只有特征能用「只写签名」推迟到实现方补体。
+    /// 放行的后果是方法表里留一条没有体的条目，调用点在运行期才撞空。
+    case abstractMemberOutsideTrait(targetType: String, methodName: String, location: SourceLocation)
 }

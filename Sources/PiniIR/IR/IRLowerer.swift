@@ -325,11 +325,13 @@ public enum IRLowerer {
         // 类型名：枚举（含泛型枚举）无归并路径；泛型结构模板在特化段落按 `盒_<实参>` 另行归并。
         // 内建类型（`String` / `Array`）同样不归并 —— 它们的扩展体由下方 `builtinExtensionMethods` 通道降载。
         var toleratedExtensionTargets: Set<String> = []
+        var traitExtensionTargets: Set<String> = []
         for decl in module.declarations {
             switch decl {
             case .enumDecl(let ed): toleratedExtensionTargets.insert(ed.name)
             case .structDecl(let sd) where !sd.genericParams.isEmpty:
                 toleratedExtensionTargets.insert(sd.name)
+            case .traitDecl(let td): traitExtensionTargets.insert(td.name)
             default: break
             }
         }
@@ -340,6 +342,10 @@ public enum IRLowerer {
             if case .extensionDecl(let ext) = decl,
                 ext.kind == .structExt || ext.kind == .objectExt || ext.kind == .bracketExt
             {
+                // 通用扩展指向特征：成员已在语义层并入特征签名表，这里不归并、也不报无法归并。
+                if ext.kind == .bracketExt, traitExtensionTargets.contains(ext.targetType) {
+                    continue
+                }
                 if nominals[ext.targetType] != nil {
                     nominals[ext.targetType]!.extensionMethods.append(contentsOf: ext.methods)
                 } else if !toleratedExtensionTargets.contains(ext.targetType),
@@ -590,7 +596,7 @@ public enum IRLowerer {
         var builtinExtensionMethods: [String: [String: (irName: String, returnType: IRType)]] = [:]
         for decl in module.declarations {
             guard case .extensionDecl(let ext) = decl,
-                ext.kind == .structExt || ext.kind == .objectExt,
+                ext.kind == .structExt || ext.kind == .objectExt || ext.kind == .bracketExt,
                 let selfType = builtinReceiverType(named: ext.targetType)
             else { continue }
             for method in ext.methods {
