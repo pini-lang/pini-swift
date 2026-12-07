@@ -69,9 +69,9 @@ struct ExtensionBlockKindTests: Sendable {
         #expect(errors.map(\.diagnosticCode) == ["E4-048"])
     }
 
-    @Test("特征扩展指向未登记的名字：E4-048")
-    func traitExtensionRejectsUnresolvedTarget() throws {
-        let errors = try typeErrors(
+    @Test("扩展指向未登记的名字：E4-002")
+    func extensionRejectsUnregisteredTarget() throws {
+        let traitForm = try typeErrors(
             """
             <<不存在>>
             取|self() -> (I32,):
@@ -80,7 +80,36 @@ struct ExtensionBlockKindTests: Sendable {
             main|func() -> ():
                 return
             """)
-        #expect(errors.map(\.diagnosticCode) == ["E4-048"])
+        #expect(traitForm.map(\.diagnosticCode) == ["E4-002"])
+
+        let universalForm = try typeErrors(
+            """
+            [[不存在]]
+            取|self() -> (I32,):
+                return 0
+
+            main|func() -> ():
+                return
+            """)
+        #expect(universalForm.map(\.diagnosticCode) == ["E4-002"])
+    }
+
+    @Test("通用形收泛型枚举模板：泛型模板不算未登记")
+    func universalFormAdmitsGenericEnumTemplate() throws {
+        let errors = try typeErrors(
+            """
+            [可选<T>]
+            有(T,)
+            无
+
+            [[可选]]
+            取|self() -> (I32,):
+                return 0
+
+            main|func() -> ():
+                return
+            """)
+        #expect(errors.isEmpty)
     }
 
     @Test("结构扩展指向枚举与给定块：E4-048")
