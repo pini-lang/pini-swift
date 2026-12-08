@@ -3922,3 +3922,272 @@ public func pini_process_stderr(_ handle: UnsafeMutableRawPointer?) -> UnsafeMut
 public func pini_process_release(_ handle: UnsafeMutableRawPointer?) {
     _bkReleaseShare(handle)
 }
+
+// MARK: - 线程 / 同步 / 原子 / 时钟（语言面同步原语的底层）
+// 四族十六条按运行时契约第 2 节登记。解释器自己的互斥与语言面 `Mutex` 共用这一层：
+// 前者是解释器内部用，后者是用户可见的类型，实现只有这一份。
+
+/// 句柄与裸指针互转：两侧都用 64 位位型，指针不参与计数。
+@inline(__always) private func _bkPtrToHandle(_ p: UnsafeMutableRawPointer) -> Int64 {
+    Int64(Int(bitPattern: p))
+}
+
+@inline(__always) private func _bkHandleToPtr(_ h: Int64) -> UnsafeMutableRawPointer? {
+    UnsafeMutableRawPointer(bitPattern: Int(truncatingIfNeeded: h))
+}
+
+/// 线程入口的 C 形状：收一个 i64、无返回值。语言面不暴露线程，这条只给解释器用。
+private typealias _BkThreadEntry = @convention(c) (Int64) -> Void
+
+/// 一条已起线程的登记：入口与实参在跑完之前一直有效，`done` 供 join 等待。
+/// 入口是裸指针而非函数类型，故本类跨线程传递不必再证 Sendable。
+private final class _BkThreadRun: @unchecked Sendable {
+    let entry: UnsafeMutableRawPointer
+    let arg: Int64
+    let done = DispatchSemaphore(value: 0)
+
+    init(entry: UnsafeMutableRawPointer, arg: Int64) {
+        self.entry = entry
+        self.arg = arg
+    }
+}
+
+/// 工作线程池：线程数固定，派发只入队、从不等线程空出，故父任务在池内派发子任务不自锁。
+/// 上限取 `max(4, 核数×2)`：低了并发语料排队，高了空转成本压过收益；到上限即排队，不起新线程。
+/// 工作线程不退出，随进程收场；一条线程跑完一条任务再取下一条，任务不迁移。
+private final class _BkWorkerPool: @unchecked Sendable {
+    static let shared = _BkWorkerPool()
+
+    private let condition = NSCondition()
+    private var queue: [_BkThreadRun] = []
+    private var started = 0
+    private let limit: Int
+
+    private init() {
+        limit = max(4, ProcessInfo.processInfo.activeProcessorCount * 2)
+    }
+
+    /// 线程上限：诊断面与直测取它作读数。
+    var width: Int { limit }
+
+    /// 派一条任务：入队即返回，队列长度只作背压，不阻塞派发方。
+    func submit(_ run: _BkThreadRun) {
+        condition.lock()
+        queue.append(run)
+        if started < limit {
+            started += 1
+            let worker = Thread { [weak self] in self?.drain() }
+            worker.stackSize = 1 << 20
+            worker.start()
+        }
+        condition.signal()
+        condition.unlock()
+    }
+
+    /// 取活：空队列即等；取到就解锁再跑，跑完才回来取下一条。
+    private func drain() {
+        while true {
+            condition.lock()
+            while queue.isEmpty {
+                condition.wait()
+            }
+            let run = queue.removeFirst()
+            condition.unlock()
+            unsafeBitCast(run.entry, to: _BkThreadEntry.self)(run.arg)
+            run.done.signal()
+        }
+    }
+}
+
+/// `threadSpawn(entry, arg)` —— 派一条任务跑 `entry(arg)`，答句柄；入口为空答 `0`。
+/// 上层只依赖「入口会被调用一次」：是否新起线程、栈多大，都属实现自选 —— 当前落工作线程池。
+@_cdecl("pini_thread_spawn")
+public func pini_thread_spawn(_ entry: UnsafeMutableRawPointer?, _ arg: Int64) -> Int64 {
+    guard let entry else { return 0 }
+    let run = _BkThreadRun(entry: entry, arg: arg)
+    _BkWorkerPool.shared.submit(run)
+    return _bkPtrToHandle(Unmanaged.passRetained(run).toOpaque())
+}
+
+/// `threadJoin(handle)` —— 等这条线程跑完，答 `0`；句柄非法答 `-1`。
+/// 注意  join **消费**句柄，只许一次；第二次会读到已释放的对象。
+@_cdecl("pini_thread_join")
+public func pini_thread_join(_ handle: Int64) -> Int32 {
+    guard let p = _bkHandleToPtr(handle) else { return -1 }
+    let run = Unmanaged<_BkThreadRun>.fromOpaque(p).takeRetainedValue()
+    run.done.wait()
+    return 0
+}
+
+/// `threadSelf()` —— 当前线程的标识，只供诊断与取锁次序自检比较相等性。
+/// 跨平台取值方式不同，故按系统头分开：两边都只保证「同一线程答同一个数」。
+@_cdecl("pini_thread_self")
+public func pini_thread_self() -> Int64 {
+    #if canImport(Darwin)
+    return Int64(Int(bitPattern: pthread_self()))
+    #else
+    return Int64(bitPattern: UInt64(pthread_self()))
+    #endif
+}
+
+/// 互斥的非递归实现：`pthread_mutex_t` 放在堆上，因为它的地址必须固定，
+/// 而 Swift 的 `inout` 在类字段上取址会与独占访问冲突。
+private final class _BkMutex: @unchecked Sendable {
+    let raw: UnsafeMutablePointer<pthread_mutex_t>
+
+    init() {
+        raw = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
+        pthread_mutex_init(raw, nil)
+    }
+
+    deinit {
+        pthread_mutex_destroy(raw)
+        raw.deallocate()
+    }
+}
+
+/// 条件变量的同一套摆放：与 `_BkMutex` 成对使用，等待时原子释放对方的锁。
+private final class _BkCond: @unchecked Sendable {
+    let raw: UnsafeMutablePointer<pthread_cond_t>
+
+    init() {
+        raw = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
+        pthread_cond_init(raw, nil)
+    }
+
+    deinit {
+        pthread_cond_destroy(raw)
+        raw.deallocate()
+    }
+}
+
+/// `mutexNew()` —— 造一把未持有的锁，答句柄；造不出来答 `0`。
+@_cdecl("pini_mutex_new")
+public func pini_mutex_new() -> Int64 {
+    _bkPtrToHandle(Unmanaged.passRetained(_BkMutex()).toOpaque())
+}
+
+/// `mutexLock(m)` —— 取锁；已被别的任务持有时阻塞。答 `0` 成功、`-1` 句柄非法。
+@_cdecl("pini_mutex_lock")
+public func pini_mutex_lock(_ m: Int64) -> Int32 {
+    guard let p = _bkHandleToPtr(m) else { return -1 }
+    return pthread_mutex_lock(Unmanaged<_BkMutex>.fromOpaque(p).takeUnretainedValue().raw)
+}
+
+/// `mutexUnlock(m)` —— 释锁；未持有时释锁即未定义，这里不查也不拦。
+@_cdecl("pini_mutex_unlock")
+public func pini_mutex_unlock(_ m: Int64) -> Int32 {
+    guard let p = _bkHandleToPtr(m) else { return -1 }
+    return pthread_mutex_unlock(Unmanaged<_BkMutex>.fromOpaque(p).takeUnretainedValue().raw)
+}
+
+/// `mutexFree(m)` —— 归还锁句柄；句柄归零即销毁底层互斥。
+@_cdecl("pini_mutex_free")
+public func pini_mutex_free(_ m: Int64) {
+    guard let p = _bkHandleToPtr(m) else { return }
+    Unmanaged<_BkMutex>.fromOpaque(p).release()
+}
+
+/// `condNew()` —— 造一个条件变量，答句柄。
+@_cdecl("pini_cond_new")
+public func pini_cond_new() -> Int64 {
+    _bkPtrToHandle(Unmanaged.passRetained(_BkCond()).toOpaque())
+}
+
+/// `condWait(cond, mutex)` —— 原子地释放 `mutex` 并等到一次信号，醒来时重新持有它。
+/// 两个参数必须成对：`cond` 上的信号只对持有同一把 `mutex` 的等待者有意义。
+@_cdecl("pini_cond_wait")
+public func pini_cond_wait(_ cond: Int64, _ mutex: Int64) -> Int32 {
+    guard let cp = _bkHandleToPtr(cond), let mp = _bkHandleToPtr(mutex) else { return -1 }
+    let c = Unmanaged<_BkCond>.fromOpaque(cp).takeUnretainedValue()
+    let m = Unmanaged<_BkMutex>.fromOpaque(mp).takeUnretainedValue()
+    return pthread_cond_wait(c.raw, m.raw)
+}
+
+/// `condSignal(c)` —— 唤醒一个等待者；没有等待者即无操作。
+@_cdecl("pini_cond_signal")
+public func pini_cond_signal(_ cond: Int64) {
+    guard let cp = _bkHandleToPtr(cond) else { return }
+    pthread_cond_signal(Unmanaged<_BkCond>.fromOpaque(cp).takeUnretainedValue().raw)
+}
+
+/// `condBroadcast(c)` —— 唤醒全部等待者，供取消与收尾用。
+@_cdecl("pini_cond_broadcast")
+public func pini_cond_broadcast(_ cond: Int64) {
+    guard let cp = _bkHandleToPtr(cond) else { return }
+    pthread_cond_broadcast(Unmanaged<_BkCond>.fromOpaque(cp).takeUnretainedValue().raw)
+}
+
+/// 原子格的取址：三个原子类型在运行时统一按 8 字节格摆放，宽度差异由语言面截断。
+@inline(__always) private func _bkAtomicCell(_ p: UnsafeMutableRawPointer) -> UnsafeMutablePointer<Int64> {
+    p.assumingMemoryBound(to: Int64.self)
+}
+
+/// `atomicNew(initial)` —— 在堆上造一个 8 字节格并写入初值，答**格的地址**（不是对象句柄）。
+/// 返回地址而非句柄，是为了让四法直接收同一个值：读写都按格子，不经一层解引用。
+@_cdecl("pini_atomic_new")
+public func pini_atomic_new(_ initial: Int64) -> Int64 {
+    let cell = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
+    cell.initialize(to: initial)
+    return Int64(Int(bitPattern: UnsafeMutableRawPointer(cell)))
+}
+
+/// `atomicFree(cell)` —— 归还 `atomicNew` 分配的格；重复归还即未定义行为。
+@_cdecl("pini_atomic_free")
+public func pini_atomic_free(_ cell: Int64) {
+    guard let raw = _bkHandleToPtr(cell) else { return }
+    _bkAtomicCell(raw).deallocate()
+}
+
+/// `atomicLoad(p)` —— 原子读，序 `seq_cst`。
+/// 行不通  Darwin 的部署目标是 12，`Synchronization` 用不了，故走对齐 8 字节的单指令读。
+@_cdecl("pini_atomic_load_i64")
+public func pini_atomic_load_i64(_ p: UnsafeMutableRawPointer?) -> Int64 {
+    guard let p else { return 0 }
+    #if canImport(Darwin)
+    return _bkAtomicCell(p).pointee
+    #else
+    return p.assumingMemoryBound(to: Atomic<Int64>.self).pointee.load(ordering: .sequentiallyConsistent)
+    #endif
+}
+
+/// `atomicStore(p, v)` —— 原子写，序 `seq_cst`；对齐 8 字节写在两平台都是单指令。
+@_cdecl("pini_atomic_store_i64")
+public func pini_atomic_store_i64(_ p: UnsafeMutableRawPointer?, _ v: Int64) {
+    guard let p else { return }
+    #if canImport(Darwin)
+    _bkAtomicCell(p).pointee = v
+    #else
+    p.assumingMemoryBound(to: Atomic<Int64>.self).pointee.store(v, ordering: .sequentiallyConsistent)
+    #endif
+}
+
+/// `atomicAdd(p, n)` —— 原子加，答**加完之后**的值；计数与序号发号器靠这条。
+@_cdecl("pini_atomic_add_i64")
+public func pini_atomic_add_i64(_ p: UnsafeMutableRawPointer?, _ n: Int64) -> Int64 {
+    guard let p else { return 0 }
+    #if canImport(Darwin)
+    return OSAtomicAdd64Barrier(n, _bkAtomicCell(p))
+    #else
+    return p.assumingMemoryBound(to: Atomic<Int64>.self).pointee.add(n, ordering: .sequentiallyConsistent).newValue
+    #endif
+}
+
+/// `atomicCas(p, expected, new)` —— 当前值等于 `expected` 时写 `new` 并答 `1`，否则答 `0`。
+@_cdecl("pini_atomic_cas_i64")
+public func pini_atomic_cas_i64(_ p: UnsafeMutableRawPointer?, _ expected: Int64, _ new: Int64) -> Int32 {
+    guard let p else { return 0 }
+    #if canImport(Darwin)
+    return OSAtomicCompareAndSwap64Barrier(expected, new, _bkAtomicCell(p)) ? 1 : 0
+    #else
+    let cell = p.assumingMemoryBound(to: Atomic<Int64>.self)
+    let r = cell.pointee.compareExchange(expected: expected, desired: new, ordering: .sequentiallyConsistent)
+    return r.exchanged ? 1 : 0
+    #endif
+}
+
+/// `monotonicMillis()` —— 单调时钟的毫秒读数，只用于算间隔，不是墙钟。
+@_cdecl("pini_monotonic_millis")
+public func pini_monotonic_millis() -> Int64 {
+    Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)
+}

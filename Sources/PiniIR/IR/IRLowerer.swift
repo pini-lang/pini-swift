@@ -4273,6 +4273,23 @@ public enum IRLowerer {
                 let type = IRType.nominal(name: functionName, isObject: info.isObject)
                 return LoweredExpr(node: .construct(type: type), type: type)
             }
+            // 同步原语构造：`Mutex()` 无形参、原子各收一个初值；落地由运行时段同名内建负责。
+            // 只认这四个名字 —— 其余内建各有专属路径，一并拦下会改掉既有行为。
+            if ["Mutex", "AtomicI32", "AtomicI64", "AtomicBool"].contains(functionName) {
+                let produced: IRType
+                switch functionName {
+                case "Mutex": produced = .mutex
+                case "AtomicI32": produced = .atomicI32
+                case "AtomicI64": produced = .atomicI64
+                default: produced = .atomicBool
+                }
+                context.recordCall(functionName)
+                return LoweredExpr(
+                    node: .call(
+                        function: functionName, arguments: loweredArgs.map(\.node),
+                        returnType: produced),
+                    type: produced)
+            }
             guard let signature = context.moduleSignatures[functionName] else {
                 throw unsupported(
                     "call to unknown function '\(functionName)' (intrinsics beyond print are later grids)",
@@ -4906,6 +4923,65 @@ public enum IRLowerer {
 
     // MARK: - 成员 .get 与 match
 
+    /// 原子四法：把接收者与实参一起降成一条按名调用，名字与运行时段的内建表对齐。
+    /// 返回类型由方法决定而不是由接收者决定 —— `cas` 答布尔，`store` 无返回。
+    private static func lowerSyncMember(
+        receiver: LoweredExpr,
+        objectType: IRType,
+        memberName: String,
+        arguments: [CallArgument],
+        at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        let element: IRType
+        switch objectType {
+        case .atomicI32: element = .i32
+        case .atomicI64: element = .i64
+        case .atomicBool: element = .boolean
+        default:
+            throw unsupported("同步成员：接收者不是原子", at: location)
+        }
+        let target = receiver.node
+        switch memberName {
+        case "load":
+            guard arguments.isEmpty else {
+                throw unsupported("load expects no arguments", at: location)
+            }
+            // 布尔原子的读要答 `true` / `false`：宿主的值层按整数与布尔分家，名字分开才分得出来。
+            let called = element == .boolean ? "loadBool" : "load"
+            context.recordCall(called)
+            return LoweredExpr(
+                node: .call(function: called, arguments: [target], returnType: element),
+                type: element)
+        case "cas":
+            guard arguments.count == 2 else {
+                throw unsupported("cas expects exactly two arguments", at: location)
+            }
+            let expected = try lowerExpr(arguments[0].expression, expected: element, into: &context)
+            let next = try lowerExpr(arguments[1].expression, expected: element, into: &context)
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(
+                    function: memberName, arguments: [target, expected.node, next.node],
+                    returnType: .boolean),
+                type: .boolean)
+        case "store", "add":
+            guard arguments.count == 1 else {
+                throw unsupported("\(memberName) expects exactly one argument", at: location)
+            }
+            let value = try lowerExpr(arguments[0].expression, expected: element, into: &context)
+            // `add` 答加完之后的值，`store` 无返回；两者共用同一条调用与实参形状。
+            let returned: IRType? = memberName == "add" ? element : nil
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(
+                    function: memberName, arguments: [target, value.node], returnType: returned),
+                type: returned ?? .tuple(labels: [], fieldTypes: []))
+        default:
+            throw unsupported("同步成员：未知名字 \(memberName)", at: location)
+        }
+    }
+
     /// String 成员方法：语料里的五种表面形式，加上 trim/index 三件套（去掉首尾 ASCII 空格、
     /// 按字形簇下标找首次出现）。`split` 产出真正的 `Array<String>`，与解释器一致；
     /// `slice` / `get` 落到宽容读通道。
@@ -5182,6 +5258,15 @@ public enum IRLowerer {
             return try lowerStringMethod(
                 receiver: loweredObject, memberName: memberName, arguments: arguments,
                 at: location, into: &context
+            )
+        }
+        // 原子四法：接收者是三种原子之一，名字只在四法内。锁的 `withLock` 属控制流，不走这里。
+        if ["load", "store", "add", "cas"].contains(memberName),
+            objectType == .atomicI32 || objectType == .atomicI64 || objectType == .atomicBool
+        {
+            return try lowerSyncMember(
+                receiver: loweredObject, objectType: objectType, memberName: memberName,
+                arguments: arguments, at: location, into: &context
             )
         }
         // 数组成员方法 `join`：节点把每个元素字符串化并插入分隔符，
@@ -6271,6 +6356,11 @@ extension IRType {
             /// 句柄只该出现在 C 面上：语义层已把普通代码里的这个名字拦下，这里认它是为了让
             /// `|c` 导出函数的签名与 `[..|foreign]` 声明解析得出来。
             case "StringHandle": self = .stringHandle
+            /// 同步原语四个类型名：语义层已把它们认成内建名义类型，这里给出 IR 侧的类别。
+            case "Mutex": self = .mutex
+            case "AtomicI32": self = .atomicI32
+            case "AtomicI64": self = .atomicI64
+            case "AtomicBool": self = .atomicBool
             default: return nil
             }
         case .generic(let name, let params, _):

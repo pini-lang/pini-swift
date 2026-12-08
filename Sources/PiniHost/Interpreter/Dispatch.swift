@@ -925,6 +925,8 @@ final class Dispatch {
             let builtin: ([Value]) throws -> Value
             if let registered = RuntimeOps.namedBuiltins[name] {
                 builtin = registered
+            } else if let atomicBuiltin = RuntimeOps.atomicBuiltins[name] {
+                builtin = atomicBuiltin
             } else if let taskBuiltin = RuntimeOps.concurrencyBuiltins[name] {
                 builtin = taskBuiltin
             } else if name == "fromCString" {

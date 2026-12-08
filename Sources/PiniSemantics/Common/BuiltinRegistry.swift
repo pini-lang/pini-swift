@@ -102,6 +102,24 @@ public enum BuiltinRegistry {
             name: "F64", group: .value, paramNames: ["value"],
             params: [t("Any")], returns: [t("F64")]),
         BuiltinDecl(name: "CancelError", group: .value, paramNames: ["message"], definesRuntimeValue: false),
+        // 同步原语构造：锁无形参；原子各收一个初值。运行时值由专属路径定义，本表只登记名字与签名。
+        // `AtomicI64` 用 I64 形参，故与 `AtomicI32` 不能共用一个条目 —— 类型不该在那里被放宽。
+        BuiltinDecl(
+            name: "Mutex", group: .concurrency, paramNames: [],
+            params: [], returns: [t("Mutex")],
+            definesRuntimeValue: false),
+        BuiltinDecl(
+            name: "AtomicI32", group: .concurrency, paramNames: ["value"],
+            params: [t("I32")], returns: [t("AtomicI32")],
+            definesRuntimeValue: false),
+        BuiltinDecl(
+            name: "AtomicI64", group: .concurrency, paramNames: ["value"],
+            params: [t("I64")], returns: [t("AtomicI64")],
+            definesRuntimeValue: false),
+        BuiltinDecl(
+            name: "AtomicBool", group: .concurrency, paramNames: ["value"],
+            params: [t("Bool")], returns: [t("AtomicBool")],
+            definesRuntimeValue: false),
 
         // 字符谓词与 `ord` 取 `Char` 参数面；`chars` 仍收 `String`（契约是 len(chars(s)) == len(s)，
         // 收 `Char` 会退化成恒返回单元素数组）：只有元素类型是 `Char`；`chr` 返回 `Char`。
@@ -393,6 +411,47 @@ public enum BuiltinRegistry {
         MemberDecl(
             typeName: "Dictionary", name: "getUnchecked", paramNames: ["key"],
             params: [t("K")], returns: [t("V")], inTrait: false),
+        // 同步原语：锁只有 `withLock` 一个入口，实参是同步函数值（`() -> ()`），故持锁期内无法让出。
+        // 原子各带读、写、加、比较交换；布尔没有 `add` —— 加在布尔上没有意义。
+        MemberDecl(
+            typeName: "Mutex", name: "withLock", paramNames: ["f"],
+            params: [
+                TypeAnnotation.function(
+                    params: [], returns: [], captured: [], usingIndices: [], location: builtinLocation)
+            ], returns: [], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicI32", name: "load", paramNames: [],
+            params: [], returns: [t("I32")], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicI32", name: "store", paramNames: ["value"],
+            params: [t("I32")], returns: [], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicI32", name: "add", paramNames: ["delta"],
+            params: [t("I32")], returns: [t("I32")], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicI32", name: "cas", paramNames: ["expected", "new"],
+            params: [t("I32"), t("I32")], returns: [t("Bool")], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicI64", name: "load", paramNames: [],
+            params: [], returns: [t("I64")], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicI64", name: "store", paramNames: ["value"],
+            params: [t("I64")], returns: [], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicI64", name: "add", paramNames: ["delta"],
+            params: [t("I64")], returns: [t("I64")], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicI64", name: "cas", paramNames: ["expected", "new"],
+            params: [t("I64"), t("I64")], returns: [t("Bool")], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicBool", name: "load", paramNames: [],
+            params: [], returns: [t("Bool")], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicBool", name: "store", paramNames: ["value"],
+            params: [t("Bool")], returns: [], inTrait: false),
+        MemberDecl(
+            typeName: "AtomicBool", name: "cas", paramNames: ["expected", "new"],
+            params: [t("Bool"), t("Bool")], returns: [t("Bool")], inTrait: false),
     ]
 
     /// 内建容器的类型参数占位名，按位置对应类型实参：`Array<T>` 一个、`Dictionary<K, V>` 两个。

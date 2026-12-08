@@ -3508,7 +3508,8 @@ public final class IREmitter {
             .nominal:
             return false
         case .result, .future, .array, .optional, .enumeration, .dict,
-            .lazyRef, .weakRef, .unownedRef, .set, .tuple, .function, .cFunction, .stringHandle:
+            .lazyRef, .weakRef, .unownedRef, .set, .tuple, .function, .cFunction, .stringHandle,
+            .mutex, .atomicI32, .atomicI64, .atomicBool:
             return true
         }
     }

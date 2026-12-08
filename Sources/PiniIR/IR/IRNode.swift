@@ -69,6 +69,14 @@ public indirect enum IRType: Equatable, Hashable {
     /// `StringHandle`：运行时段持有的字符串拷贝，C 侧只拿不透明指针，Pini 侧只是一个 token。
     /// 与 `pointer` 分开 —— 它不是可 load / store 的字节地址，也不是计数串（计数在 C 那一侧）。
     case stringHandle
+    /// `Mutex`：语言面同步原语的不透明句柄，唯一入口是 `withLock`。表示与句柄族同形，
+    /// 但类型上与其余句柄不可互换 —— 它带的是「持锁区间」这一语义，不是数据。
+    case mutex
+    /// `AtomicI32` / `AtomicI64` / `AtomicBool`：可被多条任务并发访问的标量单元。
+    /// 三者各自成类而不共用一类，因为读出宽度按元素类型定型，与 `pointer(element:)` 同理。
+    case atomicI32
+    case atomicI64
+    case atomicBool
 
     /// 注解层形态：`IRType(from:)` 的反向那一支。codegen 重推表达式类型时把它交回类型环境，
     /// 使本函数的局部变量按本函数的声明解析。
@@ -86,6 +94,10 @@ public indirect enum IRType: Equatable, Hashable {
         case .string: return .simple(name: "String", location: at)
         case .char: return .simple(name: "Char", location: at)
         case .stringHandle: return .simple(name: "StringHandle", location: at)
+        case .mutex: return .simple(name: "Mutex", location: at)
+        case .atomicI32: return .simple(name: "AtomicI32", location: at)
+        case .atomicI64: return .simple(name: "AtomicI64", location: at)
+        case .atomicBool: return .simple(name: "AtomicBool", location: at)
         case .result(let ok):
             guard let payload = ok.typeAnnotation else { return nil }
             return .generic(name: "Result", params: [payload], location: at)
@@ -156,6 +168,9 @@ public indirect enum IRType: Equatable, Hashable {
             return "{ i64, \(ok.llvmSpelling), i64 }"
         case .future:
             // 不透明句柄，与其余 `pini_*` 家族同规：句柄形状属后端事务，没有载荷经它传递。
+            return "ptr"
+        /// 同步原语同属不透明句柄：锁的表示、原子格的宽度都由运行时段说定，不经 IR 传递。
+        case .mutex, .atomicI32, .atomicI64, .atomicBool:
             return "ptr"
         case .array:
             return "ptr"
@@ -243,6 +258,14 @@ public indirect enum IRType: Equatable, Hashable {
             return "UnownedRef<\(element.describe())>"
         case .set(let element):
             return "Set<\(element.describe())>"
+        case .mutex:
+            return "Mutex"
+        case .atomicI32:
+            return "AtomicI32"
+        case .atomicI64:
+            return "AtomicI64"
+        case .atomicBool:
+            return "AtomicBool"
         case .tuple(let labels, let fieldTypes):
             let parts = fieldTypes.enumerated().map { index, type -> String in
                 if labels.indices.contains(index), let label = labels[index] {
@@ -330,7 +353,7 @@ public indirect enum IRType: Equatable, Hashable {
     public var isNumeric: Bool {
         switch self {
         case .i8, .u8, .i32, .i64, .u64, .f64: return true
-        case .boolean, .string, .char, .result, .future, .array, .optional, .nominal, .enumeration, .dict, .set, .tuple, .function, .cFunction, .lazyRef, .weakRef, .unownedRef, .pointer, .stringHandle:
+        case .boolean, .string, .char, .result, .future, .array, .optional, .nominal, .enumeration, .dict, .set, .tuple, .function, .cFunction, .lazyRef, .weakRef, .unownedRef, .pointer, .stringHandle, .mutex, .atomicI32, .atomicI64, .atomicBool:
             return false
         }
     }

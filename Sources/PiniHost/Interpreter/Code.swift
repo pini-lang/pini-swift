@@ -1264,7 +1264,9 @@ private final class Emitter {
                 releaseTemps(to: base)
                 return
             }
-            if indices[name] == nil, RuntimeOps.namedBuiltins[name] != nil {
+            if indices[name] == nil,
+                RuntimeOps.namedBuiltins[name] != nil || RuntimeOps.atomicBuiltins[name] != nil
+            {
                 let base = takeTemps(arguments.count)
                 for (offset, argument) in arguments.enumerated() {
                     emitExpr(argument, target: base + offset)
