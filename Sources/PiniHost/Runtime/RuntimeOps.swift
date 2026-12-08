@@ -850,6 +850,81 @@ public enum RuntimeOps {
 
     /// 按名调用的内建：降载没有把它们收成节点，执行器按名字查这张表。
     /// 名字与签名只有一份清单，发射通道的 `pini_<名字>` 与这里逐项对齐。
+    /// 原子格：按裸地址管 8 字节格，`RawPointerValue` 持有、`freesMemory` 随值归还。
+    private static func makeAtomicCell(_ initial: Int64) -> Value {
+        let cell = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
+        cell.initialize(to: initial)
+        return .rawPointer(
+            RawPointerValue(
+                pointer: UnsafeMutableRawPointer(cell), elemType: nil, freesMemory: true))
+    }
+
+    private static func cellOf(_ args: [Value], at index: Int, name: String) throws -> UnsafeMutablePointer<Int64> {
+        guard index < args.count, case .rawPointer(let box) = args[index] else {
+            throw typeMismatch(
+                name: name, value: index < args.count ? args[index] : .null,
+                loc: IRExecutor.noLocation)
+        }
+        return box.pointer.assumingMemoryBound(to: Int64.self)
+    }
+
+    private static func wordOf(_ args: [Value], at index: Int, name: String) throws -> Int64 {
+        guard index < args.count else {
+            throw typeMismatch(name: name, value: .null, loc: IRExecutor.noLocation)
+        }
+        switch args[index] {
+        case .int(let v): return Int64(v)
+        case .bool(let flag): return flag ? 1 : 0
+        default:
+            throw typeMismatch(name: name, value: args[index], loc: IRExecutor.noLocation)
+        }
+    }
+
+    /// 原子四法与构造：与运行时段同口径，收发一律 8 字节，窄类型由调用点收放。
+    /// `add` 答加完之后的值、`cas` 答布尔；读按对齐单指令，写按单指令写。
+    nonisolated(unsafe) static let atomicBuiltins: [String: ([Value]) throws -> Value] = [
+        "AtomicI32": { args in makeAtomicCell(try wordOf(args, at: 0, name: "AtomicI32")) },
+        "AtomicI64": { args in makeAtomicCell(try wordOf(args, at: 0, name: "AtomicI64")) },
+        "AtomicBool": { args in makeAtomicCell(try wordOf(args, at: 0, name: "AtomicBool")) },
+        "load": { args in
+            let cell = try cellOf(args, at: 0, name: "load")
+            return .int(Int(cell.pointee))
+        },
+        /// 布尔原子的读：格上存的是 0 / 1，值层却要答 `true` / `false` —— 故与 `load` 分名。
+        "loadBool": { args in
+            let cell = try cellOf(args, at: 0, name: "loadBool")
+            return .bool(cell.pointee != 0)
+        },
+        "store": { args in
+            let cell = try cellOf(args, at: 0, name: "store")
+            cell.pointee = try wordOf(args, at: 1, name: "store")
+            return .null
+        },
+        "add": { args in
+            let cell = try cellOf(args, at: 0, name: "add")
+            let delta = try wordOf(args, at: 1, name: "add")
+            #if canImport(Darwin)
+            return .int(Int(OSAtomicAdd64Barrier(delta, cell)))
+            #else
+            return .int(Int(cell.pointee + delta))
+            #endif
+        },
+        "cas": { args in
+            let cell = try cellOf(args, at: 0, name: "cas")
+            let want = try wordOf(args, at: 1, name: "cas")
+            let next = try wordOf(args, at: 2, name: "cas")
+            #if canImport(Darwin)
+            return .bool(OSAtomicCompareAndSwap64Barrier(want, next, cell))
+            #else
+            if cell.pointee == want {
+                cell.pointee = next
+                return .bool(true)
+            }
+            return .bool(false)
+            #endif
+        },
+    ]
+
     nonisolated(unsafe) static let namedBuiltins: [String: ([Value]) throws -> Value] = [
         "sqrt": { args in try builtinSqrt(args[0]) },
         "cos": { args in try builtinCos(args[0]) },
