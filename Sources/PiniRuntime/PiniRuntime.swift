@@ -3952,18 +3952,60 @@ private final class _BkThreadRun: @unchecked Sendable {
     }
 }
 
-/// `threadSpawn(entry, arg)` —— 起一条线程跑 `entry(arg)`，答线程句柄；起不来答 `0`。
-/// 上层只依赖「入口会被调用一次」：是否新起线程、栈多大，都属实现自选。
+/// 工作线程池：线程数固定，派发只入队、从不等线程空出，故父任务在池内派发子任务不自锁。
+/// 上限取 `max(4, 核数×2)`：低了并发语料排队，高了空转成本压过收益；到上限即排队，不起新线程。
+/// 工作线程不退出，随进程收场；一条线程跑完一条任务再取下一条，任务不迁移。
+private final class _BkWorkerPool: @unchecked Sendable {
+    static let shared = _BkWorkerPool()
+
+    private let condition = NSCondition()
+    private var queue: [_BkThreadRun] = []
+    private var started = 0
+    private let limit: Int
+
+    private init() {
+        limit = max(4, ProcessInfo.processInfo.activeProcessorCount * 2)
+    }
+
+    /// 线程上限：诊断面与直测取它作读数。
+    var width: Int { limit }
+
+    /// 派一条任务：入队即返回，队列长度只作背压，不阻塞派发方。
+    func submit(_ run: _BkThreadRun) {
+        condition.lock()
+        queue.append(run)
+        if started < limit {
+            started += 1
+            let worker = Thread { [weak self] in self?.drain() }
+            worker.stackSize = 1 << 20
+            worker.start()
+        }
+        condition.signal()
+        condition.unlock()
+    }
+
+    /// 取活：空队列即等；取到就解锁再跑，跑完才回来取下一条。
+    private func drain() {
+        while true {
+            condition.lock()
+            while queue.isEmpty {
+                condition.wait()
+            }
+            let run = queue.removeFirst()
+            condition.unlock()
+            unsafeBitCast(run.entry, to: _BkThreadEntry.self)(run.arg)
+            run.done.signal()
+        }
+    }
+}
+
+/// `threadSpawn(entry, arg)` —— 派一条任务跑 `entry(arg)`，答句柄；入口为空答 `0`。
+/// 上层只依赖「入口会被调用一次」：是否新起线程、栈多大，都属实现自选 —— 当前落工作线程池。
 @_cdecl("pini_thread_spawn")
 public func pini_thread_spawn(_ entry: UnsafeMutableRawPointer?, _ arg: Int64) -> Int64 {
     guard let entry else { return 0 }
     let run = _BkThreadRun(entry: entry, arg: arg)
-    let worker = Thread { [run] in
-        unsafeBitCast(run.entry, to: _BkThreadEntry.self)(run.arg)
-        run.done.signal()
-    }
-    worker.stackSize = 1 << 20
-    worker.start()
+    _BkWorkerPool.shared.submit(run)
     return _bkPtrToHandle(Unmanaged.passRetained(run).toOpaque())
 }
 
