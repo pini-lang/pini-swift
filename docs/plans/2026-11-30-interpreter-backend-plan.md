@@ -6,11 +6,11 @@
 
 ## 现况
 
-包已按 **终态目录** 建齐，`test --target backend_eval --backend=eval` 与发射通道逐例同结论。射程按 target 计，七个目标有计数读数，合七百七十一项：
+包已按 **终态目录** 建齐，`test --target backend_eval --backend=eval` 与发射通道逐例同结论。射程按 target 计，七个目标有计数读数，合七百七十二项：
 
 | 目标 | 项数 |
 |---|---|
-| `backend_eval` | 97 |
+| `backend_eval` | 98 |
 | `backend_eval_probe` | 5 |
 | `ir` | 61 |
 | `syntax` | 125 |
@@ -291,7 +291,7 @@ entry = "tests"
 
 | 项 | 裁定 | 理由 |
 |---|---|---|
-| 路线 | 照形态倒灌 | 形态已在自举侧压过七百七十一项语料，宿主按形态落，不另设计 |
+| 路线 | 照形态倒灌 | 形态已在自举侧压过七百七十二项语料，宿主按形态落，不另设计 |
 | 值面 | 值即表下标 | 值里只存下标，值拷贝不改计数；份额只由 `adopt` 与 `releaseOld` 动，`deinit` 时机因此可判 |
 | 宿主独有能力 | 并发与 FFI 由宿主先兑现 | 两者是语言之外的能力，形态里没有对应物；宿主按运行时段符号兑现，自举侧的前置与进度见 **并发与 FFI** |
 | 门禁 | 基线不动，收口后一次性重取 | 中途改基线会把已知失败与新回归混成一张表 |
@@ -451,7 +451,7 @@ FFI 三行（动态加载、指针面、回调桥）拆成五批，按 **宿主 
 ## 判据
 
 - 依赖面：`tests/architecture/check-deps.py` 一条，`backend-eval` 的直接依赖不得有 `syntax`、`semantics`、`module-loader`；判据带阳性对照，抽取式失灵即判红。传递闭包不判，理由见 **终态目录**。
-- 一致性：`test --backend=eval` 与发射通道逐例同结论，射程按 target 计——`backend_eval`、`backend_eval_probe`、`ir`、`syntax`、`semantics`、`support`、`unicode` 七处有计数读数，合七百七十一项，读数见 **现况**。`--target` 按包筛测试目标，不兼通道选择，两者不混用；其余目标的读数随各包自己的门禁。再往外的墙是运行时段符号面：`runtime-api` 声明的 `pini_array_*`、`pini_task_*` 一族要按名逐个接进外来码段，接不到的仍报缺口（越过这堵墙的路径见 **并发与 FFI**）。命名内建表按工作区实际用到的名字增项，不追求与语义表等长。
+- 一致性：`test --backend=eval` 与发射通道逐例同结论，射程按 target 计——`backend_eval`、`backend_eval_probe`、`ir`、`syntax`、`semantics`、`support`、`unicode` 七处有计数读数，合七百七十二项，读数见 **现况**。`--target` 按包筛测试目标，不兼通道选择，两者不混用；其余目标的读数随各包自己的门禁。再往外的墙是运行时段符号面：`runtime-api` 声明的 `pini_array_*`、`pini_task_*` 一族要按名逐个接进外来码段，接不到的仍报缺口（越过这堵墙的路径见 **并发与 FFI**）。命名内建表按工作区实际用到的名字增项，不追求与语义表等长。
 - 让出可观测：`PINI_YIELD_REPORT` 闸门打开时，两通道各打一行让出汇总并逐字节同形；输出全同而让出计数为零即判「挂起点未生效」。依据 8.2 的 `G74`——输出一致不能证明让出发生过。
 - 诊断口径：`evalGap` 只报 IR 类别码；指令码走 `evalGapInstruction`、算子码走 `evalGapOperator`，三者措辞分开，不得互借。
 - 断言与报告：失败用例在两条通道上组头、失败行、汇总同形，退出码相同。
