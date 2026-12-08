@@ -6,11 +6,11 @@
 
 ## 现况
 
-包已按 **终态目录** 建齐，`test --target backend_eval --backend=eval` 与发射通道逐例同结论。射程按 target 计，七个目标有计数读数，合七百八十一项：
+包已按 **终态目录** 建齐，`test --target backend_eval --backend=eval` 与发射通道逐例同结论。射程按 target 计，七个目标有计数读数，合七百八十二项：
 
 | 目标 | 项数 |
 |---|---|
-| `backend_eval` | 107 |
+| `backend_eval` | 108 |
 | `backend_eval_probe` | 5 |
 | `ir` | 61 |
 | `syntax` | 125 |
