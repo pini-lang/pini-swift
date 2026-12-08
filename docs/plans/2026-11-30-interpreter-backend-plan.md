@@ -560,16 +560,16 @@ pini_atomic_free(cell)
 | `Sources/PiniIR/IR/IRShare.swift` | `pini-swift` | 四类的份额归属：与 `Future` 同规，不握份额 | 类型贯通 |
 | `Sources/PiniIR/IR/IRValidator.swift` | `pini-swift` | 四类的诊断拼写 | 类型贯通 |
 | `Sources/PiniBackendLLVM/CodeGen/IREmitter.swift` | `pini-swift` | 四类不走标量渲染，归句柄那一支 | 类型贯通 |
-| `Sources/PiniBackendLLVM/CodeGen/BuiltinInventory.swift` | `pini-swift` | 同步内建进清单，与 ABI 互补表的四十六条联动 | 实现面 |
-| `Sources/PiniHost/Interpreter/Dispatch.swift` | `pini-swift` | 同步内建的执行面 | 实现面 |
+| `Sources/PiniBackendLLVM/CodeGen/BuiltinInventory.swift` | `pini-swift` | 同步内建进清单，与 ABI 互补表联动 | 降载与发射 |
+| `Sources/PiniHost/Interpreter/Dispatch.swift` | `pini-swift` | 同步内建的执行面 | 宿主解释器 |
 | `packages/ir/src/api/node.pini` | `pini-bootstrap` | `IrTypeClass` 加四类，`irTypeTag` 与 `irTypeClassOf` 接四码 | 类型贯通 |
 | `packages/ir/src/api/type_map.pini` | `pini-bootstrap` | 四个名字映射到 IR 类型（无载荷，按标量驻留） | 类型贯通 |
 | `packages/semantics/src/api/builtins.pini` | `pini-bootstrap` | 四个类型的构造与成员签名 | 内建面 |
 | `packages/semantics/tests/runtime_api_test.pini` | `pini-bootstrap` | 声明面的三道计数断言：符号数、类型绑定数、映像命中数 | 同步族 |
 | `packages/runtime-api/src/api/runtime.pini` | `pini-bootstrap` | 十八条 `\|foreign` 声明 | 同步族 |
-| `packages/backend-llvm/src/_internal/builtins.pini` | `pini-bootstrap` | 发射侧同步族 | 实现面 |
-| `packages/backend-eval/src/_internal/builtin.pini` | `pini-bootstrap` | 解释侧内建码与分发 | 实现面 |
-| `packages/backend-eval/src/_internal/foreign.pini` | `pini-bootstrap` | 十八条声明与按名分发（外来码自二十起接排） | 实现面 |
+| `packages/backend-llvm/src/_internal/builtins.pini` | `pini-bootstrap` | 发射侧同步族：五形状与十五行表 | 降载与发射 |
+| `packages/backend-eval/src/_internal/builtin.pini` | `pini-bootstrap` | 解释侧内建码 28–35 与执行分派 | 自举解释器 |
+| `packages/backend-eval/src/_internal/foreign.pini` | `pini-bootstrap` | 十八条声明与按名分发（外来码自二十起接排） | 自举解释器 |
 | `packages/backend-eval/src/api/run.pini` | `pini-bootstrap` | 一次运行的共享面取用与收尾归还 | 进程单例 |
 | `packages/backend-eval/src/_internal/value.pini` | `pini-bootstrap` | 份额读写随分锁组归并 | 分锁 |
 | `packages/backend-eval/src/_internal/dispatch.pini` | `pini-bootstrap` | 锁、进程单例取用、调度换件 | 进程单例 / 线程派发 / 调度换件 / 分锁 |
@@ -594,14 +594,17 @@ pini_atomic_free(cell)
 
 依赖三条，单向不成环：十八条 → 语言面（`withLock` 的实现要调它）；四类与内建清单 → 两后端（后端取声明、不自己发明）；单锁 → 分锁（先证明串行下的正确性，再拆锁）。三条之外没有隐式前置。
 
-**十批，按依赖排；批归属上表四段。**
+**十三批，按依赖排；批归属上表四段。**
 
 | 段 | 批 | 侧 | 改动面 | 收口判据 |
 |---|---|---|---|---|
 | 语言面 | 同步族 | 运行时段 + 自举 | 十八符号落 `PiniRuntime.swift`；`docs/spec/runtime-abi.md` 加族、等式改数；两个检查器的互补表跟着改；`runtime.pini` 补十八条声明（只说话、不带行为） | 两个检查器全绿；`swift test` 全绿；两仓的注释与格式门禁全绿 |
 | 语言面 | 类型贯通 | 两侧 | `IrTypeClass` 加四类、`irTypeTag` 与 `irTypeClassOf` 接四码、`mapSemanticType` 认四个名字；宿主 `IRType` 加四 case 并补六处穷举分支 | 两仓编译通过；`swift test` 全绿；`syntax` 与 `semantics` 两 target 不回归 |
 | 语言面 | 内建面 | 两侧 | `builtins.pini` 登记四个类型的构造与成员（新形状六个）；语义层把四个名字认成内建名义类型，注解面与成员面两处都要认 | 四个名字可写进注解；`Mutex()` 与四法过类型检查；`syntax` 与 `semantics` 两 target 不回归 |
-| 语言面 | 实现面 | 三处 | 降载面把四个类型的成员调用认成内建（否则报「成员尚未降载」）；发射器加五个形状与对应发射函数；自举解释器加内建码与分发；宿主 `Dispatch.swift` 加内建执行；`BuiltinInventory.swift` 加族——清单与发射点同批，否则互补检查红 | 新增「锁内加减」「原子计数」两类语料两通道同读数；两个检查器全绿 |
+| 语言面 | 降载与发射 | 自举 | 降载面认四类型的成员调用（已落）；发射器五形状与五个发射函数、`externs` 补原子六条签名（已落）；`BuiltinInventory` 加族与互补表同批改数——清单与发射点同批，否则互补检查红 | 原子探针出可执行 .ll 且读数合规范；两个检查器全绿 |
+| 语言面 | 自举解释器 | 自举 | 内建码 28–35、查表八条、执行分派按格地址收发并显式截断；外来面十八条声明与按名分发同批 | 原子探针两通道同读数；`--target backend_eval` 不回归 |
+| 语言面 | 宿主解释器 | 宿主 | `RuntimeOps` 加八条：格地址用 `rawPointer` 承载、原子走 `OSAtomic*64` 一支；`Dispatch` 与 `Code.swift` 按同一口径翻名 | 同上，宿主通道同读数 |
+| 语言面 | 锁面 | 两侧 | `withLock`：发射器出「lock → 调闭包 → unlock」三段，unlock 盖住闭包一切出口；解释器侧走闭包回调；`Mutex` 的构造与归还 | 「锁内加减」语料两通道同读数；「不重入即自死锁」反面用例钉住设计 |
 | 线程面 | 进程单例 | 自举 | 共享面改为从顶层变量取用，`evalRun` 收尾归还 | `--target backend_eval` 两通道各一百零四项全绿，输出逐行不变 |
 | 线程面 | 线程派发 | 运行时段 + 自举 | 线程池落 runtime；`SPAWN` 改走 `pini_thread_spawn`；本批仍一把锁、`JOIN` 仍轮询 | 并发八例两通道同读数；「阻塞不占锁」直测一条 |
 | 线程面 | 调度换件 | 自举 | 就绪队列退成派发队列；定时堆撤销，`sleep` 改走 `pini_sleep`（接进外来面）；`join` 轮询换条件变量，结算 `signal`、取消 `broadcast`；逻辑时钟换 `pini_monotonic_millis` | 并发八例同读数；取消路径的等待方在百毫秒内醒来；忙等读数归零 |
@@ -644,6 +647,8 @@ pini_atomic_free(cell)
 - 宿主背压与自举不同径：宿主 `TaskScheduler.spawn` 在池内派发时会等信号量，池满即等不到（现语料扇出为二未触发）。自举侧按「排队不阻塞派发方」落，两边因此有一处有意偏离；宿主是否跟改另裁。本批不动宿主的池与背压——语言面的同步内建两侧同批实现，不在此列。
 - 与 await 两片的关系：真线程下 `await` 阻塞不再必然饿死池——子任务自有一条线程；但阻塞中的任务仍占着一条工作线程，扇出超过线程上限后队列只进不出，两片照原顺序先做。
 - 声明面的门禁是手写数字：`runtime_api_test.pini` 那三道断言（符号数、类型绑定数、映像命中数）就是这份声明的门禁，但它不自推数字——改声明面就须同批改这三个数，否则红在测试而不是红在检查器。`runtime.pini` 与 ABI 族表之间没有交叉比对，两个检查器都不读它。
+- 实参位不做字面量加宽（既有缺口，首次由本特性暴露）：`AtomicI64(0)` 报「外部调用 AtomicI64」，换成 I64 变量 `AtomicI64(z)` 正常；而赋值位是做的（`let z: I64 = 0` 通）。语料暂用 I64 变量绕开，修它属通用调用降载，不塞进本特性的批里。
+- 种子缓存不含新符号：自举 `run-llvm` 加载的是 `~/.cache/pini-bootstrap/seed/…/libPiniRuntime.dylib`，里面没有本次新增的十八个符号，JIT 报 `Symbols not found`。本地验证靠把本仓构建的 dylib 复制过去；正式接线要等种子指向含新符号的提交。
 
 ### 不在射程内
 
