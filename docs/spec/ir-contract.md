@@ -108,7 +108,7 @@
 
 | # | 节点 | 语义 | 注记 |
 |---|---|---|---|
-| 8 | `call(function:arguments:returnType:)` | 调用模块级具名函数；`returnType=nil` 表示返回空 | 实参求值序与错误传播同语言定义 |
+| 8 | `call(function:arguments:returnType:)` | 调用模块级具名函数；`returnType=nil` 表示返回空 | 实参求值序与错误传播同语言定义。错误构造 `Error(msg)` / `CancelError(msg)` 也编作本节点：`op` 记错误码（`1` / `2`），其余调用 `op` 为 `0`；码是数据，后端不必再按键名分支 |
 | 9 | `printCall(argument:)` | 内建 `print` 单实参：逐字展示后跟一个行终止符，结果为空 | 值展示规则见参考件的浮点展示一节 |
 | 10 | `printMulti(arguments:)` | 多参 `print`：逐参展示，以单个空格连接，末尾一个行终止符 | 「以空格连接」是语义，拼接方式是实现 |
 | 11 | `indirectCall(callee:arguments:returnType:)` | 经函数值间接调用；`callee` 为闭包 / 具名函数值 / 函数类型变量 | env 首参是调用协议 |
