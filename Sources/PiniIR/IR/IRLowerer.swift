@@ -6271,6 +6271,11 @@ extension IRType {
             /// 句柄只该出现在 C 面上：语义层已把普通代码里的这个名字拦下，这里认它是为了让
             /// `|c` 导出函数的签名与 `[..|foreign]` 声明解析得出来。
             case "StringHandle": self = .stringHandle
+            /// 同步原语四个类型名：语义层已把它们认成内建名义类型，这里给出 IR 侧的类别。
+            case "Mutex": self = .mutex
+            case "AtomicI32": self = .atomicI32
+            case "AtomicI64": self = .atomicI64
+            case "AtomicBool": self = .atomicBool
             default: return nil
             }
         case .generic(let name, let params, _):

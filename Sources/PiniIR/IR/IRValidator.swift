@@ -1319,6 +1319,10 @@ extension IRType {
             return "(\(inputs)) -> \(returnType?.display ?? "()") [C]"
         case .pointer(let element): return "*\(element.display)"
         case .stringHandle: return "StringHandle"
+        case .mutex: return "Mutex"
+        case .atomicI32: return "AtomicI32"
+        case .atomicI64: return "AtomicI64"
+        case .atomicBool: return "AtomicBool"
         }
     }
 }

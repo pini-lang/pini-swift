@@ -1049,6 +1049,7 @@ public final class SemanticAnalyzer {
     private static let builtinConstructorNames: Set<String> = [
         "Array", "Dictionary", "Set", "Optional", "Result", "Future", "WeakRef",
         "LazyRef", "UnownedRef", "StringHandle", "Error", "CancelError",
+        "Mutex", "AtomicI32", "AtomicI64", "AtomicBool",
         "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "F32", "F64",
         "Bool", "Char", "String", "Nothing", "Any",
     ]

@@ -23,7 +23,7 @@
 
 ### 0.3 量具口径
 
-**134 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
+**153 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
 两者相差 2：正文有两处注释提到 `@_cdecl` 却不导出符号。数出来差 1 或 2 时，先分清数的是哪一个。
 器械是 `tools/runtime-abi-check.py`。
 
@@ -34,7 +34,7 @@
 - 集合、并发、LazyRef、FFI 共用同一个运行时段，不另设独立 shim。
 - 新增符号同批登记本件，等式「清单数 = 导出数」是它唯一的自检方式。
 
-## 2. 符号清单（135 个）
+## 2. 符号清单（153 个）
 
 | 族 | 符号 | 数 |
 |---|---|---|
@@ -56,11 +56,15 @@
 | 行输入 | `pini_stdin_read_line` | 1 |
 | 进程 | `pini_process_release` `pini_process_spawn` `pini_process_stderr` `pini_process_stdout` `pini_process_wait` | 5 |
 | 任务 / 并发 | `pini_capabilities` `pini_scope_close` `pini_task_cancel` `pini_task_detach` `pini_task_is_cancelled` `pini_task_join` `pini_task_join_all` `pini_task_join_all_box` `pini_task_join_within` `pini_task_spawn` `pini_task_yield` | 11 |
+| 线程 | `pini_thread_join` `pini_thread_self` `pini_thread_spawn` | 3 |
+| 同步 | `pini_cond_broadcast` `pini_cond_new` `pini_cond_signal` `pini_cond_wait` `pini_mutex_free` `pini_mutex_lock` `pini_mutex_new` `pini_mutex_unlock` | 8 |
+| 原子 | `pini_atomic_add_i64` `pini_atomic_cas_i64` `pini_atomic_free` `pini_atomic_load_i64` `pini_atomic_new` `pini_atomic_store_i64` | 6 |
 | 阻塞内建 | `pini_sleep` | 1 |
+| 时钟 | `pini_monotonic_millis` | 1 |
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
 | 错误载荷 | `pini_cancel_error_create` `pini_error_code` `pini_error_create` `pini_error_from_enum` `pini_error_is_cancel` `pini_error_lookup` `pini_error_message` `pini_error_with_code` | 8 |
-| **合计** | | **135** |
+| **合计** | | **153** |
 
 ## 3. 语义约束
 
@@ -153,10 +157,11 @@
 | `pini_str_alloc` `pini_str_header_bytes` `pini_str_refcount` `pini_str_table_min_cap` `pini_handle_shares` `pini_scope_close` | 6 | 只被 ABI 测试或宿主直接调用；`pini_str_alloc` 的拼接调用点已并入 `pini_str_concat` |
 | `pini_str_handle_bytes` `pini_str_handle_len` `pini_str_handle_retain` `pini_str_handle_release` | 4 | C 侧读字节与收账的入口；发射器只发 `pini_str_handle_new` |
 | `pini_double_bits` `pini_parse_double` | 2 | 只由自举编译器在编译期调用，发射器不产出 |
+| `pini_thread_*` `pini_mutex_*` `pini_cond_*` `pini_atomic_*` `pini_monotonic_millis` | 18 | 语言面同步内建的底层与解释器的线程化面；发射器不产出，接线按解释后端计划的分批推进 |
 | `pini_exe_dir` | 1 | 自举工具链经外部块调用（hostproc）；不进内建清单，发射器不按内建产出 |
 
-本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 107 条，本表列出其余 28 条，
-两者合计即第 2 节的 135。互补关系由 `tools/builtin-inventory-check.py` 校验。
+本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 107 条，本表列出其余 46 条，
+两者合计即第 2 节的 153。互补关系由 `tools/builtin-inventory-check.py` 校验。
 
 ## 5. 维护条款
 
