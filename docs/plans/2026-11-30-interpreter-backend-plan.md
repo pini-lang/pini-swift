@@ -471,7 +471,9 @@ FFI 三行（动态加载、指针面、回调桥）拆成五批，按 **宿主 
 
 | 批 | 改动面 | 收口判据 |
 |---|---|---|
-| 接让出 | `await` 形态改发 `pini_task_await`，返回 `2` 走让出支、不交还帧；`resumed` 块按编号填入口 | 闸门打开时两通道 `bodies-suspended` 同为 1；`concurrency` 八例输出不变 |
+| 接让出 | 序言已拆成「每次进入取块」与「仅首次清零」两段；余下三件：`await` 形态改发 `pini_task_await`、返回 `2` 时把续跑号写进帧首字并返回零结果、`resumed` 块按号分派到各让出点 | 闸门打开时两通道 `bodies-suspended` 同为 1；`concurrency` 八例输出不变 |
+
+接让出有两处硬约束，落在让出点两侧：**操作数句柄**要能重放 —— 让出后栈没了，`await f()` 里那个临时句柄随栈消失，故续跑只能重发 `pini_task_await`（目标已决，走直线取值），句柄须先存进一块可重放的块；**捕获槽**同理 —— 声明在让出点之前的捕获量，其堆格指针也在栈上，续跑时读不到。前者的解法是给每个让出点预备一块 8 字节块；后者要么把捕获格的取用也提到序言，要么在异步体里对捕获量报缺口。
 
 挂钩点四处，都在 `backend-llvm`：`src/api/emit.pini` 的序言拼装处（`ctx.head` 冲刷之前）取块；`src/_internal/bodies.pini` 的声明点按「已钉」跳过 `alloca`；`src/_internal/externs.pini` 补 `pini_task_slot` 声明；`src/_internal/task.pini` 的等待发射改走 `pini_task_await`。
 
