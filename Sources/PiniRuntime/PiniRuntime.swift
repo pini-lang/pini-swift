@@ -22,13 +22,64 @@ import Synchronization
 // 被写入的父容器。写入口只搬字节、不 retain，故调用方须自带一份（别名先 retain），入口必消费：落槽则接管、
 // 不落槽（重复元素 / 既有键）则归还。box `deinit` 对句柄型元素递减一份 share。
 
+/// 份额格的原子读。独占判定只信它：裸读可能把已被减走的份额读回旧值。
+/// 对齐的 8 字节读在 arm64 / x86_64 上是单指令，故 Darwin 侧普通读即为原子读。
+@inline(__always) private func _bkShareLoad(_ cell: UnsafeMutablePointer<Int64>) -> Int64 {
+    #if canImport(Darwin)
+    return cell.pointee
+    #else
+    return UnsafeMutableRawPointer(cell)
+        .assumingMemoryBound(to: Atomic<Int64>.self).pointee
+        .load(ordering: .acquiring)
+    #endif
+}
+
+/// 份额格的原子加，返回**加完之后**的值。份额与存储引用数都按 64 位记，故两者共用本条。
+///  注意  `OSAtomicAdd64Barrier` 与 32 位同规、答新值；`Synchronization` 的 `add` 答元组，取后一半。
+@inline(__always) private func _bkShareAdd(_ cell: UnsafeMutablePointer<Int64>, _ delta: Int64) -> Int64 {
+    #if canImport(Darwin)
+    return OSAtomicAdd64Barrier(delta, cell)
+    #else
+    return UnsafeMutableRawPointer(cell)
+        .assumingMemoryBound(to: Atomic<Int64>.self).pointee
+        .add(delta, ordering: .acquiringAndReleasing).newValue
+    #endif
+}
+
+/// 份额格的原子比较交换：当前值等于 `expected` 时写 `desired`，答是否交换成功。
+/// 判独占与转移份额必须合成一次比较交换：分两步会让两条任务都判共享、都减，原格多记一份而永不归零。
+@inline(__always) private func _bkShareCas(
+    _ cell: UnsafeMutablePointer<Int64>, _ expected: Int64, _ desired: Int64
+) -> Bool {
+    #if canImport(Darwin)
+    return OSAtomicCompareAndSwap64Barrier(expected, desired, cell)
+    #else
+    return UnsafeMutableRawPointer(cell)
+        .assumingMemoryBound(to: Atomic<Int64>.self).pointee
+        .compareExchange(expected: expected, desired: desired, ordering: .acquiringAndReleasing)
+        .exchanged
+    #endif
+}
+
 /// 所有容器 box 的公共基类：携带 share count 与深拷协议。
 /// 以基类承载使 `pini_handle_*` 系列可类型无关地操作任意容器句柄（`fromOpaque` 后动态转型），
 /// 无需 IR 侧按类型分派 retain/split，也免去查三张 live 表的 O(n) 判型。
 private class _BkBox {
-    /// 持有此句柄的「变量槽」数目（显式 share count）。
-    /// 创建时为 1；`pini_handle_retain` 递增；分裂或 `pini_*_destroy` 递减。
-    var shares: Int = 1
+    /// 持有此句柄的「变量槽」数目（显式 share count）。创建时为 1；别名点递增，分裂或销毁递减。
+    /// 计数住独立裸内存：类属性没有稳定地址，原子族要一个能长期传的指针。
+    /// 本属性只读，一切写走 `_bkShareAdd` / `_bkShareCas`，故裸自增编不过。
+    let sharesCell: UnsafeMutablePointer<Int64> = {
+        let cell = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
+        cell.initialize(to: 1)
+        return cell
+    }()
+
+    /// 当前份额，只读。独占断言与诊断取这里。
+    var shares: Int { Int(_bkShareLoad(sharesCell)) }
+
+    deinit {
+        sharesCell.deallocate()
+    }
 
     /// 深拷自身用于 COW 分裂：新 box `shares == 1`，且对每个 `tag == .handle` 的
     /// 嵌套元素调用 retain（内层由此变为共享，后续内层写会再次分裂——即「递归分裂」）。
@@ -52,12 +103,11 @@ private func _bkRegister(_ box: _BkBox) -> UnsafeMutableRawPointer {
 
 /// 递减句柄的 share count；归零则先摘出登记表、再 release（release 触发 `deinit`，会递归回到本函数）。
 /// 先摘出使递归修改落在数组访问之外，不触发独占性冲突。
-/// 不查在册：同一句柄释放两次，第二次会在已回收的 box 上读计数（双释放是调用方错误）。
+/// 计数走原子，减一与判零是同一次操作；不查在册：同一句柄释放两次，第二次读的是已回收的盒。
 private func _bkReleaseShare(_ h: UnsafeMutableRawPointer?) {
     guard let h else { return }
     let box = Unmanaged<_BkBox>.fromOpaque(h).takeUnretainedValue()
-    box.shares -= 1
-    guard box.shares <= 0 else { return }
+    guard _bkShareAdd(box.sharesCell, -1) <= 0 else { return }
     // 摘出在锁内、释放在锁外：release 触发的 deinit 会递归回到这里，持锁递归必自锁。
     _liveHandlesLock.lock()
     let removed = _liveHandles.removeValue(forKey: ObjectIdentifier(box))
@@ -76,7 +126,7 @@ private func _bkRetainIfHandle(_ elemBox: UnsafeRawPointer, _ tag: Int32) {
     guard _BkTag(rawValue: tag) == .handle else { return }
     let inner = elemBox.load(as: UnsafeMutableRawPointer?.self)
     guard let inner else { return }
-    Unmanaged<_BkBox>.fromOpaque(inner).takeUnretainedValue().shares += 1
+    _ = _bkShareAdd(Unmanaged<_BkBox>.fromOpaque(inner).takeUnretainedValue().sharesCell, 1)
 }
 
 /// 元素 box 内容若为可计数引用（嵌套句柄或字符串），递减其计数（供 `deinit` / `releaseAllElements`）。
@@ -106,9 +156,14 @@ private func _bkAllocBox(_ src: UnsafeRawPointer, _ bytes: Int) -> UnsafeMutable
 /// 调用方（codegen 或运行时 `set`）**必须**使用返回值替换原句柄槽，否则写入会落在旧 box 上。
 private func _bkEnsureUnique(_ h: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     let box = Unmanaged<_BkBox>.fromOpaque(h).takeUnretainedValue()
-    guard box.shares > 1 else { return h }
-    box.shares -= 1
-    return _bkRegister(box.cowCopy())
+    // 判独占与转移份额合成一次比较交换：分两步会让两条任务都判共享、都减，原格多记一份
+    while true {
+        let current = _bkShareLoad(box.sharesCell)
+        if current <= 1 { return h }
+        if _bkShareCas(box.sharesCell, current, current - 1) {
+            return _bkRegister(box.cowCopy())
+        }
+    }
 }
 
 /// 数组元素存储——可由多个数组 box 共享的槽表；长度不在这里，而在 box 的 `count` 上（容量可大于长度）。
@@ -131,9 +186,20 @@ private final class _BkArrayStorage {
     var elementRetain: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
     var elementRelease: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
     /// 持有本存储的 **box 数**（由 `_BkArrayBox` 的初始化器与反初始化器成对增减）。
-    ///  行不通  不借 ARC / `isKnownUniquelyReferenced` 判定 —— 与 box 的 `shares` 同源（见件头那条
-    /// 「LLVM 层的复制不经过 ARC」）：要的是一个能被判据数出来的计数，不是运行时的猜测。
-    var refs: Int = 0
+    /// 计数住独立裸内存，理由同 `_BkBox.sharesCell`；本属性只读，一切写走 `_bkShareAdd`。
+    ///  行不通  不借 ARC / `isKnownUniquelyReferenced` 判定，要的是一个能被判据数出来的计数。
+    let refsCell: UnsafeMutablePointer<Int64> = {
+        let cell = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
+        cell.initialize(to: 0)
+        return cell
+    }()
+
+    /// 当前持有本存储的 box 数，只读。独占断言与诊断取这里。
+    var refs: Int { Int(_bkShareLoad(refsCell)) }
+
+    deinit {
+        refsCell.deallocate()
+    }
 
     init(capacity: Int) {
         // 上限保护：负数容量按 0 处理，避免越界分配。
@@ -217,7 +283,7 @@ private final class _BkArrayBox: _BkBox {
         let n = max(count, 0)
         storage = _BkArrayStorage(capacity: n)
         self.count = n
-        storage.refs += 1
+        _ = _bkShareAdd(storage.refsCell, 1)
     }
 
     /// 承接一块已有存储（追加的就地增长路径 · 深拷之后的绑定）。
@@ -225,7 +291,7 @@ private final class _BkArrayBox: _BkBox {
     init(reusing storage: _BkArrayStorage, count: Int) {
         self.storage = storage
         self.count = count
-        storage.refs += 1
+        _ = _bkShareAdd(storage.refsCell, 1)
     }
 
     override func cowCopy() -> _BkBox {
@@ -233,8 +299,7 @@ private final class _BkArrayBox: _BkBox {
     }
 
     deinit {
-        storage.refs -= 1
-        guard storage.refs <= 0 else { return }
+        guard _bkShareAdd(storage.refsCell, -1) <= 0 else { return }
         storage.releaseAllElements()
     }
 }
@@ -246,9 +311,14 @@ private func _bkArraySplitStorage(_ box: _BkArrayBox) {
     guard box.storage.refs > 1 else { return }
     let old = box.storage
     let fresh = old.deepCopy(count: box.count)
-    fresh.refs = 1
+    _ = _bkShareAdd(fresh.refsCell, 1)
     box.storage = fresh
-    old.refs -= 1
+    // 两条任务各持一个共享同一存储的 box 时会同时走到这里：减一与判零同一次操作，
+    // 归零说明旧存储再无持有者，元素须在这里归还，否则两块副本各自以为还有人在管
+    guard _bkShareAdd(old.refsCell, -1) > 0 else {
+        old.releaseAllElements()
+        return
+    }
 }
 
 // MARK: - 数组运行时（I32 元素特化）
@@ -297,11 +367,11 @@ public func pini_panic(_ msg: UnsafePointer<CChar>?) -> Never {
 
 /// 别名绑定（`var b = a`、容器传参等）：递增 share count，使后续任一侧的写触发分裂。
 /// codegen 在容器句柄被复制进新变量槽时发射本调用；不发射则退化为「共享且原地改」（错误语义）。
-/// 裸份额操作，不校验在册：传入的必须是仍存活的容器句柄，否则计数改到已回收的对象上。
+/// 份额走原子；不校验在册：传入的必须是仍存活的容器句柄，否则计数改到已回收的对象上。
 @_cdecl("pini_handle_retain")
 public func pini_handle_retain(_ h: UnsafeMutableRawPointer?) {
     guard let h else { return }
-    Unmanaged<_BkBox>.fromOpaque(h).takeUnretainedValue().shares += 1
+    _ = _bkShareAdd(Unmanaged<_BkBox>.fromOpaque(h).takeUnretainedValue().sharesCell, 1)
 }
 
 /// 写入前的独占化：共享则深拷分裂并返回**新句柄**，独占则原样返回。
@@ -1163,10 +1233,10 @@ public func pini_str_table_min_cap() -> Int32 { Int32(_bkStrTableMinCap) }
     #endif
 }
 
-/// 引用计数字段的原子加减，返回**加完之后**的值。归零判断靠它，故不能是「读-改-写」三步。
+/// 字符串与名义箱的 32 位计数格原子加减，返回**加完之后**的值。归零判断靠它，故不能是三步读写。
 ///  注意  `OSAtomicAdd32Barrier` 返回的是新值而非旧值（实测；头文件只写 result），别再往上加一次 delta。
 ///  `Synchronization` 的对应方法叫 `add`，返回 `(oldValue, newValue)`，取后一半才是同一语义。
-@inline(__always) private func _bkStrAtomicAdd(_ p: UnsafeMutablePointer<Int32>, _ delta: Int32) -> Int32 {
+@inline(__always) private func _bkAtomicAdd32(_ p: UnsafeMutablePointer<Int32>, _ delta: Int32) -> Int32 {
     #if canImport(Darwin)
     return OSAtomicAdd32Barrier(delta, p)
     #else
@@ -1484,7 +1554,7 @@ private func _bkStrConstant(_ text: String) -> UnsafeMutablePointer<CChar> {
 private func _bkStrReleaseRaw(_ p: UnsafeRawPointer) {
     let rc = _bkStrRC(p)
     guard _bkStrAtomicLoad(rc) > 0 else { return }
-    guard _bkStrAtomicAdd(rc, -1) == 0 else { return }
+    guard _bkAtomicAdd32(rc, -1) == 0 else { return }
     _bkStrDropTable(p)
     _bkStrHead(p).deallocate()
 }
@@ -1559,7 +1629,7 @@ public func pini_str_retain(_ p: UnsafeMutablePointer<CChar>?) {
     guard let p else { return }
     let rc = _bkStrRC(p)
     guard _bkStrAtomicLoad(rc) > 0 else { return }
-    _ = _bkStrAtomicAdd(rc, 1)
+    _ = _bkAtomicAdd32(rc, 1)
 }
 
 /// 字符串的**释放**：计数递减，归零则归还内存。只读段常量与已归零指针 ⇒ 无操作。
@@ -2400,22 +2470,21 @@ public func pini_slot_alloc(_ size: Int64) -> UnsafeMutableRawPointer? {
 
 /// 名义箱的别名点 retain：头格 +1。
 /// 只需要箱指针——三族名义箱的头都在同一偏移（第 0 格），故不需要类型分派；按类型递归的是释放胶水
-/// （发射层合成的 `__release_*`）。
+/// （发射层合成的 `__release_*`）。头格走原子：同一箱可被多条任务各持一份。
 @_cdecl("pini_nominal_retain")
 public func pini_nominal_retain(_ box: UnsafeMutableRawPointer?) {
     guard let box else { return }
-    box.assumingMemoryBound(to: Int32.self).pointee += 1
+    _ = _bkAtomicAdd32(box.assumingMemoryBound(to: Int32.self), 1)
 }
 
 /// 名义箱的引用计数递减：返回 1 表示归零（调用方负责释放字段并 `free`），0 表示还有其他持有者。
 /// 归零后的动作不在这里：字段要按静态类型递归释放，那是发射层逐类型合成 `__release_*` 的事，
-/// 运行时只碰头格、保持类型无关。 注意  `null` 入参返回 0，故胶水可对「可能为空的字段」直接递归。
+/// 运行时只碰头格、保持类型无关。 注意  减一与判零同属一次原子操作；`null` 入参答 0，胶水可递归。
 @_cdecl("pini_nominal_release")
 public func pini_nominal_release(_ box: UnsafeMutableRawPointer?) -> Int32 {
     guard let box else { return 0 }
     let rc = box.assumingMemoryBound(to: Int32.self)
-    rc.pointee -= 1
-    guard rc.pointee == 0 else { return 0 }
+    guard _bkAtomicAdd32(rc, -1) == 0 else { return 0 }
     // 归零即把旁表标死：此后 weak 读答空，不再看已释放的对象内存。
     let raw = box.advanced(by: 16).assumingMemoryBound(to: UInt.self).pointee
     if raw != 0, let pointer = UnsafeMutableRawPointer(bitPattern: raw) {
