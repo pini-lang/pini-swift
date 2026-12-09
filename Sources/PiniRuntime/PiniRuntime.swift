@@ -4150,6 +4150,14 @@ public func pini_mutex_unlock(_ m: Int64) -> Int32 {
     return pthread_mutex_unlock(Unmanaged<_BkMutex>.fromOpaque(p).takeUnretainedValue().raw)
 }
 
+/// `mutexGuard(m, mode)` —— 解释面一个入口承担取与放：`mode` 零取锁、非零释锁。
+/// 单独立名而不复用 `mutexLock` / `mutexUnlock`：解释面的按名分发认不得那两个名字，
+/// 登记同名字会让分发表的实现原地递归到它自己。
+@_cdecl("pini_mutex_guard")
+public func pini_mutex_guard(_ m: Int64, _ mode: Int32) -> Int32 {
+    return mode == 0 ? pini_mutex_lock(m) : pini_mutex_unlock(m)
+}
+
 /// `mutexFree(m)` —— 归还锁句柄；句柄归零即销毁底层互斥。
 @_cdecl("pini_mutex_free")
 public func pini_mutex_free(_ m: Int64) {
