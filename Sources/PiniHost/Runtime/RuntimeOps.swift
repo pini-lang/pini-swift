@@ -6,6 +6,8 @@
 import Foundation
 import PiniSyntax
 import PiniSemantics
+// 原子格在非 Darwin 平台借 `Atomic<Int64>` 落地；Darwin 的部署目标够不到该框架，走 OSAtomic 一族。
+import Synchronization
 
 /// 两个引擎共用的值级操作：标量与文本的运算、内建谓词与展示。
 /// 聚合与名义族的操作随各自批次按值表重建，这里不做半套实现。
@@ -906,7 +908,8 @@ public enum RuntimeOps {
             #if canImport(Darwin)
             return .int(Int(OSAtomicAdd64Barrier(delta, cell)))
             #else
-            return .int(Int(cell.pointee + delta))
+            let atomic = UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Atomic<Int64>.self)
+            return .int(Int(atomic.pointee.add(delta, ordering: .sequentiallyConsistent).newValue))
             #endif
         },
         "cas": { args in
@@ -916,11 +919,10 @@ public enum RuntimeOps {
             #if canImport(Darwin)
             return .bool(OSAtomicCompareAndSwap64Barrier(want, next, cell))
             #else
-            if cell.pointee == want {
-                cell.pointee = next
-                return .bool(true)
-            }
-            return .bool(false)
+            let atomic = UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Atomic<Int64>.self)
+            let outcome = atomic.pointee.compareExchange(
+                expected: want, desired: next, ordering: .sequentiallyConsistent)
+            return .bool(outcome.exchanged)
             #endif
         },
     ]
