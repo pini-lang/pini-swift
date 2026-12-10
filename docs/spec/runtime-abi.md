@@ -64,7 +64,8 @@
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
 | 错误载荷 | `pini_cancel_error_create` `pini_error_code` `pini_error_create` `pini_error_from_enum` `pini_error_is_cancel` `pini_error_lookup` `pini_error_message` `pini_error_with_code` | 8 |
-| **合计** | | **155** |
+| 陷阱帧 | `pini_trap_raise` `pini_trap_run` | 2 |
+| **合计** | | **157** |
 
 ## 3. 语义约束
 
@@ -87,9 +88,12 @@
 
 ### 3.4 陷阱
 
-- `pini_panic` 以**退出码 1** 终止进程，消息进 stderr，stdout 不动。
-- 该退出码与解释器通道对运行时错误的处理同码 ⇒「程序因运行时错误退出」可用单一条判据识别，
-  与走哪条通道无关。
+- `pini_trap_run` 在任务体外面再套一层：体内任一处 `pini_panic` 长跳回它，三槽按 `err` 写好、
+  状态答零，进程继续。`setjmp` 落在它的帧里，该帧在体跑完前一直存活。
+- `pini_panic` 在**任务体里**走上面这条长跳，不在任务体里仍以**退出码 1** 终止进程，
+  消息进 stderr，stdout 不动。
+- 那个退出码与解释器通道对运行时错误的处理同码 ⇒「程序因运行时错误退出」可用单一条判据识别；
+  任务体里的失败则两条通道都归成该任务的 `err`。
 
 ### 3.5 路径基准
 

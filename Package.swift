@@ -81,7 +81,13 @@ let package = Package(
         // 运行时 ABI 叶子：不依赖包内任何 target，只 import 系统框架；
         // 生成代码经 C ABI 调用它，编译器侧只在清单里记符号名。
         .target(
+            name: "PiniRuntimeC",
+            path: "Sources/PiniRuntimeC",
+            publicHeadersPath: "include"
+        ),
+        .target(
             name: "PiniRuntime",
+            dependencies: ["PiniRuntimeC"],
             path: "Sources/PiniRuntime"
         ),
         .executableTarget(

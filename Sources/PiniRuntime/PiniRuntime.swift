@@ -2,6 +2,8 @@ import Foundation
 // 字符串引用计数走裸内存上的原子格（`Atomic<Int32>` 的布局与 `Int32` 同宽），
 // 故不再需要保护登记表的锁；`Synchronization` 在 Apple 平台与 Linux 工具链上都有。
 import Synchronization
+// 陷阱帧：任务体里任一处陷阱长跳回任务体出口的落点，只能落在 C 帧里。
+import PiniRuntimeC
 
 // POSIX 线程本地存储（`pthread_key_t`）的取用口。与 `Sources/PiniHost/Common/ThreadLocal.swift`
 // 用同一套系统头，理由相同：`Thread.current.threadDictionary` 只在 Apple 平台存在，
@@ -353,8 +355,15 @@ public func pini_print_unlock() {
     _bkPrintLock.unlock()
 }
 
+/// 陷阱出口：在任务体里就把消息交给 trap 帧、长跳回任务体出口，按 err 收场；
+/// 不在任务体里（初始化、收尾、宿主直调）仍写 stderr 并退出进程。
+/// 注意  先问 C 层再接：接住那条路不分配任何 Swift 对象，长跳跳过本帧因此不留悬垂。
 @_cdecl("pini_panic")
 public func pini_panic(_ msg: UnsafePointer<CChar>?) -> Never {
+    if pini_trap_raise(msg) != 0 {
+        // 接住即长跳，这一句到不了；写出来只为给 `Never` 一个出口。
+        exit(1)
+    }
     if let msg { _bkWriteStderr(String(cString: msg)) }
     _bkWriteStderr("\n")
     if let flag = getenv("PINI_PANIC_ABORT"), flag.pointee != 0 {
