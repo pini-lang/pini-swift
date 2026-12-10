@@ -4026,29 +4026,40 @@ private final class _BkThreadRun: @unchecked Sendable {
     }
 }
 
-/// 工作线程池：线程数固定，派发只入队、从不等线程空出，故父任务在池内派发子任务不自锁。
-/// 上限取 `max(4, 核数×2)`：低了并发语料排队，高了空转成本压过收益；到上限即排队，不起新线程。
-/// 工作线程不退出，随进程收场；一条线程跑完一条任务再取下一条，任务不迁移。
+/// 工作线程池：派发只入队、从不等线程空出，故父任务在池内派发子任务不自锁。
+/// 宽度分两档：常驻档取 `max(4, 核数×2)`，用满即按需再起，到硬上限才排队。
+///  行不通  只按常驻档排队：任务体会阻塞着等子任务，扇出超过它时队列只进不出，整池自锁。
 private final class _BkWorkerPool: @unchecked Sendable {
     static let shared = _BkWorkerPool()
 
     private let condition = NSCondition()
     private var queue: [_BkThreadRun] = []
+    /// 队首下标：出队只推进它，攒够一批再整体前移，免得每次出队都搬整个数组。
+    private var head = 0
     private var started = 0
-    private let limit: Int
+    /// 此刻正等活的线程数。派发时它为零就说明没有人能立刻接活。
+    private var idle = 0
+    private let residentWidth: Int
+    private let hardWidth: Int
 
     private init() {
-        limit = max(4, ProcessInfo.processInfo.activeProcessorCount * 2)
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        residentWidth = max(4, cores * 2)
+        hardWidth = max(64, cores * 8)
     }
 
-    /// 线程上限：诊断面与直测取它作读数。
-    var width: Int { limit }
+    /// 硬上限：诊断面与直测取它作读数。
+    var width: Int { hardWidth }
+
+    /// 常驻宽度：空载时养着的线程数。
+    var resident: Int { residentWidth }
 
     /// 派一条任务：入队即返回，队列长度只作背压，不阻塞派发方。
     func submit(_ run: _BkThreadRun) {
         condition.lock()
         queue.append(run)
-        if started < limit {
+        // 没人空着就再起一条，直到硬上限；常驻档满了也照起，这正是解自锁的那一步。
+        if idle == 0 && started < hardWidth {
             started += 1
             let worker = Thread { [weak self] in self?.drain() }
             worker.stackSize = 1 << 20
@@ -4062,10 +4073,17 @@ private final class _BkWorkerPool: @unchecked Sendable {
     private func drain() {
         while true {
             condition.lock()
-            while queue.isEmpty {
+            while head >= queue.count {
+                idle += 1
                 condition.wait()
+                idle -= 1
             }
-            let run = queue.removeFirst()
+            let run = queue[head]
+            head += 1
+            if head >= 64 && head * 2 >= queue.count {
+                queue.removeFirst(head)
+                head = 0
+            }
             condition.unlock()
             unsafeBitCast(run.entry, to: _BkThreadEntry.self)(run.arg)
             run.done.signal()
@@ -4091,6 +4109,15 @@ public func pini_thread_join(_ handle: Int64) -> Int32 {
     let run = Unmanaged<_BkThreadRun>.fromOpaque(p).takeRetainedValue()
     run.done.wait()
     return 0
+}
+
+/// `threadRelease(handle)` —— 不等线程跑完就归还句柄，供不需要 join 的派发方用。
+/// 池在入队时就自己持了一份引用，故调用方一交回就能放；不交回则这条登记活到进程收场。
+///  注意  归还之后不得再 `threadJoin` 同一个句柄。
+@_cdecl("pini_thread_release")
+public func pini_thread_release(_ handle: Int64) {
+    guard let p = _bkHandleToPtr(handle) else { return }
+    Unmanaged<_BkThreadRun>.fromOpaque(p).release()
 }
 
 /// `threadSelf()` —— 当前线程的标识，只供诊断与取锁次序自检比较相等性。
