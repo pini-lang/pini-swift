@@ -55,7 +55,7 @@
 | IO / 宿主查询 | `pini_append_file` `pini_argv` `pini_ensure_dir` `pini_exe_dir` `pini_exists` `pini_is_dir` `pini_list_dir` `pini_module_root` `pini_read_file` `pini_set_program_base` `pini_try_append_file` `pini_try_read_file` `pini_try_write_file` `pini_write_file` | 14 |
 | 行输入 | `pini_stdin_read_line` | 1 |
 | 进程 | `pini_process_release` `pini_process_spawn` `pini_process_stderr` `pini_process_stdout` `pini_process_wait` | 5 |
-| 任务 / 并发 | `pini_capabilities` `pini_scope_close` `pini_task_cancel` `pini_task_detach` `pini_task_is_cancelled` `pini_task_join` `pini_task_join_all` `pini_task_join_all_box` `pini_task_join_within` `pini_task_spawn` `pini_task_yield` | 11 |
+| 任务 / 并发 | `pini_capabilities` `pini_scope_close` `pini_task_cancel` `pini_task_detach` `pini_task_is_cancelled` `pini_task_join` `pini_task_join_all` `pini_task_join_all_box` `pini_task_join_within` `pini_task_spawn` `pini_task_yield` `pini_trap_run` | 12 |
 | 线程 | `pini_thread_join` `pini_thread_release` `pini_thread_self` `pini_thread_spawn` | 4 |
 | 同步 | `pini_cond_broadcast` `pini_cond_new` `pini_cond_signal` `pini_cond_wait` `pini_mutex_free` `pini_mutex_guard` `pini_mutex_lock` `pini_mutex_new` `pini_mutex_unlock` | 9 |
 | 原子 | `pini_atomic_add_i64` `pini_atomic_cas_i64` `pini_atomic_free` `pini_atomic_load_i64` `pini_atomic_new` `pini_atomic_store_i64` | 6 |
@@ -64,7 +64,7 @@
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
 | 错误载荷 | `pini_cancel_error_create` `pini_error_code` `pini_error_create` `pini_error_from_enum` `pini_error_is_cancel` `pini_error_lookup` `pini_error_message` `pini_error_with_code` | 8 |
-| **合计** | | **155** |
+| **合计** | | **156** |
 
 ## 3. 语义约束
 
@@ -87,9 +87,12 @@
 
 ### 3.4 陷阱
 
-- `pini_panic` 以**退出码 1** 终止进程，消息进 stderr，stdout 不动。
-- 该退出码与解释器通道对运行时错误的处理同码 ⇒「程序因运行时错误退出」可用单一条判据识别，
-  与走哪条通道无关。
+- `pini_trap_run` 在任务体外面再套一层：体内任一处 `pini_panic` 长跳回它，三槽按 `err` 写好、
+  状态答零，进程继续。`setjmp` 落在它的帧里，该帧在体跑完前一直存活。
+- `pini_panic` 在**任务体里**走上面这条长跳，不在任务体里仍以**退出码 1** 终止进程，
+  消息进 stderr，stdout 不动。
+- 那个退出码与解释器通道对运行时错误的处理同码 ⇒「程序因运行时错误退出」可用单一条判据识别；
+  任务体里的失败则两条通道都归成该任务的 `err`。
 
 ### 3.5 路径基准
 

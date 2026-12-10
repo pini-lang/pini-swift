@@ -1,0 +1,42 @@
+#include "PiniRuntimeTrap.h"
+
+#include <setjmp.h>
+
+/// 错误值的构造入口在 Swift 侧：消息复制自持，故长跳后才取用它也安全。
+extern int64_t pini_error_create(const char *message);
+
+/// 当前线程的陷阱帧：任务独占线程，故一份即可；空表示不在任何任务体里。
+static _Thread_local jmp_buf *pini_trap_frame = 0;
+
+/// 陷阱消息：长跳前记下，长跳后由出口取走。
+/// 发射层传的是全局常量，故指针在长跳之后仍然有效。
+static _Thread_local const char *pini_trap_message = 0;
+
+int32_t pini_trap_run_c(pini_trap_body body, void *code, void *env, void *out) {
+    jmp_buf frame;
+    // 外层帧存 volatile：长跳之后非 volatile 局部变量的值不确定，而这一层要复原它。
+    jmp_buf *volatile outer = pini_trap_frame;
+    if (setjmp(frame) == 0) {
+        pini_trap_frame = &frame;
+        int32_t status = body(code, env, out);
+        pini_trap_frame = outer;
+        return status;
+    }
+    pini_trap_frame = outer;
+    // 三槽依次是标签、ok 载荷、错误字；陷阱只有错误字，ok 那一格写零。
+    int64_t *slots = (int64_t *)out;
+    slots[0] = 1;
+    slots[1] = 0;
+    slots[2] = pini_error_create(pini_trap_message);
+    pini_trap_message = 0;
+    return 0;
+}
+
+int32_t pini_trap_raise(const char *message) {
+    if (pini_trap_frame == 0) {
+        return 0;
+    }
+    pini_trap_message = message;
+    longjmp(*pini_trap_frame, 1);
+    return 0;
+}

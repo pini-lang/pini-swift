@@ -663,6 +663,7 @@ public final class IREmitter {
             tail += Builtins.declaration(for: "pini_task_spawn")
             tail += Builtins.declaration(for: "pini_task_join")
             tail += Builtins.declaration(for: "pini_task_detach")
+            tail += Builtins.declaration(for: "pini_trap_run")
             if usesTaskArgRelease {
                 tail += Builtins.declaration(for: "pini_handle_release")
             }
@@ -6595,10 +6596,11 @@ public final class IREmitter {
 
     /// 每个异步函数一份的体 wrapper（`i32 (code, env, out)` 形态）：运行时要「一个 C 函数指针 + 一段
     /// 实参缓冲」，而被调用方的 IR 签名是它自己的形参表 —— wrapper 拆缓冲、把返回摊进三槽，按 IR 名去重。
-    /// 两态报告靠帧头那个字：跑完后是否为 0，精确区分「跑到底」（0，三槽已写）与「已让出」（2）。
+    /// 两态报告靠帧头那个字：0 即跑到底、非零即已让出；拆两层后体叫 `__task_trap_`，壳经 `pini_trap_run` 套住。
     private func emitTaskBodyWrapper(callee: IRFunction, mangled: String) {
         let name = "__task_body_\(mangled)"
         guard !taskBodyNames.contains(name) else { return }
+        let trapName = "__task_trap_\(mangled)"
         guard case .result(let okType)? = callee.returnType else {
             fatalError("IREmitter: task body wrapper needs a Result-returning body (emitTaskSpawn gates this)")
         }
@@ -6659,7 +6661,13 @@ public final class IREmitter {
         body += builder.fmtGEPByteOffset(name: errSlot, base: "%out", offset: "16") + "\n"
         body += builder.fmtStore(value: errField, type: "i64", ptr: errSlot) + "\n"
         body += " ret i32 0\n"
-        taskBodyDefs.append("define i32 @\(name)(ptr %code, ptr %env, ptr %out) {\n" + body + "}\n\n")
+        taskBodyDefs.append("define i32 @\(trapName)(ptr %code, ptr %env, ptr %out) {\n" + body + "}\n\n")
+        // 壳：把陷阱体套进 `pini_trap_run`，体内任一处陷阱长跳回它，三槽按 err 收场。
+        let status = builder.freshTemp()
+        var shell: String = "define i32 @\(name)(ptr %code, ptr %env, ptr %out) {\n"
+        shell += " \(status) = call i32 @pini_trap_run(ptr @\(trapName), ptr %code, ptr %env, ptr %out)\n"
+        shell += " ret i32 \(status)\n}\n\n"
+        taskBodyDefs.append(shell)
     }
 
     /// `await` / `wait` 的落点（`pini_task_join`）。可恢复体顶层的 `await` 走让出路径，不经过本函数；
