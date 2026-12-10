@@ -43,12 +43,13 @@ private let 池探针入口: @convention(c) (Int64) -> Void = { _ in
     池探针计数.出()
 }
 
-/// 工作线程池：派发只入队不阻塞、线程数封顶、队列不丢、join 等到跑完。
-/// 判据取三处读数：最高并发落在 4 与派发总数之间、跑过的总数等于派发数、跑完在跑归零。
+/// 工作线程池：派发只入队不阻塞、线程数有界、队列不丢、join 等到跑完。
+/// 池按需扩宽到硬上限，故判据取「派发数远高于上限」：最高并发仍须低于派发数，
+/// 否则就是每条任务各起一条线程。读数另取跑过总数等于派发数、跑完在跑归零。
 struct ThreadPoolTests: Sendable {
 
     @Test func 派发入队与线程封顶() throws {
-        let 总数 = 64
+        let 总数 = 200
         let 入口 = unsafeBitCast(池探针入口, to: UnsafeMutableRawPointer.self)
         var 句柄: [Int64] = []
         for _ in 0 ..< 总数 {

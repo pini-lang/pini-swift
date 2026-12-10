@@ -56,7 +56,7 @@
 | 行输入 | `pini_stdin_read_line` | 1 |
 | 进程 | `pini_process_release` `pini_process_spawn` `pini_process_stderr` `pini_process_stdout` `pini_process_wait` | 5 |
 | 任务 / 并发 | `pini_capabilities` `pini_scope_close` `pini_task_cancel` `pini_task_detach` `pini_task_is_cancelled` `pini_task_join` `pini_task_join_all` `pini_task_join_all_box` `pini_task_join_within` `pini_task_spawn` `pini_task_yield` | 11 |
-| 线程 | `pini_thread_join` `pini_thread_self` `pini_thread_spawn` | 3 |
+| 线程 | `pini_thread_join` `pini_thread_release` `pini_thread_self` `pini_thread_spawn` | 4 |
 | 同步 | `pini_cond_broadcast` `pini_cond_new` `pini_cond_signal` `pini_cond_wait` `pini_mutex_free` `pini_mutex_guard` `pini_mutex_lock` `pini_mutex_new` `pini_mutex_unlock` | 9 |
 | 原子 | `pini_atomic_add_i64` `pini_atomic_cas_i64` `pini_atomic_free` `pini_atomic_load_i64` `pini_atomic_new` `pini_atomic_store_i64` | 6 |
 | 阻塞内建 | `pini_sleep` | 1 |
@@ -64,7 +64,7 @@
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
 | 错误载荷 | `pini_cancel_error_create` `pini_error_code` `pini_error_create` `pini_error_from_enum` `pini_error_is_cancel` `pini_error_lookup` `pini_error_message` `pini_error_with_code` | 8 |
-| **合计** | | **154** |
+| **合计** | | **155** |
 
 ## 3. 语义约束
 
