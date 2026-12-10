@@ -458,6 +458,12 @@ public enum Builtins {
             signature: .init(result: "ptr", parameters: ["ptr", "ptr", "ptr", "i32", "i32"]),
             family: .task, lowerings: ["call"]
         ),
+        // 体包装的壳：体内陷阱经它长跳回出口，收成该任务的 err。
+        BuiltinSpec(
+            symbol: "pini_trap_run",
+            signature: .init(result: "i32", parameters: ["ptr", "ptr", "ptr", "ptr"]),
+            family: .task, lowerings: ["<entry>"]
+        ),
 
         // MARK: 阻塞等待
         BuiltinSpec(
