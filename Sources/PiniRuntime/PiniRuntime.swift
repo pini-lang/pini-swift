@@ -2455,10 +2455,15 @@ public func pini_nominal_alloc(_ size: Int64, _ typeID: Int32) -> UnsafeMutableR
 
 /// 被闭包捕获的变量槽：闭包与帧共享同一个盒。
 /// 与 `pini_nominal_alloc` 刻意不同：没有引用计数头，槽是裸的零初始化数据块，读写由发射层直接
-/// `load`/`store`（盒子本体不参与计数）。分配为 `malloc`，不释放：寿命归闭包，与闭包 env 同阶。
+/// `load`/`store`（盒子本体不参与计数）。寿命归闭包，与闭包 env 同阶，不随帧交还。
 @_cdecl("pini_slot_alloc")
 public func pini_slot_alloc(_ size: Int64) -> UnsafeMutableRawPointer? {
     guard size > 0 else { pini_panic("Pini runtime error: captured slot size must be positive") }
+    // 任务体内必须可重放：体每次进入都重跑序言，续跑靠「第 n 次进入的第 k 次取槽得同一地址」。
+    //  行不通  裸 malloc 每次给新块 ⇒ 续跑的写落进新块，而闭包 env 仍指旧块，捕获量读回旧值。
+    if _bkTaskCurrent != nil {
+        return pini_task_slot(size)
+    }
     guard let raw = malloc(Int(size)) else {
         pini_panic("Pini runtime error: captured slot allocation failed")
     }
