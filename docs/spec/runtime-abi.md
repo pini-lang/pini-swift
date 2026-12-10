@@ -64,8 +64,8 @@
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
 | 错误载荷 | `pini_cancel_error_create` `pini_error_code` `pini_error_create` `pini_error_from_enum` `pini_error_is_cancel` `pini_error_lookup` `pini_error_message` `pini_error_with_code` | 8 |
-| 陷阱帧 | `pini_trap_raise` `pini_trap_run` | 2 |
-| **合计** | | **157** |
+| 陷阱帧 | `pini_trap_run` | 1 |
+| **合计** | | **156** |
 
 ## 3. 语义约束
 

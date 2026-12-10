@@ -12,7 +12,7 @@ static _Thread_local jmp_buf *pini_trap_frame = 0;
 /// 发射层传的是全局常量，故指针在长跳之后仍然有效。
 static _Thread_local const char *pini_trap_message = 0;
 
-int32_t pini_trap_run(pini_trap_body body, void *code, void *env, void *out) {
+int32_t pini_trap_run_c(pini_trap_body body, void *code, void *env, void *out) {
     jmp_buf frame;
     // 外层帧存 volatile：长跳之后非 volatile 局部变量的值不确定，而这一层要复原它。
     jmp_buf *volatile outer = pini_trap_frame;

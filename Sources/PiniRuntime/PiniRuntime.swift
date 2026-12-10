@@ -355,6 +355,19 @@ public func pini_print_unlock() {
     _bkPrintLock.unlock()
 }
 
+/// `trapRun(body, code, env, out)` —— 生成代码的任务体壳经它跑体，体内陷阱收成该任务的 err。
+/// 转发不多留状态：长跳只跨体内部的帧，本帧在体的整个运行期一直等着返回。
+@_cdecl("pini_trap_run")
+public func pini_trap_run(
+    _ body: @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?)
+        -> Int32,
+    _ code: UnsafeMutableRawPointer?,
+    _ env: UnsafeMutableRawPointer?,
+    _ out: UnsafeMutableRawPointer?
+) -> Int32 {
+    pini_trap_run_c(body, code, env, out)
+}
+
 /// 陷阱出口：在任务体里就把消息交给 trap 帧、长跳回任务体出口，按 err 收场；
 /// 不在任务体里（初始化、收尾、宿主直调）仍写 stderr 并退出进程。
 /// 注意  先问 C 层再接：接住那条路不分配任何 Swift 对象，长跳跳过本帧因此不留悬垂。
