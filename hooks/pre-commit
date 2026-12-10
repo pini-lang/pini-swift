@@ -47,8 +47,6 @@ if [ -n "${PINI_MERGE_GATE:-}" ] || [ -e "$(git rev-parse --git-path MERGE_HEAD)
         exit 1
     fi
     PINI_CI_SKIP_BUILD=1 bash ci/run.sh || exit 1
-    # 戳记给 pre-push：同一棵树已验过，推送时不再重跑一遍容器全量。
-    git write-tree > "$(git rev-parse --git-path pini-ci-tree)"
 fi
 
 exit 0
