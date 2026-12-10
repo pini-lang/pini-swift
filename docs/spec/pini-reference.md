@@ -2804,7 +2804,7 @@ let 结果 = try (await 未来) else err:
 
 **`detach` 出口**：`detach` 的子任务不参与失败上浮。
 
-TODO(陷阱吸收) 上面这条只在「失败 = `err`」这一层成立：运行期陷阱（除零、越界、`match` 未穷尽、显式 `panic`）不是 `err`，发射通道在任务体上没有捕获点，`detach` 的任务踩到它仍以 `Pini runtime error: …` 带走整个进程；解释通道把它归成该任务的 `err`，整轮继续。卡点是四处发射点一律 `call pini_panic`，没有「写错误字 + 跳任务尾」的出口；条款（哪些故障可被分离任务吸收）与承接见 `docs/plans/2026-11-30-interpreter-backend-plan.md` 的 **任务族批次**。
+运行期陷阱（除零、越界、`match` 未穷尽、显式 `panic`）同样收进该任务的 `err`：任务体边界上有一层陷阱帧，长跳回出口按 `err` 收场，进程继续。不在任务体里踩到陷阱仍终止进程。
 
 **joinAll 聚合（fail-fast）**：
 
