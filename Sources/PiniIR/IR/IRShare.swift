@@ -157,7 +157,8 @@ extension IRExpr {
             return .inert
         // 全局常量与变量 / 字段 / 元素槽：份额在别处。
         case .stringConst, .load, .fieldGet, .enumPayloadGet,
-            .lazyRefValue, .functionValue, .cFunctionAddress:
+            .lazyRefValue, .functionValue, .cFunctionAddress,
+            .givenInstance:
             return .borrowed
         /// `Array<Char>` 的元素由数组持有（借用）；`String` 下标当场构造一个 `Char`，那是新份额。
         case .subscriptGet(let container, _, let type):
@@ -182,10 +183,6 @@ extension IRExpr {
             .stringCase, .stringSubstring, .stringSplit, .stringTrimLeft, .stringTrimRight,
             .arrayJoin, .stringConcat, .interpString, .fileRead, .lazyRefConstruct,
             .weakRefConstruct, .closureLiteral:
-            return .fresh
-        /// `using` 的取用点：每次取用都从程序级盒**复制**一份到本地（`emitGivenInstance` 分配），
-        /// 那份副本归取用方。判成借用会让副本无人归还，随调用次数线性累积。
-        case .givenInstance:
             return .fresh
         // 整块聚合里没有计数成员（`Result<I64>` 的写盘家族）：整块不记账。
         case .fileTryWrite, .fileTryAppend:

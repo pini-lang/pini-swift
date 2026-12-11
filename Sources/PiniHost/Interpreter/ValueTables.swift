@@ -210,7 +210,10 @@ final class ValueTables {
         lock.lock()
         defer { lock.unlock() }
         guard givens.indices.contains(index) else { return .null }
-        return copyValue(givens[index].value)
+        // 隐式 `using` 位交出的是默认实例本身：同一份记录，取用点写它就是写缓存。
+        // 只 retain 不复制 —— 复制会让每个调用点各拿一份，那是显式自备实例的语义。
+        retain(givens[index].value)
+        return givens[index].value
     }
 
     // MARK: - 读表

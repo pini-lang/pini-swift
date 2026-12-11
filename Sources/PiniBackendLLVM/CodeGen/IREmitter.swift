@@ -3212,8 +3212,8 @@ public final class IREmitter {
             return emitJoin(future: future, type: type, form: form)
 
         case .givenInstance(let type):
-            // 物化面的三件套：存放位 + 合成初始化函数 + 运行时取用。
-            return emitGivenInstance(type: type)
+            // 隐式 `using` 位交出的是默认实例本身（同一地址），不是它的副本。
+            return emitGivenBoxPointer(type: type)
         }
     }
 
@@ -3646,86 +3646,7 @@ public final class IREmitter {
         return (aggregate, layout.fieldSlot(of: slot))
     }
 
-    /// 默认实例的取用点：`pini_given_get(槽位, 初始化函数, 字节数)` → 盒指针，再 `memcpy` 一份到本地。
-    /// `using` 取的是实参的副本，与传参一致：盒是程序级唯一的，交给调用点的却是值，写实例自身字段
-    /// 等于改参数，只有经引用字段往下写才对所有取用点可见。字节数用过尾指针的整数形式，发两条真指令。
-    private func emitGivenInstance(type: IRType) -> IRValue {
-        guard case .nominal(let name, _) = type,
-            let aggregate = type.nominalAggregateSpelling,
-            moduleTypes.contains(where: { $0.name == name })
-        else {
-            fatalError("IREmitter: givenInstance of unknown nominal type (IRLowerer guarantees)")
-        }
-        let slot = ensureGivenSlot(type: type)
-        let initializer = ensureGivenInitializer(type: type)
-        let sizeEnd = builder.freshTemp()
-        bodyIR += builder.fmtGEP(name: sizeEnd, aggregate: aggregate, base: "null", indices: [1]) + "\n"
-        let sizeTemp = builder.freshTemp()
-        bodyIR += " \(sizeTemp) = ptrtoint ptr \(sizeEnd) to i64\n"
-        let boxed = builder.freshTemp()
-        bodyIR += " \(boxed) = call ptr @pini_given_get(ptr @\(slot), ptr @\(initializer), i64 \(sizeTemp))\n"
-        // 副本也住堆：它是取用方自己的一份（`using` 的副本语义），但会随帧外逃，不能再落栈。
-        // 只搬载荷 —— 源盒的头是未初始化内存（`pini_given_get` 不写头），连头搬会把垃圾带进
-        // 新副本的弱计数与旁表指针；头由分配器按本类型写好。
-        let local = emitNominalAllocation(aggregate: aggregate, typeID: nominalTypeID(for: type))
-        let dstPayload = builder.freshTemp()
-        bodyIR +=
-            builder.fmtGEP(
-                name: dstPayload, aggregate: aggregate, base: local, indices: [0, layout.headerSlotCount])
-            + "\n"
-        let srcPayload = builder.freshTemp()
-        bodyIR +=
-            builder.fmtGEP(
-                name: srcPayload, aggregate: aggregate, base: boxed, indices: [0, layout.headerSlotCount])
-            + "\n"
-        let headerPtr = builder.freshTemp()
-        bodyIR +=
-            builder.fmtGEP(
-                name: headerPtr, aggregate: aggregate, base: "null", indices: [0, layout.headerSlotCount])
-            + "\n"
-        let headerBytes = builder.freshTemp()
-        bodyIR += " \(headerBytes) = ptrtoint ptr \(headerPtr) to i64\n"
-        let payloadBytes = builder.freshTemp()
-        bodyIR += " \(payloadBytes) = sub i64 \(sizeTemp), \(headerBytes)\n"
-        bodyIR += " call ptr @memcpy(ptr \(dstPayload), ptr \(srcPayload), i64 \(payloadBytes))\n"
-        // 载荷按字节搬，成员的份额要补上：副本独立归还，不补就会在释放副本时把程序级盒的成员带走。
-        // 不走 `retainAggregateMembers` —— 那条只认 optional / result / tuple，对名义结构体是空动作。
-        if case .nominal(let name, _) = type,
-            let decl = moduleTypes.first(where: { $0.name == name })
-        {
-            for (index, field) in decl.fields.enumerated() {
-                let dstField = builder.freshTemp()
-                bodyIR +=
-                    builder.fmtGEP(
-                        name: dstField, aggregate: aggregate, base: local,
-                        indices: [0, layout.fieldSlot(of: index)])
-                    + "\n"
-                let value = builder.freshTemp()
-                bodyIR += builder.fmtLoad(name: value, type: field.type.llvmSpelling, ptr: dstField) + "\n"
-                switch boxFamily(of: field.type) {
-                case .container:
-                    bodyIR += " call void @pini_handle_retain(ptr \(value))\n"
-                case .nominal:
-                    if case .nominal(_, false) = field.type, let sub = ensureCopyFunction(for: field.type) {
-                        let copied = builder.freshTemp()
-                        bodyIR += " \(copied) = call ptr @\(sub)(ptr \(value))\n"
-                        bodyIR +=
-                            builder.fmtStore(value: copied, type: field.type.llvmSpelling, ptr: dstField) + "\n"
-                    } else {
-                        bodyIR += " call void @pini_nominal_retain(ptr \(value))\n"
-                    }
-                case .string:
-                    usesStringRefcount = true
-                    bodyIR += " call void @pini_str_retain(ptr \(value))\n"
-                case nil:
-                    break
-                }
-            }
-        }
-        return IRValue(llvmType: type.llvmTag, ssaName: local)
-    }
-
-    /// 默认实例的盒指针 —— 不是它的值：与 `emitGivenInstance` 只差「不做那份本地拷贝」。
+    /// 默认实例的盒指针：隐式 `using` 位交出的就是它本身，取用方与物化面指向同一处。
     /// 策略层方法会写它自己的字段（入队 / 出队），队列状态必须活过派发点那一帧；把栈上副本的地址
     /// 交给运行时，等于把队列放进随帧消失的对象里，挑选循环随后拿到悬垂指针，症状是随机错乱。
     private func emitGivenBoxPointer(type: IRType) -> IRValue {
@@ -3845,7 +3766,7 @@ public final class IREmitter {
         var valueIndex = 0
         for param in function.params {
             if param.isUsing {
-                let instance = emitGivenInstance(type: param.type)
+                let instance = emitGivenBoxPointer(type: param.type)
                 args.append("\(builder.printed(instance.llvmType)) \(instance.ssaName)")
             } else {
                 if case .string = param.type {
