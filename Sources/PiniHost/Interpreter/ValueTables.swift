@@ -253,6 +253,25 @@ final class ValueTables {
         return containers[index].items
     }
 
+    /// 容器盒的引用计数：不是容器或下标失效答 0。
+    func containerRefCount(of value: Value) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard case .collection(let index) = value, containers.indices.contains(index) else { return 0 }
+        return containers[index].count
+    }
+
+    /// 就地追加：盒独占且是列表时把元素接到末尾，答真；否则答假，调用方走复制。
+    func containerAppendInPlace(_ value: Value, element: Value) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard case .collection(let index) = value, containers.indices.contains(index),
+            containers[index].count == 1, containers[index].kind == ValueTables.kindList
+        else { return false }
+        containers[index].items.append(element)
+        return true
+    }
+
     func containerKind(_ index: Int) -> Int {
         lock.lock()
         defer { lock.unlock() }

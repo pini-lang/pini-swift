@@ -821,6 +821,18 @@ final class Dispatch {
             slots.write(
                 base + slot,
                 .tuple(labels: [nil, nil], elements: [rest, tables.adopt(.retain, on: last)]))
+        case .arrayAppendInPlace(let slot, let element, let adopt):
+            let box = slots.read(base + slot)
+            let added = adoptFrom(adopt, at: base + element)
+            if tables.containerAppendInPlace(box, element: added) { break }
+            // 盒被别名共享（或不是列表）：复制一份再接，结果写回同一槽，旧盒归还一份。
+            let shared = try arrayItems(box)
+            var grown: [Value] = []
+            grown.reserveCapacity(shared.count + 1)
+            for item in shared { grown.append(tables.adopt(.retain, on: item)) }
+            grown.append(added)
+            tables.release(box)
+            slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: grown))
         case .arrayAppend(let slot, let receiver, let element, let adopt):
             let items = try arrayItems(slots.read(base + receiver))
             var grown: [Value] = []
