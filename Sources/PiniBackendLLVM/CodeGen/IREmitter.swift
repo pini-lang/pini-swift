@@ -3688,6 +3688,40 @@ public final class IREmitter {
         let payloadBytes = builder.freshTemp()
         bodyIR += " \(payloadBytes) = sub i64 \(sizeTemp), \(headerBytes)\n"
         bodyIR += " call ptr @memcpy(ptr \(dstPayload), ptr \(srcPayload), i64 \(payloadBytes))\n"
+        // 载荷按字节搬，成员的份额要补上：副本独立归还，不补就会在释放副本时把程序级盒的成员带走。
+        // 不走 `retainAggregateMembers` —— 那条只认 optional / result / tuple，对名义结构体是空动作。
+        if case .nominal(let name, _) = type,
+            let decl = moduleTypes.first(where: { $0.name == name })
+        {
+            for (index, field) in decl.fields.enumerated() {
+                let dstField = builder.freshTemp()
+                bodyIR +=
+                    builder.fmtGEP(
+                        name: dstField, aggregate: aggregate, base: local,
+                        indices: [0, layout.fieldSlot(of: index)])
+                    + "\n"
+                let value = builder.freshTemp()
+                bodyIR += builder.fmtLoad(name: value, type: field.type.llvmSpelling, ptr: dstField) + "\n"
+                switch boxFamily(of: field.type) {
+                case .container:
+                    bodyIR += " call void @pini_handle_retain(ptr \(value))\n"
+                case .nominal:
+                    if case .nominal(_, false) = field.type, let sub = ensureCopyFunction(for: field.type) {
+                        let copied = builder.freshTemp()
+                        bodyIR += " \(copied) = call ptr @\(sub)(ptr \(value))\n"
+                        bodyIR +=
+                            builder.fmtStore(value: copied, type: field.type.llvmSpelling, ptr: dstField) + "\n"
+                    } else {
+                        bodyIR += " call void @pini_nominal_retain(ptr \(value))\n"
+                    }
+                case .string:
+                    usesStringRefcount = true
+                    bodyIR += " call void @pini_str_retain(ptr \(value))\n"
+                case nil:
+                    break
+                }
+            }
+        }
         return IRValue(llvmType: type.llvmTag, ssaName: local)
     }
 
