@@ -1691,7 +1691,8 @@ public enum IRLowerer {
                     return nil
                 }
                 return .set(element: element)
-            case "Dict" where params.count == 2:
+            // 字典的两种拼写都收：语言面写 `Dictionary<K, V>`，IR 侧的历史拼写是 `Dict<K, V>`。
+            case "Dict" where params.count == 2, "Dictionary" where params.count == 2:
                 guard let key = resolveAnnotationType(params[0], userTypes: userTypes),
                     let value = resolveAnnotationType(params[1], userTypes: userTypes)
                 else { return nil }
@@ -3469,6 +3470,34 @@ public enum IRLowerer {
             )
 
         case .genericConstruct(let typeName, let typeArgs, let arguments, let location):
+            // 空容器构造：`Array<T>()`、`Set<T>()`、`Dictionary<K, V>()` 零条目，等价于同类型的空字面量。
+            // 放在模板分派之前：内建容器名优先，用户自建同名模板压不住它。
+            if typeName == "Array" || typeName == "Set" || typeName == "Dictionary" {
+                guard arguments.isEmpty else {
+                    throw unsupported("\(typeName)() takes no arguments", at: location)
+                }
+                if typeName == "Dictionary" {
+                    guard typeArgs.count == 2,
+                        let key = resolveAnnotationType(typeArgs[0], userTypes: context.userTypes),
+                        let value = resolveAnnotationType(typeArgs[1], userTypes: context.userTypes)
+                    else {
+                        throw unsupported("Dictionary requires 2 resolvable type args", at: location)
+                    }
+                    let type = IRType.dict(key: key, value: value)
+                    return LoweredExpr(node: .dictLiteral(entries: [], type: type), type: type)
+                }
+                guard typeArgs.count == 1,
+                    let element = resolveAnnotationType(typeArgs[0], userTypes: context.userTypes)
+                else {
+                    throw unsupported("\(typeName) requires 1 resolvable type arg", at: location)
+                }
+                if typeName == "Set" {
+                    let type = IRType.set(element: element)
+                    return LoweredExpr(node: .setLiteral(elements: [], type: type), type: type)
+                }
+                let type = IRType.array(element: element)
+                return LoweredExpr(node: .arrayLiteral(elements: [], type: type), type: type)
+            }
             // `LazyRef<T>(closure)` 是内建惰性引用，不是用户泛型模板。放在模板分派之前判断，
             // 用户自建的同名 `LazyRef` 模板就压不住它 —— 内建名优先。
             if typeName == "LazyRef" {
