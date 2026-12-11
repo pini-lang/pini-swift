@@ -782,6 +782,9 @@ public func pini_given_get(
     guard let initFn else { pini_panic("Pini runtime error: given initializer is null") }
     let buf = UnsafeMutableRawPointer.allocate(
         byteCount: box.bytes, alignment: MemoryLayout<Int>.alignment)
+    // 头格写一份「永久持有」：隐式取用交出的是这个盒本身，取用方会按名义值 retain/release 它。
+    // 头不初始化（裸 allocate 是垃圾）时，那份计数从垃圾值起算，减到零就把程序级盒销毁了。
+    buf.storeBytes(of: Int32(1), toByteOffset: 0, as: Int32.self)
     let invoke = unsafeBitCast(
         initFn, to: (@convention(c) (UnsafeMutableRawPointer) -> UnsafeMutableRawPointer).self)
     _ = invoke(buf)
