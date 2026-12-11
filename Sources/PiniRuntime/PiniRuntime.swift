@@ -26,7 +26,7 @@ import PiniRuntimeC
 
 /// 份额格的原子读。独占判定只信它：裸读可能把已被减走的份额读回旧值。
 /// 对齐的 8 字节读在 arm64 / x86_64 上是单指令，故 Darwin 侧普通读即为原子读。
-@inline(__always) private func _bkShareLoad(_ cell: UnsafeMutablePointer<Int64>) -> Int64 {
+@inline(__always) private func _piniShareLoad(_ cell: UnsafeMutablePointer<Int64>) -> Int64 {
     #if canImport(Darwin)
     return cell.pointee
     #else
@@ -38,7 +38,7 @@ import PiniRuntimeC
 
 /// 份额格的原子加，返回**加完之后**的值。份额与存储引用数都按 64 位记，故两者共用本条。
 ///  注意  `OSAtomicAdd64Barrier` 与 32 位同规、答新值；`Synchronization` 的 `add` 答元组，取后一半。
-@inline(__always) private func _bkShareAdd(_ cell: UnsafeMutablePointer<Int64>, _ delta: Int64) -> Int64 {
+@inline(__always) private func _piniShareAdd(_ cell: UnsafeMutablePointer<Int64>, _ delta: Int64) -> Int64 {
     #if canImport(Darwin)
     return OSAtomicAdd64Barrier(delta, cell)
     #else
@@ -50,7 +50,7 @@ import PiniRuntimeC
 
 /// 份额格的原子比较交换：当前值等于 `expected` 时写 `desired`，答是否交换成功。
 /// 判独占与转移份额必须合成一次比较交换：分两步会让两条任务都判共享、都减，原格多记一份而永不归零。
-@inline(__always) private func _bkShareCas(
+@inline(__always) private func _piniShareCas(
     _ cell: UnsafeMutablePointer<Int64>, _ expected: Int64, _ desired: Int64
 ) -> Bool {
     #if canImport(Darwin)
@@ -66,10 +66,10 @@ import PiniRuntimeC
 /// 所有容器 box 的公共基类：携带 share count 与深拷协议。
 /// 以基类承载使 `pini_handle_*` 系列可类型无关地操作任意容器句柄（`fromOpaque` 后动态转型），
 /// 无需 IR 侧按类型分派 retain/split，也免去查三张 live 表的 O(n) 判型。
-private class _BkBox {
+private class _PiniBox {
     /// 持有此句柄的「变量槽」数目（显式 share count）。创建时为 1；别名点递增，分裂或销毁递减。
     /// 计数住独立裸内存：类属性没有稳定地址，原子族要一个能长期传的指针。
-    /// 本属性只读，一切写走 `_bkShareAdd` / `_bkShareCas`，故裸自增编不过。
+    /// 本属性只读，一切写走 `_piniShareAdd` / `_piniShareCas`，故裸自增编不过。
     let sharesCell: UnsafeMutablePointer<Int64> = {
         let cell = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
         cell.initialize(to: 1)
@@ -77,7 +77,7 @@ private class _BkBox {
     }()
 
     /// 当前份额，只读。独占断言与诊断取这里。
-    var shares: Int { Int(_bkShareLoad(sharesCell)) }
+    var shares: Int { Int(_piniShareLoad(sharesCell)) }
 
     deinit {
         sharesCell.deallocate()
@@ -85,17 +85,17 @@ private class _BkBox {
 
     /// 深拷自身用于 COW 分裂：新 box `shares == 1`，且对每个 `tag == .handle` 的
     /// 嵌套元素调用 retain（内层由此变为共享，后续内层写会再次分裂——即「递归分裂」）。
-    func cowCopy() -> _BkBox { fatalError("_BkBox.cowCopy 未实现") }
+    func cowCopy() -> _PiniBox { fatalError("_PiniBox.cowCopy 未实现") }
 }
 
 /// 活动句柄统一登记表（数组/字典/集合共用）：平衡 `pini_*_create` 的 `passRetained`。
 /// 按对象身份索引，增删都是常数时间；表长等于活跃句柄数，若用列表则每次释放要线性扫描而退化成平方。
 /// 建句柄与释放句柄都可能落在任一任务线程，故表的增删由 `_liveHandlesLock` 守护；释放动作在锁外做。
-nonisolated(unsafe) private var _liveHandles: [ObjectIdentifier: Unmanaged<_BkBox>] = [:]
+nonisolated(unsafe) private var _liveHandles: [ObjectIdentifier: Unmanaged<_PiniBox>] = [:]
 private let _liveHandlesLock = NSLock()
 
 /// 登记新建 box，返回其不透明句柄。
-private func _bkRegister(_ box: _BkBox) -> UnsafeMutableRawPointer {
+private func _piniRegister(_ box: _PiniBox) -> UnsafeMutableRawPointer {
     let u = Unmanaged.passRetained(box)
     _liveHandlesLock.lock()
     _liveHandles[ObjectIdentifier(box)] = u
@@ -106,10 +106,10 @@ private func _bkRegister(_ box: _BkBox) -> UnsafeMutableRawPointer {
 /// 递减句柄的 share count；归零则先摘出登记表、再 release（release 触发 `deinit`，会递归回到本函数）。
 /// 先摘出使递归修改落在数组访问之外，不触发独占性冲突。
 /// 计数走原子，减一与判零是同一次操作；不查在册：同一句柄释放两次，第二次读的是已回收的盒。
-private func _bkReleaseShare(_ h: UnsafeMutableRawPointer?) {
+private func _piniReleaseShare(_ h: UnsafeMutableRawPointer?) {
     guard let h else { return }
-    let box = Unmanaged<_BkBox>.fromOpaque(h).takeUnretainedValue()
-    guard _bkShareAdd(box.sharesCell, -1) <= 0 else { return }
+    let box = Unmanaged<_PiniBox>.fromOpaque(h).takeUnretainedValue()
+    guard _piniShareAdd(box.sharesCell, -1) <= 0 else { return }
     // 摘出在锁内、释放在锁外：release 触发的 deinit 会递归回到这里，持锁递归必自锁。
     _liveHandlesLock.lock()
     let removed = _liveHandles.removeValue(forKey: ObjectIdentifier(box))
@@ -119,35 +119,35 @@ private func _bkReleaseShare(_ h: UnsafeMutableRawPointer?) {
 
 /// 元素 box 内容若为可计数引用（嵌套句柄或字符串），递增其计数；供 `cowCopy` 用：字节复制会让两个
 /// 容器持有同一内层值，必须计入共享。`.str` 与 `.handle` 同走这一条通道，差别只在计数住在哪
-/// （容器在 `_BkBox.shares`，字符串在自己的头格）；常量串的 retain 是无操作，故不必分辨。
-private func _bkRetainIfHandle(_ elemBox: UnsafeRawPointer, _ tag: Int32) {
-    if _BkTag(rawValue: tag) == .str {
+/// （容器在 `_PiniBox.shares`，字符串在自己的头格）；常量串的 retain 是无操作，故不必分辨。
+private func _piniRetainIfHandle(_ elemBox: UnsafeRawPointer, _ tag: Int32) {
+    if _PiniTag(rawValue: tag) == .str {
         pini_str_retain(elemBox.load(as: UnsafeMutablePointer<CChar>?.self))
         return
     }
-    guard _BkTag(rawValue: tag) == .handle else { return }
+    guard _PiniTag(rawValue: tag) == .handle else { return }
     let inner = elemBox.load(as: UnsafeMutableRawPointer?.self)
     guard let inner else { return }
-    _ = _bkShareAdd(Unmanaged<_BkBox>.fromOpaque(inner).takeUnretainedValue().sharesCell, 1)
+    _ = _piniShareAdd(Unmanaged<_PiniBox>.fromOpaque(inner).takeUnretainedValue().sharesCell, 1)
 }
 
 /// 元素 box 内容若为可计数引用（嵌套句柄或字符串），递减其计数（供 `deinit` / `releaseAllElements`）。
 /// `tag` 必须与 box 内容一致：`.str` 与 `.handle` 记在不同计数上，错 tag 会让两族的计数互串。
-private func _bkReleaseIfHandle(_ elemBox: UnsafeRawPointer, _ tag: Int32) {
-    if _BkTag(rawValue: tag) == .str {
+private func _piniReleaseIfHandle(_ elemBox: UnsafeRawPointer, _ tag: Int32) {
+    if _PiniTag(rawValue: tag) == .str {
         pini_str_release(elemBox.load(as: UnsafeMutablePointer<CChar>?.self))
         return
     }
-    if _BkTag(rawValue: tag) == .char {
+    if _PiniTag(rawValue: tag) == .char {
         pini_char_release(elemBox.load(as: Int64.self))
         return
     }
-    guard _BkTag(rawValue: tag) == .handle else { return }
-    _bkReleaseShare(elemBox.load(as: UnsafeMutableRawPointer?.self))
+    guard _PiniTag(rawValue: tag) == .handle else { return }
+    _piniReleaseShare(elemBox.load(as: UnsafeMutableRawPointer?.self))
 }
 
 /// 分配并 memcpy 一个元素 box（运行时拥有，稳定指针）。
-private func _bkAllocBox(_ src: UnsafeRawPointer, _ bytes: Int) -> UnsafeMutableRawPointer {
+private func _piniAllocBox(_ src: UnsafeRawPointer, _ bytes: Int) -> UnsafeMutableRawPointer {
     let buf = UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: MemoryLayout<Int>.alignment)
     buf.copyMemory(from: src, byteCount: bytes)
     return buf
@@ -156,14 +156,14 @@ private func _bkAllocBox(_ src: UnsafeRawPointer, _ bytes: Int) -> UnsafeMutable
 /// 写入前确保句柄独占：`shares <= 1` 原样返回；否则分裂出深拷副本并返回**新句柄**。
 ///
 /// 调用方（codegen 或运行时 `set`）**必须**使用返回值替换原句柄槽，否则写入会落在旧 box 上。
-private func _bkEnsureUnique(_ h: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
-    let box = Unmanaged<_BkBox>.fromOpaque(h).takeUnretainedValue()
+private func _piniEnsureUnique(_ h: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
+    let box = Unmanaged<_PiniBox>.fromOpaque(h).takeUnretainedValue()
     // 判独占与转移份额合成一次比较交换：分两步会让两条任务都判共享、都减，原格多记一份
     while true {
-        let current = _bkShareLoad(box.sharesCell)
+        let current = _piniShareLoad(box.sharesCell)
         if current <= 1 { return h }
-        if _bkShareCas(box.sharesCell, current, current - 1) {
-            return _bkRegister(box.cowCopy())
+        if _piniShareCas(box.sharesCell, current, current - 1) {
+            return _piniRegister(box.cowCopy())
         }
     }
 }
@@ -171,12 +171,12 @@ private func _bkEnsureUnique(_ h: UnsafeMutableRawPointer) -> UnsafeMutableRawPo
 /// 数组元素存储——可由多个数组 box 共享的槽表；长度不在这里，而在 box 的 `count` 上（容量可大于长度）。
 /// 独立成层是为 `append`：契约要求产出新数组、输入不变，而发射形态 append → destroy(旧) → store(新)
 /// 当场丢弃旧句柄 ⇒ 深拷退化成二次方；`refs == 1` 就地增长，否则深拷。对外函数均经 `@_cdecl` 导出 C ABI。
-private final class _BkArrayStorage {
+private final class _PiniArrayStorage {
     /// 装箱-raw 存储：每槽是一个由本存储拥有的堆 box（`UnsafeMutableRawPointer`），box 内 memcpy 存元素
     /// 原始字节 ⇒ 对元素类型无关，宽度由 codegen 的 `elemBytes` 传入。元素 box 的生命周期由本存储持有，
     /// 最后一个持有者离开时经 `releaseAllElements` 统一释放。
     var elements: [UnsafeMutableRawPointer?]
-    /// 每槽内容的类型标签（与 `_BkTag` 对齐）。COW 深拷时据此识别嵌套句柄元素
+    /// 每槽内容的类型标签（与 `_PiniTag` 对齐）。COW 深拷时据此识别嵌套句柄元素
     /// 并递增其 share count——否则字节复制会让两个数组共享同一内层句柄，
     /// 而内层写因 `shares == 1` 原地生效，污染另一侧（嵌套 COW 的关键）。
     var tags: [Int32]
@@ -187,8 +187,8 @@ private final class _BkArrayStorage {
     ///  注意  其它 tag 的槽不看这两个字段；`nil` 表示「这个数组没有聚合元素」。
     var elementRetain: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
     var elementRelease: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
-    /// 持有本存储的 **box 数**（由 `_BkArrayBox` 的初始化器与反初始化器成对增减）。
-    /// 计数住独立裸内存，理由同 `_BkBox.sharesCell`；本属性只读，一切写走 `_bkShareAdd`。
+    /// 持有本存储的 **box 数**（由 `_PiniArrayBox` 的初始化器与反初始化器成对增减）。
+    /// 计数住独立裸内存，理由同 `_PiniBox.sharesCell`；本属性只读，一切写走 `_piniShareAdd`。
     ///  行不通  不借 ARC / `isKnownUniquelyReferenced` 判定，要的是一个能被判据数出来的计数。
     let refsCell: UnsafeMutablePointer<Int64> = {
         let cell = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
@@ -197,7 +197,7 @@ private final class _BkArrayStorage {
     }()
 
     /// 当前持有本存储的 box 数，只读。独占断言与诊断取这里。
-    var refs: Int { Int(_bkShareLoad(refsCell)) }
+    var refs: Int { Int(_piniShareLoad(refsCell)) }
 
     deinit {
         refsCell.deallocate()
@@ -226,16 +226,16 @@ private final class _BkArrayStorage {
     /// 深拷前 `count` 个槽成一块**新存储**（COW 分裂 / 共享路专用）。
     /// 与 `grow` 的分工：这里**必须**为每个元素重新分配 box —— 两块存储将各自拥有它们，
     /// 一侧释放不得动到另一侧的槽；并对 `tag == .handle` 的嵌套元素 retain 一份（配对 `deinit`）。
-    func deepCopy(count: Int) -> _BkArrayStorage {
+    func deepCopy(count: Int) -> _PiniArrayStorage {
         let n = max(count, 0)
-        let copy = _BkArrayStorage(capacity: n)
+        let copy = _PiniArrayStorage(capacity: n)
         copy.elementRetain = elementRetain
         copy.elementRelease = elementRelease
         for i in 0..<n {
             copy.tags[i] = tags[i]
             copy.widths[i] = widths[i]
             guard let src = elements[i], widths[i] > 0 else { continue }
-            copy.elements[i] = _bkAllocBox(src, widths[i])
+            copy.elements[i] = _piniAllocBox(src, widths[i])
             copy.retainElement(src, tag: tags[i])
         }
         return copy
@@ -244,19 +244,19 @@ private final class _BkArrayStorage {
     /// 归还一格元素的份额：聚合按登记的钩子逐成员归还，其余按 tag 分派。
     ///  注意  与 `retainElement` 成对 —— 两侧都走这一对入口，才不会一边逐成员保留、一边按标量释放。
     func releaseElement(_ box: UnsafeMutableRawPointer, tag: Int32) {
-        if _BkTag(rawValue: tag) == .aggregate {
+        if _PiniTag(rawValue: tag) == .aggregate {
             elementRelease?(box)
         } else {
-            _bkReleaseIfHandle(box, tag)
+            _piniReleaseIfHandle(box, tag)
         }
     }
 
     /// 保留一格元素的份额：聚合逐成员保留，其余按 tag 分派（深拷复制字节时要靠这一步）。
     func retainElement(_ box: UnsafeMutableRawPointer, tag: Int32) {
-        if _BkTag(rawValue: tag) == .aggregate {
+        if _PiniTag(rawValue: tag) == .aggregate {
             elementRetain?(box)
         } else {
-            _bkRetainIfHandle(box, tag)
+            _piniRetainIfHandle(box, tag)
         }
     }
 
@@ -272,10 +272,10 @@ private final class _BkArrayStorage {
     }
 }
 
-/// 数组句柄背后的真实存储：**长度**（`count`）+ 一块（可与兄弟 box 共享的）`_BkArrayStorage`。
-private final class _BkArrayBox: _BkBox {
+/// 数组句柄背后的真实存储：**长度**（`count`）+ 一块（可与兄弟 box 共享的）`_PiniArrayStorage`。
+private final class _PiniArrayBox: _PiniBox {
     /// 元素存储。 注意  可与 `append` 产出的兄弟 box **共享**（`refs > 1`）⇒ 写入前须先分裂。
-    var storage: _BkArrayStorage
+    var storage: _PiniArrayStorage
     /// 本数组的**长度**（元素个数）。
     ///  注意  与 `storage.elements.count`（**容量**）不是一回事：容量可因追加而更大，也可被更长的
     /// 兄弟 box 共享 ⇒ 一切越界判定（get / set / ensure_unique_at）**只认本字段**。
@@ -283,41 +283,41 @@ private final class _BkArrayBox: _BkBox {
 
     init(count: Int) {
         let n = max(count, 0)
-        storage = _BkArrayStorage(capacity: n)
+        storage = _PiniArrayStorage(capacity: n)
         self.count = n
-        _ = _bkShareAdd(storage.refsCell, 1)
+        _ = _piniShareAdd(storage.refsCell, 1)
     }
 
     /// 承接一块已有存储（追加的就地增长路径 · 深拷之后的绑定）。
     ///  注意  与 `init(count:)` 同规：**初始化即计入一份 `refs`**，与 `deinit` 成对。
-    init(reusing storage: _BkArrayStorage, count: Int) {
+    init(reusing storage: _PiniArrayStorage, count: Int) {
         self.storage = storage
         self.count = count
-        _ = _bkShareAdd(storage.refsCell, 1)
+        _ = _piniShareAdd(storage.refsCell, 1)
     }
 
-    override func cowCopy() -> _BkBox {
-        _BkArrayBox(reusing: storage.deepCopy(count: count), count: count)
+    override func cowCopy() -> _PiniBox {
+        _PiniArrayBox(reusing: storage.deepCopy(count: count), count: count)
     }
 
     deinit {
-        guard _bkShareAdd(storage.refsCell, -1) <= 0 else { return }
+        guard _piniShareAdd(storage.refsCell, -1) <= 0 else { return }
         storage.releaseAllElements()
     }
 }
 
 /// 写入前确保 box 的元素存储独占：共享（`refs > 1`）则深拷一块私有存储并就地换装。
-/// 与 `_bkEnsureUnique`（变量槽别名）是两件事：那层管「同一句柄被两个槽持有」，这层管「`append` 产出的
+/// 与 `_piniEnsureUnique`（变量槽别名）是两件事：那层管「同一句柄被两个槽持有」，这层管「`append` 产出的
 /// 新容器与输入共享同一块存储」。缺任一层就会出现「改一个数组、另一个跟着变」；句柄不换，调用方仍有效。
-private func _bkArraySplitStorage(_ box: _BkArrayBox) {
+private func _piniArraySplitStorage(_ box: _PiniArrayBox) {
     guard box.storage.refs > 1 else { return }
     let old = box.storage
     let fresh = old.deepCopy(count: box.count)
-    _ = _bkShareAdd(fresh.refsCell, 1)
+    _ = _piniShareAdd(fresh.refsCell, 1)
     box.storage = fresh
     // 两条任务各持一个共享同一存储的 box 时会同时走到这里：减一与判零同一次操作，
     // 归零说明旧存储再无持有者，元素须在这里归还，否则两块副本各自以为还有人在管
-    guard _bkShareAdd(old.refsCell, -1) > 0 else {
+    guard _piniShareAdd(old.refsCell, -1) > 0 else {
         old.releaseAllElements()
         return
     }
@@ -328,7 +328,7 @@ private func _bkArraySplitStorage(_ box: _BkArrayBox) {
 /// 运行时致命错误：消息写到 stderr，进程以退出码 1 终止（解释器通道同码）。
 /// `exit` 会 flush 标准流 ⇒ 陷阱之前的输出必然落地；`abort` 不 flush；`PINI_PANIC_ABORT` 非空时改走它。
 /// stderr 在 Glibc 里是可变全局量，直接引用按共享可变状态判错 ⇒ 走 `write(2, …)`，绕开 stdio 的全局表。
-private func _bkWriteStderr(_ text: String) {
+private func _piniWriteStderr(_ text: String) {
     var bytes = Array(text.utf8)
     bytes.withUnsafeMutableBufferPointer { buf in
         guard let base = buf.baseAddress else { return }
@@ -343,16 +343,16 @@ private func _bkWriteStderr(_ text: String) {
 
 /// 打印语句的独占门：一次 `print` 的多段 `printf` 必须连成一段，否则并发下两行的字节会互相插进去。
 /// 可重入：聚合值打印是递归的，求值期间的用户代码也可能再打印。
-private let _bkPrintLock = NSRecursiveLock()
+private let _piniPrintLock = NSRecursiveLock()
 
 @_cdecl("pini_print_lock")
 public func pini_print_lock() {
-    _bkPrintLock.lock()
+    _piniPrintLock.lock()
 }
 
 @_cdecl("pini_print_unlock")
 public func pini_print_unlock() {
-    _bkPrintLock.unlock()
+    _piniPrintLock.unlock()
 }
 
 /// `trapRun(body, code, env, out)` —— 生成代码的任务体壳经它跑体，体内陷阱收成该任务的 err。
@@ -377,8 +377,8 @@ public func pini_panic(_ msg: UnsafePointer<CChar>?) -> Never {
         // 接住即长跳，这一句到不了；写出来只为给 `Never` 一个出口。
         exit(1)
     }
-    if let msg { _bkWriteStderr(String(cString: msg)) }
-    _bkWriteStderr("\n")
+    if let msg { _piniWriteStderr(String(cString: msg)) }
+    _piniWriteStderr("\n")
     if let flag = getenv("PINI_PANIC_ABORT"), flag.pointee != 0 {
         abort()
     }
@@ -393,7 +393,7 @@ public func pini_panic(_ msg: UnsafePointer<CChar>?) -> Never {
 @_cdecl("pini_handle_retain")
 public func pini_handle_retain(_ h: UnsafeMutableRawPointer?) {
     guard let h else { return }
-    _ = _bkShareAdd(Unmanaged<_BkBox>.fromOpaque(h).takeUnretainedValue().sharesCell, 1)
+    _ = _piniShareAdd(Unmanaged<_PiniBox>.fromOpaque(h).takeUnretainedValue().sharesCell, 1)
 }
 
 /// 写入前的独占化：共享则深拷分裂并返回**新句柄**，独占则原样返回。
@@ -401,20 +401,20 @@ public func pini_handle_retain(_ h: UnsafeMutableRawPointer?) {
 @_cdecl("pini_handle_ensure_unique")
 public func pini_handle_ensure_unique(_ h: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {
     guard let h else { return nil }
-    return _bkEnsureUnique(h)
+    return _piniEnsureUnique(h)
 }
 
 /// 嵌套写路径的中间层独占化：确保 `parent[i]` 处的嵌套句柄独占，并就地更新父槽。
-/// 不能拆成 ensure_unique + `pini_array_set`：后者会 `_bkReleaseIfHandle(old)` 再递减一次同一份 share，
+/// 不能拆成 ensure_unique + `pini_array_set`：后者会 `_piniReleaseIfHandle(old)` 再递减一次同一份 share，
 /// 导致内层提前回收。故只改写句柄字节、不释放旧句柄；前置条件是 `parent` 已独占，违反即 panic 暴露缺陷。
 @_cdecl("pini_array_ensure_unique_at")
 public func pini_array_ensure_unique_at(_ arr: UnsafeMutableRawPointer?, _ i: Int32) -> UnsafeMutableRawPointer? {
     guard let arr else { return nil }
-    let box = Unmanaged<_BkArrayBox>.fromOpaque(arr).takeUnretainedValue()
+    let box = Unmanaged<_PiniArrayBox>.fromOpaque(arr).takeUnretainedValue()
     guard box.shares <= 1 else {
         pini_panic("Pini runtime error: pini_array_ensure_unique_at requires a unique parent handle (shares=\(box.shares))")
     }
-    _bkArraySplitStorage(box)
+    _piniArraySplitStorage(box)
     let idx = Int(i)
     guard idx >= 0, idx < box.count else {
         pini_panic("Pini runtime error: array index \(idx) out of bounds (size \(box.count))")
@@ -422,12 +422,12 @@ public func pini_array_ensure_unique_at(_ arr: UnsafeMutableRawPointer?, _ i: In
     guard let slot = box.storage.elements[idx] else {
         pini_panic("Pini runtime error: array element \(idx) is uninitialized")
     }
-    guard _BkTag(rawValue: box.storage.tags[idx]) == .handle else {
+    guard _PiniTag(rawValue: box.storage.tags[idx]) == .handle else {
         pini_panic("Pini runtime error: array element \(idx) is not a nested container handle")
     }
     let old = slot.load(as: UnsafeMutableRawPointer.self)
-    let new = _bkEnsureUnique(old)
-    // `_bkEnsureUnique` 已把本槽的 share 转移给 new，故仅改写字节、不再 release old。
+    let new = _piniEnsureUnique(old)
+    // `_piniEnsureUnique` 已把本槽的 share 转移给 new，故仅改写字节、不再 release old。
     if new != old { slot.storeBytes(of: new, as: UnsafeMutableRawPointer.self) }
     return new
 }
@@ -436,20 +436,20 @@ public func pini_array_ensure_unique_at(_ arr: UnsafeMutableRawPointer?, _ i: In
 @_cdecl("pini_handle_shares")
 public func pini_handle_shares(_ h: UnsafeMutableRawPointer?) -> Int32 {
     guard let h else { return 0 }
-    return Int32(Unmanaged<_BkBox>.fromOpaque(h).takeUnretainedValue().shares)
+    return Int32(Unmanaged<_PiniBox>.fromOpaque(h).takeUnretainedValue().shares)
 }
 
 /// 释放一份 share（归零则回收）。三个类型化 `pini_*_destroy` 均委托至此。
 /// 与 `pini_handle_retain` 成对；多减一次就是双释放，这里不查在册。
 @_cdecl("pini_handle_release")
 public func pini_handle_release(_ h: UnsafeMutableRawPointer?) {
-    _bkReleaseShare(h)
+    _piniReleaseShare(h)
 }
 
 /// 创建长度为 `len` 的数组，返回不透明句柄。
 @_cdecl("pini_array_create")
 public func pini_array_create(_ len: Int32) -> UnsafeMutableRawPointer {
-    return _bkRegister(_BkArrayBox(count: Int(len)))
+    return _piniRegister(_PiniArrayBox(count: Int(len)))
 }
 
 /// 给数组登记聚合元素的成员钩子：深拷时逐成员保留、销毁时逐成员归还。
@@ -462,7 +462,7 @@ public func pini_array_set_element_hooks(
     _ release: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
 ) {
     guard let arr else { return }
-    let box = Unmanaged<_BkArrayBox>.fromOpaque(arr).takeUnretainedValue()
+    let box = Unmanaged<_PiniArrayBox>.fromOpaque(arr).takeUnretainedValue()
     box.storage.elementRetain = retain
     box.storage.elementRelease = release
 }
@@ -471,7 +471,7 @@ public func pini_array_set_element_hooks(
 @_cdecl("pini_array_len")
 public func pini_array_len(_ arr: UnsafeMutableRawPointer?) -> Int32 {
     guard let arr else { return 0 }
-    let box = Unmanaged<_BkArrayBox>.fromOpaque(arr).takeUnretainedValue()
+    let box = Unmanaged<_PiniArrayBox>.fromOpaque(arr).takeUnretainedValue()
     return Int32(box.count)
 }
 
@@ -481,7 +481,7 @@ public func pini_array_len(_ arr: UnsafeMutableRawPointer?) -> Int32 {
 @_cdecl("pini_array_get")
 public func pini_array_get(_ arr: UnsafeMutableRawPointer?, _ i: Int32) -> UnsafeMutableRawPointer {
     guard let arr else { pini_panic("Pini runtime error: array handle is null") }
-    let box = Unmanaged<_BkArrayBox>.fromOpaque(arr).takeUnretainedValue()
+    let box = Unmanaged<_PiniArrayBox>.fromOpaque(arr).takeUnretainedValue()
     let idx = Int(i)
     guard idx >= 0, idx < box.count else {
         pini_panic("Pini runtime error: array index \(idx) out of bounds (size \(box.count))")
@@ -501,13 +501,13 @@ public func pini_array_set_unsafe(
     _ elemBytes: Int32, _ elemTag: Int32
 ) -> UnsafeMutableRawPointer? {
     guard let arr else {
-        _bkReleaseIfHandle(src, elemTag)
+        _piniReleaseIfHandle(src, elemTag)
         return nil
     }
-    let target = _bkEnsureUnique(arr)
-    let box = Unmanaged<_BkArrayBox>.fromOpaque(target).takeUnretainedValue()
+    let target = _piniEnsureUnique(arr)
+    let box = Unmanaged<_PiniArrayBox>.fromOpaque(target).takeUnretainedValue()
     //  重要  两层分裂都必须在写入**之前**：一层管变量槽别名（上一行），一层管容器存储共享（本行）。
-    _bkArraySplitStorage(box)
+    _piniArraySplitStorage(box)
     let idx = Int(i)
     guard idx >= 0, idx < box.count else {
         pini_panic("Pini runtime error: array index \(idx) out of bounds (size \(box.count))")
@@ -518,14 +518,14 @@ public func pini_array_set_unsafe(
         box.storage.releaseElement(old, tag: box.storage.tags[idx])
         old.deallocate()
     }
-    box.storage.elements[idx] = _bkAllocBox(src, n)
+    box.storage.elements[idx] = _piniAllocBox(src, n)
     box.storage.tags[idx] = elemTag
     box.storage.widths[idx] = n
     return target
 }
 
 /// 追加一个元素，返回新数组（调用方须用返回值替换原句柄）；输入与其内容不受影响，空句柄视作空数组。
-/// 与 `pini_array_set` 分工：后者写既有容器（写前必分裂），前者产出新容器，故须补 `_bkArraySplitStorage`。
+/// 与 `pini_array_set` 分工：后者写既有容器（写前必分裂），前者产出新容器，故须补 `_piniArraySplitStorage`。
 /// 份额：新数组接管 `src` 那一份，本入口只搬字节、不 retain；别名那份由发射层补。
 @_cdecl("pini_array_append")
 public func pini_array_append_unsafe(
@@ -537,7 +537,7 @@ public func pini_array_append_unsafe(
         pini_panic(
             "Pini runtime error: pini_array_append needs a positive element width (from the codegen element ABI)")
     }
-    let source = arr.map { Unmanaged<_BkArrayBox>.fromOpaque($0).takeUnretainedValue() }
+    let source = arr.map { Unmanaged<_PiniArrayBox>.fromOpaque($0).takeUnretainedValue() }
     let count = source?.count ?? 0
     // 分岔点：存储独占（`refs == 1`）⇒ 就地增长，旧元素一个都不动，只有追加那格新分配（容量不足则倍增）
     // ⇒ 单次摊销 O(1)。判据不是「长度 == 容量」：容量可更大，那些槽仍由本存储拥有，故先释放该格旧内容。
@@ -549,14 +549,14 @@ public func pini_array_append_unsafe(
             storage.releaseElement(old, tag: storage.tags[count])
             old.deallocate()
         }
-        storage.elements[count] = _bkAllocBox(src, width)
+        storage.elements[count] = _piniAllocBox(src, width)
         storage.tags[count] = elemTag
         storage.widths[count] = width
-        return _bkRegister(_BkArrayBox(reusing: storage, count: count + 1))
+        return _piniRegister(_PiniArrayBox(reusing: storage, count: count + 1))
     }
     // 存储被共享（或输入为空句柄）：走逐元素深拷那条路 —— 新数组拿到一块**自己独占**的存储，
     // 与输入侧互不相干（语义与改动前逐字相同；重复此路也不构成二次方，因为每次只增一格）。
-    let grown = _BkArrayBox(count: count + 1)
+    let grown = _PiniArrayBox(count: count + 1)
     if let source {
         grown.storage.elementRetain = source.storage.elementRetain
         grown.storage.elementRelease = source.storage.elementRelease
@@ -564,21 +564,21 @@ public func pini_array_append_unsafe(
             grown.storage.tags[i] = source.storage.tags[i]
             grown.storage.widths[i] = source.storage.widths[i]
             guard let elem = source.storage.elements[i], source.storage.widths[i] > 0 else { continue }
-            grown.storage.elements[i] = _bkAllocBox(elem, source.storage.widths[i])
+            grown.storage.elements[i] = _piniAllocBox(elem, source.storage.widths[i])
             grown.storage.retainElement(elem, tag: source.storage.tags[i])
         }
     }
-    grown.storage.elements[count] = _bkAllocBox(src, width)
+    grown.storage.elements[count] = _piniAllocBox(src, width)
     grown.storage.tags[count] = elemTag
     grown.storage.widths[count] = width
-    return _bkRegister(grown)
+    return _piniRegister(grown)
 }
 
 /// 释放数组句柄的一份 share；归零才真正回收，并按元素 tag 逐格归还。
 /// 与兄弟数组共享元素存储时，归还推迟到最后一个持有者离开。
 @_cdecl("pini_array_destroy")
 public func pini_array_destroy(_ arr: UnsafeMutableRawPointer?) {
-    _bkReleaseShare(arr)
+    _piniReleaseShare(arr)
 }
 
 // MARK: - 懒加载引用语义（LazyRef，LLVM 端：once 锁 + 缓存）
@@ -586,7 +586,7 @@ public func pini_array_destroy(_ arr: UnsafeMutableRawPointer?) {
 /// LazyRef 的引用语义承载：闭包 code/env + 元素类型 + once 锁 + 缓存 box，惰性物化恰一次、地址稳定。
 /// 闭包调用走 codegen 的类型特化 wrapper（统一 `ptr` 返回，规避 I32/F64/指针的返回寄存器差异），
 /// 运行时取回后 memcpy 到堆缓存。不参与 COW 分裂、复制共享同一 box，生命周期由 `pini_runtime_cleanup` 兜底。
-private final class _BkLazyRefBox: _BkBox {
+private final class _PiniLazyRefBox: _PiniBox {
     let wrapper: UnsafeMutableRawPointer?
     let code: UnsafeMutableRawPointer?
     let env: UnsafeMutableRawPointer?
@@ -624,8 +624,8 @@ public func pini_lazyref_create(
     _ elemBytes: Int32,
     _ elemTag: Int32
 ) -> UnsafeMutableRawPointer {
-    return _bkRegister(
-        _BkLazyRefBox(
+    return _piniRegister(
+        _PiniLazyRefBox(
             wrapper: wrapper, code: code, env: env,
             elemBytes: Int(elemBytes), elemTag: elemTag))
 }
@@ -635,7 +635,7 @@ public func pini_lazyref_create(
 @_cdecl("pini_lazyref_value")
 public func pini_lazyref_value(_ h: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer {
     guard let h else { pini_panic("Pini runtime error: lazyref handle is null") }
-    let box = Unmanaged<_BkLazyRefBox>.fromOpaque(h).takeUnretainedValue()
+    let box = Unmanaged<_PiniLazyRefBox>.fromOpaque(h).takeUnretainedValue()
     box.lock.lock()
     defer { box.lock.unlock() }
     if let c = box.cached { return c }
@@ -657,14 +657,14 @@ public func pini_lazyref_value(_ h: UnsafeMutableRawPointer?) -> UnsafeMutableRa
 /// 循环里反复创建会累积到退出。
 @_cdecl("pini_lazyref_destroy")
 public func pini_lazyref_destroy(_ h: UnsafeMutableRawPointer?) {
-    _bkReleaseShare(h)
+    _piniReleaseShare(h)
 }
 
 // MARK: - 弱引用（WeakRef，LLVM 端：对象头旁表 + 存活标记）
 
 /// 一个对象的弱引用旁表：存活标记由名义箱归零时改写，读取只问这一个布尔。
 /// 表随对象首次被弱引用时建，进程期内不回收 —— 与 LazyRef 句柄同一条边界，回收时机留给运行时替换。
-private final class _BkWeakEntry {
+private final class _PiniWeakEntry {
     let object: UnsafeMutableRawPointer
     private let lock = NSLock()
     private var alive = true
@@ -687,12 +687,12 @@ private final class _BkWeakEntry {
 }
 
 /// 安装旁表指针的全局锁：两个线程同时给同一对象建表时只留一份。
-private let _bkWeakTableLock = NSLock()
+private let _piniWeakTableLock = NSLock()
 
-private final class _BkWeakRefBox: _BkBox {
-    let entry: _BkWeakEntry
+private final class _PiniWeakRefBox: _PiniBox {
+    let entry: _PiniWeakEntry
 
-    init(entry: _BkWeakEntry) {
+    init(entry: _PiniWeakEntry) {
         self.entry = entry
     }
 }
@@ -702,42 +702,42 @@ private final class _BkWeakRefBox: _BkBox {
 @_cdecl("pini_weak_create")
 public func pini_weak_create(_ object: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer {
     guard let object else { pini_panic("Pini runtime error: weak target is null") }
-    _bkWeakTableLock.lock()
+    _piniWeakTableLock.lock()
     let slot = object.advanced(by: 16).assumingMemoryBound(to: UInt.self)
     var raw = slot.pointee
     if raw == 0 {
-        let entry = _BkWeakEntry(object: object)
+        let entry = _PiniWeakEntry(object: object)
         raw = UInt(bitPattern: Unmanaged.passRetained(entry).toOpaque())
         slot.pointee = raw
     }
-    _bkWeakTableLock.unlock()
+    _piniWeakTableLock.unlock()
     guard let pointer = UnsafeMutableRawPointer(bitPattern: raw) else {
         pini_panic("Pini runtime error: weak table pointer is null")
     }
-    let entry = Unmanaged<_BkWeakEntry>.fromOpaque(pointer).takeUnretainedValue()
-    return _bkRegister(_BkWeakRefBox(entry: entry))
+    let entry = Unmanaged<_PiniWeakEntry>.fromOpaque(pointer).takeUnretainedValue()
+    return _piniRegister(_PiniWeakRefBox(entry: entry))
 }
 
 /// 读弱引用：目标存活答对象指针，已销毁答空指针。调用方把非空结果包成 `some` 并留一份计数。
 @_cdecl("pini_weak_value")
 public func pini_weak_value(_ h: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {
     guard let h else { return nil }
-    let box = Unmanaged<_BkWeakRefBox>.fromOpaque(h).takeUnretainedValue()
+    let box = Unmanaged<_PiniWeakRefBox>.fromOpaque(h).takeUnretainedValue()
     return box.entry.liveObject()
 }
 
 /// 释放弱引用句柄的一份 share；旁表本身随对象或进程存活，不在本入口回收。
 @_cdecl("pini_weak_destroy")
 public func pini_weak_destroy(_ h: UnsafeMutableRawPointer?) {
-    _bkReleaseShare(h)
+    _piniReleaseShare(h)
 }
 
 // MARK: - 默认实例取用（契约 §2.46）
 
 /// 「某类型的默认实例」的存放位盒。
-/// 与 `_BkLazyRefBox` 的差别只在持有物：那边持 wrapper/code/env（一个闭包的调用面），这边只需要
+/// 与 `_PiniLazyRefBox` 的差别只在持有物：那边持 wrapper/code/env（一个闭包的调用面），这边只需要
 /// `initFn` 与字节数——「谁来跑各字段初值」由发射层合成的具名函数承担；锁与缓存同形（语义要求相同）。
-private final class _BkGivenSlotBox {
+private final class _PiniGivenSlotBox {
     let initFn: UnsafeMutableRawPointer?
     let bytes: Int
     let lock = NSLock()
@@ -752,11 +752,11 @@ private final class _BkGivenSlotBox {
 /// 保护「判空 + 建盒 + 写 slot」这一段的全局锁。
 /// 必须是独立于盒内锁的第二级：两个线程同时看到空 slot 会各建一个盒，同一类型就物化出两个实例、
 /// 地址不稳定，而地址稳定是契约语义。建盒之后物化仍归盒内锁管（那才是「恰一次」的地方）。
-private let _bkGivenSlotLock = NSLock()
+private let _piniGivenSlotLock = NSLock()
 
 /// 取某类型的默认实例：`slot` 是发射层定义的静态全局（`@__given_<T>`），首调时由 `initFn` 写入初值，
 /// 此后永远返回同一地址。`init_fn` 的 ABI 为 `ptr (ptr out) -> ptr`：运行时把分配好的输出缓冲交给它，
-/// 它写入 T 并返回该缓冲。 行不通  不得持 `_bkGivenSlotLock` 调 `initFn`（初值可能取用另一类型的默认实例 ⇒ 自死锁）。
+/// 它写入 T 并返回该缓冲。 行不通  不得持 `_piniGivenSlotLock` 调 `initFn`（初值可能取用另一类型的默认实例 ⇒ 自死锁）。
 @_cdecl("pini_given_get")
 public func pini_given_get(
     _ slot: UnsafeMutablePointer<UnsafeMutableRawPointer?>?,
@@ -765,17 +765,17 @@ public func pini_given_get(
 ) -> UnsafeMutableRawPointer {
     guard let slot else { pini_panic("Pini runtime error: given slot is null") }
     let boxPtr: UnsafeMutableRawPointer
-    _bkGivenSlotLock.lock()
+    _piniGivenSlotLock.lock()
     if let existing = slot.pointee {
         boxPtr = existing
     } else {
-        let fresh = Unmanaged.passRetained(_BkGivenSlotBox(initFn: initFn, bytes: bytes)).toOpaque()
+        let fresh = Unmanaged.passRetained(_PiniGivenSlotBox(initFn: initFn, bytes: bytes)).toOpaque()
         slot.pointee = fresh
         boxPtr = fresh
     }
-    _bkGivenSlotLock.unlock()
+    _piniGivenSlotLock.unlock()
 
-    let box = Unmanaged<_BkGivenSlotBox>.fromOpaque(boxPtr).takeUnretainedValue()
+    let box = Unmanaged<_PiniGivenSlotBox>.fromOpaque(boxPtr).takeUnretainedValue()
     box.lock.lock()
     defer { box.lock.unlock() }
     if let cached = box.cached { return cached }
@@ -791,32 +791,32 @@ public func pini_given_get(
 
 /// 任务侧的活动区间：任务体与调度循环都会执行发射层代码，退出清理必须等它们离场。
 /// 计数不区分线程来源；等不到静止就整批跳过（进程随即回收内存，泄漏无害）。
-nonisolated(unsafe) private var _bkTaskSideBusy = 0
-private let _bkTaskSideCond = NSCondition()
-nonisolated(unsafe) private var _bkRuntimeCleaned = false
+nonisolated(unsafe) private var _piniTaskSideBusy = 0
+private let _piniTaskSideCond = NSCondition()
+nonisolated(unsafe) private var _piniRuntimeCleaned = false
 
-private func _bkTaskSideEnter() {
-    _bkTaskSideCond.lock()
-    _bkTaskSideBusy += 1
-    _bkTaskSideCond.unlock()
+private func _piniTaskSideEnter() {
+    _piniTaskSideCond.lock()
+    _piniTaskSideBusy += 1
+    _piniTaskSideCond.unlock()
 }
 
-private func _bkTaskSideLeave() {
-    _bkTaskSideCond.lock()
-    _bkTaskSideBusy -= 1
-    _bkTaskSideCond.broadcast()
-    _bkTaskSideCond.unlock()
+private func _piniTaskSideLeave() {
+    _piniTaskSideCond.lock()
+    _piniTaskSideBusy -= 1
+    _piniTaskSideCond.broadcast()
+    _piniTaskSideCond.unlock()
 }
 
 /// 等任务侧离场；返回是否真的静止。超时即放弃等待 —— 死等会让「有未决任务的程序」退不出。
-private func _bkWaitTaskSideQuiescent(milliseconds: Int) -> Bool {
-    _bkTaskSideCond.lock()
+private func _piniWaitTaskSideQuiescent(milliseconds: Int) -> Bool {
+    _piniTaskSideCond.lock()
     let deadline = Date().addingTimeInterval(Double(milliseconds) / 1000)
-    while _bkTaskSideBusy > 0 {
-        if !_bkTaskSideCond.wait(until: deadline) { break }
+    while _piniTaskSideBusy > 0 {
+        if !_piniTaskSideCond.wait(until: deadline) { break }
     }
-    let quiet = _bkTaskSideBusy == 0
-    _bkTaskSideCond.unlock()
+    let quiet = _piniTaskSideBusy == 0
+    _piniTaskSideCond.unlock()
     return quiet
 }
 
@@ -825,9 +825,9 @@ private func _bkWaitTaskSideQuiescent(milliseconds: Int) -> Bool {
 /// 幂等：程序入口与退出钩子都会调，先到的那次生效。内存随进程结束由系统回收。
 @_cdecl("pini_runtime_cleanup")
 public func pini_runtime_cleanup() {
-    if _bkRuntimeCleaned { return }
-    guard _bkWaitTaskSideQuiescent(milliseconds: 500) else { return }
-    _bkRuntimeCleaned = true
+    if _piniRuntimeCleaned { return }
+    guard _piniWaitTaskSideQuiescent(milliseconds: 500) else { return }
+    _piniRuntimeCleaned = true
     _liveHandlesLock.lock()
     _liveHandles.removeAll()
     _liveHandlesLock.unlock()
@@ -836,18 +836,18 @@ public func pini_runtime_cleanup() {
 /// 进程退出钩子：先打让出观测汇总，再统一回收活动句柄。
 /// 汇总走既有的退出路径、 行不通  不新起退出路径；顺序放在回收之前：回收会碰句柄表，而汇总只读一个计数器，
 /// 先打完更不容易被回收路径上的意外打断。
-private func _bkAtExitCleanup() {
-    _bkReportYields()
+private func _piniAtExitCleanup() {
+    _piniReportYields()
     pini_runtime_cleanup()
 }
 
-private let _bkAtExitToken = atexit(_bkAtExitCleanup)
+private let _piniAtExitToken = atexit(_piniAtExitCleanup)
 
 /// 保证进程退出钩子真的被登记。
-/// Swift 全局 `let` 惰性初始化：`atexit(_bkAtExitCleanup)` 仅在该声明被求值时发生，没有读者就永不生效。
+/// Swift 全局 `let` 惰性初始化：`atexit(_piniAtExitCleanup)` 仅在该声明被求值时发生，没有读者就永不生效。
 /// 由首个真实并发入口（`pini_task_spawn`）触发 ⇒ 不用任务的程序不受「活动句柄兜底回收」保护。
-private func _bkEnsureProcessExitHook() {
-    _ = _bkAtExitToken
+private func _piniEnsureProcessExitHook() {
+    _ = _piniAtExitToken
 }
 
 // MARK: - 字典 / 集合 运行时
@@ -855,7 +855,7 @@ private func _bkEnsureProcessExitHook() {
 /// box 内容的类型标签：用于跨后端一致地比较键/元素相等性（与指针身份解耦）。
 /// 解决了 `generateStringLiteral` 不为相同文本复用全局（每次新建 `@.strN`）导致的
 /// 「字符串键指针在两处不一致」问题——运行时按 tag 解释字节，字符串按 C 串内容比较。
-private enum _BkTag: Int32 {
+private enum _PiniTag: Int32 {
     case i32 = 0
     case double = 1
     case bool = 2
@@ -875,9 +875,9 @@ private enum _BkTag: Int32 {
 }
 
 /// 两个 box 的内容相等性（按 tag 解释字节）。字符串按 C 串内容比较，与指针身份无关。
-private func _bkBoxesEqual(_ a: UnsafeRawPointer, _ aTag: Int32, _ b: UnsafeRawPointer, _ bTag: Int32) -> Bool {
+private func _piniBoxesEqual(_ a: UnsafeRawPointer, _ aTag: Int32, _ b: UnsafeRawPointer, _ bTag: Int32) -> Bool {
     guard aTag == bTag else { return false }
-    switch _BkTag(rawValue: aTag) ?? .i32 {
+    switch _PiniTag(rawValue: aTag) ?? .i32 {
     case .i32: return a.load(as: Int32.self) == b.load(as: Int32.self)
     case .double: return a.load(as: Double.self) == b.load(as: Double.self)
     case .bool: return a.load(as: UInt8.self) == b.load(as: UInt8.self)
@@ -906,8 +906,8 @@ private func _bkBoxesEqual(_ a: UnsafeRawPointer, _ aTag: Int32, _ b: UnsafeRawP
 // MARK: 字典
 
 /// 键哈希：FNV-1a 过键字节，再混入 tag —— 同字节不同 tag（布尔与整数）因此落进不同桶。
-/// 只决定「进哪一桶」，命中与否仍由 `_bkBoxesEqual` 复核，故哈希碰撞只影响快慢、不影响答案。
-private func _bkDictHash(_ key: UnsafeRawPointer, _ keyBytes: Int, _ keyTag: Int32) -> Int {
+/// 只决定「进哪一桶」，命中与否仍由 `_piniBoxesEqual` 复核，故哈希碰撞只影响快慢、不影响答案。
+private func _piniDictHash(_ key: UnsafeRawPointer, _ keyBytes: Int, _ keyTag: Int32) -> Int {
     var h: UInt64 = 0xcbf2_9ce4_8422_2325
     let bytes = key.assumingMemoryBound(to: UInt8.self)
     for i in 0..<keyBytes {
@@ -919,20 +919,20 @@ private func _bkDictHash(_ key: UnsafeRawPointer, _ keyBytes: Int, _ keyTag: Int
 }
 
 /// 找同键条目：只扫同哈希那一桶，桶内逐条复核键；未命中答 nil。
-private func _bkDictFind(
-    _ box: _BkDictBox, _ key: UnsafeRawPointer, _ keyBytes: Int, _ keyTag: Int32
+private func _piniDictFind(
+    _ box: _PiniDictBox, _ key: UnsafeRawPointer, _ keyBytes: Int, _ keyTag: Int32
 ) -> Int? {
-    guard let bucket = box.buckets[_bkDictHash(key, keyBytes, keyTag)] else { return nil }
-    for idx in bucket where _bkBoxesEqual(key, keyTag, box.entries[idx].key, box.entries[idx].keyTag) {
+    guard let bucket = box.buckets[_piniDictHash(key, keyBytes, keyTag)] else { return nil }
+    for idx in bucket where _piniBoxesEqual(key, keyTag, box.entries[idx].key, box.entries[idx].keyTag) {
         return idx
     }
     return nil
 }
 
 /// 字典真实存储：每条目记「键 box（运行时拥有、稳定指针）+ 键 tag + 值 box + 值宽度」。
-/// 键/值查找走 `_bkBoxesEqual`（tag + 字节内容），与 LLVM 端 boxed-raw 模型一致，天然支持任意宽度键/值。
+/// 键/值查找走 `_piniBoxesEqual`（tag + 字节内容），与 LLVM 端 boxed-raw 模型一致，天然支持任意宽度键/值。
 /// 键/值各以「运行时拥有的稳定 `ptr`」承载，使 `pini_dict_key_at`/`pini_dict_val_at` 可安全返回指针。
-private final class _BkDictBox: _BkBox {
+private final class _PiniDictBox: _PiniBox {
     struct Entry {
         let key: UnsafeMutableRawPointer
         let keyTag: Int32
@@ -946,14 +946,14 @@ private final class _BkDictBox: _BkBox {
     /// 本表只把「找哪一个条目」从全表线性扫缩到同哈希那一桶。
     var buckets: [Int: [Int]] = [:]
 
-    override func cowCopy() -> _BkBox {
-        let copy = _BkDictBox()
+    override func cowCopy() -> _PiniBox {
+        let copy = _PiniDictBox()
         copy.entries = entries.map { e in
-            _bkRetainIfHandle(e.key, e.keyTag)
-            _bkRetainIfHandle(e.val, e.valTag)
+            _piniRetainIfHandle(e.key, e.keyTag)
+            _piniRetainIfHandle(e.val, e.valTag)
             return Entry(
-                key: _bkAllocBox(e.key, e.keyBytes), keyTag: e.keyTag, keyBytes: e.keyBytes,
-                val: _bkAllocBox(e.val, e.valBytes), valTag: e.valTag, valBytes: e.valBytes)
+                key: _piniAllocBox(e.key, e.keyBytes), keyTag: e.keyTag, keyBytes: e.keyBytes,
+                val: _piniAllocBox(e.val, e.valBytes), valTag: e.valTag, valBytes: e.valBytes)
         }
         // 下标只跟条目位置有关，条目逐条同序复制，故索引原样搬过去即可。
         copy.buckets = buckets
@@ -962,8 +962,8 @@ private final class _BkDictBox: _BkBox {
 
     deinit {
         for e in entries {
-            _bkReleaseIfHandle(e.key, e.keyTag)
-            _bkReleaseIfHandle(e.val, e.valTag)
+            _piniReleaseIfHandle(e.key, e.keyTag)
+            _piniReleaseIfHandle(e.val, e.valTag)
             e.key.deallocate()
             e.val.deallocate()
         }
@@ -973,18 +973,18 @@ private final class _BkDictBox: _BkBox {
 /// 创建空字典，返回不透明句柄。
 @_cdecl("pini_dict_create")
 public func pini_dict_create() -> UnsafeMutableRawPointer {
-    return _bkRegister(_BkDictBox())
+    return _piniRegister(_PiniDictBox())
 }
 
 /// 字典条目数。
 @_cdecl("pini_dict_len")
 public func pini_dict_len(_ dict: UnsafeMutableRawPointer?) -> Int32 {
     guard let dict else { return 0 }
-    return Int32(Unmanaged<_BkDictBox>.fromOpaque(dict).takeUnretainedValue().entries.count)
+    return Int32(Unmanaged<_PiniDictBox>.fromOpaque(dict).takeUnretainedValue().entries.count)
 }
 
-/// 写键值：`val` 的 `valBytes` 字节 memcpy 进新箱（替换先释放旧值），按 (keyBytes, keyTag) 经 `_bkBoxesEqual`
-/// 定位条目。写前 `_bkEnsureUnique` 分裂，返回须写回的句柄；空句柄或零宽 panic。
+/// 写键值：`val` 的 `valBytes` 字节 memcpy 进新箱（替换先释放旧值），按 (keyBytes, keyTag) 经 `_piniBoxesEqual`
+/// 定位条目。写前 `_piniEnsureUnique` 分裂，返回须写回的句柄；空句柄或零宽 panic。
 /// 份额：值落槽即接管一份、覆盖时先还旧值；键只在首次插入时接管，键已存在则新键就地归还。
 @_cdecl("pini_dict_set")
 public func pini_dict_set_unsafe(
@@ -993,23 +993,23 @@ public func pini_dict_set_unsafe(
     _ val: UnsafeRawPointer, _ valBytes: Int32, _ valTag: Int32
 ) -> UnsafeMutableRawPointer? {
     guard let dict else { pini_panic("Pini runtime error: dict handle is null") }
-    let target = _bkEnsureUnique(dict)
-    let box = Unmanaged<_BkDictBox>.fromOpaque(target).takeUnretainedValue()
+    let target = _piniEnsureUnique(dict)
+    let box = Unmanaged<_PiniDictBox>.fromOpaque(target).takeUnretainedValue()
     let kn = Int(keyBytes)
     guard kn > 0 else {
-        _bkReleaseIfHandle(val, valTag)
+        _piniReleaseIfHandle(val, valTag)
         return target
     }
     let vn = Int(valBytes)
     guard vn > 0 else {
-        _bkReleaseIfHandle(key, keyTag)
+        _piniReleaseIfHandle(key, keyTag)
         return target
     }
-    let newVal = _bkAllocBox(val, vn)
-    if let idx = _bkDictFind(box, key, kn, keyTag) {
+    let newVal = _piniAllocBox(val, vn)
+    if let idx = _piniDictFind(box, key, kn, keyTag) {
         // 键已存在：新键不落槽，调用方为它带来的那一份在这里归还。
-        _bkReleaseIfHandle(key, keyTag)
-        _bkReleaseIfHandle(box.entries[idx].val, box.entries[idx].valTag)
+        _piniReleaseIfHandle(key, keyTag)
+        _piniReleaseIfHandle(box.entries[idx].val, box.entries[idx].valTag)
         box.entries[idx].val.deallocate()
         box.entries[idx].val = newVal
         box.entries[idx].valTag = valTag
@@ -1017,9 +1017,9 @@ public func pini_dict_set_unsafe(
     } else {
         box.entries.append(
             .init(
-                key: _bkAllocBox(key, kn), keyTag: keyTag, keyBytes: kn,
+                key: _piniAllocBox(key, kn), keyTag: keyTag, keyBytes: kn,
                 val: newVal, valTag: valTag, valBytes: vn))
-        let slot = _bkDictHash(key, kn, keyTag)
+        let slot = _piniDictHash(key, kn, keyTag)
         box.buckets[slot, default: []].append(box.entries.count - 1)
     }
     return target
@@ -1033,19 +1033,19 @@ public func pini_dict_get(
     _ key: UnsafeRawPointer, _ keyBytes: Int32, _ keyTag: Int32
 ) -> UnsafeMutableRawPointer? {
     guard let dict else { pini_panic("Pini runtime error: dict handle is null") }
-    let box = Unmanaged<_BkDictBox>.fromOpaque(dict).takeUnretainedValue()
+    let box = Unmanaged<_PiniDictBox>.fromOpaque(dict).takeUnretainedValue()
     let kn = Int(keyBytes);
     guard kn > 0 else {
         pini_panic("Pini runtime error: dict key not found (empty key)")
     }
-    guard let idx = _bkDictFind(box, key, kn, keyTag) else {
+    guard let idx = _piniDictFind(box, key, kn, keyTag) else {
         pini_panic("Pini runtime error: dict key not found (missing key is out-of-bounds-equivalent, safe-assert channel)")
     }
     return box.entries[idx].val
 }
 
 /// 嵌套写路径的中间层独占化（字典版）：确保 `parent[key]` 处的嵌套句柄独占，并就地更新条目值 box。
-/// 与 `pini_array_ensure_unique_at` 同契约：`_bkEnsureUnique` 已把本槽的 share 转移给副本，故只改写字节、
+/// 与 `pini_array_ensure_unique_at` 同契约：`_piniEnsureUnique` 已把本槽的 share 转移给副本，故只改写字节、
 /// 不再 release 旧句柄（否则二次递减 → use-after-free）；`parent` 已独占、键存在是前置条件。
 @_cdecl("pini_dict_ensure_unique_at")
 public func pini_dict_ensure_unique_at(
@@ -1053,20 +1053,20 @@ public func pini_dict_ensure_unique_at(
     _ key: UnsafeRawPointer, _ keyBytes: Int32, _ keyTag: Int32
 ) -> UnsafeMutableRawPointer? {
     guard let dict else { return nil }
-    let box = Unmanaged<_BkDictBox>.fromOpaque(dict).takeUnretainedValue()
+    let box = Unmanaged<_PiniDictBox>.fromOpaque(dict).takeUnretainedValue()
     guard box.shares <= 1 else {
         pini_panic("Pini runtime error: pini_dict_ensure_unique_at requires a unique parent handle (shares=\(box.shares))")
     }
     guard Int(keyBytes) > 0 else { pini_panic("Pini runtime error: dict key box has zero width") }
-    guard let idx = _bkDictFind(box, key, Int(keyBytes), keyTag) else {
+    guard let idx = _piniDictFind(box, key, Int(keyBytes), keyTag) else {
         pini_panic("Pini runtime error: dict key not found for nested write")
     }
-    guard _BkTag(rawValue: box.entries[idx].valTag) == .handle else {
+    guard _PiniTag(rawValue: box.entries[idx].valTag) == .handle else {
         pini_panic("Pini runtime error: dict value is not a nested container handle")
     }
     let slot = box.entries[idx].val
     let old = slot.load(as: UnsafeMutableRawPointer.self)
-    let new = _bkEnsureUnique(old)
+    let new = _piniEnsureUnique(old)
     if new != old { slot.storeBytes(of: new, as: UnsafeMutableRawPointer.self) }
     return new
 }
@@ -1074,28 +1074,28 @@ public func pini_dict_ensure_unique_at(
 /// 释放字典句柄的一份 share；归零才回收，并逐条归还键与值（各按自己的 tag）。
 @_cdecl("pini_dict_destroy")
 public func pini_dict_destroy(_ dict: UnsafeMutableRawPointer?) {
-    _bkReleaseShare(dict)
+    _piniReleaseShare(dict)
 }
 
 // MARK: 集合（保序去重）
 
-/// 集合真实存储：元素以 (稳定 box 指针, tag) 记录，插入时按 `_bkBoxesEqual` 去重。
+/// 集合真实存储：元素以 (稳定 box 指针, tag) 记录，插入时按 `_piniBoxesEqual` 去重。
 /// 稳定指针使 `pini_set_at` 可安全返回元素 box。
-private final class _BkSetBox: _BkBox {
+private final class _PiniSetBox: _PiniBox {
     var elems: [(ptr: UnsafeMutableRawPointer, tag: Int32, bytes: Int)] = []
 
-    override func cowCopy() -> _BkBox {
-        let copy = _BkSetBox()
+    override func cowCopy() -> _PiniBox {
+        let copy = _PiniSetBox()
         copy.elems = elems.map { e in
-            _bkRetainIfHandle(e.ptr, e.tag)
-            return (ptr: _bkAllocBox(e.ptr, e.bytes), tag: e.tag, bytes: e.bytes)
+            _piniRetainIfHandle(e.ptr, e.tag)
+            return (ptr: _piniAllocBox(e.ptr, e.bytes), tag: e.tag, bytes: e.bytes)
         }
         return copy
     }
 
     deinit {
         for e in elems {
-            _bkReleaseIfHandle(e.ptr, e.tag)
+            _piniReleaseIfHandle(e.ptr, e.tag)
             e.ptr.deallocate()
         }
     }
@@ -1104,18 +1104,18 @@ private final class _BkSetBox: _BkBox {
 /// 创建空集合，返回不透明句柄。
 @_cdecl("pini_set_create")
 public func pini_set_create() -> UnsafeMutableRawPointer {
-    return _bkRegister(_BkSetBox())
+    return _piniRegister(_PiniSetBox())
 }
 
 /// 集合元素数。
 @_cdecl("pini_set_len")
 public func pini_set_len(_ set: UnsafeMutableRawPointer?) -> Int32 {
     guard let set else { return 0 }
-    return Int32(Unmanaged<_BkSetBox>.fromOpaque(set).takeUnretainedValue().elems.count)
+    return Int32(Unmanaged<_PiniSetBox>.fromOpaque(set).takeUnretainedValue().elems.count)
 }
 
-/// 插入元素（去重）：`elem` 的 `elemBytes` 字节按 (bytes, tag) 经 `_bkBoxesEqual` 判定是否已存在。
-/// COW：写前 `_bkEnsureUnique` 分裂，返回实际被写入的句柄（调用方须写回槽）。
+/// 插入元素（去重）：`elem` 的 `elemBytes` 字节按 (bytes, tag) 经 `_piniBoxesEqual` 判定是否已存在。
+/// COW：写前 `_piniEnsureUnique` 分裂，返回实际被写入的句柄（调用方须写回槽）。
 /// 份额：元素入集合时接管一份；重复元素不落槽，那一份由本入口就地归还（调用方仍须自带一份）。
 @_cdecl("pini_set_add")
 public func pini_set_add_unsafe(
@@ -1123,16 +1123,16 @@ public func pini_set_add_unsafe(
     _ elemBytes: Int32, _ elemTag: Int32
 ) -> UnsafeMutableRawPointer? {
     guard let set else { pini_panic("Pini runtime error: set handle is null") }
-    let target = _bkEnsureUnique(set)
-    let box = Unmanaged<_BkSetBox>.fromOpaque(target).takeUnretainedValue()
+    let target = _piniEnsureUnique(set)
+    let box = Unmanaged<_PiniSetBox>.fromOpaque(target).takeUnretainedValue()
     let n = Int(elemBytes); guard n > 0 else { return target }
     if box.elems.contains(where: { stored in
-        _bkBoxesEqual(elem, elemTag, stored.ptr, stored.tag)
+        _piniBoxesEqual(elem, elemTag, stored.ptr, stored.tag)
     }) {
         // 重复元素不落槽：调用方为它带来的那一份在这里归还。
-        _bkReleaseIfHandle(elem, elemTag)
+        _piniReleaseIfHandle(elem, elemTag)
     } else {
-        box.elems.append((ptr: _bkAllocBox(elem, n), tag: elemTag, bytes: n))
+        box.elems.append((ptr: _piniAllocBox(elem, n), tag: elemTag, bytes: n))
     }
     return target
 }
@@ -1140,7 +1140,7 @@ public func pini_set_add_unsafe(
 /// 释放集合句柄的一份 share；归零才回收，并逐元素归还（各按自己的 tag）。
 @_cdecl("pini_set_destroy")
 public func pini_set_destroy(_ set: UnsafeMutableRawPointer?) {
-    _bkReleaseShare(set)
+    _piniReleaseShare(set)
 }
 
 // MARK: 容器格式化迭代（LLVM `print` 对齐解释器 `stringify`）
@@ -1149,7 +1149,7 @@ public func pini_set_destroy(_ set: UnsafeMutableRawPointer?) {
 @_cdecl("pini_dict_key_at")
 public func pini_dict_key_at(_ dict: UnsafeMutableRawPointer?, _ idx: Int32) -> UnsafeMutableRawPointer {
     guard let dict else { pini_panic("Pini runtime error: dict handle is null") }
-    let box = Unmanaged<_BkDictBox>.fromOpaque(dict).takeUnretainedValue()
+    let box = Unmanaged<_PiniDictBox>.fromOpaque(dict).takeUnretainedValue()
     let i = Int(idx)
     guard i >= 0, i < box.entries.count else {
         pini_panic("Pini runtime error: dict index \(i) out of bounds (size \(box.entries.count))")
@@ -1161,7 +1161,7 @@ public func pini_dict_key_at(_ dict: UnsafeMutableRawPointer?, _ idx: Int32) -> 
 @_cdecl("pini_dict_val_at")
 public func pini_dict_val_at(_ dict: UnsafeMutableRawPointer?, _ idx: Int32) -> UnsafeMutableRawPointer {
     guard let dict else { pini_panic("Pini runtime error: dict handle is null") }
-    let box = Unmanaged<_BkDictBox>.fromOpaque(dict).takeUnretainedValue()
+    let box = Unmanaged<_PiniDictBox>.fromOpaque(dict).takeUnretainedValue()
     let i = Int(idx)
     guard i >= 0, i < box.entries.count else {
         pini_panic("Pini runtime error: dict index \(i) out of bounds (size \(box.entries.count))")
@@ -1173,7 +1173,7 @@ public func pini_dict_val_at(_ dict: UnsafeMutableRawPointer?, _ idx: Int32) -> 
 @_cdecl("pini_set_at")
 public func pini_set_at(_ set: UnsafeMutableRawPointer?, _ idx: Int32) -> UnsafeMutableRawPointer {
     guard let set else { pini_panic("Pini runtime error: set handle is null") }
-    let box = Unmanaged<_BkSetBox>.fromOpaque(set).takeUnretainedValue()
+    let box = Unmanaged<_PiniSetBox>.fromOpaque(set).takeUnretainedValue()
     let i = Int(idx)
     guard i >= 0, i < box.elems.count else {
         pini_panic("Pini runtime error: set index \(i) out of bounds (size \(box.elems.count))")
@@ -1181,16 +1181,16 @@ public func pini_set_at(_ set: UnsafeMutableRawPointer?, _ idx: Int32) -> Unsafe
     return box.elems[i].ptr
 }
 
-/// 字典是否含指定键（与 `pini_dict_get` 同源的 `_bkBoxesEqual` 判定）。
+/// 字典是否含指定键（与 `pini_dict_get` 同源的 `_piniBoxesEqual` 判定）。
 /// 本 shim 目前零调用点：`collection.contains` 已声明为 trait 方法但尚未降载，字典在语言层也没有
 /// 构造入口 ⇒ 它是该特性落地时的接线点，不是某个在用实现的重复。
 @_cdecl("pini_dict_contains")
 public func pini_dict_contains(_ dict: UnsafeMutableRawPointer?, _ key: UnsafeRawPointer, _ keyBytes: Int32, _ keyTag: Int32) -> Int32 {
     guard let dict else { return 0 }
-    let box = Unmanaged<_BkDictBox>.fromOpaque(dict).takeUnretainedValue()
+    let box = Unmanaged<_PiniDictBox>.fromOpaque(dict).takeUnretainedValue()
     let kn = Int(keyBytes)
     guard kn > 0 else { return 0 }
-    return _bkDictFind(box, key, kn, keyTag) == nil ? 0 : 1
+    return _piniDictFind(box, key, kn, keyTag) == nil ? 0 : 1
 }
 
 // MARK: - FFI 指针原语（C-ABI 面）
@@ -1241,30 +1241,30 @@ public func pini_ptr_store(_ p: UnsafeMutableRawPointer?, _ offsetBytes: Int64, 
 // 布局随 profile 而定，不是语言属性：嵌入式通道不装这个头，因为它不需要长度与容量。
 
 /// 计数头长度（字节）。发射器以同一常数写常量的头，改这里必须同步 `IREmitter` 与 `registerStringConstant`。
-private let _bkStrHeaderBytes = 16
+private let _piniStrHeaderBytes = 16
 
 /// 头长对外的读取口：发射器与测试用它自检「IR 里的常量布局」与运行时段一致，防两处各写一份而漂移。
 @_cdecl("pini_str_header_bytes")
-public func pini_str_header_bytes() -> Int32 { Int32(_bkStrHeaderBytes) }
+public func pini_str_header_bytes() -> Int32 { Int32(_piniStrHeaderBytes) }
 
 /// 带索引表槽的最小容量对外的读取口：发射器据此决定字面量要不要留槽，测试据此钉住两边相等。
 @_cdecl("pini_str_table_min_cap")
-public func pini_str_table_min_cap() -> Int32 { Int32(_bkStrTableMinCap) }
+public func pini_str_table_min_cap() -> Int32 { Int32(_piniStrTableMinCap) }
 
 /// 用户指针 → 头基址。
-@inline(__always) private func _bkStrHead(_ p: UnsafeRawPointer) -> UnsafeMutableRawPointer {
-    UnsafeMutableRawPointer(mutating: p).advanced(by: -_bkStrHeaderBytes)
+@inline(__always) private func _piniStrHead(_ p: UnsafeRawPointer) -> UnsafeMutableRawPointer {
+    UnsafeMutableRawPointer(mutating: p).advanced(by: -_piniStrHeaderBytes)
 }
 
 /// 头字段的取址：偏移 0 = rc、4 = len、8 = cap、12 = graphemes。
-@inline(__always) private func _bkStrField(_ p: UnsafeRawPointer, _ offset: Int) -> UnsafeMutablePointer<Int32> {
-    _bkStrHead(p).advanced(by: offset).assumingMemoryBound(to: Int32.self)
+@inline(__always) private func _piniStrField(_ p: UnsafeRawPointer, _ offset: Int) -> UnsafeMutablePointer<Int32> {
+    _piniStrHead(p).advanced(by: offset).assumingMemoryBound(to: Int32.self)
 }
 
 /// 引用计数字段的原子读：`Synchronization.Atomic` 要 macOS 15，而部署目标是 12 ⇒ Darwin 走普通读。
 ///  行不通  这里不能借 `OSAtomicAdd32Barrier(0, p)` 当读：它是读-改-写，会把零增量写回只读段而崩。
 /// 对齐的 4 字节读在 arm64 / x86_64 上本身就是单指令，故普通读即为原子读。
-@inline(__always) private func _bkStrAtomicLoad(_ p: UnsafeMutablePointer<Int32>) -> Int32 {
+@inline(__always) private func _piniStrAtomicLoad(_ p: UnsafeMutablePointer<Int32>) -> Int32 {
     #if canImport(Darwin)
     return p.pointee
     #else
@@ -1276,7 +1276,7 @@ public func pini_str_table_min_cap() -> Int32 { Int32(_bkStrTableMinCap) }
 /// 字符串与名义箱的 32 位计数格原子加减，返回**加完之后**的值。归零判断靠它，故不能是三步读写。
 ///  注意  `OSAtomicAdd32Barrier` 返回的是新值而非旧值（实测；头文件只写 result），别再往上加一次 delta。
 ///  `Synchronization` 的对应方法叫 `add`，返回 `(oldValue, newValue)`，取后一半才是同一语义。
-@inline(__always) private func _bkAtomicAdd32(_ p: UnsafeMutablePointer<Int32>, _ delta: Int32) -> Int32 {
+@inline(__always) private func _piniAtomicAdd32(_ p: UnsafeMutablePointer<Int32>, _ delta: Int32) -> Int32 {
     #if canImport(Darwin)
     return OSAtomicAdd32Barrier(delta, p)
     #else
@@ -1286,62 +1286,62 @@ public func pini_str_table_min_cap() -> Int32 { Int32(_bkStrTableMinCap) }
 }
 
 /// 引用计数格：`0` = 只读段的不可变常量（字面量），`> 0` = 堆上分配、可增容。
-@inline(__always) private func _bkStrRC(_ p: UnsafeRawPointer) -> UnsafeMutablePointer<Int32> {
-    _bkStrField(p, 0)
+@inline(__always) private func _piniStrRC(_ p: UnsafeRawPointer) -> UnsafeMutablePointer<Int32> {
+    _piniStrField(p, 0)
 }
 
 /// 当前计数（原子读）。
-@inline(__always) private func _bkStrRefCount(_ p: UnsafeRawPointer) -> Int32 {
-    _bkStrAtomicLoad(_bkStrRC(p))
+@inline(__always) private func _piniStrRefCount(_ p: UnsafeRawPointer) -> Int32 {
+    _piniStrAtomicLoad(_piniStrRC(p))
 }
 
 /// 字节数格（不含 NUL）。
-@inline(__always) private func _bkStrLen(_ p: UnsafeRawPointer) -> UnsafeMutablePointer<Int32> {
-    _bkStrField(p, 4)
+@inline(__always) private func _piniStrLen(_ p: UnsafeRawPointer) -> UnsafeMutablePointer<Int32> {
+    _piniStrField(p, 4)
 }
 
 /// 载荷容量格（不含 NUL）：就地追加的边界。
-@inline(__always) private func _bkStrCap(_ p: UnsafeRawPointer) -> UnsafeMutablePointer<Int32> {
-    _bkStrField(p, 8)
+@inline(__always) private func _piniStrCap(_ p: UnsafeRawPointer) -> UnsafeMutablePointer<Int32> {
+    _piniStrField(p, 8)
 }
 
 /// 字素数格：`-1` = 未算；与 `len` 相等当且仅当纯 ASCII（非 ASCII 一字素至少两字节）。
-@inline(__always) private func _bkStrGraphemes(_ p: UnsafeRawPointer) -> UnsafeMutablePointer<Int32> {
-    _bkStrField(p, 12)
+@inline(__always) private func _piniStrGraphemes(_ p: UnsafeRawPointer) -> UnsafeMutablePointer<Int32> {
+    _piniStrField(p, 12)
 }
 
 /// 分配一条空串：容量 `capacity` 字节（不含 NUL），长度 0，计数 1。载荷不置零，只写首字节 NUL。
-/// 容量达到 `_bkStrTableMinCap` 时，块尾多留索引表的槽 —— 表要惰性建，而串一旦交出去就不能搬家。
-private func _bkStrAlloc(_ capacity: Int) -> UnsafeMutableRawPointer {
+/// 容量达到 `_piniStrTableMinCap` 时，块尾多留索引表的槽 —— 表要惰性建，而串一旦交出去就不能搬家。
+private func _piniStrAlloc(_ capacity: Int) -> UnsafeMutableRawPointer {
     let cap = max(capacity, 0)
-    let extra = cap >= _bkStrTableMinCap ? _bkStrSlotReserve : 0
+    let extra = cap >= _piniStrTableMinCap ? _piniStrSlotReserve : 0
     let base = UnsafeMutableRawPointer.allocate(
-        byteCount: _bkStrHeaderBytes + cap + 1 + extra, alignment: 8)
+        byteCount: _piniStrHeaderBytes + cap + 1 + extra, alignment: 8)
     base.storeBytes(of: Int32(1), toByteOffset: 0, as: Int32.self)
     base.storeBytes(of: Int32(0), toByteOffset: 4, as: Int32.self)
     base.storeBytes(of: Int32(cap), toByteOffset: 8, as: Int32.self)
     base.storeBytes(of: Int32(0), toByteOffset: 12, as: Int32.self)
-    let user = base.advanced(by: _bkStrHeaderBytes)
+    let user = base.advanced(by: _piniStrHeaderBytes)
     user.storeBytes(of: 0, as: CChar.self)
-    _bkStrTableSlot(user)?.pointee = nil
+    _piniStrTableSlot(user)?.pointee = nil
     return user
 }
 
 /// 索引表只在「容量足够装下 64 个字素块」的串上才有槽：更短的串连一个块都填不满，
 /// 建表比直接走一遍还贵。这条阈值同时决定分配大小与槽的地址，故必须是同一个数。
-private let _bkStrTableMinCap = 128
+private let _piniStrTableMinCap = 128
 
 /// 槽区预留：槽地址落在 `p + cap + 1` 到 `p + cap + 8`（向下对齐），占 8 字节 ⇒ 载荷之后最多到 `cap + 15`。
-private let _bkStrSlotReserve = 16
+private let _piniStrSlotReserve = 16
 
 /// 索引表的槽：载荷末尾（NUL 之后）的 8 字节，值是 `u32` 偏移表基址或空。
-/// 容量不足 `_bkStrTableMinCap` 的串没有槽 ⇒ 返回 nil，调用方按「无表」处理。
+/// 容量不足 `_piniStrTableMinCap` 的串没有槽 ⇒ 返回 nil，调用方按「无表」处理。
 ///  注意  槽按 8 字节对齐且随 `cap` 定位 —— 扩容是整块重分配，槽跟着换地方；就地追加则让表作废。
-@inline(__always) private func _bkStrTableSlot(
+@inline(__always) private func _piniStrTableSlot(
     _ p: UnsafeRawPointer
 ) -> UnsafeMutablePointer<UnsafeMutableRawPointer?>? {
-    let cap = Int(_bkStrCap(p).pointee)
-    guard cap >= _bkStrTableMinCap else { return nil }
+    let cap = Int(_piniStrCap(p).pointee)
+    guard cap >= _piniStrTableMinCap else { return nil }
     // 载荷长度任意，`p + cap + 8` 不保证对齐；未对齐的 8 字节写会崩在 arm64 上。
     let address = (UInt(bitPattern: p) + UInt(cap) + 8) & ~UInt(7)
     return UnsafeMutableRawPointer(bitPattern: address)!
@@ -1349,7 +1349,7 @@ private let _bkStrSlotReserve = 16
 }
 
 /// 纯 ASCII 判定：8 字节块取高位掩码，块外逐字节补扫。纯 ASCII 串的 `graphemes` 直接等于 `len`。
-private func _bkStrUtf8IsASCII(_ bytes: UnsafeRawPointer, _ count: Int) -> Bool {
+private func _piniStrUtf8IsASCII(_ bytes: UnsafeRawPointer, _ count: Int) -> Bool {
     var index = 0
     while index + 8 <= count {
         if bytes.loadUnaligned(fromByteOffset: index, as: UInt64.self) & 0x8080_8080_8080_8080 != 0 {
@@ -1365,34 +1365,34 @@ private func _bkStrUtf8IsASCII(_ bytes: UnsafeRawPointer, _ count: Int) -> Bool 
 }
 
 /// 保护索引表的建表临界区。建一次、读无数次，故只在首次构建时争锁。
-private let _bkStrTableLock = NSLock()
+private let _piniStrTableLock = NSLock()
 
 /// 取（必要时建）稀疏字素索引表：每 64 个字素一条 `u32` 字节偏移，尾项是总长。
 /// 纯 ASCII 与容量不足一个块的短串不建表，直接走整串物化那条退路。
 ///  注意  建表前先验「Swift 视角的字节数等于头里的长度」：串里有非法 UTF-8 时 `String(decoding:)` 会折成替换符，偏移就对不上。
-private func _bkStrGraphemeTable(_ p: UnsafeMutablePointer<CChar>) -> UnsafePointer<UInt32>? {
-    guard let slot = _bkStrTableSlot(p) else { return nil }
+private func _piniStrGraphemeTable(_ p: UnsafeMutablePointer<CChar>) -> UnsafePointer<UInt32>? {
+    guard let slot = _piniStrTableSlot(p) else { return nil }
     // 快速路径不取锁：槽只在锁内从 nil 写成一块表，之后不再变；对齐 8 字节读在目标平台上不可撕裂。
     //  注意  这是刻意的无锁读，TSan 会报 data race；换 CAS 前不要移除这条注记。
     if let existing = slot.pointee {
         return UnsafePointer(existing.assumingMemoryBound(to: UInt32.self))
     }
-    let length = Int(_bkStrLen(p).pointee)
-    guard _bkStrUtf8IsASCII(p, length) == false else { return nil }
-    var count = Int(_bkStrGraphemes(p).pointee)
+    let length = Int(_piniStrLen(p).pointee)
+    guard _piniStrUtf8IsASCII(p, length) == false else { return nil }
+    var count = Int(_piniStrGraphemes(p).pointee)
     if count < 0 {
-        let text = _bkStrSwiftString(p)
+        let text = _piniStrSwiftString(p)
         guard text.utf8.count == length else { return nil }
         count = text.count
-        _bkStrGraphemes(p).pointee = Int32(count)
+        _piniStrGraphemes(p).pointee = Int32(count)
     }
     guard count >= 128 else { return nil }
-    _bkStrTableLock.lock()
-    defer { _bkStrTableLock.unlock() }
+    _piniStrTableLock.lock()
+    defer { _piniStrTableLock.unlock() }
     if let raced = slot.pointee {
         return UnsafePointer(raced.assumingMemoryBound(to: UInt32.self))
     }
-    let text = _bkStrSwiftString(p)
+    let text = _piniStrSwiftString(p)
     guard text.utf8.count == length else { return nil }
     let entries = count / 64 + 2
     let table = UnsafeMutablePointer<UInt32>.allocate(capacity: entries)
@@ -1414,8 +1414,8 @@ private func _bkStrGraphemeTable(_ p: UnsafeMutablePointer<CChar>) -> UnsafePoin
 }
 
 /// 丢掉索引表：内容变了（就地追加），表里的偏移全部作废。
-private func _bkStrDropTable(_ p: UnsafeRawPointer) {
-    guard let slot = _bkStrTableSlot(p), let table = slot.pointee else { return }
+private func _piniStrDropTable(_ p: UnsafeRawPointer) {
+    guard let slot = _piniStrTableSlot(p), let table = slot.pointee else { return }
     UnsafeMutablePointer<UInt32>(table.assumingMemoryBound(to: UInt32.self)).deallocate()
     slot.pointee = nil
 }
@@ -1423,7 +1423,7 @@ private func _bkStrDropTable(_ p: UnsafeRawPointer) {
 /// 线程本地的块缓存：记住上一次物化的 64 字素块及其块内字节偏移表，块内任意下标都是两次数组读。
 ///  注意  缓存**不保留**源串：保留会让 `rc` 从 1 变 2，就地追加随即退化成每次重分配。
 /// 换来的风险是「串释放后同地址被新串复用」，故命中判据里必须比对块内字节 —— 字节相同则偏移必然成立。
-private final class _BkStrCursor {
+private final class _PiniStrCursor {
     var owner: UnsafeMutableRawPointer?
     var length = -1
     var block = -1
@@ -1446,16 +1446,16 @@ private final class _BkStrCursor {
 }
 
 /// 每线程一份游标的键：`pthread_getspecific` 是一条约两纳秒的取址，不经过任何全局锁。
-private let _bkStrCursorKey: pthread_key_t = {
+private let _piniStrCursorKey: pthread_key_t = {
     var key = pthread_key_t()
     #if canImport(Glibc)
     let destructor: @convention(c) (UnsafeMutableRawPointer?) -> Void = { raw in
         guard let raw else { return }
-        Unmanaged<_BkStrCursor>.fromOpaque(raw).release()
+        Unmanaged<_PiniStrCursor>.fromOpaque(raw).release()
     }
     #else
     let destructor: @convention(c) (UnsafeMutableRawPointer) -> Void = { raw in
-        Unmanaged<_BkStrCursor>.fromOpaque(raw).release()
+        Unmanaged<_PiniStrCursor>.fromOpaque(raw).release()
     }
     #endif
     pthread_key_create(&key, destructor)
@@ -1463,18 +1463,18 @@ private let _bkStrCursorKey: pthread_key_t = {
 }()
 
 /// 取当前线程的游标，没有就装一个。
-private func _bkStrCursor() -> _BkStrCursor {
-    if let raw = pthread_getspecific(_bkStrCursorKey) {
-        return Unmanaged<_BkStrCursor>.fromOpaque(raw).takeUnretainedValue()
+private func _piniStrCursor() -> _PiniStrCursor {
+    if let raw = pthread_getspecific(_piniStrCursorKey) {
+        return Unmanaged<_PiniStrCursor>.fromOpaque(raw).takeUnretainedValue()
     }
-    let cursor = _BkStrCursor()
-    pthread_setspecific(_bkStrCursorKey, Unmanaged.passRetained(cursor).toOpaque())
+    let cursor = _PiniStrCursor()
+    pthread_setspecific(_piniStrCursorKey, Unmanaged.passRetained(cursor).toOpaque())
     return cursor
 }
 
-/// 游标换块：记下持有者、长度与块号；不碰引用计数（见 `_BkStrCursor` 的注记）。
-private func _bkStrCursorAdopt(
-    _ cursor: _BkStrCursor, _ s: UnsafeMutablePointer<CChar>, length: Int, block: Int, lo: Int
+/// 游标换块：记下持有者、长度与块号；不碰引用计数（见 `_PiniStrCursor` 的注记）。
+private func _piniStrCursorAdopt(
+    _ cursor: _PiniStrCursor, _ s: UnsafeMutablePointer<CChar>, length: Int, block: Int, lo: Int
 ) {
     cursor.owner = UnsafeMutableRawPointer(s)
     cursor.length = length
@@ -1484,8 +1484,8 @@ private func _bkStrCursorAdopt(
 }
 
 /// 缓存内容与当前载荷是否逐字节相同：不同就说明这一块已经换了（或被复用的地址），不能拿旧偏移去切。
-private func _bkStrCursorMatches(
-    _ cursor: _BkStrCursor, _ s: UnsafeMutablePointer<CChar>, _ count: Int
+private func _piniStrCursorMatches(
+    _ cursor: _PiniStrCursor, _ s: UnsafeMutablePointer<CChar>, _ count: Int
 ) -> Bool {
     guard cursor.span.utf8.count == count else { return false }
     return cursor.span.withUTF8 { buffer in
@@ -1497,23 +1497,23 @@ private func _bkStrCursorMatches(
 /// 在索引表定位的块里取第 `idx` 个字素：命中缓存时块内任意下标都是两次数组读。
 /// 未命中才物化那一块（最多 64 个字素）并把块内偏移一次算好。
 ///  注意  表的尾项是总长哨兵，故 `block + 1` 恒可读；块内最多 64 个字素。
-private func _bkStrCharAtBlocked(
+private func _piniStrCharAtBlocked(
     _ s: UnsafeMutablePointer<CChar>, _ idx: Int, table: UnsafePointer<UInt32>
 ) -> Int64 {
     let block = idx / 64
     let lo = Int(table[block])
-    let length = Int(_bkStrLen(s).pointee)
-    let cursor = _bkStrCursor()
+    let length = Int(_piniStrLen(s).pointee)
+    let cursor = _piniStrCursor()
     if cursor.owner == UnsafeMutableRawPointer(s), cursor.length == length,
         cursor.block == block, cursor.lo == lo, idx - block * 64 < cursor.count,
-        _bkStrCursorMatches(cursor, s, Int(table[block + 1]) - lo)
+        _piniStrCursorMatches(cursor, s, Int(table[block + 1]) - lo)
     {
         let k = idx - block * 64
         let start = Int(cursor.offsets[k])
         let end = Int(cursor.offsets[k + 1])
-        return _bkCharPack(s + lo + start, end - start)
+        return _piniCharPack(s + lo + start, end - start)
     }
-    _bkStrCursorAdopt(cursor, s, length: length, block: block, lo: lo)
+    _piniStrCursorAdopt(cursor, s, length: length, block: block, lo: lo)
     let hi = Int(table[block + 1])
     let span = String(
         decoding: UnsafeRawBufferPointer(start: s + lo, count: hi - lo), as: UTF8.self)
@@ -1533,75 +1533,75 @@ private func _bkStrCharAtBlocked(
     }
     let start = Int(cursor.offsets[k])
     let end = Int(cursor.offsets[k + 1])
-    return _bkCharPack(s + lo + start, end - start)
+    return _piniCharPack(s + lo + start, end - start)
 }
 
 /// 把 Swift `String` 的 UTF-8 字节装成带头串（`strdup` 的替代）：字素数已知，一并写进头。
-private func _bkStrDup(_ text: String) -> UnsafeMutablePointer<CChar> {
+private func _piniStrDup(_ text: String) -> UnsafeMutablePointer<CChar> {
     let bytes = Array(text.utf8)
-    let user = _bkStrAlloc(bytes.count)
+    let user = _piniStrAlloc(bytes.count)
     let out = user.assumingMemoryBound(to: CChar.self)
     bytes.withUnsafeBufferPointer { buffer in
         if let base = buffer.baseAddress, buffer.count > 0 { memcpy(out, base, buffer.count) }
     }
     out[bytes.count] = 0
-    _bkStrLen(out).pointee = Int32(bytes.count)
-    _bkStrGraphemes(out).pointee = Int32(text.count)
+    _piniStrLen(out).pointee = Int32(bytes.count)
+    _piniStrGraphemes(out).pointee = Int32(text.count)
     return out
 }
 
 /// 把一条既有 C 串复制成带头串（`strdup` 的替代 · 指针形态）；字素惰性 —— 纯 ASCII 直接等于字节数。
-private func _bkStrDup(_ source: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar> {
+private func _piniStrDup(_ source: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar> {
     let length = Int(strlen(source))
-    let user = _bkStrAlloc(length)
+    let user = _piniStrAlloc(length)
     let out = user.assumingMemoryBound(to: CChar.self)
     memcpy(out, source, length + 1)
-    _bkStrLen(out).pointee = Int32(length)
-    _bkStrGraphemes(out).pointee = _bkStrUtf8IsASCII(out, length) ? Int32(length) : -1
+    _piniStrLen(out).pointee = Int32(length)
+    _piniStrGraphemes(out).pointee = _piniStrUtf8IsASCII(out, length) ? Int32(length) : -1
     return out
 }
 
 /// 从一段**已有字节**造带头串（计数 1）：只复制、不解释内容。`count` 是字节数，不含 NUL。
-/// 字素数按 ASCII 快判填 `count` 或 `-1`（惰性），与 `_bkStrDup` 的指针形态同规。
+/// 字素数按 ASCII 快判填 `count` 或 `-1`（惰性），与 `_piniStrDup` 的指针形态同规。
 ///  注意  切片 / 切分 / 去空白都走这里，省掉「先造 Swift String 再转回来」的那次中间分配。
-private func _bkStrFromBytes(
+private func _piniStrFromBytes(
     _ start: UnsafePointer<CChar>, _ count: Int
 ) -> UnsafeMutablePointer<CChar> {
-    let user = _bkStrAlloc(count)
+    let user = _piniStrAlloc(count)
     let out = user.assumingMemoryBound(to: CChar.self)
     if count > 0 { memcpy(out, start, count) }
     out[count] = 0
-    _bkStrLen(out).pointee = Int32(count)
-    _bkStrGraphemes(out).pointee = _bkStrUtf8IsASCII(out, count) ? Int32(count) : -1
+    _piniStrLen(out).pointee = Int32(count)
+    _piniStrGraphemes(out).pointee = _piniStrUtf8IsASCII(out, count) ? Int32(count) : -1
     return out
 }
 
 /// 用头里的长度构造 Swift `String`：省掉 `strlen`，非法字节由 `String(decoding:)` 折成替换符。
-private func _bkStrSwiftString(_ p: UnsafePointer<CChar>) -> String {
-    let length = Int(_bkStrLen(p).pointee)
+private func _piniStrSwiftString(_ p: UnsafePointer<CChar>) -> String {
+    let length = Int(_piniStrLen(p).pointee)
     return String(decoding: UnsafeRawBufferPointer(start: p, count: length), as: UTF8.self)
 }
 
 /// 造一条 `rc == 0` 的带头串：进程期常量，`retain` / `release` 都空转，永不归还。
 /// 用途是把「无头的 C 串」换成「带头的只读串」，让值域里每一条串读头都是安全的。
-private func _bkStrConstant(_ text: String) -> UnsafeMutablePointer<CChar> {
-    let made = _bkStrDup(text)
-    _bkStrRC(made).pointee = 0
+private func _piniStrConstant(_ text: String) -> UnsafeMutablePointer<CChar> {
+    let made = _piniStrDup(text)
+    _piniStrRC(made).pointee = 0
     return made
 }
 
 /// 释放一条**已知带头**的串：计数递减，归零即归还整块。`rc == 0`（只读段常量）空转。
-private func _bkStrReleaseRaw(_ p: UnsafeRawPointer) {
-    let rc = _bkStrRC(p)
-    guard _bkStrAtomicLoad(rc) > 0 else { return }
-    guard _bkAtomicAdd32(rc, -1) == 0 else { return }
-    _bkStrDropTable(p)
-    _bkStrHead(p).deallocate()
+private func _piniStrReleaseRaw(_ p: UnsafeRawPointer) {
+    let rc = _piniStrRC(p)
+    guard _piniStrAtomicLoad(rc) > 0 else { return }
+    guard _piniAtomicAdd32(rc, -1) == 0 else { return }
+    _piniStrDropTable(p)
+    _piniStrHead(p).deallocate()
 }
 
 /// 拼接后的字素数：两半都已知且边界不可能并簇时直接相加，否则置 -1 交给惰性计算。
 ///  注意  能跨边界并簇的两条规则都取决于左半末字节：CR × LF（GB3）与 Prepend × Any（GB9b）。
-private func _bkStrMergedGraphemes(
+private func _piniStrMergedGraphemes(
     _ lhs: UnsafeRawPointer?, _ lhsLength: Int, _ lhsCount: Int32,
     _ rhs: UnsafeRawPointer?, _ rhsLength: Int, _ rhsCount: Int32
 ) -> Int32 {
@@ -1618,14 +1618,14 @@ private func _bkStrMergedGraphemes(
 
 /// 拼接的目标容量：至少 16、至少装下结果、按左半倍增；倍增夹在 i32 头的上限内。
 ///  注意  不夹会让 `Int32(cap)` 在左半超过 1 GiB 时触发 Swift 前置条件崩溃，而不是 2 GiB 的 panic。
-@inline(__always) func _bkStrGrowthCapacity(lhsLength: Int, need: Int) -> Int {
+@inline(__always) func _piniStrGrowthCapacity(lhsLength: Int, need: Int) -> Int {
     let doubled = lhsLength <= Int(Int32.max) / 2 ? lhsLength * 2 : Int(Int32.max)
     return min(Int(Int32.max), max(16, max(need, doubled)))
 }
 
 /// 拼接内核：两半的长度与字素数由调用方读出；`ownsLhs` 为真时消耗左操作数那份引用。
 /// 唯一持有且有容量就地追加，否则按倍增新分配 —— 前者是累加式建串做到摊还 O(1) 的全部机制。
-private func _bkStrJoin(
+private func _piniStrJoin(
     _ lhs: UnsafeRawPointer?, _ lhsLength: Int, _ lhsGraphemes: Int32,
     _ rhs: UnsafeRawPointer?, _ rhsLength: Int, _ rhsGraphemes: Int32,
     ownsLhs: Bool
@@ -1635,30 +1635,30 @@ private func _bkStrJoin(
         pini_panic("Pini runtime error: string exceeds 2 GiB")
     }
     if ownsLhs, let lhs {
-        let rc = _bkStrRefCount(lhs)
-        if rc == 1, Int(_bkStrCap(lhs).pointee) >= need {
+        let rc = _piniStrRefCount(lhs)
+        if rc == 1, Int(_piniStrCap(lhs).pointee) >= need {
             let base = UnsafeMutableRawPointer(mutating: lhs)
             // 用 `memmove` 而非 `memcpy`：`s = s + s` 时右操作数就是这块载荷本身，两者重叠。
             if rhsLength > 0, let rhs { memmove(base.advanced(by: lhsLength), rhs, rhsLength) }
             base.advanced(by: need).storeBytes(of: 0, as: CChar.self)
-            _bkStrLen(lhs).pointee = Int32(need)
-            _bkStrGraphemes(lhs).pointee = _bkStrMergedGraphemes(
+            _piniStrLen(lhs).pointee = Int32(need)
+            _piniStrGraphemes(lhs).pointee = _piniStrMergedGraphemes(
                 lhs, lhsLength, lhsGraphemes, rhs, rhsLength, rhsGraphemes)
             // 内容变了，索引表里的偏移全部作废 —— 不丢就是拿旧块去切新载荷。
-            _bkStrDropTable(lhs)
+            _piniStrDropTable(lhs)
             return base
         }
     }
     // 新分配按倍增：容量至少两倍左半，保证「每次重分配后能容纳若干次追加」，累加总代价 O(n)。
-    let capacity = _bkStrGrowthCapacity(lhsLength: lhsLength, need: need)
-    let out = _bkStrAlloc(capacity)
+    let capacity = _piniStrGrowthCapacity(lhsLength: lhsLength, need: need)
+    let out = _piniStrAlloc(capacity)
     if lhsLength > 0, let lhs { memcpy(out, lhs, lhsLength) }
     if rhsLength > 0, let rhs { memcpy(out.advanced(by: lhsLength), rhs, rhsLength) }
     out.advanced(by: need).storeBytes(of: 0, as: CChar.self)
-    _bkStrLen(out).pointee = Int32(need)
-    _bkStrGraphemes(out).pointee = _bkStrMergedGraphemes(
+    _piniStrLen(out).pointee = Int32(need)
+    _piniStrGraphemes(out).pointee = _piniStrMergedGraphemes(
         lhs, lhsLength, lhsGraphemes, rhs, rhsLength, rhsGraphemes)
-    if ownsLhs, let lhs { _bkStrReleaseRaw(lhs) }
+    if ownsLhs, let lhs { _piniStrReleaseRaw(lhs) }
     return out
 }
 
@@ -1667,23 +1667,23 @@ private func _bkStrJoin(
 @_cdecl("pini_str_retain")
 public func pini_str_retain(_ p: UnsafeMutablePointer<CChar>?) {
     guard let p else { return }
-    let rc = _bkStrRC(p)
-    guard _bkStrAtomicLoad(rc) > 0 else { return }
-    _ = _bkAtomicAdd32(rc, 1)
+    let rc = _piniStrRC(p)
+    guard _piniStrAtomicLoad(rc) > 0 else { return }
+    _ = _piniAtomicAdd32(rc, 1)
 }
 
 /// 字符串的**释放**：计数递减，归零则归还内存。只读段常量与已归零指针 ⇒ 无操作。
 @_cdecl("pini_str_release")
 public func pini_str_release(_ p: UnsafeMutablePointer<CChar>?) {
     guard let p else { return }
-    _bkStrReleaseRaw(p)
+    _piniStrReleaseRaw(p)
 }
 
 /// 分配一条空串（容量 `byteCount` 字节，不含 NUL），供发射层累积拼接用。
 /// 旧契约「载荷由调用方写、不置零」已退役：长度与容量必须经本文件维护，绕过它的写入会让头不可信。
 @_cdecl("pini_str_alloc")
 public func pini_str_alloc(_ byteCount: Int64) -> UnsafeMutablePointer<CChar> {
-    return _bkStrAlloc(Int(max(byteCount, 0))).assumingMemoryBound(to: CChar.self)
+    return _piniStrAlloc(Int(max(byteCount, 0))).assumingMemoryBound(to: CChar.self)
 }
 
 /// `lhs + rhs`：两边都是带头串，读头的长度而非 `strlen`。`ownsLhs` 为真时消耗左操作数那份引用。
@@ -1693,11 +1693,11 @@ public func pini_str_concat(
 ) -> UnsafeMutablePointer<CChar> {
     let left = lhs.map { UnsafeRawPointer($0) }
     let right = rhs.map { UnsafeRawPointer($0) }
-    let leftLength = left.map { Int(_bkStrLen($0).pointee) } ?? 0
-    let rightLength = right.map { Int(_bkStrLen($0).pointee) } ?? 0
-    let joined = _bkStrJoin(
-        left, leftLength, left.map { _bkStrGraphemes($0).pointee } ?? 0,
-        right, rightLength, right.map { _bkStrGraphemes($0).pointee } ?? 0,
+    let leftLength = left.map { Int(_piniStrLen($0).pointee) } ?? 0
+    let rightLength = right.map { Int(_piniStrLen($0).pointee) } ?? 0
+    let joined = _piniStrJoin(
+        left, leftLength, left.map { _piniStrGraphemes($0).pointee } ?? 0,
+        right, rightLength, right.map { _piniStrGraphemes($0).pointee } ?? 0,
         ownsLhs: ownsLhs != 0)
     return joined.assumingMemoryBound(to: CChar.self)
 }
@@ -1708,14 +1708,14 @@ public func pini_str_append_cstr(
     _ lhs: UnsafeMutablePointer<CChar>?, _ rhs: UnsafePointer<CChar>?, _ ownsLhs: Int32
 ) -> UnsafeMutablePointer<CChar> {
     let left = lhs.map { UnsafeRawPointer($0) }
-    let leftLength = left.map { Int(_bkStrLen($0).pointee) } ?? 0
+    let leftLength = left.map { Int(_piniStrLen($0).pointee) } ?? 0
     let right = rhs.map { UnsafeRawPointer($0) }
     let rightLength = right.map { Int(strlen($0)) } ?? 0
     let rightGraphemes: Int32 = right.map {
-        _bkStrUtf8IsASCII($0, rightLength) ? Int32(rightLength) : -1
+        _piniStrUtf8IsASCII($0, rightLength) ? Int32(rightLength) : -1
     } ?? 0
-    let joined = _bkStrJoin(
-        left, leftLength, left.map { _bkStrGraphemes($0).pointee } ?? 0,
+    let joined = _piniStrJoin(
+        left, leftLength, left.map { _piniStrGraphemes($0).pointee } ?? 0,
         right, rightLength, rightGraphemes,
         ownsLhs: ownsLhs != 0)
     return joined.assumingMemoryBound(to: CChar.self)
@@ -1725,15 +1725,15 @@ public func pini_str_append_cstr(
 /// 发射器的 `heapCopyOfStackString` 与 FFI 取回都走这里：复制语义不变，结果可被 `pini_str_release` 回收。
 @_cdecl("pini_str_dup")
 public func pini_str_dup(_ source: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar> {
-    guard let source else { return _bkStrDup("") }
-    return _bkStrDup(source)
+    guard let source else { return _piniStrDup("") }
+    return _piniStrDup(source)
 }
 
 /// 当前引用计数（仅供测试 / 诊断，IR 不发射）：`rc == 0` 读成 0，即不可变常量。
 @_cdecl("pini_str_refcount")
 public func pini_str_refcount(_ p: UnsafeMutablePointer<CChar>?) -> Int32 {
     guard let p else { return 0 }
-    return max(_bkStrRefCount(p), 0)
+    return max(_piniStrRefCount(p), 0)
 }
 
 // MARK: - F64 最短往返展示（spec「值展示语义」节）
@@ -1743,7 +1743,7 @@ public func pini_str_refcount(_ p: UnsafeMutablePointer<CChar>?) -> Int32 {
 /// 返回带头串（计数 1），由持有位置按 `pini_str_release` 归还。
 @_cdecl("pini_double_to_string")
 public func pini_double_to_string(_ v: Double) -> UnsafeMutablePointer<CChar>? {
-    return _bkStrDup(String(v))
+    return _piniStrDup(String(v))
 }
 
 // MARK: - 编译期浮点字面量：取值与位模式
@@ -1773,8 +1773,8 @@ public func pini_read_file(_ path: UnsafePointer<CChar>?) -> UnsafeMutablePointe
     // 失败仍返 nil（发射侧把它折成陷阱），而陷阱文案是**不带路径**的通用句：
     // 非字面量实参不能折进常量，一条只覆盖部分调用形态的消息比不覆盖更糟。
     // 带路径的详细诊断留给可接住的那条路 —— 它把诊断当值交给调用者。
-    guard case .content(let text) = _bkReadFileCore(path) else { return nil }
-    return _bkStrDup(text)
+    guard case .content(let text) = _piniReadFileCore(path) else { return nil }
+    return _piniStrDup(text)
 }
 
 // MARK: - 行输入（LLVM 腿）
@@ -1787,18 +1787,18 @@ public func pini_stdin_read_line(_ limit: Int32) -> UnsafeMutablePointer<CChar> 
     let line = readLine(strippingNewline: false) ?? ""
     let cap = max(0, Int(limit))
     let bytes = line.utf8
-    guard bytes.count > cap else { return _bkStrDup(line) }
-    return _bkStrDup(String(decoding: bytes.prefix(cap), as: UTF8.self))
+    guard bytes.count > cap else { return _piniStrDup(line) }
+    return _piniStrDup(String(decoding: bytes.prefix(cap), as: UTF8.self))
 }
 
 // MARK: - FFI：Pini String → C 串
 
 /// 把 Swift String 落成 NUL 结尾、`malloc` 分配的 UTF-8 C 串：调用方负责 free，与解释器的
-/// `toCString` 桥同契约。不能返回 `_bkStrAlloc` 块的内部指针 —— libc 的 `free` 拒绝非基址。
+/// `toCString` 桥同契约。不能返回 `_piniStrAlloc` 块的内部指针 —— libc 的 `free` 拒绝非基址。
 @_cdecl("pini_cstr")
 public func pini_cstr(_ s: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
     guard let s else { return nil }
-    let length = Int(_bkStrLen(s).pointee)
+    let length = Int(_piniStrLen(s).pointee)
     guard let raw = malloc(length + 1) else { return nil }
     memcpy(raw, s, length + 1)
     return raw.assumingMemoryBound(to: CChar.self)
@@ -1816,7 +1816,7 @@ public func pini_str_from_cstr(_ source: UnsafePointer<CChar>?) -> UnsafeMutable
 // 成对加减，归零时释放拷贝。Pini 侧不参与计数 —— IR 的 `stringHandle` 归 inert，谁创建谁交给 C。
 
 /// 句柄箱。`storage` 是 NUL 结尾的字节缓冲，`length` 不含 NUL：字节视图按长度读，不以 NUL 定界。
-private final class _BkStringHandle {
+private final class _PiniStringHandle {
     let storage: UnsafeMutablePointer<CChar>
     let length: Int
 
@@ -1841,14 +1841,14 @@ private final class _BkStringHandle {
 /// 创建：复制一条 C 串，计数 = 1。空指针按空串处理（与 `pini_str_dup` 同一约定）。
 @_cdecl("pini_str_handle_new")
 public func pini_str_handle_new(_ source: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? {
-    return Unmanaged.passRetained(_BkStringHandle(source)).toOpaque()
+    return Unmanaged.passRetained(_PiniStringHandle(source)).toOpaque()
 }
 
 /// 字节视图（UTF-8，不以 NUL 为界读；字节数见 `pini_str_handle_len`）。句柄释放后即失效。
 @_cdecl("pini_str_handle_bytes")
 public func pini_str_handle_bytes(_ handle: UnsafeRawPointer?) -> UnsafePointer<UInt8>? {
     guard let handle else { return nil }
-    let box = Unmanaged<_BkStringHandle>.fromOpaque(handle).takeUnretainedValue()
+    let box = Unmanaged<_PiniStringHandle>.fromOpaque(handle).takeUnretainedValue()
     return UnsafeRawPointer(box.storage).assumingMemoryBound(to: UInt8.self)
 }
 
@@ -1856,21 +1856,21 @@ public func pini_str_handle_bytes(_ handle: UnsafeRawPointer?) -> UnsafePointer<
 @_cdecl("pini_str_handle_len")
 public func pini_str_handle_len(_ handle: UnsafeRawPointer?) -> Int64 {
     guard let handle else { return 0 }
-    return Int64(Unmanaged<_BkStringHandle>.fromOpaque(handle).takeUnretainedValue().length)
+    return Int64(Unmanaged<_PiniStringHandle>.fromOpaque(handle).takeUnretainedValue().length)
 }
 
 /// 保留一份：计数 +1，返回同一个指针，便于链式写法。空句柄原样返回。
 @_cdecl("pini_str_handle_retain")
 public func pini_str_handle_retain(_ handle: UnsafeRawPointer?) -> UnsafeMutableRawPointer? {
     guard let handle else { return nil }
-    return Unmanaged<_BkStringHandle>.fromOpaque(handle).retain().toOpaque()
+    return Unmanaged<_PiniStringHandle>.fromOpaque(handle).retain().toOpaque()
 }
 
 /// 释放一份：计数归零时释放拷贝。空句柄是无操作。
 @_cdecl("pini_str_handle_release")
 public func pini_str_handle_release(_ handle: UnsafeRawPointer?) {
     guard let handle else { return }
-    Unmanaged<_BkStringHandle>.fromOpaque(handle).release()
+    Unmanaged<_PiniStringHandle>.fromOpaque(handle).release()
 }
 
 // MARK: - 字符内建与宿主环境查询内建的 LLVM 侧运行时段
@@ -1880,17 +1880,17 @@ public func pini_str_handle_release(_ handle: UnsafeRawPointer?) {
 /// 把一组 Swift 字符串装成语言层 `Array<String>`：每槽是一个 8 字节的 C 串指针 box。
 ///  注意  不能把字节直接塞进槽：发射层读元素是先 `pini_array_get` 拿 box 指针、再按指针装填
 /// ⇒ box 内容必须是指针、宽度必须是 8。
-private func _bkStringArray(_ items: [String]) -> UnsafeMutableRawPointer {
-    let box = _BkArrayBox(count: items.count)
+private func _piniStringArray(_ items: [String]) -> UnsafeMutableRawPointer {
+    let box = _PiniArrayBox(count: items.count)
     for (index, item) in items.enumerated() {
-        var pointer: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(_bkStrDup(item))
+        var pointer: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(_piniStrDup(item))
         withUnsafeBytes(of: &pointer) { raw in
-            box.storage.elements[index] = _bkAllocBox(raw.baseAddress!, MemoryLayout<UnsafeMutableRawPointer?>.size)
+            box.storage.elements[index] = _piniAllocBox(raw.baseAddress!, MemoryLayout<UnsafeMutableRawPointer?>.size)
         }
-        box.storage.tags[index] = _BkTag.str.rawValue
+        box.storage.tags[index] = _PiniTag.str.rawValue
         box.storage.widths[index] = MemoryLayout<UnsafeMutableRawPointer?>.size
     }
-    return _bkRegister(box)
+    return _piniRegister(box)
 }
 
 // MARK: - Char：八字节按值
@@ -1898,40 +1898,40 @@ private func _bkStringArray(_ items: [String]) -> UnsafeMutableRawPointer {
 /// `Char` 的机器表示。最高位为 1 ⇒ 低 55 位是指向**带头串载荷**的指针、bit 56..62 是字节数；
 /// 为 0 ⇒ 长度在 bit 56..58、字节在 bit 0..55。七字节以内内联：ASCII 一、CJK 三、emoji 四都在内。
 ///  注意  更长的在打包时就复制到堆上，长度格写 127 表示真长在头里 —— 字节数因此没有上限。
-@inline(__always) private func _bkCharIsPointer(_ value: Int64) -> Bool {
+@inline(__always) private func _piniCharIsPointer(_ value: Int64) -> Bool {
     UInt64(bitPattern: value) & 0x8000_0000_0000_0000 != 0
 }
 
-@inline(__always) private func _bkCharLength(_ value: Int64) -> Int {
+@inline(__always) private func _piniCharLength(_ value: Int64) -> Int {
     let field = Int((UInt64(bitPattern: value) >> 56) & 0x7F)
-    guard field == 127, _bkCharIsPointer(value) else { return field }
-    return Int(_bkStrLen(UnsafeRawPointer(_bkCharPointer(value))).pointee)
+    guard field == 127, _piniCharIsPointer(value) else { return field }
+    return Int(_piniStrLen(UnsafeRawPointer(_piniCharPointer(value))).pointee)
 }
 
 ///  注意  地址只保留 48 位（bit 0..47）：当前两个目标的用户态指针满足；
 ///  Linux arm64 开 52 位虚拟地址时会截断，届时要换掉这套 tag。
-@inline(__always) private func _bkCharPointer(_ value: Int64) -> UnsafePointer<CChar> {
+@inline(__always) private func _piniCharPointer(_ value: Int64) -> UnsafePointer<CChar> {
     UnsafePointer<CChar>(bitPattern: Int(UInt64(bitPattern: value) & 0x00FF_FFFF_FFFF_FFFF))!
 }
 
 /// 造一块承载一个长字素的带头串：计数 1、长度按字节写、字素数恒为 1。
 ///  注意  块与普通串同构（`pini_char_to_heap_string` 的产物也是这一形），故它的份额由串的计数规则管。
-private func _bkCharBlock(
+private func _piniCharBlock(
     _ bytes: UnsafePointer<CChar>, _ count: Int
 ) -> UnsafeMutablePointer<CChar> {
-    let user = _bkStrAlloc(count)
+    let user = _piniStrAlloc(count)
     let out = user.assumingMemoryBound(to: CChar.self)
     if count > 0 { memcpy(out, bytes, count) }
     out[count] = 0
-    _bkStrLen(out).pointee = Int32(count)
-    _bkStrGraphemes(out).pointee = 1
+    _piniStrLen(out).pointee = Int32(count)
+    _piniStrGraphemes(out).pointee = 1
     return out
 }
 
 /// 打包一个字节序列成 `Char`。七字节以内内联；更长的复制成一块计数为 1 的带头串。
 ///  注意  复制这一步实现「值即自持」：`Char` 离开产生它的表达式后，源串随时可以归还；
 /// 长度格写 `127` 表示真长在头里 —— 与内联形态的七字节上限分开，任意长的字素簇都装得下。
-private func _bkCharPack(_ bytes: UnsafePointer<CChar>, _ count: Int) -> Int64 {
+private func _piniCharPack(_ bytes: UnsafePointer<CChar>, _ count: Int) -> Int64 {
     if count >= 1, count <= 7 {
         var packed: UInt64 = 0
         for index in 0..<count {
@@ -1939,19 +1939,19 @@ private func _bkCharPack(_ bytes: UnsafePointer<CChar>, _ count: Int) -> Int64 {
         }
         return Int64(bitPattern: packed | (UInt64(count) << 56))
     }
-    let made = _bkCharBlock(bytes, Swift.max(count, 0))
+    let made = _piniCharBlock(bytes, Swift.max(count, 0))
     let address = UInt64(UInt(bitPattern: UnsafeRawPointer(made)))
     let field = UInt64(Swift.min(count, 127))
     return Int64(bitPattern: address | (field << 56) | 0x8000_0000_0000_0000)
 }
 
 /// 把 `Char` 的字节复制到调用方缓冲，返回字节数（不含 NUL）。
-///  注意  缓冲须容得下真长（`_bkCharLength`）：内联形态最多七字节，指针形态可到任意长。
+///  注意  缓冲须容得下真长（`_piniCharLength`）：内联形态最多七字节，指针形态可到任意长。
 @discardableResult
-private func _bkCharCopyTo(_ value: Int64, _ buffer: UnsafeMutablePointer<CChar>) -> Int {
-    let count = _bkCharLength(value)
-    if _bkCharIsPointer(value) {
-        if count > 0 { memcpy(buffer, _bkCharPointer(value), count) }
+private func _piniCharCopyTo(_ value: Int64, _ buffer: UnsafeMutablePointer<CChar>) -> Int {
+    let count = _piniCharLength(value)
+    if _piniCharIsPointer(value) {
+        if count > 0 { memcpy(buffer, _piniCharPointer(value), count) }
         return count
     }
     let packed = UInt64(bitPattern: value)
@@ -1966,12 +1966,12 @@ private func _bkCharCopyTo(_ value: Int64, _ buffer: UnsafeMutablePointer<CChar>
 /// 栈上那块没有头，读到的会是相邻变量。
 @_cdecl("pini_char_to_heap_string")
 public func pini_char_to_heap_string(_ value: Int64) -> UnsafeMutablePointer<CChar> {
-    if _bkCharIsPointer(value) {
-        return _bkStrFromBytes(_bkCharPointer(value), _bkCharLength(value))
+    if _piniCharIsPointer(value) {
+        return _piniStrFromBytes(_piniCharPointer(value), _piniCharLength(value))
     }
     return withUnsafeTemporaryAllocation(of: CChar.self, capacity: 8) { buffer in
-        let count = _bkCharCopyTo(value, buffer.baseAddress!)
-        return _bkStrFromBytes(buffer.baseAddress!, count)
+        let count = _piniCharCopyTo(value, buffer.baseAddress!)
+        return _piniStrFromBytes(buffer.baseAddress!, count)
     }
 }
 
@@ -1979,38 +1979,38 @@ public func pini_char_to_heap_string(_ value: Int64) -> UnsafeMutablePointer<CCh
 ///  注意  指针形态指向一条带头串（与 `pini_char_to_heap_string` 的产物同构），故计数就是那条串的计数。
 @_cdecl("pini_char_retain")
 public func pini_char_retain(_ value: Int64) -> Int64 {
-    guard _bkCharIsPointer(value) else { return value }
-    pini_str_retain(UnsafeMutablePointer(mutating: _bkCharPointer(value)))
+    guard _piniCharIsPointer(value) else { return value }
+    pini_str_retain(UnsafeMutablePointer(mutating: _piniCharPointer(value)))
     return value
 }
 
 /// `Char` 的归还：内联形态零动作；指针形态减那份串的计数，归零即归还整块。
 @_cdecl("pini_char_release")
 public func pini_char_release(_ value: Int64) {
-    guard _bkCharIsPointer(value) else { return }
-    pini_str_release(UnsafeMutablePointer(mutating: _bkCharPointer(value)))
+    guard _piniCharIsPointer(value) else { return }
+    pini_str_release(UnsafeMutablePointer(mutating: _piniCharPointer(value)))
 }
 
 /// 两个 `Char` 判等：内联值先比整字，只有一侧是指针形态时才落回字节比较。
 @_cdecl("pini_char_equal")
 public func pini_char_equal(_ lhs: Int64, _ rhs: Int64) -> Int32 {
     if lhs == rhs { return 1 }
-    let count = _bkCharLength(lhs)
-    guard count == _bkCharLength(rhs), count > 0 else { return 0 }
-    let leftIsPointer = _bkCharIsPointer(lhs)
-    let rightIsPointer = _bkCharIsPointer(rhs)
+    let count = _piniCharLength(lhs)
+    guard count == _piniCharLength(rhs), count > 0 else { return 0 }
+    let leftIsPointer = _piniCharIsPointer(lhs)
+    let rightIsPointer = _piniCharIsPointer(rhs)
     if !leftIsPointer, !rightIsPointer { return 0 }
     if leftIsPointer, rightIsPointer {
-        return memcmp(_bkCharPointer(lhs), _bkCharPointer(rhs), count) == 0 ? 1 : 0
+        return memcmp(_piniCharPointer(lhs), _piniCharPointer(rhs), count) == 0 ? 1 : 0
     }
     return withUnsafeTemporaryAllocation(of: CChar.self, capacity: Swift.max(count, 8)) { buffer in
         let base = buffer.baseAddress!
         if rightIsPointer {
-            _bkCharCopyTo(lhs, base)
-            return memcmp(base, _bkCharPointer(rhs), count) == 0 ? 1 : 0
+            _piniCharCopyTo(lhs, base)
+            return memcmp(base, _piniCharPointer(rhs), count) == 0 ? 1 : 0
         }
-        _bkCharCopyTo(rhs, base)
-        return memcmp(_bkCharPointer(lhs), base, count) == 0 ? 1 : 0
+        _piniCharCopyTo(rhs, base)
+        return memcmp(_piniCharPointer(lhs), base, count) == 0 ? 1 : 0
     }
 }
 
@@ -2018,13 +2018,13 @@ public func pini_char_equal(_ lhs: Int64, _ rhs: Int64) -> Int32 {
 @_cdecl("pini_char_equal_string")
 public func pini_char_equal_string(_ value: Int64, _ text: UnsafePointer<CChar>?) -> Int32 {
     guard let text else { return 0 }
-    let count = _bkCharLength(value)
-    guard count == Int(_bkStrLen(text).pointee), count > 0 else { return 0 }
-    if _bkCharIsPointer(value) {
-        return memcmp(_bkCharPointer(value), text, count) == 0 ? 1 : 0
+    let count = _piniCharLength(value)
+    guard count == Int(_piniStrLen(text).pointee), count > 0 else { return 0 }
+    if _piniCharIsPointer(value) {
+        return memcmp(_piniCharPointer(value), text, count) == 0 ? 1 : 0
     }
     return withUnsafeTemporaryAllocation(of: CChar.self, capacity: Swift.max(count, 8)) { buffer in
-        _bkCharCopyTo(value, buffer.baseAddress!)
+        _piniCharCopyTo(value, buffer.baseAddress!)
         return memcmp(buffer.baseAddress!, text, count) == 0 ? 1 : 0
     }
 }
@@ -2034,7 +2034,7 @@ public func pini_char_equal_string(_ value: Int64, _ text: UnsafePointer<CChar>?
 @_cdecl("pini_chars")
 public func pini_chars(_ s: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer {
     guard let s else { return pini_array_create(0) }
-    let text = _bkStrSwiftString(s)
+    let text = _piniStrSwiftString(s)
     var handle = pini_array_create(Int32(text.count))
     var index: Int32 = 0
     var cursor = text.startIndex
@@ -2043,7 +2043,7 @@ public func pini_chars(_ s: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer {
         let lo = text.utf8.distance(from: text.utf8.startIndex, to: cursor)
         let hi = text.utf8.distance(from: text.utf8.startIndex, to: next)
         let start = UnsafeRawPointer(s).advanced(by: lo).assumingMemoryBound(to: CChar.self)
-        var word = _bkCharPack(start, hi - lo)
+        var word = _piniCharPack(start, hi - lo)
         handle = pini_array_set_unsafe(handle, index, &word, 8, 0) ?? handle
         index += 1
         cursor = next
@@ -2056,7 +2056,7 @@ public func pini_chars(_ s: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer {
 @_cdecl("pini_temp_utf8_bytes")
 public func pini_temp_utf8_bytes(_ s: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer {
     guard let s else { return pini_array_create(0) }
-    let bytes = Array(_bkStrSwiftString(s).utf8)
+    let bytes = Array(_piniStrSwiftString(s).utf8)
     var handle = pini_array_create(Int32(bytes.count))
     for (index, byte) in bytes.enumerated() {
         var value = byte
@@ -2089,7 +2089,7 @@ public func pini_chr(_ code: Int32) -> Int64 {
     piece.withUTF8 { buffer in
         guard let base = buffer.baseAddress else { return }
         base.withMemoryRebound(to: CChar.self, capacity: buffer.count) {
-            word = _bkCharPack($0, buffer.count)
+            word = _piniCharPack($0, buffer.count)
         }
     }
     return word
@@ -2099,9 +2099,9 @@ public func pini_chr(_ code: Int32) -> Int64 {
 @_cdecl("pini_ord")
 public func pini_ord(_ c: Int64) -> Int32 {
     return withUnsafeTemporaryAllocation(
-        of: CChar.self, capacity: Swift.max(_bkCharLength(c), 8)
+        of: CChar.self, capacity: Swift.max(_piniCharLength(c), 8)
     ) { buffer in
-        let count = _bkCharCopyTo(c, buffer.baseAddress!)
+        let count = _piniCharCopyTo(c, buffer.baseAddress!)
         guard count > 0 else { return -1 }
         let text = String(
             decoding: UnsafeRawBufferPointer(start: buffer.baseAddress!, count: count), as: UTF8.self)
@@ -2115,9 +2115,9 @@ public func pini_ord(_ c: Int64) -> Int32 {
 @_cdecl("pini_is_letter")
 public func pini_is_letter(_ c: Int64) -> Int32 {
     return withUnsafeTemporaryAllocation(
-        of: CChar.self, capacity: Swift.max(_bkCharLength(c), 8)
+        of: CChar.self, capacity: Swift.max(_piniCharLength(c), 8)
     ) { buffer in
-        let count = _bkCharCopyTo(c, buffer.baseAddress!)
+        let count = _piniCharCopyTo(c, buffer.baseAddress!)
         guard count > 0 else { return 0 }
         let text = String(
             decoding: UnsafeRawBufferPointer(start: buffer.baseAddress!, count: count), as: UTF8.self)
@@ -2129,9 +2129,9 @@ public func pini_is_letter(_ c: Int64) -> Int32 {
 @_cdecl("pini_is_number")
 public func pini_is_number(_ c: Int64) -> Int32 {
     return withUnsafeTemporaryAllocation(
-        of: CChar.self, capacity: Swift.max(_bkCharLength(c), 8)
+        of: CChar.self, capacity: Swift.max(_piniCharLength(c), 8)
     ) { buffer in
-        let count = _bkCharCopyTo(c, buffer.baseAddress!)
+        let count = _piniCharCopyTo(c, buffer.baseAddress!)
         guard count > 0 else { return 0 }
         let text = String(
             decoding: UnsafeRawBufferPointer(start: buffer.baseAddress!, count: count), as: UTF8.self)
@@ -2144,7 +2144,7 @@ public func pini_is_number(_ c: Int64) -> Int32 {
 /// 没有脚本路径 ⇒ 同样去掉第一个；自举 `main.pini` 的分派依赖这一条。
 @_cdecl("pini_argv")
 public func pini_argv() -> UnsafeMutableRawPointer {
-    return _bkStringArray(Array(CommandLine.arguments.dropFirst()))
+    return _piniStringArray(Array(CommandLine.arguments.dropFirst()))
 }
 
 /// `listDir(String) -> Array<String>` —— 目录条目名（不含目录部分）+ UTF-8 字节序升序，与解释器
@@ -2153,7 +2153,7 @@ public func pini_argv() -> UnsafeMutableRawPointer {
 @_cdecl("pini_list_dir")
 public func pini_list_dir(_ path: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer {
     guard let path else { pini_panic("Pini runtime error: listDir: 路径为空") }
-    let dirPath = _bkResolveIOPath(String(cString: path))
+    let dirPath = _piniResolveIOPath(String(cString: path))
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: dirPath, isDirectory: &isDirectory),
         isDirectory.boolValue
@@ -2169,7 +2169,7 @@ public func pini_list_dir(_ path: UnsafePointer<CChar>?) -> UnsafeMutableRawPoin
     let ordered = entries.sorted {
         Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8))
     }
-    return _bkStringArray(ordered)
+    return _piniStringArray(ordered)
 }
 
 /// `exists(String) -> Bool` —— 路径存在（文件或目录皆可）； 行不通  不 panic。
@@ -2178,7 +2178,7 @@ public func pini_list_dir(_ path: UnsafePointer<CChar>?) -> UnsafeMutableRawPoin
 @_cdecl("pini_exists")
 public func pini_exists(_ path: UnsafePointer<CChar>?) -> Int32 {
     guard let path else { return 0 }
-    return FileManager.default.fileExists(atPath: _bkResolveIOPath(String(cString: path))) ? 1 : 0
+    return FileManager.default.fileExists(atPath: _piniResolveIOPath(String(cString: path))) ? 1 : 0
 }
 
 /// `isDir(String) -> Bool` —— 存在**且**是目录；「不存在」与「是文件」同答 false。
@@ -2188,7 +2188,7 @@ public func pini_is_dir(_ path: UnsafePointer<CChar>?) -> Int32 {
     guard let path else { return 0 }
     var isDirectory: ObjCBool = false
     let present = FileManager.default.fileExists(
-        atPath: _bkResolveIOPath(String(cString: path)), isDirectory: &isDirectory)
+        atPath: _piniResolveIOPath(String(cString: path)), isDirectory: &isDirectory)
     return present && isDirectory.boolValue ? 1 : 0
 }
 
@@ -2200,7 +2200,7 @@ public func pini_ensure_dir(_ path: UnsafePointer<CChar>?) {
         pini_panic("Pini runtime error: ensureDir: 路径为空")
         return
     }
-    let target = _bkResolveIOPath(String(cString: path))
+    let target = _piniResolveIOPath(String(cString: path))
     do {
         try FileManager.default.createDirectory(
             atPath: target, withIntermediateDirectories: true)
@@ -2214,23 +2214,23 @@ public func pini_ensure_dir(_ path: UnsafePointer<CChar>?) {
 /// 写 / 追加的共用内核：结局只有「成了」与「没成」，没成的那条带诊断文案。
 /// 陷阱版与 `try*` 版是同一操作的两种失败形态（一个当终止理由、一个当值），各写一套就会在写入方式、
 /// 路径解析与文案上分叉，而分叉的两侧在成功路径上都看起来对，只有失败时才露馅。
-private enum _BkIOWriteOutcome {
+private enum _PiniIOWriteOutcome {
     case done
     case failure(String)
 }
 
 /// 读的共用内核。与写内核分开是因为**成功带载荷** —— 把两者塞进一个枚举会让写侧
 /// 多出一个永不出现的 `content` case，而那种 case 迟早会被人当成「写也能返回内容」。
-private enum _BkIOReadOutcome {
+private enum _PiniIOReadOutcome {
     case content(String)
     case failure(String)
 }
 
-private func _bkWriteFileCore(
+private func _piniWriteFileCore(
     _ path: UnsafePointer<CChar>?, _ content: UnsafePointer<CChar>?
-) -> _BkIOWriteOutcome {
+) -> _PiniIOWriteOutcome {
     guard let path else { return .failure("writeFile: 路径为空") }
-    let target = _bkResolveIOPath(String(cString: path))
+    let target = _piniResolveIOPath(String(cString: path))
     let text = content.map { String(cString: $0) } ?? ""
     do {
         try text.write(toFile: target, atomically: false, encoding: .utf8)
@@ -2241,11 +2241,11 @@ private func _bkWriteFileCore(
     }
 }
 
-private func _bkAppendFileCore(
+private func _piniAppendFileCore(
     _ path: UnsafePointer<CChar>?, _ content: UnsafePointer<CChar>?
-) -> _BkIOWriteOutcome {
+) -> _PiniIOWriteOutcome {
     guard let path else { return .failure("appendFile: 路径为空") }
-    let target = _bkResolveIOPath(String(cString: path))
+    let target = _piniResolveIOPath(String(cString: path))
     let text = content.map { String(cString: $0) } ?? ""
     guard let handle = fopen(target, "a") else {
         return .failure(
@@ -2267,9 +2267,9 @@ private func _bkAppendFileCore(
     return .done
 }
 
-private func _bkReadFileCore(_ path: UnsafePointer<CChar>?) -> _BkIOReadOutcome {
+private func _piniReadFileCore(_ path: UnsafePointer<CChar>?) -> _PiniIOReadOutcome {
     guard let path else { return .failure("readFile: 路径为空") }
-    let target = _bkResolveIOPath(String(cString: path))
+    let target = _piniResolveIOPath(String(cString: path))
     do {
         return .content(try String(contentsOfFile: target, encoding: .utf8))
     } catch {
@@ -2282,7 +2282,7 @@ private func _bkReadFileCore(_ path: UnsafePointer<CChar>?) -> _BkIOReadOutcome 
 /// 不返回值：写失败即 `pini_panic`，成功没有可回传的结果。
 @_cdecl("pini_write_file")
 public func pini_write_file(_ path: UnsafePointer<CChar>?, _ content: UnsafePointer<CChar>?) {
-    if case .failure(let message) = _bkWriteFileCore(path, content) {
+    if case .failure(let message) = _piniWriteFileCore(path, content) {
         pini_panic("Pini runtime error: " + message)
     }
 }
@@ -2292,7 +2292,7 @@ public func pini_write_file(_ path: UnsafePointer<CChar>?, _ content: UnsafePoin
 /// 就会分叉。 行不通  本函数不截断，`pini_write_file` 也永不追加。
 @_cdecl("pini_append_file")
 public func pini_append_file(_ path: UnsafePointer<CChar>?, _ content: UnsafePointer<CChar>?) {
-    if case .failure(let message) = _bkAppendFileCore(path, content) {
+    if case .failure(let message) = _piniAppendFileCore(path, content) {
         pini_panic("Pini runtime error: " + message)
     }
 }
@@ -2308,12 +2308,12 @@ public func pini_append_file(_ path: UnsafePointer<CChar>?, _ content: UnsafePoi
 public func pini_try_read_file(
     _ path: UnsafePointer<CChar>?, _ outErr: UnsafeMutablePointer<Int64>?
 ) -> UnsafeMutablePointer<CChar>? {
-    switch _bkReadFileCore(path) {
+    switch _piniReadFileCore(path) {
     case .content(let text):
         outErr?.pointee = 0
-        return _bkStrDup(text)
+        return _piniStrDup(text)
     case .failure(let message):
-        outErr?.pointee = _bkMakeError(message, isCancel: false, code: 1)
+        outErr?.pointee = _piniMakeError(message, isCancel: false, code: 1)
         return nil
     }
 }
@@ -2323,9 +2323,9 @@ public func pini_try_read_file(
 public func pini_try_write_file(
     _ path: UnsafePointer<CChar>?, _ content: UnsafePointer<CChar>?
 ) -> Int64 {
-    switch _bkWriteFileCore(path, content) {
+    switch _piniWriteFileCore(path, content) {
     case .done: return 0
-    case .failure(let message): return _bkMakeError(message, isCancel: false, code: 1)
+    case .failure(let message): return _piniMakeError(message, isCancel: false, code: 1)
     }
 }
 
@@ -2334,31 +2334,31 @@ public func pini_try_write_file(
 public func pini_try_append_file(
     _ path: UnsafePointer<CChar>?, _ content: UnsafePointer<CChar>?
 ) -> Int64 {
-    switch _bkAppendFileCore(path, content) {
+    switch _piniAppendFileCore(path, content) {
     case .done: return 0
-    case .failure(let message): return _bkMakeError(message, isCancel: false, code: 1)
+    case .failure(let message): return _piniMakeError(message, isCancel: false, code: 1)
     }
 }
 
 /// 程序基准（`moduleRoot` 的答案来源）；`nil` = 未注入，取值回落到进程 CWD。
-/// 写入点只有进程入口的第一句，读取可能来自任务族线程 ⇒ 读写两侧都由 `_bkProgramBaseLock` 配对。
-nonisolated(unsafe) private var _bkProgramBase: UnsafeMutablePointer<CChar>? = nil
-private let _bkProgramBaseLock = NSLock()
+/// 写入点只有进程入口的第一句，读取可能来自任务族线程 ⇒ 读写两侧都由 `_piniProgramBaseLock` 配对。
+nonisolated(unsafe) private var _piniProgramBase: UnsafeMutablePointer<CChar>? = nil
+private let _piniProgramBaseLock = NSLock()
 
 /// 程序基准的当前值；`nil` = 未注入。
-private func _bkProgramBaseSnapshot() -> String? {
-    _bkProgramBaseLock.lock()
-    defer { _bkProgramBaseLock.unlock() }
-    return _bkProgramBase.map { String(cString: $0) }
+private func _piniProgramBaseSnapshot() -> String? {
+    _piniProgramBaseLock.lock()
+    defer { _piniProgramBaseLock.unlock() }
+    return _piniProgramBase.map { String(cString: $0) }
 }
 
 /// IO 路径的统一解析：`/`、`./`、`../` 开头的路径原样返回，其余拼接程序基准；未注入基准时原样返回
 /// ⇒ 相对路径落到进程 CWD。与解释器的 `RuntimeOps.resolveIOPath` 必须同解，故各存一份。
 ///  注意  `./` / `../` 这一支是豁免：自举仓的相对路径全带 `./`，靠本支在两种基准语义下都落到 CWD。
-private func _bkResolveIOPath(_ path: String) -> String {
+private func _piniResolveIOPath(_ path: String) -> String {
     if path.hasPrefix("/") { return path }
     if path.hasPrefix("./") || path.hasPrefix("../") { return path }
-    guard let base = _bkProgramBaseSnapshot() else { return path }
+    guard let base = _piniProgramBaseSnapshot() else { return path }
     return base + "/" + path
 }
 
@@ -2368,9 +2368,9 @@ private func _bkResolveIOPath(_ path: String) -> String {
 public func pini_set_program_base(_ base: UnsafePointer<CChar>?) {
     var copy: UnsafeMutablePointer<CChar>? = nil
     if let base { copy = strdup(base) }
-    _bkProgramBaseLock.lock()
-    _bkProgramBase = copy
-    _bkProgramBaseLock.unlock()
+    _piniProgramBaseLock.lock()
+    _piniProgramBase = copy
+    _piniProgramBaseLock.unlock()
 }
 
 /// `moduleRoot() -> String` —— 程序基准的绝对路径；未注入时答**进程 CWD**。
@@ -2378,10 +2378,10 @@ public func pini_set_program_base(_ base: UnsafePointer<CChar>?) {
 /// 分配契约同 `pini_cstr`：`strdup`、**调用方释放**。
 @_cdecl("pini_module_root")
 public func pini_module_root() -> UnsafeMutablePointer<CChar>? {
-    _bkProgramBaseLock.lock()
-    let base = _bkProgramBase.map { String(cString: $0) }
-    _bkProgramBaseLock.unlock()
-    return _bkStrDup(base ?? FileManager.default.currentDirectoryPath)
+    _piniProgramBaseLock.lock()
+    let base = _piniProgramBase.map { String(cString: $0) }
+    _piniProgramBaseLock.unlock()
+    return _piniStrDup(base ?? FileManager.default.currentDirectoryPath)
 }
 
 /// `pini_exe_dir` —— 可执行文件所在目录的绝对路径，工具链按它定位随行的标准库与运行时库。
@@ -2389,29 +2389,29 @@ public func pini_module_root() -> UnsafeMutablePointer<CChar>? {
 /// 返回值是**借用**指针、活到进程结束，调用方不释放；取不到答空串。
 @_cdecl("pini_exe_dir")
 public func pini_exe_dir() -> UnsafeMutablePointer<CChar>? {
-    _bkExeDirLock.lock()
-    defer { _bkExeDirLock.unlock() }
-    if let cached = _bkExeDirCached { return cached }
-    let buffer = strdup(_bkExecutableDirectory())
-    _bkExeDirCached = buffer
+    _piniExeDirLock.lock()
+    defer { _piniExeDirLock.unlock() }
+    if let cached = _piniExeDirCached { return cached }
+    let buffer = strdup(_piniExecutableDirectory())
+    _piniExeDirCached = buffer
     return buffer
 }
 
 /// 目录只解析一次：结果是进程级常量，重复查询不该重复分配。
-nonisolated(unsafe) private var _bkExeDirCached: UnsafeMutablePointer<CChar>? = nil
-private let _bkExeDirLock = NSLock()
+nonisolated(unsafe) private var _piniExeDirCached: UnsafeMutablePointer<CChar>? = nil
+private let _piniExeDirLock = NSLock()
 
 /// 可执行文件目录：Darwin 走 `_NSGetExecutablePath`，Linux 读 `/proc/self/exe`，末路取 `argv[0]`。
 /// 三路都经一遍软链解析：经 PATH 里的软链调用时，随行资源要落在实体产物旁而不是软链所在目录。
-private func _bkExecutableDirectory() -> String {
-    let raw = _bkExecutablePath()
+private func _piniExecutableDirectory() -> String {
+    let raw = _piniExecutablePath()
     guard !raw.isEmpty else { return "" }
     let resolved = URL(fileURLWithPath: raw).resolvingSymlinksInPath().path
     return (resolved as NSString).deletingLastPathComponent
 }
 
 /// 可执行文件路径的裸取法；拿不到答空串，由调用方转成目录。
-private func _bkExecutablePath() -> String {
+private func _piniExecutablePath() -> String {
     #if canImport(Darwin)
         var size = UInt32(4096)
         var buffer = [CChar](repeating: 0, count: Int(size))
@@ -2445,7 +2445,7 @@ private func _bkExecutablePath() -> String {
 public func pini_substring(
     _ s: UnsafePointer<CChar>?, _ start: Int32, _ end: Int32
 ) -> UnsafeMutablePointer<CChar>? {
-    guard let s else { return _bkStrDup("") }
+    guard let s else { return _piniStrDup("") }
     let text = String(cString: s)
     let n = text.count
     var lo = Int(start)
@@ -2456,7 +2456,7 @@ public func pini_substring(
     if lo > n { lo = n }
     if hi < 0 { hi = 0 }
     if hi > n { hi = n }
-    guard hi > lo else { return _bkStrDup("") }
+    guard hi > lo else { return _piniStrDup("") }
     var a = text.startIndex
     var k = 0
     while k < lo {
@@ -2468,7 +2468,7 @@ public func pini_substring(
         b = text.index(after: b)
         k += 1
     }
-    return _bkStrDup(String(text[a..<b]))
+    return _piniStrDup(String(text[a..<b]))
 }
 
 // MARK: - 名义箱（结构体 / 对象 / 枚举）的堆分配
@@ -2501,7 +2501,7 @@ public func pini_slot_alloc(_ size: Int64) -> UnsafeMutableRawPointer? {
     guard size > 0 else { pini_panic("Pini runtime error: captured slot size must be positive") }
     // 任务体内必须可重放：体每次进入都重跑序言，续跑靠「第 n 次进入的第 k 次取槽得同一地址」。
     //  行不通  裸 malloc 每次给新块 ⇒ 续跑的写落进新块，而闭包 env 仍指旧块，捕获量读回旧值。
-    if _bkTaskCurrent != nil {
+    if _piniTaskCurrent != nil {
         return pini_task_slot(size)
     }
     guard let raw = malloc(Int(size)) else {
@@ -2519,7 +2519,7 @@ public func pini_slot_alloc(_ size: Int64) -> UnsafeMutableRawPointer? {
 @_cdecl("pini_nominal_retain")
 public func pini_nominal_retain(_ box: UnsafeMutableRawPointer?) {
     guard let box else { return }
-    _ = _bkAtomicAdd32(box.assumingMemoryBound(to: Int32.self), 1)
+    _ = _piniAtomicAdd32(box.assumingMemoryBound(to: Int32.self), 1)
 }
 
 /// 名义箱的引用计数递减：返回 1 表示归零（调用方负责释放字段并 `free`），0 表示还有其他持有者。
@@ -2529,11 +2529,11 @@ public func pini_nominal_retain(_ box: UnsafeMutableRawPointer?) {
 public func pini_nominal_release(_ box: UnsafeMutableRawPointer?) -> Int32 {
     guard let box else { return 0 }
     let rc = box.assumingMemoryBound(to: Int32.self)
-    guard _bkAtomicAdd32(rc, -1) == 0 else { return 0 }
+    guard _piniAtomicAdd32(rc, -1) == 0 else { return 0 }
     // 归零即把旁表标死：此后 weak 读答空，不再看已释放的对象内存。
     let raw = box.advanced(by: 16).assumingMemoryBound(to: UInt.self).pointee
     if raw != 0, let pointer = UnsafeMutableRawPointer(bitPattern: raw) {
-        Unmanaged<_BkWeakEntry>.fromOpaque(pointer).takeUnretainedValue().markDead()
+        Unmanaged<_PiniWeakEntry>.fromOpaque(pointer).takeUnretainedValue().markDead()
     }
     return 1
 }
@@ -2550,10 +2550,10 @@ public func pini_nominal_release(_ box: UnsafeMutableRawPointer?) -> Int32 {
 @_cdecl("pini_string_count")
 public func pini_string_count(_ s: UnsafePointer<CChar>?) -> Int32 {
     guard let s else { return 0 }
-    let cached = _bkStrGraphemes(s).pointee
+    let cached = _piniStrGraphemes(s).pointee
     if cached >= 0 { return cached }
-    let count = Int32(_bkStrSwiftString(s).count)
-    _bkStrGraphemes(s).pointee = count
+    let count = Int32(_piniStrSwiftString(s).count)
+    _piniStrGraphemes(s).pointee = count
     return count
 }
 
@@ -2571,14 +2571,14 @@ public func pini_string_char_at(
     guard idx >= 0, idx < count else {
         pini_panic("Pini runtime error: string index out of range")
     }
-    if Int(_bkStrLen(s).pointee) == count {
-        return _bkCharPack(s + idx, 1)
+    if Int(_piniStrLen(s).pointee) == count {
+        return _piniCharPack(s + idx, 1)
     }
     // 有索引表时只在目标所在的那一块里走：顺序访问命中游标，每步前进一个字素。
-    if let table = _bkStrGraphemeTable(UnsafeMutablePointer(mutating: s)) {
-        return _bkStrCharAtBlocked(UnsafeMutablePointer(mutating: s), idx, table: table)
+    if let table = _piniStrGraphemeTable(UnsafeMutablePointer(mutating: s)) {
+        return _piniStrCharAtBlocked(UnsafeMutablePointer(mutating: s), idx, table: table)
     }
-    let text = _bkStrSwiftString(s)
+    let text = _piniStrSwiftString(s)
     var p = text.startIndex
     var k = 0
     while k < idx {
@@ -2588,7 +2588,7 @@ public func pini_string_char_at(
     let next = text.index(after: p)
     let lo = text.utf8.distance(from: text.utf8.startIndex, to: p)
     let hi = text.utf8.distance(from: text.utf8.startIndex, to: next)
-    return _bkCharPack(s + lo, hi - lo)
+    return _piniCharPack(s + lo, hi - lo)
 }
 
 /// 字符串切片：开界取默认（`hasStart == 0` ⇒ 0，`hasEnd == 0` ⇒ 字数）、负值尾计数、两端夹到
@@ -2599,8 +2599,8 @@ public func pini_string_slice(
     _ s: UnsafePointer<CChar>?, _ hasStart: Int32, _ start: Int32,
     _ hasEnd: Int32, _ end: Int32
 ) -> UnsafeMutablePointer<CChar>? {
-    guard let s else { return _bkStrDup("") }
-    let text = _bkStrSwiftString(s)
+    guard let s else { return _piniStrDup("") }
+    let text = _piniStrSwiftString(s)
     let count = text.count
     var lo = hasStart != 0 ? Int(start) : 0
     var hi = hasEnd != 0 ? Int(end) : count
@@ -2608,7 +2608,7 @@ public func pini_string_slice(
     if hi < 0 { hi = count + hi }
     lo = Swift.max(0, Swift.min(lo, count))
     hi = Swift.max(0, Swift.min(hi, count))
-    guard hi > lo else { return _bkStrDup("") }
+    guard hi > lo else { return _piniStrDup("") }
     var a = text.startIndex
     var k = 0
     while k < lo {
@@ -2620,7 +2620,7 @@ public func pini_string_slice(
         b = text.index(after: b)
         k += 1
     }
-    return _bkStrDup(String(text[a..<b]))
+    return _piniStrDup(String(text[a..<b]))
 }
 
 /// `s.upper()` / `s.lower()`：Unicode 感知，接收者不变。权威 = `IRExecutor` 的 `.stringCase` 分支
@@ -2628,14 +2628,14 @@ public func pini_string_slice(
 ///  注意  长度以头为准（`String(cString:)` 会在载荷内 NUL 处截断）；逐字节 `toupper` 又是 ASCII-only。
 @_cdecl("pini_string_upper")
 public func pini_string_upper(_ s: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
-    guard let s else { return _bkStrDup("") }
-    return _bkStrDup(_bkStrSwiftString(s).uppercased())
+    guard let s else { return _piniStrDup("") }
+    return _piniStrDup(_piniStrSwiftString(s).uppercased())
 }
 
 @_cdecl("pini_string_lower")
 public func pini_string_lower(_ s: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
-    guard let s else { return _bkStrDup("") }
-    return _bkStrDup(_bkStrSwiftString(s).lowercased())
+    guard let s else { return _piniStrDup("") }
+    return _piniStrDup(_piniStrSwiftString(s).lowercased())
 }
 
 /// `s.contains(needle)`：按**字节**子串查找。判据是「比较一律按码点序列，不做规范等价」，
@@ -2646,8 +2646,8 @@ public func pini_string_contains(
     _ haystack: UnsafePointer<CChar>?, _ needle: UnsafePointer<CChar>?
 ) -> Int32 {
     guard let haystack, let needle else { return 0 }
-    let hayLength = Int(_bkStrLen(haystack).pointee)
-    let needleLength = Int(_bkStrLen(needle).pointee)
+    let hayLength = Int(_piniStrLen(haystack).pointee)
+    let needleLength = Int(_piniStrLen(needle).pointee)
     if needleLength == 0 { return 1 }
     if needleLength > hayLength { return 0 }
     return memmem(haystack, hayLength, needle, needleLength) == nil ? 0 : 1
@@ -2658,22 +2658,22 @@ public func pini_string_contains(
 /// 被剥的是单字节空格 ⇒ 字节走查即字素走查。分配契约 = 调用方持有 +1。
 @_cdecl("pini_string_trim_left")
 public func pini_string_trim_left(_ s: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
-    guard let s else { return _bkStrDup("") }
-    let length = Int(_bkStrLen(s).pointee)
+    guard let s else { return _piniStrDup("") }
+    let length = Int(_piniStrLen(s).pointee)
     var start = 0
     while start < length, s[start] == 0x20 { start += 1 }
-    return _bkStrFromBytes(s + start, length - start)
+    return _piniStrFromBytes(s + start, length - start)
 }
 
 /// `s.trimRight()` —— 剥离**尾随**空格。口径同 `pini_string_trim_left`（只剥 U+0020）；
 /// 从尾部回走连续空格，前缀原样拷一份。
 @_cdecl("pini_string_trim_right")
 public func pini_string_trim_right(_ s: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
-    guard let s else { return _bkStrDup("") }
-    let length = Int(_bkStrLen(s).pointee)
+    guard let s else { return _piniStrDup("") }
+    let length = Int(_piniStrLen(s).pointee)
     var end = length
     while end > 0, s[end - 1] == 0x20 { end -= 1 }
-    return _bkStrFromBytes(s, end)
+    return _piniStrFromBytes(s, end)
 }
 
 /// `s.indexOf(needle)`：`needle` 首现的**字素位置**；空 needle ⇒ 0；未找到 ⇒ −1。
@@ -2684,14 +2684,14 @@ public func pini_string_index_of(
     _ haystack: UnsafePointer<CChar>?, _ needle: UnsafePointer<CChar>?
 ) -> Int32 {
     guard let haystack, let needle else { return -1 }
-    let hayLength = Int(_bkStrLen(haystack).pointee)
-    let needleLength = Int(_bkStrLen(needle).pointee)
+    let hayLength = Int(_piniStrLen(haystack).pointee)
+    let needleLength = Int(_piniStrLen(needle).pointee)
     if needleLength == 0 { return 0 }
     if needleLength > hayLength { return -1 }
     guard let hit = memmem(haystack, hayLength, needle, needleLength) else { return -1 }
     let byteOffset = UnsafeRawPointer(hit) - UnsafeRawPointer(haystack)
     // 纯 ASCII 串的字节偏移即字素位置（graphemes == len），不必物化整串。
-    if _bkStrGraphemes(haystack).pointee == _bkStrLen(haystack).pointee {
+    if _piniStrGraphemes(haystack).pointee == _piniStrLen(haystack).pointee {
         return Int32(byteOffset)
     }
     let prefix = String(
@@ -2706,27 +2706,27 @@ public func pini_string_index_of(
 public func pini_string_split(
     _ s: UnsafePointer<CChar>?, _ delim: UnsafePointer<CChar>?
 ) -> UnsafeMutableRawPointer {
-    guard let s else { return _bkStringArray([]) }
-    let length = Int(_bkStrLen(s).pointee)
-    let delimLength = delim.map { Int(_bkStrLen($0).pointee) } ?? 0
+    guard let s else { return _piniStringArray([]) }
+    let length = Int(_piniStrLen(s).pointee)
+    let delimLength = delim.map { Int(_piniStrLen($0).pointee) } ?? 0
     var parts: [UnsafeMutablePointer<CChar>] = []
     if delimLength == 0 {
-        for character in _bkStrSwiftString(s) {
-            parts.append(_bkStrDup(String(character)))
+        for character in _piniStrSwiftString(s) {
+            parts.append(_piniStrDup(String(character)))
         }
     } else if let delim {
         var start = 0
         var i = 0
         while i + delimLength <= length {
             if memcmp(s + i, delim, delimLength) == 0 {
-                if i > start { parts.append(_bkStrFromBytes(s + start, i - start)) }
+                if i > start { parts.append(_piniStrFromBytes(s + start, i - start)) }
                 i += delimLength
                 start = i
             } else {
                 i += 1
             }
         }
-        if start < length { parts.append(_bkStrFromBytes(s + start, length - start)) }
+        if start < length { parts.append(_piniStrFromBytes(s + start, length - start)) }
     }
     var handle = pini_array_create(Int32(parts.count))
     for (index, part) in parts.enumerated() {
@@ -2742,9 +2742,9 @@ public func pini_string_split(
 // override、`checkCancellation`）。`status`：0 = `out` 已写；1 = 未取得 `Result`（取消/超时）；空句柄/越界一律 panic。
 
 /// 任务盒 —— 解释器后端 `FutureValue` 在 C ABI 面的对应物。
-/// 继承 `_BkBox` 是刻意复用：`_bkRegister` / `_bkReleaseShare` / `pini_runtime_cleanup` 那套「活动句柄登记 +
+/// 继承 `_PiniBox` 是刻意复用：`_piniRegister` / `_piniReleaseShare` / `pini_runtime_cleanup` 那套「活动句柄登记 +
 /// 退出兜底回收」对任务句柄同样成立，故不新造第二套生命周期。 注意  不参与 COW，谁也不该对它发 ensure_unique。
-private final class _BkTaskBox: _BkBox {
+private final class _PiniTaskBox: _PiniBox {
     /// 阻塞 join 的等待 / 唤醒。
     /// 与 `FutureValue.wait()` 同构，但用 `NSCondition` 而非 `DispatchGroup`：后者为每个等待者引入一次队列
     /// 跳转，而等待者往往就是同后端上的发射代码。 行不通  所有状态改动都在本锁下 —— 否则丢唤醒。
@@ -2764,8 +2764,8 @@ private final class _BkTaskBox: _BkBox {
     var cancelled = false
 
     /// 取消树的边（照 `FutureValue`：**父强持有子、子弱引用父**，避免保留环）。
-    weak var parent: _BkTaskBox?
-    var children: [_BkTaskBox] = []
+    weak var parent: _PiniTaskBox?
+    var children: [_PiniTaskBox] = []
 
     // MARK: 任务体（`pini_task_spawn` 记入）
 
@@ -2790,7 +2790,7 @@ private final class _BkTaskBox: _BkBox {
     // MARK: 可恢复帧
 
     /// 指向自己的句柄。 重要  只为**续跑**存在：决出方手里是「等待者盒子」，而起一条线程重入体需要
-    /// 的是**句柄**（`_bkTaskRunBody` 的实参）⇒ 没有它就得反查登记表。
+    /// 的是**句柄**（`_piniTaskRunBody` 的实参）⇒ 没有它就得反查登记表。
     var selfHandle: UnsafeMutableRawPointer?
 
     /// 帧里局部槽的块表 —— `pini_task_slot` 每次取槽追加一块，体真跑完（或让出态被取消）时一次性交还。
@@ -2798,7 +2798,7 @@ private final class _BkTaskBox: _BkBox {
     /// 一次，一旦不一致就是静默错位的帧。⇒ 尺寸由 IR 侧常量表达式算，本层只管搬运。
     var frameChunks: [UnsafeMutableRawPointer] = []
 
-    /// `pini_task_slot` 的重放游标：每次进入体都归零（见 `_bkTaskRunBody`）。
+    /// `pini_task_slot` 的重放游标：每次进入体都归零（见 `_piniTaskRunBody`）。
     /// 这不是优化，是续跑正确性的前提：让出时体从栈返回、槽指针全部丢失，续跑靠重新执行同一段取槽代码
     /// 拿回来 ⇒ 只有「第 n 次进入的第 k 次取槽必得同一地址」，续跑才拿得到上次那些槽。
     var frameCursor = 0
@@ -2806,15 +2806,15 @@ private final class _BkTaskBox: _BkBox {
     /// 我已经把控制流交还出去、正等 `awaiting` 决出。 行不通  它**不是**结束状态 —— `future` 仍**未决**。
     ///
     /// 弱引用：`awaiters` 反向持强引用，两者不成环（与 `parent` / `children` 同一套记账）。
-    weak var awaiting: _BkTaskBox?
+    weak var awaiting: _PiniTaskBox?
 
     /// 正在等我决出的那些任务 —— 我决出或被取消时逐个**续跑**它们。
-    var awaiters: [_BkTaskBox] = []
+    var awaiters: [_PiniTaskBox] = []
 
     /// 体**正在跑**。防同一句柄被并发进入两次：续跑是**另一条线程**，与首次进入可能交错。
     var running = false
 
-    /// 「决出方已经来叫过，但那时我还没让出」的**记号**（见 `_bkTaskResume`）。
+    /// 「决出方已经来叫过，但那时我还没让出」的**记号**（见 `_piniTaskResume`）。
     ///  行不通  它关的是一扇**丢唤醒**的窗，不是缓存：没有它，「等我的任务」会在窄缝里永远不再被调度。
     var resumePending = false
 
@@ -2830,14 +2830,14 @@ private final class _BkTaskBox: _BkBox {
 /// 句柄 → 任务盒。
 /// 与 `pini_array_get` / `pini_dict_get` 同一条路：句柄是 `Unmanaged` 的裸指针，这里按具体子类取回
 /// （`pini_dict_ensure_unique_at` 等处已是同一先例）。
-private func _bkTaskBox(_ h: UnsafeMutableRawPointer?) -> _BkTaskBox? {
+private func _piniTaskBox(_ h: UnsafeMutableRawPointer?) -> _PiniTaskBox? {
     guard let h else { return nil }
-    return Unmanaged<_BkTaskBox>.fromOpaque(h).takeUnretainedValue()
+    return Unmanaged<_PiniTaskBox>.fromOpaque(h).takeUnretainedValue()
 }
 
 /// 写 `Result` 三槽（**唯一**写入点，避免三处各写各的）。
 /// `out` 由调用方提供、至少 24 字节。
-private func _bkWriteResult(_ out: UnsafeMutableRawPointer?, tag: Int64, ok: Int64, err: Int64) {
+private func _piniWriteResult(_ out: UnsafeMutableRawPointer?, tag: Int64, ok: Int64, err: Int64) {
     guard let out else { return }
     out.storeBytes(of: tag, toByteOffset: 0, as: Int64.self)
     out.storeBytes(of: ok, toByteOffset: 8, as: Int64.self)
@@ -2845,7 +2845,7 @@ private func _bkWriteResult(_ out: UnsafeMutableRawPointer?, tag: Int64, ok: Int
 }
 
 /// 指针 → 不透明 i64 字（三槽的载荷宽度是 i64，句柄要按位型搬进去）。
-private func _bkWord(_ p: UnsafeMutableRawPointer) -> Int64 {
+private func _piniWord(_ p: UnsafeMutableRawPointer) -> Int64 {
     Int64(bitPattern: UInt64(UInt(bitPattern: p)))
 }
 
@@ -2854,7 +2854,7 @@ private func _bkWord(_ p: UnsafeMutableRawPointer) -> Int64 {
 /// err 槽里那个字的所指：一个错误对象 = 消息 + 是不是取消。槽本身是 64 位字（载荷类型擦除为一个
 /// 机器字），字里放的是本对象的句柄位型。 行不通  不要把它当指针解引用、也不要当计数：读它只有
 /// `pini_error_is_cancel` 与 `pini_error_message` 两个入口。生命周期 = 进程；消息创建时复制自持，读侧零分配。
-private final class _BkErrorBox {
+private final class _PiniErrorBox {
     let message: UnsafeMutablePointer<CChar>
     let isCancel: Bool
     /// C 边界的码：`Error`/`CancelError` 固定 `1`/`2`，枚举错误由基址与用例 tag 组合。
@@ -2863,43 +2863,43 @@ private final class _BkErrorBox {
     /// 消息存成**只读带头串**（`rc == 0`）：它会离开本对象进到 Pini 值域，被归还时必须是空转。
     ///  行不通  裸 `strdup`：值域里每一条串都带头，归还时读 `p - 16` 就会减掉 malloc 块头，间歇写坏堆。
     init(_ text: String, isCancel: Bool, code: Int32) {
-        self.message = _bkStrConstant(text)
+        self.message = _piniStrConstant(text)
         self.isCancel = isCancel
         self.code = code
     }
 }
 
 /// 造一个错误对象并按字返回（`isCancel` 区分 `CancelError` 与业务 `Error`）。
-private func _bkMakeError(_ text: String, isCancel: Bool, code: Int32) -> Int64 {
-    let box = _BkErrorBox(text, isCancel: isCancel, code: code)
-    return _bkWord(Unmanaged.passRetained(box).toOpaque())
+private func _piniMakeError(_ text: String, isCancel: Bool, code: Int32) -> Int64 {
+    let box = _PiniErrorBox(text, isCancel: isCancel, code: code)
+    return _piniWord(Unmanaged.passRetained(box).toOpaque())
 }
 
 /// 超时归约的消息文案；`nil` 的时限（`pini_task_join` 不设限）不会走到这里。
-private func _bkTimeoutText(_ timeoutMs: Int32?) -> String {
+private func _piniTimeoutText(_ timeoutMs: Int32?) -> String {
     "任务超时: \(timeoutMs ?? 0)ms"
 }
 
 /// 字 → 对象。**0 表示无载荷**（`ok` 结果的占位、以及任何未携带错误的槽）⇒ 读侧答
 /// 空消息、非取消， 行不通  不 fail-loud：读一个 ok 结果的 err 槽是调用方的事，不该炸掉进程。
-private func _bkErrorBox(_ word: Int64) -> _BkErrorBox? {
+private func _piniErrorBox(_ word: Int64) -> _PiniErrorBox? {
     guard word != 0,
         let pointer = UnsafeMutableRawPointer(bitPattern: UInt(bitPattern: Int(truncatingIfNeeded: word)))
     else { return nil }
-    return Unmanaged<_BkErrorBox>.fromOpaque(pointer).takeUnretainedValue()
+    return Unmanaged<_PiniErrorBox>.fromOpaque(pointer).takeUnretainedValue()
 }
 
 /// `Error("msg")` —— 业务错误。入参可以是常量串：本函数复制一份自持。
 @_cdecl("pini_error_create")
 public func pini_error_create(_ message: UnsafePointer<CChar>?) -> Int64 {
-    _bkMakeError(message.map { String(cString: $0) } ?? "", isCancel: false, code: 1)
+    _piniMakeError(message.map { String(cString: $0) } ?? "", isCancel: false, code: 1)
 }
 
 /// `CancelError("msg")` —— 取消错误。与 `pini_error_create` 只差那个标志位；
 ///  行不通  两者的消息面完全同形，区分只经 `pini_error_is_cancel`，不靠消息约定。
 @_cdecl("pini_cancel_error_create")
 public func pini_cancel_error_create(_ message: UnsafePointer<CChar>?) -> Int64 {
-    _bkMakeError(message.map { String(cString: $0) } ?? "", isCancel: true, code: 2)
+    _piniMakeError(message.map { String(cString: $0) } ?? "", isCancel: true, code: 2)
 }
 
 /// `err(枚举值)` —— 载荷是枚举：码 = 类型基址或上用例 tag，消息用类型名。枚举布局
@@ -2914,27 +2914,27 @@ public func pini_error_from_enum(
     guard payload != 0,
         let pointer = UnsafeMutableRawPointer(
             bitPattern: UInt(bitPattern: Int(truncatingIfNeeded: payload)))
-    else { return _bkMakeError(text, isCancel: false, code: base) }
+    else { return _piniMakeError(text, isCancel: false, code: base) }
     let tag = pointer.load(fromByteOffset: 24, as: Int32.self)
     let code = codes.map { $0[Int(tag)] } ?? (base | tag)
-    return _bkMakeError(text, isCancel: false, code: code)
+    return _piniMakeError(text, isCancel: false, code: code)
 }
 
 /// `err(非枚举错误值)` —— 载体没有 tag 槽，码就是编译器给的基址。消息留空：类型名不进 ABI。
 @_cdecl("pini_error_with_code")
 public func pini_error_with_code(_ code: Int32) -> Int64 {
-    _bkMakeError("", isCancel: false, code: code)
+    _piniMakeError("", isCancel: false, code: code)
 }
 
 /// 错误对象上的码：导出桩据它回填状态码。无载荷答 `0`。
 @_cdecl("pini_error_code")
 public func pini_error_code(_ word: Int64) -> Int32 {
-    guard let box = _bkErrorBox(word) else { return 0 }
+    guard let box = _piniErrorBox(word) else { return 0 }
     return box.code
 }
 
 /// `calc_strerror` 的三个固定答案。进程期常驻：C 侧拿到的是静态地址， 行不通  不归调用方释放。
-nonisolated(unsafe) private let _bkFixedErrorNames: (success: UnsafePointer<CChar>, unclassified: UnsafePointer<CChar>, cancelled: UnsafePointer<CChar>) = {
+nonisolated(unsafe) private let _piniFixedErrorNames: (success: UnsafePointer<CChar>, unclassified: UnsafePointer<CChar>, cancelled: UnsafePointer<CChar>) = {
     func permanent(_ text: String) -> UnsafePointer<CChar> {
         let bytes = Array(text.utf8CString)
         let buffer = UnsafeMutablePointer<CChar>.allocate(capacity: bytes.count)
@@ -2952,9 +2952,9 @@ public func pini_error_lookup(
     _ count: Int32
 ) -> UnsafePointer<CChar>? {
     switch code {
-    case 0: return _bkFixedErrorNames.success
-    case 1: return _bkFixedErrorNames.unclassified
-    case 2: return _bkFixedErrorNames.cancelled
+    case 0: return _piniFixedErrorNames.success
+    case 1: return _piniFixedErrorNames.unclassified
+    case 2: return _piniFixedErrorNames.cancelled
     default: break
     }
     guard let codes, let names else { return nil }
@@ -2969,7 +2969,7 @@ public func pini_error_lookup(
 /// `isCancel(e)` —— err 字是不是取消类。无载荷（字为 0）答 `0`。
 @_cdecl("pini_error_is_cancel")
 public func pini_error_is_cancel(_ word: Int64) -> Int32 {
-    guard let box = _bkErrorBox(word) else { return 0 }
+    guard let box = _piniErrorBox(word) else { return 0 }
     return box.isCancel ? 1 : 0
 }
 
@@ -2978,17 +2978,17 @@ public func pini_error_is_cancel(_ word: Int64) -> Int32 {
 /// 无载荷（字为 0）答空串。
 @_cdecl("pini_error_message")
 public func pini_error_message(_ word: Int64) -> UnsafeMutablePointer<CChar>? {
-    guard let box = _bkErrorBox(word) else { return _bkEmptyCString }
+    guard let box = _piniErrorBox(word) else { return _piniEmptyCString }
     return box.message
 }
 
 /// 无载荷 err 槽的空消息（进程期只读带头串，同样不归调用方释放）。
-nonisolated(unsafe) private let _bkEmptyCString: UnsafeMutablePointer<CChar> = _bkStrConstant("")
+nonisolated(unsafe) private let _piniEmptyCString: UnsafeMutablePointer<CChar> = _piniStrConstant("")
 
 /// 阻塞等待任务决出（或被取消）。
 ///
 /// - Returns: `true` = 已决或被取消 · `false` = **超时**（`join_within` 用）。
-private func _bkTaskWait(_ box: _BkTaskBox, timeoutMs: Int32?) -> Bool {
+private func _piniTaskWait(_ box: _PiniTaskBox, timeoutMs: Int32?) -> Bool {
     box.cond.lock()
     defer { box.cond.unlock() }
     if box.resolved || box.cancelled { return true }
@@ -3006,7 +3006,7 @@ private func _bkTaskWait(_ box: _BkTaskBox, timeoutMs: Int32?) -> Bool {
 /// 递归取消（照 `FutureValue.cancel()`）。
 ///  行不通  先取快照、解锁、再向下传播 —— 持锁递归会与剪枝的反向加锁（子 → 父）形成锁序死锁。
 /// 解释器后端的 `cancel()` 也是这个形状。
-private func _bkTaskCancelBox(_ box: _BkTaskBox) {
+private func _piniTaskCancelBox(_ box: _PiniTaskBox) {
     box.cond.lock()
     if box.cancelled { box.cond.unlock(); return }
     box.cancelled = true
@@ -3017,16 +3017,16 @@ private func _bkTaskCancelBox(_ box: _BkTaskBox) {
     // **让出态被取消 ⇒ 体不会再被进入** ⇒ 帧必须由运行时交还。
     //  行不通  落地顺序有讲究：先把取消位置起（上面的锁内），再交还帧 —— 反过来的话，一条已经在
     // 「续跑」路上的线程会带着已释放的帧进入体，而那是**静默内存错**，不是崩溃。
-    if wasSuspended { _bkTaskReleaseFrame(box) }
+    if wasSuspended { _piniTaskReleaseFrame(box) }
     // 等我的那些任务：我已经被取消 ⇒ 它们的等待应当**现在**归约为 `err(CancelError)`，
     // 而不是等我（永不）决出。它们醒来后走的是 `pini_task_await` 的「已决 ⇒ 直线取值」那条路。
-    _bkTaskResumeAwaiters(box)
-    for k in kids { _bkTaskCancelBox(k) }
+    _piniTaskResumeAwaiters(box)
+    for k in kids { _piniTaskCancelBox(k) }
 }
 
 /// 取消是协作式的：调用点返回时，任务体可能还在自己的一步里。等它停下再走，
 /// 免得进程退出时线程仍在运行时代码里；上限 200ms，等不到也不把 join 卡死。
-private func _bkTaskWaitQuiescent(_ box: _BkTaskBox) {
+private func _piniTaskWaitQuiescent(_ box: _PiniTaskBox) {
     let deadline = Date().addingTimeInterval(0.2)
     while Date() < deadline {
         box.cond.lock()
@@ -3040,7 +3040,7 @@ private func _bkTaskWaitQuiescent(_ box: _BkTaskBox) {
 /// 从父 scope 剪枝（照 `FutureValue.detachFromParent`）。
 ///  行不通  加锁顺序是**子 → 父**，且**不同时持两把锁** —— 与取消传播（父 → 子）方向相反，
 /// 同时持锁就会死锁。
-private func _bkTaskDetachFromParent(_ box: _BkTaskBox) {
+private func _piniTaskDetachFromParent(_ box: _PiniTaskBox) {
     box.cond.lock()
     let p = box.parent
     box.parent = nil
@@ -3054,15 +3054,15 @@ private func _bkTaskDetachFromParent(_ box: _BkTaskBox) {
 /// 单任务 join（`pini_task_join` 与 `pini_task_join_within` 的唯一实现体），归一化照 `RuntimeOps.joinFuture`：
 /// 已决 → 直通三槽；超时 → 取消该任务并归约为 `err(CancelError)`；被取消 → 同样归约为 `err(CancelError)`
 /// （取消优先于结果）。 注意  无论成败都剪枝：生命周期已被显式消费，父返回时不该再取消它。
-private func _bkTaskJoinOne(
-    _ box: _BkTaskBox, timeoutMs: Int32?, out: UnsafeMutableRawPointer?
+private func _piniTaskJoinOne(
+    _ box: _PiniTaskBox, timeoutMs: Int32?, out: UnsafeMutableRawPointer?
 ) -> Int32 {
-    let completed = _bkTaskWait(box, timeoutMs: timeoutMs)
-    defer { _bkTaskDetachFromParent(box) }
+    let completed = _piniTaskWait(box, timeoutMs: timeoutMs)
+    defer { _piniTaskDetachFromParent(box) }
     if !completed {
-        _bkTaskCancelBox(box)
-        _bkTaskWaitQuiescent(box)
-        _bkWriteResult(out, tag: 1, ok: 0, err: _bkMakeError(_bkTimeoutText(timeoutMs), isCancel: true, code: 2))
+        _piniTaskCancelBox(box)
+        _piniTaskWaitQuiescent(box)
+        _piniWriteResult(out, tag: 1, ok: 0, err: _piniMakeError(_piniTimeoutText(timeoutMs), isCancel: true, code: 2))
         return 1
     }
     box.cond.lock()
@@ -3073,14 +3073,14 @@ private func _bkTaskJoinOne(
     let err = box.errPayload
     box.cond.unlock()
     if cancelled {
-        _bkTaskWaitQuiescent(box)
-        _bkWriteResult(out, tag: 1, ok: 0, err: _bkMakeError("任务已取消", isCancel: true, code: 2))
+        _piniTaskWaitQuiescent(box)
+        _piniWriteResult(out, tag: 1, ok: 0, err: _piniMakeError("任务已取消", isCancel: true, code: 2))
         return 1
     }
     guard resolved else {
         pini_panic("Pini runtime error: task join returned with neither an outcome nor a cancelling")
     }
-    _bkWriteResult(out, tag: tag, ok: ok, err: err)
+    _piniWriteResult(out, tag: tag, ok: ok, err: err)
     return 0
 }
 
@@ -3094,12 +3094,12 @@ private enum ConcurrencyTierBits {
     static let yield: UInt32 = 2     // L1 让出
 }
 
-private let _bkCapabilities: UInt32 =
+private let _piniCapabilities: UInt32 =
     ConcurrencyTierBits.dispatch | ConcurrencyTierBits.yield  // L0 + L1（L2 永不给）
 
 /// 后端能力位图。
 @_cdecl("pini_capabilities")
-public func pini_capabilities() -> UInt32 { _bkCapabilities }
+public func pini_capabilities() -> UInt32 { _piniCapabilities }
 
 // MARK: 协作式取消
 
@@ -3107,8 +3107,8 @@ public func pini_capabilities() -> UInt32 { _bkCapabilities }
 /// 取消沿取消树向下传播，并唤醒正阻塞在该任务上的 join。
 @_cdecl("pini_task_cancel")
 public func pini_task_cancel(_ h: UnsafeMutableRawPointer?) {
-    guard let box = _bkTaskBox(h) else { return }
-    _bkTaskCancelBox(box)
+    guard let box = _piniTaskBox(h) else { return }
+    _piniTaskCancelBox(box)
 }
 
 /// 取消检查点：回答当前任务是否已被取消。
@@ -3116,7 +3116,7 @@ public func pini_task_cancel(_ h: UnsafeMutableRawPointer?) {
 /// 检查点按片真查取消位。 行不通  无当前任务时回 `0` —— 与 `checkCancellation(nil)`「不做事」同义。
 @_cdecl("pini_task_is_cancelled")
 public func pini_task_is_cancelled() -> Int32 {
-    guard let box = _bkTaskCurrent else { return 0 }
+    guard let box = _piniTaskCurrent else { return 0 }
     box.cond.lock()
     let c = box.cancelled
     box.cond.unlock()
@@ -3126,8 +3126,8 @@ public func pini_task_is_cancelled() -> Int32 {
 /// 从父 scope 剪枝、不再由父任务收回 —— fire-and-forget 的唯一合法出口。
 @_cdecl("pini_task_detach")
 public func pini_task_detach(_ h: UnsafeMutableRawPointer?) {
-    guard let box = _bkTaskBox(h) else { return }
-    _bkTaskDetachFromParent(box)
+    guard let box = _piniTaskBox(h) else { return }
+    _piniTaskDetachFromParent(box)
 }
 
 // MARK: spawn 与让出（任务族里仅有的两个**受形状影响**的符号）
@@ -3135,12 +3135,12 @@ public func pini_task_detach(_ h: UnsafeMutableRawPointer?) {
 /// 任务体的 wrapper 调用形态：两态（跑完 / 已让出）。
 ///  行不通  与 LazyRef / 给定块的 wrapper ABI 不同形是刻意的：那条统一 ABI 只返回单个 `ptr`，表达不了两态，
 /// 而两态正是让出的全部内容。返回值 `0` = 体跑到底（三槽已写），非 `0` = 已让出（`out` 未写）。
-private typealias _BkTaskBody = @convention(c) (
+private typealias _PiniTaskBody = @convention(c) (
     UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
 ) -> Int32
 
 /// `Result` 三槽的字节数（tag + ok + err，载荷一律擦除为 i64 宽度）。
-private let _bkResultSlotsBytes = 24
+private let _piniResultSlotsBytes = 24
 
 /// 派发任务体：调用即派发，实参就是该次异步调用的实参，故它自己没有待定的形状。
 /// 三件事按序做完再返回，调用方立刻拿到句柄（急切派发）：建盒 · 认父（父已取消 ⇒ 新子立即取消）· 起线程跑体。
@@ -3153,31 +3153,31 @@ public func pini_task_spawn(
     guard let wrapper else {
         pini_panic("Pini runtime error: task spawn got a null body wrapper")
     }
-    // 并发的首个真实入口 —— 进程退出钩子在此登记（见 `_bkEnsureProcessExitHook`：惰性全局，
+    // 并发的首个真实入口 —— 进程退出钩子在此登记（见 `_piniEnsureProcessExitHook`：惰性全局，
     // 没有读者就等于没登记）。
-    _bkEnsureProcessExitHook()
-    let box = _BkTaskBox()
+    _piniEnsureProcessExitHook()
+    let box = _PiniTaskBox()
     box.wrapper = wrapper
     box.code = code
     box.env = env
     box.elemBytes = elemBytes
     box.elemTag = elemTag
-    let h = _bkRegister(box)
+    let h = _piniRegister(box)
     box.selfHandle = h
-    if let parent = _bkTaskCurrent {
-        _bkTaskAdopt(Unmanaged.passUnretained(parent).toOpaque(), h)
+    if let parent = _piniTaskCurrent {
+        _piniTaskAdopt(Unmanaged.passUnretained(parent).toOpaque(), h)
     }
-    _bkSpawnTaskThread(h)
+    _piniSpawnTaskThread(h)
     return h
 }
 
 /// 起一条线程跑任务体。`Thread` 的闭包按 `@Sendable` 检查，裸指针不 Sendable ⇒ 以位模式过界。
 /// 进程内地址不变，出界即重建指针；这样「指针归这条新线程独有」不必写成对类型系统的断言。
-private func _bkSpawnTaskThread(_ h: UnsafeMutableRawPointer) {
+private func _piniSpawnTaskThread(_ h: UnsafeMutableRawPointer) {
     let bits = UInt(bitPattern: h)
     let thread = Thread {
         guard let raw = UnsafeMutableRawPointer(bitPattern: bits) else { return }
-        _bkTaskRunBody(raw)
+        _piniTaskRunBody(raw)
     }
     thread.start()
 }
@@ -3185,13 +3185,13 @@ private func _bkSpawnTaskThread(_ h: UnsafeMutableRawPointer) {
 /// 体的一次运行：登记当前任务 → 调 wrapper → 按返回的两态收尾。
 /// 首跑与续跑走同一条路径（续跑不需要第二个入口函数）。
 ///  注意  让出时不决出 `future` —— 那是续跑方的责任；本层只让这件事可观测（`box.suspended`）并计数。
-private func _bkTaskRunBody(_ h: UnsafeMutableRawPointer) {
-    guard let box = _bkTaskBox(h), let wrapper = box.wrapper else { return }
-    _bkTaskSideEnter()
-    let restore = _bkTaskEnter(h)
+private func _piniTaskRunBody(_ h: UnsafeMutableRawPointer) {
+    guard let box = _piniTaskBox(h), let wrapper = box.wrapper else { return }
+    _piniTaskSideEnter()
+    let restore = _piniTaskEnter(h)
     defer {
         restore()
-        _bkTaskSideLeave()
+        _piniTaskSideLeave()
     }
     box.cond.lock()
     //  行不通  这道闸从 L0 的「体已跑过就返回」放开为「**让出态允许续跑**」。
@@ -3208,9 +3208,9 @@ private func _bkTaskRunBody(_ h: UnsafeMutableRawPointer) {
     box.cond.unlock()
     guard admitted, !concurrent else { return }
 
-    let out = UnsafeMutableRawPointer.allocate(byteCount: _bkResultSlotsBytes, alignment: 8)
+    let out = UnsafeMutableRawPointer.allocate(byteCount: _piniResultSlotsBytes, alignment: 8)
     defer { out.deallocate() }
-    let body = unsafeBitCast(wrapper, to: _BkTaskBody.self)
+    let body = unsafeBitCast(wrapper, to: _PiniTaskBody.self)
     let status = body(box.code, box.env, out)
 
     box.cond.lock()
@@ -3222,15 +3222,15 @@ private func _bkTaskRunBody(_ h: UnsafeMutableRawPointer) {
         let ok = out.load(fromByteOffset: 8, as: Int64.self)
         let err = out.load(fromByteOffset: 16, as: Int64.self)
         // 真跑完才交还帧；先读三槽再交还，免得交还后又去读它。
-        _bkTaskReleaseFrame(box)
+        _piniTaskReleaseFrame(box)
         if tag == 0 {
-            _bkTaskResolveOk(h, ok)
+            _piniTaskResolveOk(h, ok)
         } else {
-            _bkTaskResolveErr(h, err)
+            _piniTaskResolveErr(h, err)
         }
         return
     }
-    _bkTaskNoteYield()
+    _piniTaskNoteYield()
     box.cond.lock()
     box.suspended = true
     //  重要  关上那扇丢唤醒的窗：若「决出方」在我交还控制流**之前**就已经来叫过（`resumePending`），
@@ -3241,9 +3241,9 @@ private func _bkTaskRunBody(_ h: UnsafeMutableRawPointer) {
     box.cond.unlock()
     if resumeNow {
         // 兑现方式是**入队**：「谁跑下一个」归策略层，
-        //  行不通  不在这里抢跑。 注意  这一处与 `_bkTaskResume` 的那一处是**同一个入队路径的两侧**：
+        //  行不通  不在这里抢跑。 注意  这一处与 `_piniTaskResume` 的那一处是**同一个入队路径的两侧**：
         // 漏掉任何一侧，被漏的那条路上挑选顺序就退回决出顺序。
-        if _bkTaskOffer(box) { _bkTaskScheduleDrain() }
+        if _piniTaskOffer(box) { _piniTaskScheduleDrain() }
     }
 }
 
@@ -3252,7 +3252,7 @@ private func _bkTaskRunBody(_ h: UnsafeMutableRawPointer) {
 /// 答案取自 L1 位，与解释器后端同源（`capabilities.supports(.yield)`），各后端由同一条规则决定。
 @_cdecl("pini_task_yield")
 public func pini_task_yield() -> Int32 {
-    (_bkCapabilities & ConcurrencyTierBits.yield) != 0 ? 1 : 0
+    (_piniCapabilities & ConcurrencyTierBits.yield) != 0 ? 1 : 0
 }
 
 /// 帧的取用：一个概念、两种用途，区别只在 `bytes`。
@@ -3261,11 +3261,11 @@ public func pini_task_yield() -> Int32 {
 @_cdecl("pini_task_frame")
 public func pini_task_frame(_ bytes: Int64) -> UnsafeMutableRawPointer? {
     guard bytes > 0 else {
-        return _bkTaskCurrent?.env
+        return _piniTaskCurrent?.env
     }
     let p = UnsafeMutableRawPointer.allocate(byteCount: Int(bytes), alignment: 8)
     _ = p.initializeMemory(as: UInt8.self, repeating: 0, count: Int(bytes))
-    _bkAdoptFrame(p)
+    _piniAdoptFrame(p)
     return p
 }
 
@@ -3275,7 +3275,7 @@ public func pini_task_frame(_ bytes: Int64) -> UnsafeMutableRawPointer? {
 @_cdecl("pini_task_slot")
 public func pini_task_slot(_ bytes: Int64) -> UnsafeMutableRawPointer {
     let size = max(1, Int(bytes))
-    guard let box = _bkTaskCurrent else {
+    guard let box = _piniTaskCurrent else {
         pini_panic("Pini runtime error: pini_task_slot called outside a task body")
     }
     box.cond.lock()
@@ -3300,15 +3300,15 @@ public func pini_task_slot(_ bytes: Int64) -> UnsafeMutableRawPointer {
 public func pini_task_await(
     _ handle: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?
 ) -> Int32 {
-    guard let target = _bkTaskBox(handle) else {
+    guard let target = _piniTaskBox(handle) else {
         pini_panic("Pini runtime error: task await got a null handle")
     }
     //  行不通  两处**合规降级**（都不是错误）：不在任何任务里 ⇒ 没有「当前任务」可让出；
     // L1 位缺席 ⇒ 后端不能真让出（降级，不失败）。
-    guard let current = _bkTaskCurrent,
-        (_bkCapabilities & ConcurrencyTierBits.yield) != 0
+    guard let current = _piniTaskCurrent,
+        (_piniCapabilities & ConcurrencyTierBits.yield) != 0
     else {
-        return _bkTaskJoinOne(target, timeoutMs: nil, out: out)
+        return _piniTaskJoinOne(target, timeoutMs: nil, out: out)
     }
     target.cond.lock()
     let settled = target.resolved || target.cancelled
@@ -3319,7 +3319,7 @@ public func pini_task_await(
     target.cond.unlock()
     // 已决的对象不值得交出控制流：直接取值（解释器后端同一条规则 —— 「已决的 future 不是
     // 放弃任务的理由」，那里也走直线）。
-    if settled { return _bkTaskJoinOne(target, timeoutMs: nil, out: out) }
+    if settled { return _piniTaskJoinOne(target, timeoutMs: nil, out: out) }
     return 2
 }
 
@@ -3332,7 +3332,7 @@ public func pini_sleep(_ ms: Int32) {
     var remaining = Double(ms) / 1000.0
     let slice = 0.02
     while remaining > 0 {
-        if _bkTaskCurrent?.cancelled == true { return }
+        if _piniTaskCurrent?.cancelled == true { return }
         let step = min(slice, remaining)
         Thread.sleep(forTimeInterval: step)
         remaining -= step
@@ -3341,16 +3341,16 @@ public func pini_sleep(_ ms: Int32) {
 
 // MARK: 等待任务（join）
 
-/// 阻塞 join（现行唯一形态）。`out` 收 `Result`（三槽，见 `_bkWriteResult`）。
+/// 阻塞 join（现行唯一形态）。`out` 收 `Result`（三槽，见 `_piniWriteResult`）。
 /// - Returns: 见段首 `status` 取值表。
 @_cdecl("pini_task_join")
 public func pini_task_join(
     _ h: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?
 ) -> Int32 {
-    guard let box = _bkTaskBox(h) else {
+    guard let box = _piniTaskBox(h) else {
         pini_panic("Pini runtime error: task join got a null task handle")
     }
-    return _bkTaskJoinOne(box, timeoutMs: nil, out: out)
+    return _piniTaskJoinOne(box, timeoutMs: nil, out: out)
 }
 
 /// 带超时的阻塞 join。超时**归约为取消**（与解释器后端 `joinFuture(timeoutMs:)`
@@ -3359,31 +3359,31 @@ public func pini_task_join(
 public func pini_task_join_within(
     _ h: UnsafeMutableRawPointer?, _ ms: Int32, _ out: UnsafeMutableRawPointer?
 ) -> Int32 {
-    guard let box = _bkTaskBox(h) else {
+    guard let box = _piniTaskBox(h) else {
         pini_panic("Pini runtime error: task joinWithin got a null task handle")
     }
-    return _bkTaskJoinOne(box, timeoutMs: ms, out: out)
+    return _piniTaskJoinOne(box, timeoutMs: ms, out: out)
 }
 
 /// 聚合 join，fail-fast：任一成员的 `err` 即决定聚合，其余成员被取消（没人在等它们，就不该继续占线程）。
 ///  注意  成员的父链不动：只对成员调取消，不 `adopt` —— 改写父链会让调用方的返回取消掉它从未拥有过的任务。
 ///  注意  全 `ok` 时聚合载荷是数组句柄，元素是各成员 ok 载荷（8 字节不透明字、tag = `.i64`），类型身份不在本层。
-private func _bkJoinAll(
+private func _piniJoinAll(
     _ handles: [UnsafeMutableRawPointer?], _ out: UnsafeMutableRawPointer?
 ) -> Int32 {
     let n = handles.count
     guard n > 0 else {
         // 空集合的聚合是**空数组**，不是错误：`joinAll([])` 在解释器后端返回 ok([])。
         let arr = pini_array_create(0)
-        _bkWriteResult(out, tag: 0, ok: _bkWord(arr), err: 0)
+        _piniWriteResult(out, tag: 0, ok: _piniWord(arr), err: 0)
         return 0
     }
     // 先把**全部**句柄解出来再动手：fail-fast 会在中途返回，若那时才发现某个成员句柄是空的，
     // 报错点就落在「已经取消了一半」之后，调用方拿到的是半成品世界的解释。
-    var boxes: [_BkTaskBox] = []
+    var boxes: [_PiniTaskBox] = []
     boxes.reserveCapacity(n)
     for i in 0..<n {
-        guard let b = _bkTaskBox(handles[i]) else {
+        guard let b = _piniTaskBox(handles[i]) else {
             pini_panic("Pini runtime error: task joinAll got a null member handle at \(i)")
         }
         boxes.append(b)
@@ -3392,15 +3392,15 @@ private func _bkJoinAll(
     var okWords: [Int64] = []
     for (i, box) in boxes.enumerated() {
         // 复用单任务 join：它已含「取消 → err(CancelError)」的归一化，这里不重写一遍。
-        if _bkTaskJoinOne(box, timeoutMs: nil, out: out) != 0 {
-            for rest in boxes.dropFirst(i + 1) { _bkTaskCancelBox(rest) }
-            _bkWriteResult(out, tag: 1, ok: 0, err: _bkMakeError("任务已取消", isCancel: true, code: 2))
+        if _piniTaskJoinOne(box, timeoutMs: nil, out: out) != 0 {
+            for rest in boxes.dropFirst(i + 1) { _piniTaskCancelBox(rest) }
+            _piniWriteResult(out, tag: 1, ok: 0, err: _piniMakeError("任务已取消", isCancel: true, code: 2))
             return 1
         }
         let tag = out?.load(fromByteOffset: 0, as: Int64.self) ?? 0
         if tag == 1 {
             // fail-fast：首个 err 决定聚合，其余取消。`out` 已是该成员的 err 三槽。
-            for rest in boxes.dropFirst(i + 1) { _bkTaskCancelBox(rest) }
+            for rest in boxes.dropFirst(i + 1) { _piniTaskCancelBox(rest) }
             return 0
         }
         okWords.append(out?.load(fromByteOffset: 8, as: Int64.self) ?? 0)
@@ -3409,9 +3409,9 @@ private func _bkJoinAll(
     let arr = pini_array_create(Int32(okWords.count))
     for (i, w) in okWords.enumerated() {
         var word = w
-        _ = withUnsafePointer(to: &word) { pini_array_set_unsafe(arr, Int32(i), $0, 8, _BkTag.i64.rawValue) }
+        _ = withUnsafePointer(to: &word) { pini_array_set_unsafe(arr, Int32(i), $0, 8, _PiniTag.i64.rawValue) }
     }
-    _bkWriteResult(out, tag: 0, ok: _bkWord(arr), err: 0)
+    _piniWriteResult(out, tag: 0, ok: _piniWord(arr), err: 0)
     return 0
 }
 
@@ -3421,12 +3421,12 @@ public func pini_task_join_all(
     _ handles: UnsafeMutableRawPointer?, _ count: Int32, _ out: UnsafeMutableRawPointer?
 ) -> Int32 {
     let n = Int(count)
-    guard n > 0 else { return _bkJoinAll([], out) }
+    guard n > 0 else { return _piniJoinAll([], out) }
     guard let handles else {
         pini_panic("Pini runtime error: task joinAll got null handles")
     }
     let base = handles.assumingMemoryBound(to: UnsafeMutableRawPointer?.self)
-    return _bkJoinAll(Array(UnsafeBufferPointer(start: base, count: n)), out)
+    return _piniJoinAll(Array(UnsafeBufferPointer(start: base, count: n)), out)
 }
 
 /// 变量数组的入口：句柄还在数组盒里，逐槽取出再走同一段聚合。
@@ -3435,8 +3435,8 @@ public func pini_task_join_all(
 public func pini_task_join_all_box(
     _ array: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?
 ) -> Int32 {
-    guard let array else { return _bkJoinAll([], out) }
-    let box = Unmanaged<_BkArrayBox>.fromOpaque(array).takeUnretainedValue()
+    guard let array else { return _piniJoinAll([], out) }
+    let box = Unmanaged<_PiniArrayBox>.fromOpaque(array).takeUnretainedValue()
     var handles: [UnsafeMutableRawPointer?] = []
     handles.reserveCapacity(box.count)
     for index in 0..<box.count {
@@ -3445,7 +3445,7 @@ public func pini_task_join_all_box(
         }
         handles.append(cell.load(as: UnsafeMutableRawPointer?.self))
     }
-    return _bkJoinAll(handles, out)
+    return _piniJoinAll(handles, out)
 }
 
 // MARK: scope 收口
@@ -3457,7 +3457,7 @@ public func pini_task_join_all_box(
 public func pini_scope_close(
     _ scope: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?
 ) -> Int32 {
-    guard let box = _bkTaskBox(scope) else {
+    guard let box = _piniTaskBox(scope) else {
         pini_panic("Pini runtime error: scope close got a null scope handle")
     }
     box.cond.lock()
@@ -3473,7 +3473,7 @@ public func pini_scope_close(
         kid.cond.unlock()
         // 未完成 ⇒ 取消，不计失败（①）。已 detach / 已 join 的子不在 `children` 里，
         // 天然不计入 —— 这正是「剪枝」与 scope 收口的衔接点。
-        guard finished else { _bkTaskCancelBox(kid); continue }
+        guard finished else { _piniTaskCancelBox(kid); continue }
         if tag == 1 { leaked += 1 }
     }
 
@@ -3481,7 +3481,7 @@ public func pini_scope_close(
     // ② 有界：只在 `out` 当前是 `ok` 时翻。已有 err ⇒ 原样保留。
     let currentTag = out.load(fromByteOffset: 0, as: Int64.self)
     guard currentTag == 0 else { return 0 }
-    _bkWriteResult(out, tag: 1, ok: 0, err: _bkMakeError("\(leaked) 个子任务失败", isCancel: false, code: 1))
+    _piniWriteResult(out, tag: 1, ok: 0, err: _piniMakeError("\(leaked) 个子任务失败", isCancel: false, code: 1))
     return 0
 }
 
@@ -3492,7 +3492,7 @@ public func pini_scope_close(
 /// 当前线程正在跑的任务的线程本地存放位（`pini_task_is_cancelled` 的无参形态读它）。
 ///  注意  只存弱引用、不 retain：当前任务一定同时被别处持有，本存放位只是「谁在跑」的读数面、不参与计数；
 /// 若在此 retain 就多出一条与注册表并行的持有边，还要再定义释放时机。线程退出由 POSIX 销毁器清位。
-private let _bkCurrentTaskKey: pthread_key_t = {
+private let _piniCurrentTaskKey: pthread_key_t = {
     var k = pthread_key_t()
     // Glibc 的销毁器形参可空、Darwin 不可空；语义相同，两处签名只能各写一遍。
     #if canImport(Glibc)
@@ -3504,29 +3504,29 @@ private let _bkCurrentTaskKey: pthread_key_t = {
     return k
 }()
 
-private var _bkTaskCurrent: _BkTaskBox? {
+private var _piniTaskCurrent: _PiniTaskBox? {
     get {
-        guard let raw = pthread_getspecific(_bkCurrentTaskKey) else { return nil }
-        return Unmanaged<_BkTaskBox>.fromOpaque(raw).takeUnretainedValue()
+        guard let raw = pthread_getspecific(_piniCurrentTaskKey) else { return nil }
+        return Unmanaged<_PiniTaskBox>.fromOpaque(raw).takeUnretainedValue()
     }
     set {
         pthread_setspecific(
-            _bkCurrentTaskKey,
+            _piniCurrentTaskKey,
             newValue.map { Unmanaged.passUnretained($0).toOpaque() })
     }
 }
 
 /// 造一个**未决**任务盒并返回句柄。归还责任 = 调用方（用完经 `pini_handle_release` 归还）。
-func _bkTaskMake() -> UnsafeMutableRawPointer {
-    let box = _BkTaskBox()
-    let h = _bkRegister(box)
+func _piniTaskMake() -> UnsafeMutableRawPointer {
+    let box = _PiniTaskBox()
+    let h = _piniRegister(box)
     box.selfHandle = h
     return h
 }
 
 /// 把任务标记为已决（`ok`）。写入方是任务体。
-func _bkTaskResolveOk(_ h: UnsafeMutableRawPointer?, _ payload: Int64) {
-    guard let box = _bkTaskBox(h) else { return }
+func _piniTaskResolveOk(_ h: UnsafeMutableRawPointer?, _ payload: Int64) {
+    guard let box = _piniTaskBox(h) else { return }
     box.cond.lock()
     if !box.resolved {
         box.resolved = true
@@ -3538,12 +3538,12 @@ func _bkTaskResolveOk(_ h: UnsafeMutableRawPointer?, _ payload: Int64) {
     box.cond.unlock()
     // 决出方**续跑**在等我的那些任务 —— 这是 L1 的驱动侧（「决出方触发」）。
     // 放在锁外：续跑会起线程，不该持锁做。
-    _bkTaskResumeAwaiters(box)
+    _piniTaskResumeAwaiters(box)
 }
 
 /// 把任务标记为已决（`err`）。写入方是任务体。
-func _bkTaskResolveErr(_ h: UnsafeMutableRawPointer?, _ payload: Int64) {
-    guard let box = _bkTaskBox(h) else { return }
+func _piniTaskResolveErr(_ h: UnsafeMutableRawPointer?, _ payload: Int64) {
+    guard let box = _piniTaskBox(h) else { return }
     box.cond.lock()
     if !box.resolved {
         box.resolved = true
@@ -3553,7 +3553,7 @@ func _bkTaskResolveErr(_ h: UnsafeMutableRawPointer?, _ payload: Int64) {
         box.cond.broadcast()
     }
     box.cond.unlock()
-    _bkTaskResumeAwaiters(box)
+    _piniTaskResumeAwaiters(box)
 }
 
 // MARK: 可恢复帧与续跑
@@ -3561,18 +3561,18 @@ func _bkTaskResolveErr(_ h: UnsafeMutableRawPointer?, _ payload: Int64) {
 /// 运行时自有帧的地址集 —— 由 `pini_task_frame(bytes > 0)` 登记，交还时摘除。
 /// 这张表的理由是归属：帧必须由运行时释放，而 `env` 也可能是调用方直接给的（单测把 Swift 对象指针当
 /// 观测箱传进来）。 行不通  无条件释放后者会立即崩溃 ⇒ 只有本表登记过的才释放。
-nonisolated(unsafe) private var _bkAllocatedFrames: Set<UInt> = []
-private let _bkAllocatedFramesLock = NSLock()
+nonisolated(unsafe) private var _piniAllocatedFrames: Set<UInt> = []
+private let _piniAllocatedFramesLock = NSLock()
 
-private func _bkAdoptFrame(_ p: UnsafeMutableRawPointer) {
-    _bkAllocatedFramesLock.lock()
-    _bkAllocatedFrames.insert(UInt(bitPattern: p))
-    _bkAllocatedFramesLock.unlock()
+private func _piniAdoptFrame(_ p: UnsafeMutableRawPointer) {
+    _piniAllocatedFramesLock.lock()
+    _piniAllocatedFrames.insert(UInt(bitPattern: p))
+    _piniAllocatedFramesLock.unlock()
 }
 
 /// 交还一个任务的全部帧内存（`env` 那一块 + `pini_task_slot` 发出的各块），幂等。
-///  重要  两条路径都来这里：真跑完（`status == 0` 分支）与让出态被取消（`_bkTaskCancelBox`）。
-private func _bkTaskReleaseFrame(_ box: _BkTaskBox) {
+///  重要  两条路径都来这里：真跑完（`status == 0` 分支）与让出态被取消（`_piniTaskCancelBox`）。
+private func _piniTaskReleaseFrame(_ box: _PiniTaskBox) {
     box.cond.lock()
     guard !box.frameReleased else {
         box.cond.unlock()
@@ -3587,39 +3587,39 @@ private func _bkTaskReleaseFrame(_ box: _BkTaskBox) {
     box.cond.unlock()
     for chunk in chunks { chunk.deallocate() }
     guard let env else { return }
-    _bkAllocatedFramesLock.lock()
-    let allocated = _bkAllocatedFrames.remove(UInt(bitPattern: env)) != nil
-    _bkAllocatedFramesLock.unlock()
+    _piniAllocatedFramesLock.lock()
+    let allocated = _piniAllocatedFrames.remove(UInt(bitPattern: env)) != nil
+    _piniAllocatedFramesLock.unlock()
     if allocated { env.deallocate() }
 }
 
 /// 取走等待者快照并逐个交给队列（先快照、解锁、再动作 —— 与取消传播同一条定式，持锁递归会死锁）。
 /// 这个函数是一次决出的全部后果，它做的是「把这一批交给策略层」， 行不通  不是「把这一批跑掉」。
 ///  重要  顺序是「先全部入队、再请挑选」，两步分开：否则第一个醒来的被挑走，顺序即退回决出顺序，策略无选择。
-private func _bkTaskResumeAwaiters(_ box: _BkTaskBox) {
+private func _piniTaskResumeAwaiters(_ box: _PiniTaskBox) {
     box.cond.lock()
     let waiters = box.awaiters
     box.awaiters.removeAll()
     box.cond.unlock()
     var enqueuedAny = false
     for w in waiters {
-        if _bkTaskResume(w) { enqueuedAny = true }
+        if _piniTaskResume(w) { enqueuedAny = true }
     }
     guard enqueuedAny else { return }
-    _bkTaskScheduleDrain()
+    _piniTaskScheduleDrain()
 }
 
 /// 让一个已让出的任务接着跑：改道之后「接着跑」= 交给策略层的队列， 行不通  不再起线程（起线程会让顺序
 /// 完全由决出顺序决定，策略层没有可挑的余地）。`resolved` / `cancelled` 守卫挡「已收口，别再排队」。
 ///  重要  `resumePending` 不是优化：登记「在等谁」与标「已让出」隔着体的返回，缝里决出就没人叫醒 ⇒ 先挂记号。
-private func _bkTaskResume(_ box: _BkTaskBox) -> Bool {
+private func _piniTaskResume(_ box: _PiniTaskBox) -> Bool {
     box.cond.lock()
     let alive = !box.resolved && !box.cancelled
     let wasSuspended = box.suspended
     if alive && !wasSuspended { box.resumePending = true }
     box.cond.unlock()
     guard alive, wasSuspended else { return false }
-    return _bkTaskOffer(box)
+    return _piniTaskOffer(box)
 }
 
 // MARK: 就绪队列的驱动面（决出 ⇒ 入队，由策略层决定谁跑）
@@ -3629,7 +3629,7 @@ private func _bkTaskResume(_ box: _BkTaskBox) -> Bool {
 /// 策略层的绑定记录：布局即 ABI——三个机器字（策略实例 · 「收下」入口 · 「选择下一个任务」入口）。
 /// 发射层在派发点就地构造这三个字并把地址交进来。 行不通  本层不解释第一个字（它是默认实例的盒指针，只原样回传）。
 /// 写成一个记录指针而非三个实参：形状只此一处，将来加一格只动那一处。
-private struct _BkSchedBinding {
+private struct _PiniSchedBinding {
     /// 调策略层的「收下」：`(策略实例, 任务句柄) -> ()`。
     typealias Accept = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
     /// 调策略层的「选择下一个任务」：`(策略实例) -> 任务句柄`，**`nil` = 队列空**。
@@ -3643,7 +3643,7 @@ private struct _BkSchedBinding {
 /// 一次「问策略层要一个」的结果。
 ///  注意  「空」与「缺陷」必须分开（与解释器后端同一条纪律）：前者是正常状态（刚建好的队列就是空的），
 /// 后者是策略给了从没发出过的句柄。混成一个读数就会把缺陷读成「暂时没活」⇒ 静默地什么都不做。
-private enum _BkReadyTake {
+private enum _PiniReadyTake {
     case task(UnsafeMutableRawPointer)
     case empty
     case unknown(UnsafeMutableRawPointer)
@@ -3652,34 +3652,34 @@ private enum _BkReadyTake {
 }
 
 /// 就绪队列 —— 元素是任务盒句柄（造盒时登记所得的那个裸指针）。
-///  注意  写入方是决出方那条线程（决出 ⇒ 入队），读取方是挑选循环 ⇒ 由 `_bkReadyLock` 守护。
+///  注意  写入方是决出方那条线程（决出 ⇒ 入队），读取方是挑选循环 ⇒ 由 `_piniReadyLock` 守护。
 ///  行不通  不能以「反正单线」或「同族状态已有隔离」为由省掉这层。
-nonisolated(unsafe) private var _bkReadyQueue: [UnsafeMutableRawPointer] = []
-private let _bkReadyLock = NSLock()
+nonisolated(unsafe) private var _piniReadyQueue: [UnsafeMutableRawPointer] = []
+private let _piniReadyLock = NSLock()
 
 /// 「趟」的两笔账（照解释器后端）：有人要挑 · 已经有一趟在挑。
 /// 一批任务全部入队之后才请挑选，而请挑选可能落在另一条线程上（同一时刻可能有多批）⇒ 用「已有循环
-/// 在跑就只记一笔」收成同一时刻只跑一趟，那一笔由收工的那趟兑现（见 `_bkTaskDrain` 尾部的对账）。
-nonisolated(unsafe) private var _bkReadyRequested = false
-nonisolated(unsafe) private var _bkReadyScheduled = false
-nonisolated(unsafe) private var _bkReadyDraining = false
+/// 在跑就只记一笔」收成同一时刻只跑一趟，那一笔由收工的那趟兑现（见 `_piniTaskDrain` 尾部的对账）。
+nonisolated(unsafe) private var _piniReadyRequested = false
+nonisolated(unsafe) private var _piniReadyScheduled = false
+nonisolated(unsafe) private var _piniReadyDraining = false
 
 /// 进程内最近一次的绑定 —— 挑选循环用它问策略。
 ///  注意  今天只有一个调度实例（预置那份或用户替换的那份）⇒「用哪份绑定」不构成问题； 行不通  本层不做按调度器
 /// 分组的多队列（那是设计里另立的一段，今天无对象）。
-nonisolated(unsafe) private var _bkSchedBinding: _BkSchedBinding?
+nonisolated(unsafe) private var _piniSchedBinding: _PiniSchedBinding?
 
-/// 从绑定记录的三个字里读出它的三个字段（布局见 `_BkSchedBinding`）。
-private func _bkReadBinding(_ p: UnsafeMutableRawPointer?) -> _BkSchedBinding? {
+/// 从绑定记录的三个字里读出它的三个字段（布局见 `_PiniSchedBinding`）。
+private func _piniReadBinding(_ p: UnsafeMutableRawPointer?) -> _PiniSchedBinding? {
     guard let p else { return nil }
     let sched = p.load(fromByteOffset: 0, as: UnsafeMutableRawPointer?.self)
     let acceptRaw = p.load(fromByteOffset: 8, as: UnsafeMutableRawPointer?.self)
     let pickRaw = p.load(fromByteOffset: 16, as: UnsafeMutableRawPointer?.self)
     guard let acceptRaw, let pickRaw else { return nil }
-    return _BkSchedBinding(
+    return _PiniSchedBinding(
         sched: sched,
-        accept: unsafeBitCast(acceptRaw, to: _BkSchedBinding.Accept.self),
-        pick: unsafeBitCast(pickRaw, to: _BkSchedBinding.Pick.self))
+        accept: unsafeBitCast(acceptRaw, to: _PiniSchedBinding.Accept.self),
+        pick: unsafeBitCast(pickRaw, to: _PiniSchedBinding.Pick.self))
 }
 
 /// 把调度器绑定交给运行时：`handle` 只作校验用（绑定存在运行时那一份上，不逐任务存——今天只有一个
@@ -3689,15 +3689,15 @@ private func _bkReadBinding(_ p: UnsafeMutableRawPointer?) -> _BkSchedBinding? {
 public func pini_task_bind_sched(
     _ handle: UnsafeMutableRawPointer?, _ binding: UnsafeMutableRawPointer?
 ) -> Int32 {
-    guard _bkTaskBox(handle) != nil else { return 1 }
-    _bkReadyLock.lock()
-    defer { _bkReadyLock.unlock() }
+    guard _piniTaskBox(handle) != nil else { return 1 }
+    _piniReadyLock.lock()
+    defer { _piniReadyLock.unlock() }
     guard let binding else {
-        _bkSchedBinding = nil
+        _piniSchedBinding = nil
         return 0
     }
-    guard let read = _bkReadBinding(binding) else { return 1 }
-    _bkSchedBinding = read
+    guard let read = _piniReadBinding(binding) else { return 1 }
+    _piniSchedBinding = read
     return 0
 }
 
@@ -3706,7 +3706,7 @@ public func pini_task_bind_sched(
 /// 决出 · `0` 未起 = 体从未进入。 注意  一经采纳即成可观测承诺 ⇒ 改它须走破坏性流程。
 @_cdecl("pini_task_state")
 public func pini_task_state(_ h: UnsafeMutableRawPointer?) -> Int32 {
-    guard let box = _bkTaskBox(h) else { return 0 }
+    guard let box = _piniTaskBox(h) else { return 0 }
     box.cond.lock()
     let resolved = box.resolved
     let cancelled = box.cancelled
@@ -3730,117 +3730,117 @@ public func pini_task_state(_ h: UnsafeMutableRawPointer?) -> Int32 {
 ///  注意  调「收下」在锁外：那跑的是用户代码（策略是 Pini 值）， 行不通  不该持本层的锁调它。
 /// 返回真的入了队 ⇒ `true`（入不了队时已就地处置）。
 @discardableResult
-private func _bkTaskOffer(_ box: _BkTaskBox) -> Bool {
+private func _piniTaskOffer(_ box: _PiniTaskBox) -> Bool {
     guard let h = box.selfHandle else { return false }
-    _bkReadyLock.lock()
-    let binding = _bkSchedBinding
+    _piniReadyLock.lock()
+    let binding = _piniSchedBinding
     guard let binding else {
-        _bkReadyLock.unlock()
+        _piniReadyLock.unlock()
         //  注意  没有策略层 ⇒ 降级为直接续跑， 行不通  不是把任务归约掉（纪律：无合格版本则降级，不失败）。
         // 具体用处：进程内直接调这一族符号的用法（判据就是这么做的）从不绑策略，归约会让他们从能跑变成不能跑。
         //  注意  ① 这条路上不置 `queued` ⇒ 可观测面读作「等待中」；② 解释器后端没有这条路径，两后端在此不对称。
-        _bkSpawnTaskThread(h)
+        _piniSpawnTaskThread(h)
         return false
     }
     box.cond.lock()
     let already = box.queued
     box.queued = true
     box.cond.unlock()
-    if !already { _bkReadyQueue.append(h) }
-    _bkReadyLock.unlock()
+    if !already { _piniReadyQueue.append(h) }
+    _piniReadyLock.unlock()
     binding.accept?(binding.sched, h)
     return true
 }
 
 /// 请一趟挑选循环来把这批活挑完。**同一时刻只排一趟**。
-private func _bkTaskScheduleDrain() {
-    _bkReadyLock.lock()
-    if _bkReadyDraining || _bkReadyScheduled {
-        _bkReadyRequested = true
-        _bkReadyLock.unlock()
+private func _piniTaskScheduleDrain() {
+    _piniReadyLock.lock()
+    if _piniReadyDraining || _piniReadyScheduled {
+        _piniReadyRequested = true
+        _piniReadyLock.unlock()
         return
     }
-    _bkReadyScheduled = true
-    _bkReadyLock.unlock()
-    DispatchQueue.global().async { _bkTaskDrain() }
+    _piniReadyScheduled = true
+    _piniReadyLock.unlock()
+    DispatchQueue.global().async { _piniTaskDrain() }
 }
 
 /// 问策略层「下一个是谁」。
-private func _bkTaskPick() -> _BkReadyTake {
-    _bkReadyLock.lock()
-    let binding = _bkSchedBinding
-    _bkReadyLock.unlock()
+private func _piniTaskPick() -> _PiniReadyTake {
+    _piniReadyLock.lock()
+    let binding = _piniSchedBinding
+    _piniReadyLock.unlock()
     guard let binding, let pick = binding.pick else {
         return .defect("没有绑定可用的策略层")
     }
     guard let answered = pick(binding.sched) else { return .empty }
-    _bkReadyLock.lock()
-    let known = _bkReadyQueue.contains(answered)
-    _bkReadyLock.unlock()
+    _piniReadyLock.lock()
+    let known = _piniReadyQueue.contains(answered)
+    _piniReadyLock.unlock()
     //  行不通  给了一个**从没发出去过**的句柄 ⇒ 缺陷， 行不通  不得读成「暂时没活」。
     guard known else { return .unknown(answered) }
     return .task(answered)
 }
 
 /// 驱动循环：**问策略要一个 ⇒ 推进它一次**，直到策略说没有下一个。
-private func _bkTaskDrain() {
-    _bkTaskSideEnter()
-    _bkReadyLock.lock()
-    _bkReadyScheduled = false
-    _bkReadyDraining = true
-    _bkReadyLock.unlock()
+private func _piniTaskDrain() {
+    _piniTaskSideEnter()
+    _piniReadyLock.lock()
+    _piniReadyScheduled = false
+    _piniReadyDraining = true
+    _piniReadyLock.unlock()
 
     //  注意  策略给的答案**可不可信**要分开记：不可信时**不得**再排下一趟，
     // 否则「策略每次都答同一个我们不认识的句柄」会转成一个不停循环。
     var trustworthy = true
     drain: while true {
-        switch _bkTaskPick() {
+        switch _piniTaskPick() {
         case .task(let h):
-            _bkReadyLock.lock()
-            if let idx = _bkReadyQueue.firstIndex(where: { $0 == h }) {
-                _bkReadyQueue.remove(at: idx)
+            _piniReadyLock.lock()
+            if let idx = _piniReadyQueue.firstIndex(where: { $0 == h }) {
+                _piniReadyQueue.remove(at: idx)
             }
-            _bkReadyLock.unlock()
-            if let box = _bkTaskBox(h) {
+            _piniReadyLock.unlock()
+            if let box = _piniTaskBox(h) {
                 box.cond.lock()
                 //  注意  在队列里等着的这段时间里它可能被取消 ⇒ **出队即丢弃**：
                 // 一个从未被进入的体没有检查点，取消只能在**这里**被看见。
                 box.queued = false
                 let gone = box.cancelled
                 box.cond.unlock()
-                if !gone { _bkTaskRunBody(h) }
+                if !gone { _piniTaskRunBody(h) }
             }
         case .empty:
             break drain
         case .unknown(let h):
             trustworthy = false
-            _bkReportSchedulerDefect("它点名了一个从未发出去过的句柄 \(h)")
+            _piniReportSchedulerDefect("它点名了一个从未发出去过的句柄 \(h)")
             break drain
         case .defect(let why):
             trustworthy = false
-            _bkReportSchedulerDefect(why)
+            _piniReportSchedulerDefect(why)
             break drain
         }
     }
 
-    _bkReadyLock.lock()
-    _bkReadyDraining = false
+    _piniReadyLock.lock()
+    _piniReadyDraining = false
     // 关掉那道窗：本循环据「策略说没有」收工时，另一边可能刚入了队、
     // 又因为「已经有一趟在跑」而只记了一笔 ⇒ 那一笔在这里兑现。
-    let again = trustworthy && _bkReadyRequested && !_bkReadyScheduled
-    _bkReadyRequested = false
-    if again { _bkReadyScheduled = true }
-    _bkReadyLock.unlock()
+    let again = trustworthy && _piniReadyRequested && !_piniReadyScheduled
+    _piniReadyRequested = false
+    if again { _piniReadyScheduled = true }
+    _piniReadyLock.unlock()
     if again {
-        DispatchQueue.global().async { _bkTaskDrain() }
+        DispatchQueue.global().async { _piniTaskDrain() }
     }
-    _bkTaskSideLeave()
+    _piniTaskSideLeave()
 }
 
 /// 策略层坏了 —— 响亮说， 行不通  不静默降级成「没有下一个」。
 ///  注意  走 stderr 而非 stdout：这一层程序的 stdout 是被断言的东西（判据逐字节比它），混在一起会毁掉读数。
 ///  注意  与解释器后端的对应物一处不对称：那个后端打 stdout（本后端 stdout 承载 `printf` 的程序输出）。
-private func _bkReportSchedulerDefect(_ detail: String) {
+private func _piniReportSchedulerDefect(_ detail: String) {
     FileHandle.standardError.write(
         Data("[scheduler]  行不通  策略层给出的答案不可用，就绪队列停止驱动：\(detail)\n".utf8))
 }
@@ -3850,38 +3850,38 @@ private func _bkReportSchedulerDefect(_ detail: String) {
 /// 闸门：仅在环境变量置位时输出，未置位 ⇒ 零输出。
 ///  行不通  它是测试器械专用的观测面——不是 ABI、不是诊断通道、不是给用户的功能；本仓另有已登记的
 /// 「诊断通道」缺口，二者不是一件事，这条声明正是防止有人把它当成那个缺口的补丁。
-private let _bkYieldReportEnabled: Bool = {
+private let _piniYieldReportEnabled: Bool = {
     guard let raw = ProcessInfo.processInfo.environment["PINI_YIELD_REPORT"] else { return false }
     return !(raw.isEmpty || raw == "0")
 }()
 
-nonisolated(unsafe) private var _bkYieldCount = 0
-private let _bkYieldCountLock = NSLock()
+nonisolated(unsafe) private var _piniYieldCount = 0
+private let _piniYieldCountLock = NSLock()
 
 /// 体**真让出**一次（wrapper 返回非 `0`，且运行时已接受）。计数在闸门之外也累加 ——
 /// 闸门只决定**打不打印**，不影响运行时行为。
-private func _bkTaskNoteYield() {
-    guard _bkYieldReportEnabled else { return }
-    _bkYieldCountLock.lock()
-    _bkYieldCount += 1
-    _bkYieldCountLock.unlock()
+private func _piniTaskNoteYield() {
+    guard _piniYieldReportEnabled else { return }
+    _piniYieldCountLock.lock()
+    _piniYieldCount += 1
+    _piniYieldCountLock.unlock()
 }
 
 /// 进程退出时打一行汇总（经既有的退出钩子那条路径， 行不通  不新起退出路径）。
 ///  注意  汇总而非逐次：逐次打点会与程序自身输出交错 ⇒ 读数非确定；汇总一行逐字节可断言。
 /// 代价如实说：只有置位的运行可见 ⇒「不置位时也让出」这一半测不到（跳过必须可见）。
-private func _bkReportYields() {
-    guard _bkYieldReportEnabled else { return }
-    _bkYieldCountLock.lock()
-    let n = _bkYieldCount
-    _bkYieldCountLock.unlock()
+private func _piniReportYields() {
+    guard _piniYieldReportEnabled else { return }
+    _piniYieldCountLock.lock()
+    let n = _piniYieldCount
+    _piniYieldCountLock.unlock()
     FileHandle.standardError.write(Data("pini-yield-report: bodies-suspended=\(n)\n".utf8))
 }
 
 /// 认父（照 `FutureValue.addChild`）：父已取消 ⇒ 新子**立即**被取消（不漏网）。
 /// `pini_task_spawn` 在此登记新任务。
-func _bkTaskAdopt(_ parent: UnsafeMutableRawPointer?, _ child: UnsafeMutableRawPointer?) {
-    guard let p = _bkTaskBox(parent), let c = _bkTaskBox(child) else { return }
+func _piniTaskAdopt(_ parent: UnsafeMutableRawPointer?, _ child: UnsafeMutableRawPointer?) {
+    guard let p = _piniTaskBox(parent), let c = _piniTaskBox(child) else { return }
     p.cond.lock()
     let parentAlreadyCancelled = p.cancelled
     if !parentAlreadyCancelled {
@@ -3889,22 +3889,22 @@ func _bkTaskAdopt(_ parent: UnsafeMutableRawPointer?, _ child: UnsafeMutableRawP
         p.children.append(c)
     }
     p.cond.unlock()
-    if parentAlreadyCancelled { _bkTaskCancelBox(c) }
+    if parentAlreadyCancelled { _piniTaskCancelBox(c) }
 }
 
 /// 登记「当前任务」（`pini_task_is_cancelled` 读它；`pini_task_spawn` 亦在此登记）。
 /// - Returns: **恢复闭包** —— 调用方在体跑完后调它还原上一层（照 `RuntimeOps.enterTask`）。
-func _bkTaskEnter(_ h: UnsafeMutableRawPointer?) -> () -> Void {
-    let previous = _bkTaskCurrent
-    _bkTaskCurrent = _bkTaskBox(h)
-    return { _bkTaskCurrent = previous }
+func _piniTaskEnter(_ h: UnsafeMutableRawPointer?) -> () -> Void {
+    let previous = _piniTaskCurrent
+    _piniTaskCurrent = _piniTaskBox(h)
+    return { _piniTaskCurrent = previous }
 }
 
 // MARK: - 进程族（LLVM 腿的外部工具调用）
 
-/// 子进程句柄。归 `_BkBox` 族是为了共用 share count 与登记表：`pini_process_release` 与容器句柄
+/// 子进程句柄。归 `_PiniBox` 族是为了共用 share count 与登记表：`pini_process_release` 与容器句柄
 /// 走同一条归还路径，不必为它单设一张活动表。不可分裂 —— 进程已经跑起来，复制句柄没有语义。
-private final class _BkProcessBox: _BkBox {
+private final class _PiniProcessBox: _PiniBox {
     let process: Process
     /// 收下的两路输出：capture 模式由临时文件读回并 strdup 到这里，直通模式留空。
     var outText: UnsafeMutablePointer<CChar>?
@@ -3918,7 +3918,7 @@ private final class _BkProcessBox: _BkBox {
 
     init(process: Process) { self.process = process }
 
-    override func cowCopy() -> _BkBox { fatalError("进程句柄不可分裂") }
+    override func cowCopy() -> _PiniBox { fatalError("进程句柄不可分裂") }
 
     deinit {
         outHandle?.closeFile()
@@ -3931,7 +3931,7 @@ private final class _BkProcessBox: _BkBox {
 }
 
 /// 临时文件路径：两路输出落在系统临时目录，进程退出后读回并删除。
-private func _bkProcessTempPath(_ tag: String) -> String {
+private func _piniProcessTempPath(_ tag: String) -> String {
     NSTemporaryDirectory() + "pini_proc_\(tag)_\(UUID().uuidString)"
 }
 
@@ -3959,10 +3959,10 @@ public func pini_process_spawn(
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = items
     }
-    let box = _BkProcessBox(process: process)
+    let box = _PiniProcessBox(process: process)
     if capture != 0 {
-        let outPath = _bkProcessTempPath("out")
-        let errPath = _bkProcessTempPath("err")
+        let outPath = _piniProcessTempPath("out")
+        let errPath = _piniProcessTempPath("err")
         guard FileManager.default.createFile(atPath: outPath, contents: nil),
             FileManager.default.createFile(atPath: errPath, contents: nil),
             let outHandle = FileHandle(forWritingAtPath: outPath),
@@ -3982,12 +3982,12 @@ public func pini_process_spawn(
     } catch {
         pini_panic("Pini runtime error: processSpawn: 无法启动 \(first): \(error.localizedDescription)")
     }
-    return _bkRegister(box)
+    return _piniRegister(box)
 }
 
 /// 读回一路输出：文件缺失答空串，不把「没有输出」与「读失败」分成两个分支 ——
 /// 两种情形对调用方都是没有字节可用。
-private func _bkProcessReadText(_ path: String?) -> UnsafeMutablePointer<CChar>? {
+private func _piniProcessReadText(_ path: String?) -> UnsafeMutablePointer<CChar>? {
     guard let path, let data = FileManager.default.contents(atPath: path) else { return strdup("") }
     return strdup(String(decoding: data, as: UTF8.self))
 }
@@ -3998,7 +3998,7 @@ private func _bkProcessReadText(_ path: String?) -> UnsafeMutablePointer<CChar>?
 @_cdecl("pini_process_wait")
 public func pini_process_wait(_ handle: UnsafeMutableRawPointer?) -> Int32 {
     guard let handle else { return -1 }
-    let box = Unmanaged<_BkProcessBox>.fromOpaque(handle).takeUnretainedValue()
+    let box = Unmanaged<_PiniProcessBox>.fromOpaque(handle).takeUnretainedValue()
     if box.settled { return box.status }
     box.process.waitUntilExit()
     box.status =
@@ -4008,8 +4008,8 @@ public func pini_process_wait(_ handle: UnsafeMutableRawPointer?) -> Int32 {
     box.errHandle?.closeFile()
     box.outHandle = nil
     box.errHandle = nil
-    box.outText = _bkProcessReadText(box.outPath)
-    box.errText = _bkProcessReadText(box.errPath)
+    box.outText = _piniProcessReadText(box.outPath)
+    box.errText = _piniProcessReadText(box.errPath)
     box.settled = true
     return box.status
 }
@@ -4019,7 +4019,7 @@ public func pini_process_wait(_ handle: UnsafeMutableRawPointer?) -> Int32 {
 @_cdecl("pini_process_stdout")
 public func pini_process_stdout(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>? {
     guard let handle else { return nil }
-    let box = Unmanaged<_BkProcessBox>.fromOpaque(handle).takeUnretainedValue()
+    let box = Unmanaged<_PiniProcessBox>.fromOpaque(handle).takeUnretainedValue()
     return box.outText
 }
 
@@ -4027,14 +4027,14 @@ public func pini_process_stdout(_ handle: UnsafeMutableRawPointer?) -> UnsafeMut
 @_cdecl("pini_process_stderr")
 public func pini_process_stderr(_ handle: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>? {
     guard let handle else { return nil }
-    let box = Unmanaged<_BkProcessBox>.fromOpaque(handle).takeUnretainedValue()
+    let box = Unmanaged<_PiniProcessBox>.fromOpaque(handle).takeUnretainedValue()
     return box.errText
 }
 
 /// `processRelease(proc)` —— 归还句柄；最后一个份额归零时关文件、删临时文件、释放输出。
 @_cdecl("pini_process_release")
 public func pini_process_release(_ handle: UnsafeMutableRawPointer?) {
-    _bkReleaseShare(handle)
+    _piniReleaseShare(handle)
 }
 
 // MARK: - 线程 / 同步 / 原子 / 时钟（语言面同步原语的底层）
@@ -4042,20 +4042,20 @@ public func pini_process_release(_ handle: UnsafeMutableRawPointer?) {
 // 前者是解释器内部用，后者是用户可见的类型，实现只有这一份。
 
 /// 句柄与裸指针互转：两侧都用 64 位位型，指针不参与计数。
-@inline(__always) private func _bkPtrToHandle(_ p: UnsafeMutableRawPointer) -> Int64 {
+@inline(__always) private func _piniPtrToHandle(_ p: UnsafeMutableRawPointer) -> Int64 {
     Int64(Int(bitPattern: p))
 }
 
-@inline(__always) private func _bkHandleToPtr(_ h: Int64) -> UnsafeMutableRawPointer? {
+@inline(__always) private func _piniHandleToPtr(_ h: Int64) -> UnsafeMutableRawPointer? {
     UnsafeMutableRawPointer(bitPattern: Int(truncatingIfNeeded: h))
 }
 
 /// 线程入口的 C 形状：收一个 i64、无返回值。语言面不暴露线程，这条只给解释器用。
-private typealias _BkThreadEntry = @convention(c) (Int64) -> Void
+private typealias _PiniThreadEntry = @convention(c) (Int64) -> Void
 
 /// 一条已起线程的登记：入口与实参在跑完之前一直有效，`done` 供 join 等待。
 /// 入口是裸指针而非函数类型，故本类跨线程传递不必再证 Sendable。
-private final class _BkThreadRun: @unchecked Sendable {
+private final class _PiniThreadRun: @unchecked Sendable {
     let entry: UnsafeMutableRawPointer
     let arg: Int64
     let done = DispatchSemaphore(value: 0)
@@ -4069,11 +4069,11 @@ private final class _BkThreadRun: @unchecked Sendable {
 /// 工作线程池：派发只入队、从不等线程空出，故父任务在池内派发子任务不自锁。
 /// 宽度分两档：常驻档取 `max(4, 核数×2)`，用满即按需再起，到硬上限才排队。
 ///  行不通  只按常驻档排队：任务体会阻塞着等子任务，扇出超过它时队列只进不出，整池自锁。
-private final class _BkWorkerPool: @unchecked Sendable {
-    static let shared = _BkWorkerPool()
+private final class _PiniWorkerPool: @unchecked Sendable {
+    static let shared = _PiniWorkerPool()
 
     private let condition = NSCondition()
-    private var queue: [_BkThreadRun] = []
+    private var queue: [_PiniThreadRun] = []
     /// 队首下标：出队只推进它，攒够一批再整体前移，免得每次出队都搬整个数组。
     private var head = 0
     private var started = 0
@@ -4095,7 +4095,7 @@ private final class _BkWorkerPool: @unchecked Sendable {
     var resident: Int { residentWidth }
 
     /// 派一条任务：入队即返回，队列长度只作背压，不阻塞派发方。
-    func submit(_ run: _BkThreadRun) {
+    func submit(_ run: _PiniThreadRun) {
         condition.lock()
         queue.append(run)
         // 没人空着就再起一条，直到硬上限；常驻档满了也照起，这正是解自锁的那一步。
@@ -4125,7 +4125,7 @@ private final class _BkWorkerPool: @unchecked Sendable {
                 head = 0
             }
             condition.unlock()
-            unsafeBitCast(run.entry, to: _BkThreadEntry.self)(run.arg)
+            unsafeBitCast(run.entry, to: _PiniThreadEntry.self)(run.arg)
             run.done.signal()
         }
     }
@@ -4136,17 +4136,17 @@ private final class _BkWorkerPool: @unchecked Sendable {
 @_cdecl("pini_thread_spawn")
 public func pini_thread_spawn(_ entry: UnsafeMutableRawPointer?, _ arg: Int64) -> Int64 {
     guard let entry else { return 0 }
-    let run = _BkThreadRun(entry: entry, arg: arg)
-    _BkWorkerPool.shared.submit(run)
-    return _bkPtrToHandle(Unmanaged.passRetained(run).toOpaque())
+    let run = _PiniThreadRun(entry: entry, arg: arg)
+    _PiniWorkerPool.shared.submit(run)
+    return _piniPtrToHandle(Unmanaged.passRetained(run).toOpaque())
 }
 
 /// `threadJoin(handle)` —— 等这条线程跑完，答 `0`；句柄非法答 `-1`。
 /// 注意  join **消费**句柄，只许一次；第二次会读到已释放的对象。
 @_cdecl("pini_thread_join")
 public func pini_thread_join(_ handle: Int64) -> Int32 {
-    guard let p = _bkHandleToPtr(handle) else { return -1 }
-    let run = Unmanaged<_BkThreadRun>.fromOpaque(p).takeRetainedValue()
+    guard let p = _piniHandleToPtr(handle) else { return -1 }
+    let run = Unmanaged<_PiniThreadRun>.fromOpaque(p).takeRetainedValue()
     run.done.wait()
     return 0
 }
@@ -4156,8 +4156,8 @@ public func pini_thread_join(_ handle: Int64) -> Int32 {
 ///  注意  归还之后不得再 `threadJoin` 同一个句柄。
 @_cdecl("pini_thread_release")
 public func pini_thread_release(_ handle: Int64) {
-    guard let p = _bkHandleToPtr(handle) else { return }
-    Unmanaged<_BkThreadRun>.fromOpaque(p).release()
+    guard let p = _piniHandleToPtr(handle) else { return }
+    Unmanaged<_PiniThreadRun>.fromOpaque(p).release()
 }
 
 /// `threadSelf()` —— 当前线程的标识，只供诊断与取锁次序自检比较相等性。
@@ -4173,7 +4173,7 @@ public func pini_thread_self() -> Int64 {
 
 /// 互斥的非递归实现：`pthread_mutex_t` 放在堆上，因为它的地址必须固定，
 /// 而 Swift 的 `inout` 在类字段上取址会与独占访问冲突。
-private final class _BkMutex: @unchecked Sendable {
+private final class _PiniMutex: @unchecked Sendable {
     let raw: UnsafeMutablePointer<pthread_mutex_t>
 
     init() {
@@ -4187,8 +4187,8 @@ private final class _BkMutex: @unchecked Sendable {
     }
 }
 
-/// 条件变量的同一套摆放：与 `_BkMutex` 成对使用，等待时原子释放对方的锁。
-private final class _BkCond: @unchecked Sendable {
+/// 条件变量的同一套摆放：与 `_PiniMutex` 成对使用，等待时原子释放对方的锁。
+private final class _PiniCond: @unchecked Sendable {
     let raw: UnsafeMutablePointer<pthread_cond_t>
 
     init() {
@@ -4205,21 +4205,21 @@ private final class _BkCond: @unchecked Sendable {
 /// `mutexNew()` —— 造一把未持有的锁，答句柄；造不出来答 `0`。
 @_cdecl("pini_mutex_new")
 public func pini_mutex_new() -> Int64 {
-    _bkPtrToHandle(Unmanaged.passRetained(_BkMutex()).toOpaque())
+    _piniPtrToHandle(Unmanaged.passRetained(_PiniMutex()).toOpaque())
 }
 
 /// `mutexLock(m)` —— 取锁；已被别的任务持有时阻塞。答 `0` 成功、`-1` 句柄非法。
 @_cdecl("pini_mutex_lock")
 public func pini_mutex_lock(_ m: Int64) -> Int32 {
-    guard let p = _bkHandleToPtr(m) else { return -1 }
-    return pthread_mutex_lock(Unmanaged<_BkMutex>.fromOpaque(p).takeUnretainedValue().raw)
+    guard let p = _piniHandleToPtr(m) else { return -1 }
+    return pthread_mutex_lock(Unmanaged<_PiniMutex>.fromOpaque(p).takeUnretainedValue().raw)
 }
 
 /// `mutexUnlock(m)` —— 释锁；未持有时释锁即未定义，这里不查也不拦。
 @_cdecl("pini_mutex_unlock")
 public func pini_mutex_unlock(_ m: Int64) -> Int32 {
-    guard let p = _bkHandleToPtr(m) else { return -1 }
-    return pthread_mutex_unlock(Unmanaged<_BkMutex>.fromOpaque(p).takeUnretainedValue().raw)
+    guard let p = _piniHandleToPtr(m) else { return -1 }
+    return pthread_mutex_unlock(Unmanaged<_PiniMutex>.fromOpaque(p).takeUnretainedValue().raw)
 }
 
 /// `mutexGuard(m, mode)` —— 解释面一个入口承担取与放：`mode` 零取锁、非零释锁。
@@ -4233,42 +4233,42 @@ public func pini_mutex_guard(_ m: Int64, _ mode: Int32) -> Int32 {
 /// `mutexFree(m)` —— 归还锁句柄；句柄归零即销毁底层互斥。
 @_cdecl("pini_mutex_free")
 public func pini_mutex_free(_ m: Int64) {
-    guard let p = _bkHandleToPtr(m) else { return }
-    Unmanaged<_BkMutex>.fromOpaque(p).release()
+    guard let p = _piniHandleToPtr(m) else { return }
+    Unmanaged<_PiniMutex>.fromOpaque(p).release()
 }
 
 /// `condNew()` —— 造一个条件变量，答句柄。
 @_cdecl("pini_cond_new")
 public func pini_cond_new() -> Int64 {
-    _bkPtrToHandle(Unmanaged.passRetained(_BkCond()).toOpaque())
+    _piniPtrToHandle(Unmanaged.passRetained(_PiniCond()).toOpaque())
 }
 
 /// `condWait(cond, mutex)` —— 原子地释放 `mutex` 并等到一次信号，醒来时重新持有它。
 /// 两个参数必须成对：`cond` 上的信号只对持有同一把 `mutex` 的等待者有意义。
 @_cdecl("pini_cond_wait")
 public func pini_cond_wait(_ cond: Int64, _ mutex: Int64) -> Int32 {
-    guard let cp = _bkHandleToPtr(cond), let mp = _bkHandleToPtr(mutex) else { return -1 }
-    let c = Unmanaged<_BkCond>.fromOpaque(cp).takeUnretainedValue()
-    let m = Unmanaged<_BkMutex>.fromOpaque(mp).takeUnretainedValue()
+    guard let cp = _piniHandleToPtr(cond), let mp = _piniHandleToPtr(mutex) else { return -1 }
+    let c = Unmanaged<_PiniCond>.fromOpaque(cp).takeUnretainedValue()
+    let m = Unmanaged<_PiniMutex>.fromOpaque(mp).takeUnretainedValue()
     return pthread_cond_wait(c.raw, m.raw)
 }
 
 /// `condSignal(c)` —— 唤醒一个等待者；没有等待者即无操作。
 @_cdecl("pini_cond_signal")
 public func pini_cond_signal(_ cond: Int64) {
-    guard let cp = _bkHandleToPtr(cond) else { return }
-    pthread_cond_signal(Unmanaged<_BkCond>.fromOpaque(cp).takeUnretainedValue().raw)
+    guard let cp = _piniHandleToPtr(cond) else { return }
+    pthread_cond_signal(Unmanaged<_PiniCond>.fromOpaque(cp).takeUnretainedValue().raw)
 }
 
 /// `condBroadcast(c)` —— 唤醒全部等待者，供取消与收尾用。
 @_cdecl("pini_cond_broadcast")
 public func pini_cond_broadcast(_ cond: Int64) {
-    guard let cp = _bkHandleToPtr(cond) else { return }
-    pthread_cond_broadcast(Unmanaged<_BkCond>.fromOpaque(cp).takeUnretainedValue().raw)
+    guard let cp = _piniHandleToPtr(cond) else { return }
+    pthread_cond_broadcast(Unmanaged<_PiniCond>.fromOpaque(cp).takeUnretainedValue().raw)
 }
 
 /// 原子格的取址：三个原子类型在运行时统一按 8 字节格摆放，宽度差异由语言面截断。
-@inline(__always) private func _bkAtomicCell(_ p: UnsafeMutableRawPointer) -> UnsafeMutablePointer<Int64> {
+@inline(__always) private func _piniAtomicCell(_ p: UnsafeMutableRawPointer) -> UnsafeMutablePointer<Int64> {
     p.assumingMemoryBound(to: Int64.self)
 }
 
@@ -4284,8 +4284,8 @@ public func pini_atomic_new(_ initial: Int64) -> Int64 {
 /// `atomicFree(cell)` —— 归还 `atomicNew` 分配的格；重复归还即未定义行为。
 @_cdecl("pini_atomic_free")
 public func pini_atomic_free(_ cell: Int64) {
-    guard let raw = _bkHandleToPtr(cell) else { return }
-    _bkAtomicCell(raw).deallocate()
+    guard let raw = _piniHandleToPtr(cell) else { return }
+    _piniAtomicCell(raw).deallocate()
 }
 
 /// `atomicLoad(p)` —— 原子读，序 `seq_cst`。
@@ -4294,7 +4294,7 @@ public func pini_atomic_free(_ cell: Int64) {
 public func pini_atomic_load_i64(_ p: UnsafeMutableRawPointer?) -> Int64 {
     guard let p else { return 0 }
     #if canImport(Darwin)
-    return _bkAtomicCell(p).pointee
+    return _piniAtomicCell(p).pointee
     #else
     return p.assumingMemoryBound(to: Atomic<Int64>.self).pointee.load(ordering: .sequentiallyConsistent)
     #endif
@@ -4305,7 +4305,7 @@ public func pini_atomic_load_i64(_ p: UnsafeMutableRawPointer?) -> Int64 {
 public func pini_atomic_store_i64(_ p: UnsafeMutableRawPointer?, _ v: Int64) {
     guard let p else { return }
     #if canImport(Darwin)
-    _bkAtomicCell(p).pointee = v
+    _piniAtomicCell(p).pointee = v
     #else
     p.assumingMemoryBound(to: Atomic<Int64>.self).pointee.store(v, ordering: .sequentiallyConsistent)
     #endif
@@ -4316,7 +4316,7 @@ public func pini_atomic_store_i64(_ p: UnsafeMutableRawPointer?, _ v: Int64) {
 public func pini_atomic_add_i64(_ p: UnsafeMutableRawPointer?, _ n: Int64) -> Int64 {
     guard let p else { return 0 }
     #if canImport(Darwin)
-    return OSAtomicAdd64Barrier(n, _bkAtomicCell(p))
+    return OSAtomicAdd64Barrier(n, _piniAtomicCell(p))
     #else
     return p.assumingMemoryBound(to: Atomic<Int64>.self).pointee.add(n, ordering: .sequentiallyConsistent).newValue
     #endif
@@ -4327,7 +4327,7 @@ public func pini_atomic_add_i64(_ p: UnsafeMutableRawPointer?, _ n: Int64) -> In
 public func pini_atomic_cas_i64(_ p: UnsafeMutableRawPointer?, _ expected: Int64, _ new: Int64) -> Int32 {
     guard let p else { return 0 }
     #if canImport(Darwin)
-    return OSAtomicCompareAndSwap64Barrier(expected, new, _bkAtomicCell(p)) ? 1 : 0
+    return OSAtomicCompareAndSwap64Barrier(expected, new, _piniAtomicCell(p)) ? 1 : 0
     #else
     let cell = p.assumingMemoryBound(to: Atomic<Int64>.self)
     let r = cell.pointee.compareExchange(expected: expected, desired: new, ordering: .sequentiallyConsistent)

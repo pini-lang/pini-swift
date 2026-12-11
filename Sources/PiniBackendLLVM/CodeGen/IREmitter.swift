@@ -4877,7 +4877,7 @@ public final class IREmitter {
 
     // MARK: - 数组族
 
-    /// 针对运行时 `_BkTag` 的元素装箱 ABI：tag 把裸标量与嵌套容器句柄分开
+    /// 针对运行时 `_PiniTag` 的元素装箱 ABI：tag 把裸标量与嵌套容器句柄分开
     /// （释放 / COW 走后者）。串用裸指针 tag，**不是**句柄 tag ——
     /// 不可变 C 串没有份额计数，按句柄 tag 装箱会让字典 COW 去 retain 常量字节。
     private func arrayElementABI(
@@ -5164,7 +5164,7 @@ public final class IREmitter {
         case .retained(.char): return nil
         case .retained(.array), .retained(.dict), .retained(.set): return .container
         case .retained(.object), .retained(.enumeration), .valueBox: return .nominal
-        // `LazyRef` 的句柄与他族同一个 `_BkBox` 计数头 ⇒ 保留走通用入口，释放走自己的符号。
+        // `LazyRef` 的句柄与他族同一个 `_PiniBox` 计数头 ⇒ 保留走通用入口，释放走自己的符号。
         case .retained(.lazyRef): return .container
         case .retained(.weakRef): return .container
         case .aggregate, .inert: return nil
@@ -6166,7 +6166,7 @@ public final class IREmitter {
 
     /// 登记一个字符串常量（去重），返回它的全局名与字节长度。与 `emitStringConstant` 只差「取串的 GEP 由谁发」：
     /// 那个函数写进 `bodyIR`，而帧序要一条能排在任何块之前的取串指令，由调用方发。
-    ///  注意  载荷前 16 字节是字符串头（`rc = 0` = 只读段常量），与运行时段的 `_bkStrHeaderBytes` 同宽。
+    ///  注意  载荷前 16 字节是字符串头（`rc = 0` = 只读段常量），与运行时段的 `_piniStrHeaderBytes` 同宽。
     private func registerStringConstant(
         _ value: String, named: String? = nil
     ) -> (name: String, length: Int) {
@@ -6213,7 +6213,7 @@ public final class IREmitter {
 
     /// 头里 `len` 字段相对**载荷首字节**的偏移：头在载荷之前，故为负值（`-16 + 4`）。
     /// 等值比较直接从这里取长度，省掉一次运行时段调用。
-    ///  注意  与运行时段的 `_bkStrLen` 同源，`StringHeaderLayoutTests` 一并断言。
+    ///  注意  与运行时段的 `_piniStrLen` 同源，`StringHeaderLayoutTests` 一并断言。
     static let stringLenOffset = -12
 
     /// 一个 i32 在 IR 常量数组里的小端字节写法。目标平台（arm64 / x86_64）都是小端。
@@ -6644,7 +6644,7 @@ public final class IREmitter {
             body += " call void @pini_handle_release(ptr \(raw))\n"
         }
         // 三槽：槽 0 = tag · 槽 1 = ok 载荷 · 槽 2 = err 载荷，一律**擦除为 i64 宽度**；
-        // 这与 `_bkTaskRunBody` 读回三槽的方式是同一条约定。
+        // 这与 `_piniTaskRunBody` 读回三槽的方式是同一条约定。
         let tagField = builder.freshTemp()
         body += " \(tagField) = extractvalue \(resultType) \(result), 0\n"
         let okField = builder.freshTemp()
