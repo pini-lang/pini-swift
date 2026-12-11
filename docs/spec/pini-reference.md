@@ -2797,6 +2797,19 @@ let 结果 = try (await 未来) else err:
 
 `CancelError` 经 try-else 的 `err` 路径正常捕获、不穿透。
 
+**允许的位置**：`try-else` 是表达式，但只出现在三处——语句位、变量初值位、返回位：
+
+```
+try 取数() else 错:
+    return 错
+let 值 = try 取数() else 错:
+    return 错
+return try 取数() else 错:
+    return 错
+```
+
+三处的 ok 半去处不同：语句位丢弃，变量初值位进变量，返回位成为返回值。err 半一律经 `else` 块，不穿透。实参位（`f(try …)`）、条件位与其它表达式位置不接受，检查期即拒。
+
 **失败上浮（严格结构化）**：
 
 - 函数体 `return` 即 scope 显式等待边界

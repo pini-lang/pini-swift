@@ -294,18 +294,18 @@ entry = "tests"
 |---|---|---|
 | 递归契约进规范 | 规范第 12 章 | 宿主按帧数上限报可捕获错误，位置口径待补；措辞须把「帧数上限」与「栈余量」分开写 |
 | 宿主发射通道的栈余量守卫 | `PiniBackendLLVM` | 自举侧已按固定栈预算报错退出；宿主侧无守卫，深递归仍以段错误收场。落地要新的运行时段入口：现无栈基址与余量符号 |
-| `try` 的其余位置 | `ir` | 语句位与变量初值位已通（`Result<I32, Error>`，两通道各一百三十三项）；实参位 `f(try …)` 与返回位 `return try …` 仍报「错误处理 尚未降载」——规范 8.4 未覆盖这两形，留缺口不扩 |
-| 结果类型的名义错误载荷（点形式） | `ir` | `.err(标记())`：自举 check 放过、emit 报「err 不在该类型的构造面里」；宿主报 type mismatch（`Result` 无类型实参）。函数形式 `err(标记())` 两通道都过，缺口只在点形式 |
+| `try` 的其余位置 | `ir` / `PiniIR` | 语句位与变量初值位两通道已通；返回位 `return try …` 与实参位 `f(try …)` 落在同一条边界上：宿主在表达式降载处直接拒（「只许语句位与变量初值位」），自举在表达式降载处无对应分支。规范 8.4 未写位置条款 |
+| 结果类型的名义错误载荷（点形式） | `semantics` / `ir` | `.err(标记())` 的类型推演两侧不同：宿主把点形式推成裸 `Result`（无类型实参），检查期即报 `type mismatch: expected Result<I32, 标记>, got Result`；自举 check 放过、到 emit 才报「err 不在该类型的构造面里」。函数形式 `err(标记())` 两通道都过，缺口只在点形式 |
 | REPL 单单元增量降载 | `ir` | 无此入口；难点在合并时的下标重定位 |
-| 同步类型的表达式类型（显示面） | `ir` | 语义层认得 `AtomicI32` 一类，映射到 IR 也落到了表达式节点上；剩下的缺口在显示面：类型拼写不认四类，诊断与转储里印成 `<无效>` |
+| 同步类型的表达式类型（显示面） | `ir` | 语义层认得 `AtomicI32` 一类，映射到 IR 也落到了表达式节点上；`irTypeText` 未收 `Mutex` 与三种原子，回落 `<无效>`，诊断与转储都印它 |
 | 构造实参不按形参收窄 | `ir` | 自举 `emit --backend llvm` 报「缺口 外部调用 AtomicI64」：`AtomicI64(100)` 的实参停在 `I32`，发射面按首实参类别查表落空；宿主解释通道已过，改成有类型变量亦绕过。修它属通用调用降载 |
-| 宿主侧的锁面 | `PiniIR` / `PiniHost` | `withLock` 在宿主只登记了成员签名，没有降载路径；`Mutex` 也不在宿主的执行表里。自举两侧已通，宿主可复用运行时段现成的 `pini_mutex_*`，不必新造 |
-| `Char` 赋给 `String` | `semantics` / `backend-llvm` | 检查面放过，发射面在 `pini_str_retain` 上报 i64 与 ptr 不符；成字改走 `"" + 字` 拼接 |
-| 字符谓词三项的归属 | 规范 / `semantics` | `is_letter`、`is_ascii_digit`、`is_number` 有签名无定义（`semantics` 只登记签名，两后端与 `unicode` 包无实现点）；留或删先回规范定 |
+| 宿主侧的锁面 | `PiniIR` / `PiniHost` | `withLock` 只有成员签名登记，两通道都拒，答的是「方法属后续批次」；`Mutex` 也不在执行表里。运行时段 `pini_mutex_*` 五条齐备，可复用，不必新造 |
+| `Char` 赋给 `String` | `semantics` / `backend-llvm` | 检查面放过，发射面在 `pini_str_retain` 上报 i64 与 ptr 不符。与字符谓词同源：`isStringFaced` 把 `Char` 与 `String` 判作同类，实际拼写一个是 i64、一个是 ptr；成字改走 `"" + 字` 拼接 |
+| 字符谓词三项的归属 | 规范 / `semantics` / `backend-llvm` | 三项坏法不同：`is_ascii_digit(Char)` 解释通道答对，发射通道产非法 IR（`Char` 是 i64，发射按串首字节解引用，clang 拒）；`is_letter` / `is_number` 发射通道通（运行时段按字素簇解码），解释通道缺内建分派。自举三处皆无实现点，`runtime-api` 缺 `pini_is_ascii_digit`。留或删先回规范定 |
 
-**`try` 按 reference 收窄**，不以宿主实现为参照。§8.4 写明的只有一种形态：操作数是 `Result`，`else` 绑定的是**错误值**（`Error` / `CancelError`），表达式取 ok 半，`CancelError` 走同一路径捕获、不穿透。`Result<I32, String>` 这类 err 半不是错误值的写法不在其列，`semantics` 直接报「try 的 err 半须是错误值」。
+**`try` 按 reference 收窄**，不以任何一条通道的实现为参照。§8.4 只举了变量初值位一个例子：操作数是 `Result`，`else` 绑定的是**错误值**（`Error` / `CancelError`），表达式取 ok 半，`CancelError` 走同一路径捕获、不穿透。它既没写允许哪些位置，也没写排除哪些位置。`Result<I32, String>` 这类 err 半不是错误值的写法不在其列，`semantics` 直接报「try 的 err 半须是错误值」。
 
-现况：语句位与变量初值位两通道已通，各一百三十三项。四处要点供接手时少走弯路：
+现况：语句位与变量初值位两通道已通，各一百三十三项；返回位 `return try …` 与实参位 `f(try …)` 两侧都拒，宿主答的是「只许语句位与变量初值位」，自举在表达式降载处无对应分支。四处要点供接手时少走弯路：
 
 - 绑定名的定型走 `NameTable`，照 `walkInferMatch` 的成名/撤表同规；`unitBareNames` 需单独并入它，否则报 `E3-001`。
 - `irTryStmt` 的 `kids[0]` 是操作数、`kids[1..1+tail]` 是 handler、`adopt` 是绑定槽、`intValue` 是 ok 目标槽（−1 表示语句位丢弃结果）。两个后端早就读这四个字段，缺的只是分派。
