@@ -1,0 +1,20 @@
+; 错误处理返回位：ok 半成为返回值，err 半走进 handler 自己的返回。运行 pini run examples/try-return.pini
+; 预期输出（逐行）：7 / 9 / 5
+; 语法点：try-else 只许语句位、变量初值位与返回位；handler 里可以再写一条返回位的 try。
+取出值|func(输入: Result<I32, Error>,) -> (I32,):
+    return try 输入 else 错误:
+        return 9
+
+两段|func(输入: Result<I32, Error>,) -> (I32,):
+    return try 输入 else 错误:
+        let 补充: Result<I32, Error> = ok(5)
+        return try 补充 else 错误二:
+            return 0
+
+main|func() -> ():
+    let 甲: Result<I32, Error> = ok(7)
+    print(取出值(输入 = 甲))
+    let 乙: Result<I32, Error> = err(Error("坏了"))
+    print(取出值(输入 = 乙))
+    print(两段(输入 = 乙))
+    return
