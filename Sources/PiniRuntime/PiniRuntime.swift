@@ -905,6 +905,30 @@ private func _bkBoxesEqual(_ a: UnsafeRawPointer, _ aTag: Int32, _ b: UnsafeRawP
 
 // MARK: 字典
 
+/// 键哈希：FNV-1a 过键字节，再混入 tag —— 同字节不同 tag（布尔与整数）因此落进不同桶。
+/// 只决定「进哪一桶」，命中与否仍由 `_bkBoxesEqual` 复核，故哈希碰撞只影响快慢、不影响答案。
+private func _bkDictHash(_ key: UnsafeRawPointer, _ keyBytes: Int, _ keyTag: Int32) -> Int {
+    var h: UInt64 = 0xcbf2_9ce4_8422_2325
+    let bytes = key.assumingMemoryBound(to: UInt8.self)
+    for i in 0..<keyBytes {
+        h ^= UInt64(bytes[i])
+        h = h &* 1_099_511_628_211
+    }
+    h ^= UInt64(bitPattern: Int64(keyTag)) &* 0x9e37_79b9_7f4a_7c15
+    return Int(truncatingIfNeeded: h)
+}
+
+/// 找同键条目：只扫同哈希那一桶，桶内逐条复核键；未命中答 nil。
+private func _bkDictFind(
+    _ box: _BkDictBox, _ key: UnsafeRawPointer, _ keyBytes: Int, _ keyTag: Int32
+) -> Int? {
+    guard let bucket = box.buckets[_bkDictHash(key, keyBytes, keyTag)] else { return nil }
+    for idx in bucket where _bkBoxesEqual(key, keyTag, box.entries[idx].key, box.entries[idx].keyTag) {
+        return idx
+    }
+    return nil
+}
+
 /// 字典真实存储：每条目记「键 box（运行时拥有、稳定指针）+ 键 tag + 值 box + 值宽度」。
 /// 键/值查找走 `_bkBoxesEqual`（tag + 字节内容），与 LLVM 端 boxed-raw 模型一致，天然支持任意宽度键/值。
 /// 键/值各以「运行时拥有的稳定 `ptr`」承载，使 `pini_dict_key_at`/`pini_dict_val_at` 可安全返回指针。
@@ -918,6 +942,9 @@ private final class _BkDictBox: _BkBox {
         var valBytes: Int
     }
     var entries: [Entry] = []
+    /// 键索引：键哈希 → 条目下标。条目表仍按插入序排，迭代与 `*_at` 取值都看它；
+    /// 本表只把「找哪一个条目」从全表线性扫缩到同哈希那一桶。
+    var buckets: [Int: [Int]] = [:]
 
     override func cowCopy() -> _BkBox {
         let copy = _BkDictBox()
@@ -928,6 +955,8 @@ private final class _BkDictBox: _BkBox {
                 key: _bkAllocBox(e.key, e.keyBytes), keyTag: e.keyTag, keyBytes: e.keyBytes,
                 val: _bkAllocBox(e.val, e.valBytes), valTag: e.valTag, valBytes: e.valBytes)
         }
+        // 下标只跟条目位置有关，条目逐条同序复制，故索引原样搬过去即可。
+        copy.buckets = buckets
         return copy
     }
 
@@ -977,9 +1006,7 @@ public func pini_dict_set_unsafe(
         return target
     }
     let newVal = _bkAllocBox(val, vn)
-    if let idx = box.entries.firstIndex(where: { stored in
-        _bkBoxesEqual(key, keyTag, stored.key, stored.keyTag)
-    }) {
+    if let idx = _bkDictFind(box, key, kn, keyTag) {
         // 键已存在：新键不落槽，调用方为它带来的那一份在这里归还。
         _bkReleaseIfHandle(key, keyTag)
         _bkReleaseIfHandle(box.entries[idx].val, box.entries[idx].valTag)
@@ -992,6 +1019,8 @@ public func pini_dict_set_unsafe(
             .init(
                 key: _bkAllocBox(key, kn), keyTag: keyTag, keyBytes: kn,
                 val: newVal, valTag: valTag, valBytes: vn))
+        let slot = _bkDictHash(key, kn, keyTag)
+        box.buckets[slot, default: []].append(box.entries.count - 1)
     }
     return target
 }
@@ -1009,14 +1038,10 @@ public func pini_dict_get(
     guard kn > 0 else {
         pini_panic("Pini runtime error: dict key not found (empty key)")
     }
-    guard
-        let entry = box.entries.first(where: { stored in
-            _bkBoxesEqual(key, keyTag, stored.key, stored.keyTag)
-        })
-    else {
+    guard let idx = _bkDictFind(box, key, kn, keyTag) else {
         pini_panic("Pini runtime error: dict key not found (missing key is out-of-bounds-equivalent, safe-assert channel)")
     }
-    return entry.val
+    return box.entries[idx].val
 }
 
 /// 嵌套写路径的中间层独占化（字典版）：确保 `parent[key]` 处的嵌套句柄独占，并就地更新条目值 box。
@@ -1033,11 +1058,7 @@ public func pini_dict_ensure_unique_at(
         pini_panic("Pini runtime error: pini_dict_ensure_unique_at requires a unique parent handle (shares=\(box.shares))")
     }
     guard Int(keyBytes) > 0 else { pini_panic("Pini runtime error: dict key box has zero width") }
-    guard
-        let idx = box.entries.firstIndex(where: { stored in
-            _bkBoxesEqual(key, keyTag, stored.key, stored.keyTag)
-        })
-    else {
+    guard let idx = _bkDictFind(box, key, Int(keyBytes), keyTag) else {
         pini_panic("Pini runtime error: dict key not found for nested write")
     }
     guard _BkTag(rawValue: box.entries[idx].valTag) == .handle else {
@@ -1169,10 +1190,7 @@ public func pini_dict_contains(_ dict: UnsafeMutableRawPointer?, _ key: UnsafeRa
     let box = Unmanaged<_BkDictBox>.fromOpaque(dict).takeUnretainedValue()
     let kn = Int(keyBytes)
     guard kn > 0 else { return 0 }
-    let found = box.entries.contains { stored in
-        _bkBoxesEqual(key, keyTag, stored.key, stored.keyTag)
-    }
-    return found ? 1 : 0
+    return _bkDictFind(box, key, kn, keyTag) == nil ? 0 : 1
 }
 
 // MARK: - FFI 指针原语（C-ABI 面）
