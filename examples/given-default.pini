@@ -1,6 +1,6 @@
 ; 默认实例：省略取用位时由给定块提供，惰性物化、恰一次。
 ; 运行：pini run examples/given-default.pini / pini run-llvm examples/given-default.pini
-; 预期：1 / 2 / 0 —— 每次取用拿到的都是副本，改它不动缓存里的那一份。
+; 预期：1 / 3 / 3 —— 隐式取用拿到的是默认实例本身，改它就是改缓存里的那一份。
 [计数|given]
 次数: I32 = 0
 

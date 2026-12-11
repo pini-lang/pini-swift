@@ -2380,6 +2380,41 @@ public enum IRLowerer {
             ]
 
         case .returnStatement(let value, let location):
+            // 返回位的 try-else：ok 半即返回值。先按合成名开槽，让 try 写进去，再读槽返回。
+            if let value = value,
+                case .tryExpression(let operand, let errorVar, let handler, _) = value
+            {
+                guard let returnType = context.returnType else {
+                    throw unsupported(
+                        "return with a try-else value from void function '\(context.functionName)'",
+                        at: location
+                    )
+                }
+                let operandType = try resultType(of: operand, into: context)
+                guard let okType = operandType.resultOkType else {
+                    throw unsupported("try operand is not a Result", at: location)
+                }
+                guard okType == returnType else {
+                    throw unsupported(
+                        "try-else payload does not match the return type of '\(context.functionName)'",
+                        at: location
+                    )
+                }
+                let temp = context.makeTryTempName()
+                let alloc = IRStmt.allocVar(
+                    name: temp, type: okType, mutable: false, initializer: nil, adopt: .none)
+                let tryStmt = try lowerTry(
+                    operand: operand, errorVar: errorVar, handler: handler,
+                    okTarget: temp, at: location, into: &context)
+                // 合成槽与普通局部同规：登记类型、入持有集，出口按它归还。
+                context.variableTypes[temp] = okType
+                context.declareHeld(temp)
+                let readBack = IRExpr.load(name: temp, type: okType)
+                return [
+                    alloc, tryStmt,
+                    .returnStmt(value: readBack, adopt: okType.adoption(of: readBack)),
+                ]
+            }
             if let value = value {
                 // 裸错误绑定（处理器里的 `return err`、`^e` 糖）：解释器把原始错误载荷流出去，
                 // 这是已登记在案的语义缺口。void 函数丢掉值（静默返回）；非 void 直接门禁 ——
@@ -6679,6 +6714,18 @@ private struct FunctionContext {
     /// 函数体里直接调用的函数名（见 `IRFunction.calledFunctionNames`），含方法：方法落的是 mangle 过的
     /// `方法__类型`，与它自己的 `IRFunction.name` 同一个串。呈现时由 `IRModule.displayNames` 翻回源码写法。
     var calledFunctionNames: Set<String> = []
+
+    /// 返回位 try-else 的合成名序号：只增不减，取到不与已声明变量相撞为止。
+    var tempSerial: Int = 0
+
+    /// 取一个源码看不见的临时名。与源码声明同名就顺延，免得遮蔽后被别处读到。
+    mutating func makeTryTempName() -> String {
+        while true {
+            let candidate = "__try_ok_\(tempSerial)"
+            tempSerial += 1
+            if variableTypes[candidate] == nil { return candidate }
+        }
+    }
 
     /// 记一条调用边。具名调用的三条路径都要过这里 —— 漏一处，该路径上的间接环就看不见了。
     mutating func recordCall(_ name: String) { calledFunctionNames.insert(name) }

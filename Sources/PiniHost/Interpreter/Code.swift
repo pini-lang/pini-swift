@@ -122,6 +122,8 @@ enum Instruction {
     case arrayPop(slot: Int, receiver: Int)
     /// 追加：结果新数组，接收者不动 —— 语句形态丢弃结果即无副作用，与发射通道一致。
     case arrayAppend(slot: Int, receiver: Int, element: Int, adopt: IRAdopt)
+    /// `a = a.append(x)` 的就地形：接收者正是被覆盖的槽，份额不外借，故不必每轮造新容器。
+    case arrayAppendInPlace(slot: Int, element: Int, adopt: IRAdopt)
     /// 字符串大小写：整串折一遍，原串不动。
     case stringCase(slot: Int, source: Int, isUpper: Bool)
     /// 子串查找：按 UTF-8 字节序列，空针为真。
@@ -640,6 +642,18 @@ private final class Emitter {
 
         case .storeVar(let name, _, let value, let adopt, let releaseOld):
             let destination = place(name)
+            // 自赋值式追加：接收者就是目标槽，旧值不必留、新值不必另起一份。
+            if releaseOld, case .call(let callee, let args, _) = value, callee == "Array.append",
+                args.count == 2, case .load(let source, _) = args[0], source == name,
+                case .slot(let slot)? = destination
+            {
+                let element = takeTemps(1)
+                emitExpr(args[1], target: element)
+                let adopt: IRAdopt = args[1].shareEffect == .fresh ? .take : .retain
+                append(.arrayAppendInPlace(slot: slot, element: element, adopt: adopt))
+                releaseTemps(to: element)
+                break
+            }
             let temp = takeTemps(1)
             emitExpr(value, target: temp)
             switch destination {

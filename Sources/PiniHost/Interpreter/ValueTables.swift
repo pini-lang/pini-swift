@@ -210,7 +210,10 @@ final class ValueTables {
         lock.lock()
         defer { lock.unlock() }
         guard givens.indices.contains(index) else { return .null }
-        return copyValue(givens[index].value)
+        // 隐式 `using` 位交出的是默认实例本身：同一份记录，取用点写它就是写缓存。
+        // 只 retain 不复制 —— 复制会让每个调用点各拿一份，那是显式自备实例的语义。
+        retain(givens[index].value)
+        return givens[index].value
     }
 
     // MARK: - 读表
@@ -248,6 +251,25 @@ final class ValueTables {
         defer { lock.unlock() }
         guard case .collection(let index) = value, containers.indices.contains(index) else { return nil }
         return containers[index].items
+    }
+
+    /// 容器盒的引用计数：不是容器或下标失效答 0。
+    func containerRefCount(of value: Value) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard case .collection(let index) = value, containers.indices.contains(index) else { return 0 }
+        return containers[index].count
+    }
+
+    /// 就地追加：盒独占且是列表时把元素接到末尾，答真；否则答假，调用方走复制。
+    func containerAppendInPlace(_ value: Value, element: Value) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard case .collection(let index) = value, containers.indices.contains(index),
+            containers[index].count == 1, containers[index].kind == ValueTables.kindList
+        else { return false }
+        containers[index].items.append(element)
+        return true
     }
 
     func containerKind(_ index: Int) -> Int {

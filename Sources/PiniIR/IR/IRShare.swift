@@ -157,7 +157,8 @@ extension IRExpr {
             return .inert
         // 全局常量与变量 / 字段 / 元素槽：份额在别处。
         case .stringConst, .load, .fieldGet, .enumPayloadGet,
-            .lazyRefValue, .functionValue, .cFunctionAddress, .givenInstance:
+            .lazyRefValue, .functionValue, .cFunctionAddress,
+            .givenInstance:
             return .borrowed
         /// `Array<Char>` 的元素由数组持有（借用）；`String` 下标当场构造一个 `Char`，那是新份额。
         case .subscriptGet(let container, _, let type):
