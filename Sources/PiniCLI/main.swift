@@ -2012,9 +2012,9 @@ func runCheckPath(_ path: String, withStdlib: Bool = true) {
 
 /// 判断某 `.pini`（相对路径）是否位于「含自身 pini.toml 的嵌套模块目录」内；
 /// 若是则其归属该嵌套模块，父级目录的逐文件 check 应跳过，避免误报未定义符号。
-private func isInsideNestedModule(_ relativeBkPath: String, root: String) -> Bool {
+private func isInsideNestedModule(_ relativePiniPath: String, root: String) -> Bool {
     var dir = (root as NSString).appendingPathComponent(
-        (relativeBkPath as NSString).deletingLastPathComponent)
+        (relativePiniPath as NSString).deletingLastPathComponent)
     while dir != root {
         if FileManager.default.fileExists(
             atPath: (dir as NSString).appendingPathComponent("pini.toml"))

@@ -14,7 +14,7 @@ extension FileHandle {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
             let count = buffer.withUnsafeMutableBytes {
-                bkPOSIXRead(fileDescriptor, $0.baseAddress, $0.count)
+                piniPOSIXRead(fileDescriptor, $0.baseAddress, $0.count)
             }
             if count > 0 {
                 data.append(contentsOf: buffer[0..<count])
@@ -29,7 +29,7 @@ extension FileHandle {
 }
 
 /// 扩展里直接写 `read` 会被解析成 `FileHandle.read`，故按模块限定后单独放一层。
-private func bkPOSIXRead(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
+private func piniPOSIXRead(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
     #if canImport(Glibc)
     return Glibc.read(fd, buffer, count)
     #elseif canImport(Darwin)

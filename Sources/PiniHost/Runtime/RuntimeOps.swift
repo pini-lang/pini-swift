@@ -489,7 +489,7 @@ public enum RuntimeOps {
         }
     }
 
-    // 运行时段有一份同规则实现（`_bkResolveIOPath`），两侧必须同解：同一份源码在两通道上要落到同一个文件。
+    // 运行时段有一份同规则实现（`_piniResolveIOPath`），两侧必须同解：同一份源码在两通道上要落到同一个文件。
     // `./` / `../` 这一支是**豁免**：自举仓的相对路径全带 `./` 前缀，拼上基准会全线失守。
     static func resolveIOPath(_ path: String, programBase: String?) -> String {
         if path.hasPrefix("/") { return path }

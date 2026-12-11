@@ -3,7 +3,7 @@ import Foundation
 /// 语言级配置：集中管理魔法值（如源文件后缀），避免硬编码。资源为 `Resources/LangConfig.toml`，
 /// 经 SwiftPM `Bundle.module` 加载；缺失或解析失败时回退内建默认值，保证 CLI 不依赖资源文件存在。
 public enum LangConfig {
-    /// 源文件后缀（不含前导点），如 `bk` ⇒ 识别 `.pini` 文件。
+    /// 源文件后缀（不含前导点），值为 `pini` ⇒ 识别 `.pini` 文件。
     /// 后续如需切换源文件后缀，仅改 `LangConfig.toml` 一处即可，无需改动加载器 / CLI。
     public static let sourceExtension: String = {
         guard let url = Bundle.module.url(forResource: "LangConfig", withExtension: "toml"),
