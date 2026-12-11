@@ -304,6 +304,15 @@ entry = "tests"
 | `Char` 赋给 `String` | `semantics` / `backend-llvm` | 检查面放过，发射面在 `pini_str_retain` 上报 i64 与 ptr 不符；成字改走 `"" + 字` 拼接 |
 | 字符谓词三项的归属 | 规范 / `semantics` | `is_letter`、`is_ascii_digit`、`is_number` 有签名无定义（`semantics` 只登记签名，两后端与 `unicode` 包无实现点）；留或删先回规范定 |
 
+**`try` 与 `Result` 的落地按 reference 收窄**，不以宿主实现为参照。§8.4 写明的只有一种形态：操作数是 `Result`，`else` 绑定的是**错误值**（`Error` / `CancelError`，各带 `message`），表达式取 ok 半，`CancelError` 走同一路径捕获、不穿透。`Result<I32, String>` 这类 err 半不是错误值的写法不在其列，遇上报缺口，不静默放过。
+
+切四片，各自可验：
+
+- 语义层认 `try`：绑定名入名表、表达式类型取操作数的 ok 半、操作数不是 `Result` 时报诊断（现 `exprTry` 在 `semantics` 全包零命中，故 handler 里引用绑定名报 `E3-001`）。
+- `ir` 补表达式位降载：语句位已有 `lowerTryStmt`，`let v = try …` 走表达式降载，无对应分支。
+- 两个后端各出一支：按结果标签分 ok / err，ok 取载荷、err 绑进 handler；`irTryStmt` 现只有节点定义，两个后端都没有分派。
+- 语料一条 `Result<I32, Error>` 的 ok 与 err 两例，判据是两通道同读数。
+
 ### 自留
 
 | 事项 | 现状 |
