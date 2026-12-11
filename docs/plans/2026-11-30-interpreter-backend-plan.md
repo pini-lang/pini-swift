@@ -294,8 +294,7 @@ entry = "tests"
 |---|---|---|
 | 递归契约进规范 | 规范第 12 章 | 宿主按帧数上限报可捕获错误，位置口径待补；措辞须把「帧数上限」与「栈余量」分开写 |
 | 宿主发射通道的栈余量守卫 | `PiniBackendLLVM` | 自举侧已按固定栈预算报错退出；宿主侧无守卫，深递归仍以段错误收场。落地要新的运行时段入口：现无栈基址与余量符号 |
-| `try` 的错误名绑定 | `ir` / `semantics` | 自举语义层没有 `try` 分支（`exprTry` 在 `semantics` 全包零命中），handler 里引用绑定名报 `E3-001`；宿主已通，可作参照实现 |
-| `try` 的表达式位 | `ir` | 自举 check 放过；`ir` 只在语句位有 `lowerTryStmt`，`let v = try …` 走表达式降载，无对应分支 |
+| `try` 的其余位置 | `ir` | 语句位与变量初值位已通（`Result<I32, Error>`，两通道各一百三十三项）；实参位 `f(try …)` 与返回位 `return try …` 仍报「错误处理 尚未降载」——规范 8.4 未覆盖这两形，留缺口不扩 |
 | 结果类型的名义错误载荷（点形式） | `ir` | `.err(标记())`：自举 check 放过、emit 报「err 不在该类型的构造面里」；宿主报 type mismatch（`Result` 无类型实参）。函数形式 `err(标记())` 两通道都过，缺口只在点形式 |
 | REPL 单单元增量降载 | `ir` | 无此入口；难点在合并时的下标重定位 |
 | 同步类型的表达式类型（显示面） | `ir` | 语义层认得 `AtomicI32` 一类，映射到 IR 也落到了表达式节点上；剩下的缺口在显示面：类型拼写不认四类，诊断与转储里印成 `<无效>` |
@@ -304,14 +303,14 @@ entry = "tests"
 | `Char` 赋给 `String` | `semantics` / `backend-llvm` | 检查面放过，发射面在 `pini_str_retain` 上报 i64 与 ptr 不符；成字改走 `"" + 字` 拼接 |
 | 字符谓词三项的归属 | 规范 / `semantics` | `is_letter`、`is_ascii_digit`、`is_number` 有签名无定义（`semantics` 只登记签名，两后端与 `unicode` 包无实现点）；留或删先回规范定 |
 
-**`try` 与 `Result` 的落地按 reference 收窄**，不以宿主实现为参照。§8.4 写明的只有一种形态：操作数是 `Result`，`else` 绑定的是**错误值**（`Error` / `CancelError`，各带 `message`），表达式取 ok 半，`CancelError` 走同一路径捕获、不穿透。`Result<I32, String>` 这类 err 半不是错误值的写法不在其列，遇上报缺口，不静默放过。
+**`try` 按 reference 收窄**，不以宿主实现为参照。§8.4 写明的只有一种形态：操作数是 `Result`，`else` 绑定的是**错误值**（`Error` / `CancelError`），表达式取 ok 半，`CancelError` 走同一路径捕获、不穿透。`Result<I32, String>` 这类 err 半不是错误值的写法不在其列，`semantics` 直接报「try 的 err 半须是错误值」。
 
-切四片，各自可验：
+现况：语句位与变量初值位两通道已通，各一百三十三项。四处要点供接手时少走弯路：
 
-- 语义层认 `try`：绑定名入名表、表达式类型取操作数的 ok 半、操作数不是 `Result` 时报诊断（现 `exprTry` 在 `semantics` 全包零命中，故 handler 里引用绑定名报 `E3-001`）。
-- `ir` 补表达式位降载：语句位已有 `lowerTryStmt`，`let v = try …` 走表达式降载，无对应分支。
-- 两个后端各出一支：按结果标签分 ok / err，ok 取载荷、err 绑进 handler；`irTryStmt` 现只有节点定义，两个后端都没有分派。
-- 语料一条 `Result<I32, Error>` 的 ok 与 err 两例，判据是两通道同读数。
+- 绑定名的定型走 `NameTable`，照 `walkInferMatch` 的成名/撤表同规；`unitBareNames` 需单独并入它，否则报 `E3-001`。
+- `irTryStmt` 的 `kids[0]` 是操作数、`kids[1..1+tail]` 是 handler、`adopt` 是绑定槽、`intValue` 是 ok 目标槽（−1 表示语句位丢弃结果）。两个后端早就读这四个字段，缺的只是分派。
+- 初值位要先按普通声明路径落一个零初值把槽开出来，再让 try 覆写；跳过普通路径自建占位节点，槽不会被定义。
+- `appendStmtNode` 每次都把 `ids` 重置成一条，连续两步降载后必须自己合并 `ids`，否则前一条语句从函数体里消失。
 
 ### 自留
 
