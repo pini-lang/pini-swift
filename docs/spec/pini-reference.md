@@ -2088,6 +2088,9 @@ defer:
 **语义**：块退出前按 LIFO 顺序执行。块退出只指正常退出：`return`、`break`、`continue`、
 块结束与 `try-else` 的 err 分支。陷阱终止进程，不执行 `defer`，也不执行 `deinit`。
 
+**出口限制**：`defer` 体不得写 `return` / `break` / `continue`。延迟体在出口之后运行，
+改变出口会让每个带清理的函数多出一条难以追踪的退路；检查期拒绝。
+
 **次序**：同一作用域内，`defer` 体与局部值的释放共用一条清理栈：按登记顺序入栈、退出逆序执行。
 `defer` 只能引用它之前声明的局部值，故那些值在 `defer` 之后释放；释放使计数归零时触发 `deinit`
 （7.7）。
@@ -2774,7 +2777,7 @@ cancel|self() -> ()
 
 ### 8.4 错误传播 `[Provisional]`
 
-**错误即数据**：`CancelError` 经 `Result` 显式传播，不在调用栈上抛异常。
+**错误即数据**：错误值经 `Result` 显式传播，不在调用栈上抛异常。
 
 **错误值**（`ErrorValue`）：只有一种**内建类型**，实现了 `Error`；两个构造入口只差取消态。
 
@@ -3779,7 +3782,7 @@ let e: ^I32 = .err(MessageError("读不到"))
 
 ```
 读取文件(路径: String,) -> (^String,):
-    return .err(Error())
+    return .err(MessageError("打不开"))
 ```
 
 - `-> (^T,)` 中 `^T` 展开呈现为 `Result<T>`
@@ -3867,7 +3870,7 @@ main() -> ():
 
 **与异步错误的关系**：
 
-`await` / `wait` 得到的 `Future` 求值为 `Result`，其 `CancelError` 落在 `err` 用例中，经 try-else 正常捕获、不穿透。
+`await` / `wait` 得到的 `Future` 求值为 `Result`，其取消态错误值落在 `err` 用例中（`isCancel` 判），经 try-else 正常捕获、不穿透。
 
 `CancelError` 不绕过 errors-as-data 模型。
 
@@ -3901,19 +3904,19 @@ main() -> ():
 - 字节码不需要特殊指令
 - 全用已有指令（`NEWENUM`、`MATCHTAG`、`JMPIF`、`GETTUPLE`）
 
-**内建错误类型**：
+**错误值**：
 
-| 类型 | 用途 |
+| 名字 | 用途 |
 |---|---|
-| `Error()` | 通用错误 |
-| `CancelError()` | 取消错误 |
-| `Result` | 结果类型 |
+| `MessageError("msg")` | 普通错误 |
+| `CancelError("msg")` | 取消错误，`isCancel(e)` 答真 |
+| `ErrorValue` | 两者共同的类型，也是 `Result` 的 `E` |
 
 **构造**：
 
 ```
-return .err(Error())
-return .err(CancelError())
+return .err(MessageError("读不到"))
+return .err(CancelError("已取消"))
 ```
 
 **错误传播模式**：

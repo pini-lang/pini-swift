@@ -314,6 +314,8 @@ public enum ErrorFormatter {
         case .foreignSymbolNotCIdentifier(let name, _): return "外部符号名 '\(name)' 不是合法 C 标识符"
         case .untranslatedForeignMacro(let name, let reason, _):
             return "'\(name)' 是 C 头文件里的宏，`pini bind` 没有翻译它：\(reason)"
+        case .deferBodyExit(let reason, _):
+            return "无效语句：\(reason)"
         }
     }
 

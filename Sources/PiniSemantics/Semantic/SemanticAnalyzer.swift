@@ -1027,12 +1027,65 @@ public final class SemanticAnalyzer {
             try checkExpression(expr)
 
         case .deferStatement(let statement, _):
+            if let exit = Self.firstExit(in: statement) {
+                throw SemanticError.deferBodyExit(reason: "延迟体不得 \(exit.keyword)", location: exit.location)
+            }
             try checkStatement(statement)
         case .passStatement(_):
             break
         case .captureStatement:
             return
         }
+    }
+
+    /// 延迟体里的出口：`return` / `break` / `continue` 任一条即拒。
+    /// 只下钻语句，不进闭包体；闭包有自己的出口，与延迟体无关。
+    private static func firstExit(in statement: Statement) -> (keyword: String, location: SourceLocation)? {
+        switch statement {
+        case .returnStatement(_, let location):
+            return ("return", location)
+        case .breakStatement(_, let location):
+            return ("break", location)
+        case .continueStatement(_, let location):
+            return ("continue", location)
+        case .scopedBlock(_, let body, _):
+            return firstExit(in: body)
+        case .ifStatement(_, let thenBlock, let elifs, let elseBlock, _, _):
+            if let hit = firstExit(in: thenBlock) { return hit }
+            for branch in elifs {
+                if let hit = firstExit(in: branch.block) { return hit }
+            }
+            if let elseBlock {
+                return firstExit(in: elseBlock)
+            }
+            return nil
+        case .whileStatement(_, let body, let step, _, _):
+            if let hit = firstExit(in: body) { return hit }
+            if let step { return firstExit(in: step) }
+            return nil
+        case .forStatement(_, _, let body, let step, _, _):
+            if let hit = firstExit(in: body) { return hit }
+            if let step { return firstExit(in: step) }
+            return nil
+        case .unrollStatement(_, _, let body, _):
+            return firstExit(in: body)
+        case .matchStatement(_, let cases, _):
+            for arm in cases {
+                if let hit = firstExit(in: arm.block) { return hit }
+            }
+            return nil
+        case .deferStatement(let inner, _):
+            return firstExit(in: inner)
+        default:
+            return nil
+        }
+    }
+
+    private static func firstExit(in block: Block) -> (keyword: String, location: SourceLocation)? {
+        for statement in block.statements {
+            if let hit = firstExit(in: statement) { return hit }
+        }
+        return nil
     }
 
     // MARK: - 类型名解析（match 的父枚举判据）

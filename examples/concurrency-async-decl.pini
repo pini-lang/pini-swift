@@ -4,7 +4,7 @@
 加倍|func(_n: I32,) => (I32,):
     var t = _n + _n ; 纯同步算术
     if t > 100: ; 纯同步分支
-        return err(Error("太大"))
+        return err(MessageError("太大"))
     return ok(t) ; 用 ok/err 承载结果（errors-as-data）
 
 main|func() -> ():

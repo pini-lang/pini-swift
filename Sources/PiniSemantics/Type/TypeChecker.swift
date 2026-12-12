@@ -170,7 +170,7 @@ public final class TypeChecker {
 
     /// 并发内建类型：`Future<T, E>` 是 `=>` 函数的返回类型（运行中的并发进程句柄）；
     /// `Result<T, E>` 是错误即数据的和类型，`await` / `wait` 的结果，用例 `ok(v)` / `err(e)`；
-    /// `Error` 是内建错误特征的默认实现类型，`Error("msg")` 快速构造。
+    /// `Error` 是内建特征，`ErrorValue` 实现它；`MessageError` / `CancelError` 是构造入口。
     private func registerConcurrencyBuiltins(loc: SourceLocation, string: TypeAnnotation) {
         let t = TypeAnnotation.simple(name: "T", location: loc)
         let e = TypeAnnotation.simple(name: "E", location: loc)
@@ -235,7 +235,7 @@ public final class TypeChecker {
                 name: Self.stableCodeTraitName, genericParams: [], signatures: [], location: loc))
         typeEnv.markConformance(typeName: "ErrorValue", traits: [Self.errorTraitName])
 
-        // joinAll：[Future<T, E>] → Future<[T], Error>，`await` / `wait` 接 `joinAll([...])` 得 Result<[T], Error>。
+        // joinAll：[Future<T, E>] → Future<[T], Error>，`await` / `wait` 接 `joinAll([...])` 得 Result<[T], ErrorValue>。
         // 形参锚定 `Array<Future<_, _>>`：元素类型由数组字面量按元素推断给出，`_` 只定住
         // Future 的构造子与元数。写成裸 `Array` 会把推断出的 `Array<Future<...>>` 判成不匹配。
         let wildcard = TypeAnnotation.simple(name: "_", location: loc)
@@ -260,7 +260,7 @@ public final class TypeChecker {
             ]
         )
 
-        // joinWithin：(Future<_, _>, I32) → Result<_, Error>，本身即阻塞 join，故返回 Result 而非 Future。
+        // joinWithin：(Future<_, _>, I32) → Result<_, ErrorValue>，本身即阻塞 join，故返回 Result 而非 Future。
         // 超时归约为 err(CancelError)；载荷类型此刻不可解（无泛型函数推断），用 `_` 通配位锚定构造子与元数。
         typeEnv.defineFunction(
             name: "joinWithin",
@@ -354,7 +354,7 @@ public final class TypeChecker {
         f.isAsync ? [] : f.returnLabels
     }
 
-    /// `=>` 函数**体内 return 的期望类型**为 `Result<T, Error>`（`return ok(v)` / `return err(e)`）。
+    /// `=>` 函数**体内 return 的期望类型**为 `Result<T, ErrorValue>`（`return ok(v)` / `return err(e)`）。
     /// `=> ()`（无返回值的并发进程）返回空数组，沿用现有 void 放行路径。
     private static func bodyReturns(of f: FuncDecl) -> [TypeAnnotation] {
         guard f.isAsync, !f.returnTypes.isEmpty else { return f.returnTypes }
@@ -1238,7 +1238,7 @@ public final class TypeChecker {
     }
 
     /// 类型可接受性：结构等价优先，其次允许「枚举变体 → 联合类型」（`圆` 之于 `形状`），
-    /// 泛型枚举特化（`Result<I32, Error>`）的用例名 `ok`/`err` 同样可赋值，实参精度另由下推路径校验。
+    /// 泛型枚举特化（`Result<I32, ErrorValue>`）的用例名 `ok`/`err` 同样可赋值，实参精度另由下推路径校验。
     /// 裸名 case 记录：期望类型命中候选则记静态决议供运行期查表，歧义未解析则报「需限定形式」。
     private func noteBareCaseOutcome(_ expr: Expression, actual: TypeAnnotation, location: SourceLocation) throws {
         let bareName: String?
@@ -2493,7 +2493,7 @@ public final class TypeChecker {
         if !funcDecl.returnTypes.isEmpty {
             // 返回类型按可赋值口径比对（与变量初始化、字段写同一把尺）：结构等价之外还收同族加宽，
             // 返回 `I32` 值给 `I64` 返回位因此成立。void 已由 `!isEmpty` 守卫跳过；
-            // `=>` 函数体内 return 的期望类型为 Result<T, Error>（错误即数据）。
+            // `=>` 函数体内 return 的期望类型为 Result<T, ErrorValue>（错误即数据）。
             let expected = TypeChecker.bodyReturns(of: funcDecl)
 
             var findings: [ReturnFinding] = []
@@ -2612,7 +2612,7 @@ public final class TypeChecker {
     )
 
     /// 为单个 match case 推入作用域、注入模式绑定变量（取自用例关联参数类型），执行闭包后弹出；
-    /// 「语句检查」与「return 收集」复用。`subjectType` 为泛型枚举特化类型（如 `Result<I32, Error>`）
+    /// 「语句检查」与「return 收集」复用。`subjectType` 为泛型枚举特化类型（如 `Result<I32, ErrorValue>`）
     /// 时用其类型实参特化关联参数，使 `case ok(v)` 的 `v` 精确为 `I32`；为空或非泛型走原路径。
     private func withMatchCaseBindings(
         _ c: MatchCase,

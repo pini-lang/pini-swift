@@ -2892,7 +2892,7 @@ private func _piniErrorBox(_ word: Int64) -> _PiniErrorBox? {
     return Unmanaged<_PiniErrorBox>.fromOpaque(pointer).takeUnretainedValue()
 }
 
-/// `Error("msg")` —— 业务错误。入参可以是常量串：本函数复制一份自持。
+/// `MessageError("msg")` —— 业务错误。入参可以是常量串：本函数复制一份自持。
 @_cdecl("pini_error_create")
 public func pini_error_create(_ message: UnsafePointer<CChar>?) -> Int64 {
     _piniMakeError(message.map { String(cString: $0) } ?? "", isCancel: false, code: 1)

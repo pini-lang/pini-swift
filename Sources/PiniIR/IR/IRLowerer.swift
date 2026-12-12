@@ -1519,7 +1519,7 @@ public enum IRLowerer {
     // MARK: - 函数
 
     /// 异步（`=>`）函数体交给调用方 join 的类型，即函数体自己的返回类型：`return ok(v)` / `return err(e)`
-    /// 各点都按它校验（检查器要求 `Result<T, Error>`，裸 `=> ()` 保留空返回值路径）。
+    /// 各点都按它校验（检查器要求 `Result<T, ErrorValue>`，裸 `=> ()` 保留空返回值路径）。
     /// 调用方看到的是 `asyncSignatureReturnType`，不是这个。
     private static func asyncBodyReturnType(
         declared: IRType?, isAsync: Bool

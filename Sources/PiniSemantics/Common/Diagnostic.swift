@@ -239,6 +239,8 @@ extension SemanticError: DiagnosticProviding {
         case .foreignSymbolNotCIdentifier: return "\(DiagnosticDomain.semantic.rawValue)-020"
         /// 码落在类型域：它与 E4-044 / E4-045 同属 C 面，读者按 FFI 一族读；发码点在名字解析。
         case .untranslatedForeignMacro: return "\(DiagnosticDomain.type.rawValue)-046"
+        /// 码落在语法域：这是语句形状限制，理由直接进「无效语句」的理由槽。
+        case .deferBodyExit: return "\(DiagnosticDomain.parser.rawValue)-007"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
@@ -261,7 +263,8 @@ extension SemanticError: DiagnosticProviding {
             .crossModuleAccessDenied(_, let loc),
             .injectedSymbolConflict(_, _, let loc),
             .foreignSignatureConflict(_, _, let loc),
-            .foreignSymbolNotCIdentifier(_, let loc):
+            .foreignSymbolNotCIdentifier(_, let loc),
+            .deferBodyExit(_, let loc):
             return loc
         case .untranslatedForeignMacro(_, _, let loc):
             return loc
