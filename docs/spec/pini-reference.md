@@ -726,16 +726,12 @@ match 可选值:
 
 `^T` ≡ `Result<T, E>`
 
-`E` 在 `^T` 里不自由：取内建错误值 `Error` 或 `CancelError`，失败码 `1` / `2`（见 §9.7）。
+`E` 在 `^T` 里不自由：取内建错误值 `ErrorValue`，失败码 `1` / `2`（见 §9.7）。
 需要别的错误类型时写完整的 `Result<T, E>`。
-
-TODO(错误面) 本版 `^T` 的错误位取内建 `Error` / `CancelError`；终态取标准库的 `ErrorValue`，
-`Result<T, Error>` 与 `Error("msg")` 不成立，构造入口为 `MessageError()` / `CancelError()`。
-失败码仍按用例取 `1` / `2`。承接：《错误处理面计划》。
 
 ```
 let r: ^I32 = .ok(42)
-let e: ^I32 = .err(Error())
+let e: ^I32 = .err(MessageError("读不到"))
 ```
 
 - `.ok(值)` / `.err(错)`
@@ -755,17 +751,18 @@ match 结果值:
 `case .ok:` 报 `E4-005`；写别的名字报 `E3-006`；两臂缺一且无 `case _:` 报 `E3-007`。
 限定名只认 `Result.ok` / `Result.err`，写其它所有者按 `E3-006` 处理。
 
-**err 分支绑定的类型**：`Error` 与 `CancelError` 的共同上界，可读 `.message`、可 `isCancel`、
+**err 分支绑定的类型**：`ErrorValue`，实现了 `Error`，可读 `message()`、可 `isCancel`、
 可直接 `print`（见 §8.4）。
 
-TODO(err 载荷还型) 降载把 err 载荷当擦除后的机器字，臂内绑定拿不到错误值类型，`.message`
-等成员读无法定型。承接：IR 契约补还型入口后，匹配臂按 `Error` 上界定型。
+TODO(err 载荷还型) 降载把 err 载荷当擦除后的机器字，臂内绑定拿不到错误值类型，`message()`
+等成员读无法定型；`print(e.message())` 因此仍打出记录值。承接：IR 契约补还型入口后，匹配臂按
+`ErrorValue` 定型。
 
 **函数返回 Result**：
 
 ```
 读取文件(路径: String,) -> (^String,):
-    return .err(Error())
+    return .err(MessageError("打不开"))
 ```
 
 ### 3.10 函数类型 `[Provisional]`
@@ -841,10 +838,9 @@ TODO(err 载荷还型) 降载把 err 载荷当擦除后的机器字，臂内绑�
 
 含义：C 兼容类型。
 
-另有内置标记特征 `错误`：空方法集，类型声明处写 `实现: 错误` 即进 C 边界的错误集（见 §9.7）。
-
-TODO(错误面) 终态的特征名为 `Error`，方法集是 `message() -> (String,)`，准入按「声明行 + 方法集」
-两步。承接：《错误处理面计划》。
+另有内置特征 `Error`：要求 `message() -> (String,)`，类型声明处写 `实现: Error` 且方法集满足它
+即进 C 边界的错误集（见 §9.7）。准入是「声明行 + 方法集」两检，只有同名方法而没写声明的类型
+不进错误集。
 
 **自动实现**：
 
@@ -2089,10 +2085,8 @@ defer:
     清理语句块
 ```
 
-**语义**：块退出前按 LIFO 顺序执行。
-
-TODO(错误面) 本节的「块退出」只指正常退出：`return`、`break`、`continue`、块结束与 `try-else` 的
-err 分支。panic 终止进程，不执行 `defer`，也不执行 `deinit`。承接：《错误处理面计划》。
+**语义**：块退出前按 LIFO 顺序执行。块退出只指正常退出：`return`、`break`、`continue`、
+块结束与 `try-else` 的 err 分支。陷阱终止进程，不执行 `defer`，也不执行 `deinit`。
 
 **次序**：同一作用域内，`defer` 体与局部值的释放共用一条清理栈：按登记顺序入栈、退出逆序执行。
 `defer` 只能引用它之前声明的局部值，故那些值在 `defer` 之后释放；释放使计数归零时触发 `deinit`
@@ -2782,23 +2776,23 @@ cancel|self() -> ()
 
 **错误即数据**：`CancelError` 经 `Result` 显式传播，不在调用栈上抛异常。
 
-**错误值**（`Error` / `CancelError`）：两者都是**内建名义类型**，各带一个 `message` 字段（`String`）。
+**错误值**（`ErrorValue`）：只有一种**内建类型**，实现了 `Error`；两个构造入口只差取消态。
 
 | 写法 | 含义 |
 |---|---|
-| `Error("msg")` / `CancelError("msg")` | 构造，恰一个 `String`；两种类型**消息面完全同形** |
-| `isCancel(e)` | `Error -> Bool`：只有 `CancelError` 答真 |
-| `e.message` | 读消息（两者同形） |
+| `MessageError("msg")` / `CancelError("msg")` | 构造，恰一个 `String`；两者**消息面完全同形** |
+| `isCancel(e)` | `ErrorValue -> Bool`：`CancelError` 造出来的答真 |
+| `e.message()` | 读消息（两者同形） |
 | `print(e)` | 打印的也是那条消息 |
 
 必须 —— **区分只经 `isCancel`，不靠消息约定**。
 注意 —— **整个 `Result` 不可打印**（`print(r)` 被拒）—— 可打印的是 err 分支里绑定的那个**错误值**。
 运行时自己产生的错误（任务取消、超时、作用域收口的聚合失败）同样是错误值，
-故 `isCancel` 与 `e.message` 对它们一视同仁；它们的**消息文案是诊断信息**，不构成契约。
-错误值**没有自定义载荷**：`Error` / `CancelError` 的构造只收一个消息串。
+故 `isCancel` 与 `e.message()` 对它们一视同仁；它们的**消息文案是诊断信息**，不构成契约。
+错误值**没有自定义载荷**：两个构造入口都只收一个消息串。
 
-TODO(错误面) 两个内建名义类型换成一个标准库枚举 `ErrorValue`（`normal` / `cancelled`，各带消息），
-`Error` 只作特征并要求 `e.message()`；字段读口退场，`isCancel(e)` 保留。承接：《错误处理面计划》。
+TODO(错误面) `ErrorValue` 目前是编译器内建类型，尚未迁到标准库；`message()` 在 `print` 实参位
+仍打记录值，其余位置可用。承接：《错误处理面计划》。
 
 **await / wait 的结果**：`Future` 求值为 `Result`。
 
@@ -2839,10 +2833,9 @@ return try 取数() else 错:
 
 **`detach` 出口**：`detach` 的子任务不参与失败上浮。
 
-运行期陷阱（除零、越界、`match` 未穷尽、显式 `panic`）同样收进该任务的 `err`：任务体边界上有一层陷阱帧，长跳回出口按 `err` 收场，进程继续。不在任务体里踩到陷阱仍终止进程。
-
-TODO(错误面) 终态是陷阱一律终止进程，任务不例外；`pini test` 的工具帧是唯一接住点，只存在于
-测试降载。承接：《错误处理面计划》。
+运行期陷阱（除零、越界、`match` 未穷尽、显式 `panic`）一律终止进程，任务不例外：从陷阱点到
+进程终止之间没有用户代码，`defer` 与 `deinit` 都不执行。`pini test` 的工具帧是唯一接住点，
+只存在于测试降载。
 
 **joinAll 聚合（fail-fast）**：
 
@@ -2882,8 +2875,8 @@ TODO(错误面) 终态是陷阱一律终止进程，任务不例外；`pini test
 以下几项**现行有效**、**尚未钉住** —— 模型的其余部分已由「异步语义契约」定级为 `Provisional`，
 但下列**签名与构造细节**仍属 `Experimental`：
 
-- `Result` 的**构造参数与字段细节**待钉定（`Error("msg")` / `CancelError("msg")` 与其
-  `message` 字段已钉，见 §8.4）
+- `Result` 的**构造参数与字段细节**待钉定（`MessageError("msg")` / `CancelError("msg")` 与其
+  `message()` 读口已钉，见 §8.4）
 
 并发原语 `cancel` / `joinAll` / `joinWithin` 的签名已在 §8.2 与 §8.3 钉住，不再列于此。
 
@@ -3287,7 +3280,7 @@ free: (*I8,) -> ()
 安全分配(大小: I64,) -> ^*I8:
     let 指针 = unsafe malloc(大小)
     if 指针 == nil:
-        return .err(Error("分配失败"))
+        return .err(MessageError("分配失败"))
     return .ok(指针)
 ```
 
@@ -3342,7 +3335,7 @@ _容量: I64 = 0
 
 写入|self(偏移: I64, 数据: [I32],) -> (^(),):
     if 偏移 < 0 || 偏移 + len(数据) > self._容量:
-        return err(Error("越界"))
+        return err(MessageError("越界"))
     unsafe 写入原始(self._指针, 偏移, 数据)
     return ok(())
 ```
@@ -3422,14 +3415,14 @@ calc_state|c = 计数器状态
 
 **错误码**：
 
-`^T` 的失败码固定 `1`（取消 `2`）。写成 `Result<T, E>` 时 E 进错误集，失败码改由 E 给出。`错误` 是内置标记特征，空方法集，`实现: 错误` 即进错误集：
+`^T` 的失败码固定 `1`（取消 `2`）。写成 `Result<T, E>` 时 E 进错误集，失败码改由 E 给出。`Error` 是内置特征，要求 `message() -> (String,)`，声明处写 `实现: Error` 且方法集满足即进错误集：
 
 | 载体 | 码 | 作者要写 |
 |---|---|---|
-| `enum` 且 `实现: 错误` | `0x0100` 起，类型序左移 8 位或上用例 tag | `实现: 错误` |
+| `enum` 且 `实现: Error` | `0x0100` 起，类型序左移 8 位或上用例 tag | `实现: Error` |
 | `enum` 且 `实现: 稳定码` | `0x1000_0000` 起，三段名字散列 | 再加 `实现: 稳定码` |
-| 非 `enum` 且 `实现: 错误` | `码()` 的常量；没写则 `0x4000` 起自动分配 | 可选 `码() -> (I32,)` |
-| 内建 `Error` / `CancelError` | `1` / `2` | 无 |
+| 非 `enum` 且 `实现: Error` | `码()` 的常量；没写则 `0x4000` 起自动分配 | 可选 `码() -> (I32,)` |
+| 内建 `ErrorValue` | 按取消态取 `1` / `2` | 无 |
 
 - 码表只收导出面可达的类型：不被任何 `|c` 条目返回位用到的类型不占码
 - 手写码先占位，散列码与自动码跳开已占的位
@@ -3770,10 +3763,8 @@ _数学.计算()         ; 也可限定调用
 
 ```
 let r: ^I32 = .ok(42)
-let e: ^I32 = .err(Error())
+let e: ^I32 = .err(MessageError("读不到"))
 ```
-
-TODO(错误面) 构造入口按 §3.9 的终态取，`Error()` 不再成立。承接：同 §3.9。
 
 **语义**：
 
@@ -3860,7 +3851,7 @@ try 表达式 else 错误绑定名:
 
 ```
 读取文件(路径: String,) -> (^String,):
-    return .err(Error("模拟错误"))
+    return .err(MessageError("模拟错误"))
 ```
 
 调用方：
@@ -4498,9 +4489,9 @@ IR（带类型的结构化语句树，唯一分析 IR）
 | `isDir(path)` | `(String) -> Bool` | 是否存在且为**目录** | **不陷阱** |
 | `moduleRoot()` | `() -> String` | 入口文件所在目录的绝对路径 | 不陷阱 |
 | `argv()` | `() -> [String]` | 脚本路径**之后**的裸参数，逐字保留 | 不陷阱 |
-| `tryReadFile(path)` | `(String) -> Result<String, Error>` | 读**全部内容**（同 `readFile`）；成功 `ok(内容)`、失败 `err(Error)` | **不陷阱** —— 失败是返回值 |
-| `tryWriteFile(path, content)` | `(String, String) -> Result<(), Error>` | **就地截断**覆写（同 `writeFile`）；成功 `ok(())`、失败 `err(Error)` | 同上 |
-| `tryAppendFile(path, content)` | `(String, String) -> Result<(), Error>` | 追加到末尾、**目标不存在则创建**（同 `appendFile`）；成功 `ok(())`、失败 `err(Error)` | 同上 |
+| `tryReadFile(path)` | `(String) -> Result<String, ErrorValue>` | 读**全部内容**（同 `readFile`）；成功 `ok(内容)`、失败 `err(MessageError(...))` | **不陷阱** —— 失败是返回值 |
+| `tryWriteFile(path, content)` | `(String, String) -> Result<(), ErrorValue>` | **就地截断**覆写（同 `writeFile`）；成功 `ok(())`、失败 `err(MessageError(...))` | 同上 |
+| `tryAppendFile(path, content)` | `(String, String) -> Result<(), ErrorValue>` | 追加到末尾、**目标不存在则创建**（同 `appendFile`）；成功 `ok(())`、失败 `err(MessageError(...))` | 同上 |
 
 注意 —— **操作类与探测类的分野是本节的语义核心**：操作类（`readFile` / `writeFile` / `appendFile` / `listDir` 及三个 `try*`）的失败是**错误** —— 陷阱版终止进程、`try*` 版交成 `err`，**两者都不是 `false`**；`exists` / `isDir` 的「没有」是**答案**（`false`）。用探测类做事前判断是合法用法，但它**替代不了**操作类的错误处理 —— 权限不足、磁盘写满这两类探不出来。
 
