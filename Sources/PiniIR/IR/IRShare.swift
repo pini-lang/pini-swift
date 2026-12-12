@@ -167,9 +167,10 @@ extension IRExpr {
         /// 下标读出的 `Optional` 是本层新造的聚合：成员计数时它自己持有一份，按新份额记账。
         case .optionalGet(_, _, let type):
             return type.holdsAShare ? .fresh : .inert
-        /// 解构会替成员保留一份 ⇒ 结果是新份额；成员不计数时仍是借用。
-        case .tupleIndexGet(_, _, let type):
-            return type.holdsAShare ? .fresh : .borrowed
+        /// 成员读是借出：份额仍归元组，接收动作按类别保留或拷贝。
+        ///  注意  判成新份额会让接收点走「移交」—— 值语义结构体因此与元组共用一只箱。
+        case .tupleIndexGet:
+            return .borrowed
         /// 构造出的聚合按成员持有份额：有计数成员就是新份额，否则整块不记账。
         case .resultConstruct(_, _, _, _, _, let type), .optionalConstruct(_, _, let type),
             .tupleConstruct(_, _, let type), .weakRefValue(_, let type):

@@ -74,6 +74,61 @@ struct AggregateRuntimeTests: Sendable {
         #expect(try 跑(source) == ["[3, 2]", "2"])
     }
 
+    @Test func 元组成员的容器句柄不随读释放() throws {
+        let source = """
+            main|func() -> ():
+                var w = [1, 2, 3]
+                var t = w.pop()
+                print(t.0)
+                print(t.1)
+                return
+            """
+        #expect(try 跑(source) == ["[1, 2]", "3"])
+    }
+
+    @Test func 元组结构体成员按值拷贝() throws {
+        let source = """
+            (盒)
+            数: I32 = 1
+
+            main|func() -> ():
+                var 甲: 盒 = 盒()
+                甲.数 = 5
+                let 票 = (甲, 1,)
+                var 乙: 盒 = 票.0
+                乙.数 = 9
+                print(票.0.数)
+                print(乙.数)
+                return
+            """
+        #expect(try 跑(source) == ["5", "9"])
+    }
+
+    @Test func 元组成员读出逃逸不提前析构() throws {
+        let source = """
+            {资源}
+            名: String = ""
+
+            {{资源}}
+            deinit|self() -> ():
+                print("~" + self.名)
+                return
+
+            给|func() -> (资源,):
+                let 甲: 资源 = 资源()
+                甲.名 = "甲"
+                let 票 = (甲, 1,)
+                return 票.0
+
+            main|func() -> ():
+                let 取: 资源 = 给()
+                print("回到")
+                print(取.名)
+                return
+            """
+        #expect(try 跑(source) == ["回到", "甲", "~甲"])
+    }
+
     @Test func 字典下标与长度() throws {
         let source = """
             main|func() -> ():
