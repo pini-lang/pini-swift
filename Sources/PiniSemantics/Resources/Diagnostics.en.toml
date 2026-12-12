@@ -383,3 +383,7 @@ suggestion = "use the universal form `[[name]]` for every other target kind"
 message = "extension target '{targetType}' is not a trait: member '{methodName}' has no body"
 suggestion = "an abstract signature is only valid on a trait target; give the member a body, or point the block at a trait"
 
+
+[E4-050]
+message = "try is only allowed at a statement, a variable initializer or a return value"
+suggestion = "bind it to a variable first, then use try at one of those three positions; a try nested in an argument, a condition or an initializer does not count"

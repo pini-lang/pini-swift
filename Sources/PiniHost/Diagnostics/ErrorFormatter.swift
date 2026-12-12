@@ -364,6 +364,8 @@ public enum ErrorFormatter {
             return "扩展块 `\(block)` 只收本形目标：结构扩展收结构、对象扩展收对象、特征扩展收特征，其余目标写 `[[名称]]`"
         case .abstractMemberOutsideTrait(let targetType, let methodName, _):
             return "扩展块目标 `\(targetType)` 不是特征：成员 `\(methodName)` 没有方法体，抽象签名只在特征目标上成立"
+        case .tryPositionInvalid:
+            return "try 只许语句位、变量初值位与返回位三处；先取到变量里再展开"
         }
     }
 

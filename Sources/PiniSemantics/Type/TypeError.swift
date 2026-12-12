@@ -91,4 +91,7 @@ public enum TypeError: Error, Equatable {
     /// 抽象签名出现在非特征目标的扩展块里：只有特征能用「只写签名」推迟到实现方补体。
     /// 放行的后果是方法表里留一条没有体的条目，调用点在运行期才撞空。
     case abstractMemberOutsideTrait(targetType: String, methodName: String, location: SourceLocation)
+    /// try-else 落在三处白名单之外：实参、条件、集合元素等都归此类（§8.4）。
+    /// 放行的后果是降载层把它报成能力缺口，`check` 与 `emit` 各给一种说法。
+    case tryPositionInvalid(location: SourceLocation)
 }
