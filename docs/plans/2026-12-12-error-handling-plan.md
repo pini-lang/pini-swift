@@ -72,26 +72,20 @@
 |---|---|
 | 语言面 | 无签名、无内建表条目。正文只在运行期陷阱那一句里出现「显式 `panic`」 |
 | 触发源 | 运行期陷阱（除零、越界、`match` 未穷尽）与 `assert` |
-| 接住点 | **两处**：异步任务的壳 `__task_trap_` 经 `pini_trap_run` 落 `setjmp`，`longjmp` 回壳，三槽按 `err` 收场；解释器的 `evalDoPanic` 记 `E5-006` 并置 `failed`，整轮按 `err` 返回 |
+| 接住点 | **一处**：`pini test` 的工具帧。发射通道的测试降载经 `pini_trap_run` 落 `setjmp`；解释通道在测试模式登记失败并停掉本用例。生产构建不生成帧 |
 | 其余位置 | 没有帧。`pini_trap_raise` 答 0，`pini_panic` 走 abort 或 exit |
 | 展开 | 无。长跳不经过中间帧，`defer` 体与局部值释放都不执行 |
 | 清理发射 | 两条通道都在出口内联：解释器的 `defers` 是发射期栈，`runDefers` 把块体就地展开；LLVM 的 `pendingCleanup` 同在出口与 `return` 前展开 |
-| 测试面 | `assert` 在测试降载里登记失败并中止本测试；非断言的陷阱没有接住点 |
+| 测试面 | `assert` 与陷阱在测试降载里都登记失败并中止本测试；生产构建里任何陷阱都终止进程 |
 
 ## 与终态的差距
 
-五条：四条实现面，一条规范面。
+四条：两条实现面，一条迁移面，一条规范面。
 
 - **panic 语言面**：补 `panic(消息)` 与 `unreachable` 两个构造，以及 `assert` 到条件 `panic` 的脱糖关系。
-- **任务壳**：删 `__task_trap_` 与任务壳里 `pini_trap_run` 的调用，让任务里的陷阱也走到进程终止。
-- **特征改名**：空方法集换成 `message()` 要求；`错误` 改名 `Error`；内建 `Error` / `CancelError`
-  两个类型退场，具体值改由 `stdlib` 的 `ErrorValue` 实现（`MessageError()` / `CancelError()` 构造）；
-  准入按「声明 + 方法集」两步。宿主 `TypeChecker` 与自举 `conformance.pini` 同句；
-  `error_codes.pini` 与 `export_surface.pini` 只调它，不各写一份判定。
-- **规则落点**：`defer` 体禁 `return` / `break` / `continue` 要加判据；返回值先求值在两通道已成立，
-  只补行为判据。
-- **规范口径**：「错误传播」一节明写任务内陷阱收进 `err`、进程继续；「defer」一节只写块退出执行。
-  两条都与终态相反。按规范改动原则，先在原处加 `TODO(错误面)` 指向本件，实现落地后再订正原文。
+- **除零口径**：解释通道的整数除零仍记 `E5-004`、按任务失败上浮，没走陷阱终止；发射通道已按陷阱处理。
+- **标准库迁移**：`ErrorValue` 仍由编译器内建，未迁到 `stdlib/src/api/error.pini`；表示断点见「错误面」一节。
+- **规范口径**：§8.4 的 `TODO(错误面)` 随标准库迁移销账。
 
 ## 终态行为
 
@@ -140,7 +134,7 @@ panic 路径不执行 `defer`，也不执行 `deinit`。延迟体可能读半改
 | `syntax` | `src/api/parser.pini` | 语句解析：`unreachable` 与 `pass` 同形；`panic(消息)` 走普通调用，不加语法 |
 | `syntax` | `src/api/printer.pini` | `unreachable` 的格式化往返 |
 | `syntax` | `src/api/signature.pini` | `unreachable` 的结构指纹语句名 |
-| `semantics` | `src/_internal/conformance.pini` | 新增：特征满足（声明行 + 方法集），错误准入与其余 `实现:` 判定共用 |
+| `semantics` | `src/api/conformance.pini` | 新增：特征满足（声明行 + 方法集），错误准入与其余 `实现:` 判定共用 |
 | `semantics` | `src/api/error_codes.pini` | 错误准入与 C 面码表；`错误` → `Error`，码 1/2 留给 `ErrorValue` 的普通/取消两态 |
 | `semantics` | `src/api/export_surface.pini` | `\|c` 返回位 `Result` 的错误位判据 |
 | `semantics` | `src/api/control.pini` | `defer` 出口限制（禁 `return` / `break` / `continue`） |
@@ -177,34 +171,25 @@ panic 路径不执行 `defer`，也不执行 `deinit`。延迟体可能读半改
 
 ## 实施顺序
 
-六批，按依赖排。每批先在宿主落、再在自举落：宿主 `swift test` 是秒级反馈，自举要过种子构建；
+四批，按依赖排。每批先在宿主落、再在自举落：宿主 `swift test` 是秒级反馈，自举要过种子构建；
 判据同一份，先在宿主证成，再在自举复现。
-
-**文档先行**：按 **规范同步** 一节在四处加 `TODO(错误面)`，原文不动。验收：`docs/spec/pini-reference.md` 的
-diff 只增 TODO 行。先做是防止实施期间按旧口径补文档。
-
-**错误类型**：新增 `conformance.pini`；`error_codes.pini` 与 `export_surface.pini` 改调它；
-`builtins.pini` 撤两个内建错误类型；新增 `stdlib` 的 `ErrorValue`；宿主 `TypeChecker` 按 stdlib 解析。
-依赖：无。验收：改名收口、准入、`^T` 与标准库、C 面不回退四条判据。风险最大的一批 —— `^T` 默认
-`E` 变更波及所有用 `^T` 的用例，本批一并改到位，不留到后批返工。
 
 **panic 构造**：`unreachable` 落 syntax 五件，与 `pass` 同形；`panic(消息)` 进 `builtins.pini`；
 `assert` 脱糖成带消息的条件 `panic`；`body.pini` 把两者算出口。`irPanicStmt` 已在
-`ir/src/api/node.pini`，本批只确认消息字段与 `unreachable` 复用。依赖：错误类型。验收：三者同源
-与终止路径两条判据。
+`ir/src/api/node.pini`，本批只确认消息字段与 `unreachable` 复用。依赖：无。
+验收：三者同源与终止路径两条判据。
 
-**终止行为**：删 `backend-llvm/task.pini` 的任务壳与 `IREmitter.swift` 的对应生成；`dispatch.pini`
-的 `evalDoPanic` 从记 `E5-006` 改为终止；`pini_trap_run` 保留，只由测试降载生成。依赖：panic 构造。
-验收：panic 终止进程那条（含 `__task_trap_` 零命中）与工具帧，两条判据。第一步先把依赖「任务内
-陷阱收 `err`」的既有用例列出来，同批改掉。
+**除零收口**：解释通道的整数除零改走陷阱出口 —— 测试模式登记本用例失败，生产模式终止进程；
+`陷阱吸收` 与 `等待失败` 两条既有用例按新口径改写。依赖：无。
+验收：除零不再折进任务 `err`，测试降载里只登记失败。
 
-**defer 限制**：`control.pini` 的 `walkDeferStmt` 加出口检查，延迟体里出现 `return` / `break` /
-`continue` 报检查期错；`diagnostics` 加码与中英文案。依赖：无，可与终止行为并批。验收：三条各
-一例，正常退出的 LIFO 次序不受影响。
+**标准库迁移**：先裁表示（见「错误面」一节的断点），再新增 `stdlib/src/api/error.pini`、
+撤内建 `ErrorValue`、宿主按 `stdlib` 解析。依赖：表示裁定。
+验收：`^T` 与 `Result<T, ErrorValue>` 同型、`--no-stdlib` 零命中、C 面码值不回退。
 
 **全量验收**：跑 `bash tools/build.sh`、`bash tools/test.sh <root> --skip 自解析`、
 `bash tools/test-gate.sh`、`python3 tools/conformance.py`、`python3 tests/architecture/check-deps.py`；
-单包用 `pini test-llvm <pkg>`。依赖：前五批全绿。收口时移除规范 TODO、订正原文，逐条判据指到用例。
+单包用 `pini test-llvm <pkg>`。依赖：前三批全绿。收口时移除规范 TODO、订正原文，逐条判据指到用例。
 
 ## 实施要点
 
@@ -214,9 +199,9 @@ diff 只增 TODO 行。先做是防止实施期间按旧口径补文档。
 
 - `stdlib/src/api/error.pini`：`ErrorValue` 是 `normal(String)` / `cancelled(String)` 的枚举，
   `实现: Error`；`MessageError()` / `CancelError()` 是构造入口，`isCancel(e)` 读用例。
-- `semantics/_internal/conformance.pini`：`verifyTraitConformance` 收一步两检 —— 先看类型体的
+- `semantics/src/api/conformance.pini`：特征准入收一步两检 —— 先看类型体的
   `实现:` 行是否声明 `Error`，再查该方法集是否满足 `message() -> (String,)`。没有声明的类型不进
-  错误集，哪怕它恰好有同名方法。
+  错误集，哪怕它恰好有同名方法。宿主侧同名判据是 `TypeChecker.verifyTraitConformance`。
 - `error_codes.pini` 与 `export_surface.pini` 只调同一处。
 
 `^T` 的默认 `E` 取 `ErrorValue`。宿主 `TypeChecker` 不再注册两个带字段的内建错误类型，改为按
@@ -225,6 +210,10 @@ stdlib 解析 `ErrorValue`；其余 `实现:` 判定共用 `conformance.pini`，
 
 `^T` 依赖标准库的 `ErrorValue`：`--no-stdlib` 的构建不使用 `^T`。编译器自身源码已满足这条，
 判据以零命中核。
+
+标准库迁移卡在表示：`^T` 在类型池里直接驻留名为 `ErrorValue` 的标量，IR 又按名把它擦成一个机器字；
+而 `stdlib` 里要写的是 `normal(String)` / `cancelled(String)` 的枚举。两者要合一，先得裁
+「枚举外壳 + 不透明句柄」还是「真两用例枚举 + 运行时段 ABI 改造」。未裁之前，内建 `ErrorValue` 保留现状。
 
 ### 终止
 
