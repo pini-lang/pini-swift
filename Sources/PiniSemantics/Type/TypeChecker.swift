@@ -194,42 +194,46 @@ public final class TypeChecker {
             ]
         )
 
-        // Error：内建默认错误类型 + 构造函数 Error("msg")
-        typeEnv.defineStruct(name: "Error", fields: [(name: "message", type: string)])
+        // ErrorValue：内建默认错误类型。两个构造入口都产它，取消态由 isCancel 判，不另立类型。
+        typeEnv.defineStruct(name: "ErrorValue", fields: [(name: "message", type: string)])
         typeEnv.defineFunction(
-            name: "Error",
+            name: "MessageError",
             params: [string],
-            returns: [.simple(name: "Error", location: loc)]
+            returns: [.simple(name: "ErrorValue", location: loc)]
         )
-        // CancelError：取消专用的错误类型，与业务 Error 并列而独立。
-        // 结构与 Error 相同（message: String），故 `e.message` 在两者上都可读；
-        // 判别靠内建谓词 isCancel(e)，不靠字符串约定。
-        typeEnv.defineStruct(name: cancelErrorTypeName, fields: [(name: "message", type: string)])
         typeEnv.defineFunction(
             name: cancelErrorTypeName,
             params: [string],
-            returns: [.simple(name: cancelErrorTypeName, location: loc)]
+            returns: [.simple(name: "ErrorValue", location: loc)]
         )
         typeEnv.defineFunction(
             name: "isCancel",
-            params: [.simple(name: "Error", location: loc)],
+            params: [.simple(name: "ErrorValue", location: loc)],
             returns: [.simple(name: "Bool", location: loc)]
         )
+        typeEnv.defineMethod(typeName: "ErrorValue", methodName: "message", params: [], returns: [string])
 
-        // 错误特征：标记式，没有成员。`实现: 错误` 是类型进入错误集的唯一入口，
-        // 消息与错误码由编译器派生，不由特征约束。
+        // 错误特征：要求 message()，准入两检（声明行 + 方法集）；ErrorValue 由编译器保证实现。
+        let messageSignature = FuncDecl(
+            name: "message",
+            modifiers: [],
+            genericParams: [],
+            params: [],
+            returnTypes: [string],
+            body: nil,
+            location: loc
+        )
         typeEnv.defineTrait(
             name: Self.errorTraitName,
             trait: TraitDecl(
-                name: Self.errorTraitName, genericParams: [], signatures: [], location: loc))
-        // 稳定码：标记式特征，与 `错误` 一样没有成员。实现它表示该 enum 的用例码按「块名-类型名-用例名」散列，
+                name: Self.errorTraitName, genericParams: [], signatures: [messageSignature], location: loc))
+        // 稳定码：标记式特征，没有成员。实现它表示该 enum 的用例码按「块名-类型名-用例名」散列，
         // 不随声明顺序漂移；非 enum 载体没有用例名，固定码仍走扩展块的 `码()`。
         typeEnv.defineTrait(
             name: Self.stableCodeTraitName,
             trait: TraitDecl(
                 name: Self.stableCodeTraitName, genericParams: [], signatures: [], location: loc))
-        typeEnv.markConformance(typeName: "Error", traits: [Self.errorTraitName])
-        typeEnv.markConformance(typeName: cancelErrorTypeName, traits: [Self.errorTraitName])
+        typeEnv.markConformance(typeName: "ErrorValue", traits: [Self.errorTraitName])
 
         // joinAll：[Future<T, E>] → Future<[T], Error>，`await` / `wait` 接 `joinAll([...])` 得 Result<[T], Error>。
         // 形参锚定 `Array<Future<_, _>>`：元素类型由数组字面量按元素推断给出，`_` 只定住
@@ -249,7 +253,7 @@ public final class TypeChecker {
                     name: "Future",
                     params: [
                         .simple(name: "Array", location: loc),
-                        .simple(name: "Error", location: loc),
+                        .simple(name: "ErrorValue", location: loc),
                     ],
                     location: loc
                 )
@@ -267,7 +271,7 @@ public final class TypeChecker {
             returns: [
                 .generic(
                     name: "Result",
-                    params: [wildcard, .simple(name: "Error", location: loc)],
+                    params: [wildcard, .simple(name: "ErrorValue", location: loc)],
                     location: loc
                 )
             ]
@@ -334,7 +338,7 @@ public final class TypeChecker {
         }
     }
 
-    /// 取消专用错误类型名（与 Interpreter.builtinCancelErrorTypeName 对齐）。
+    /// 取消态构造入口名：产 ErrorValue，不另立类型。
     private let cancelErrorTypeName = "CancelError"
 
     /// 异步函数签名的返回归一：源码 `func f() => (T,)` 在类型层记为 `Future<T, Error>`。
@@ -358,7 +362,7 @@ public final class TypeChecker {
     }
 
     private static func asyncPayloadAndError(of f: FuncDecl) -> [TypeAnnotation] {
-        let errorType = TypeAnnotation.simple(name: "Error", location: f.location)
+        let errorType = TypeAnnotation.simple(name: "ErrorValue", location: f.location)
         let payload: TypeAnnotation
         if f.returnTypes.count == 1 {
             payload = f.returnTypes[0]
@@ -406,7 +410,7 @@ public final class TypeChecker {
         exportCForeignNames = []
         cSurfaceCount = 0
         cSurfaceFile = nil
-        errorTypes = ["Error", cancelErrorTypeName]
+        errorTypes = ["ErrorValue"]
         for decl in declarations {
             switch decl {
             case .funcDecl(let f): exportCFunctions[f.name] = f
@@ -423,13 +427,13 @@ public final class TypeChecker {
         }
     }
 
-    /// 特征列表里出现 `错误` 即入错误集。标记式特征没有成员，故判据只有这一条。
+    /// 特征列表里出现 `Error` 即入错误集；方法集由声明校验另判。
     private func collectErrorType(name: String, traits: [String]) {
         if traits.contains(Self.errorTraitName) { errorTypes.insert(name) }
     }
 
-    /// 内置错误特征的名字。标记式：没有成员，`实现:` 即入错误集。
-    public static let errorTraitName = "错误"
+    /// 内置错误特征的名字：要求 message()，`实现:` 行 + 方法集两检后入错误集。
+    public static let errorTraitName = "Error"
     /// 稳定码特征的名字。标记式：只有它出现在 enum 的 `实现:` 里，用例码才走名字散列。
     public static let stableCodeTraitName = "稳定码"
 
@@ -1227,7 +1231,7 @@ public final class TypeChecker {
         guard traits.contains(Self.errorTraitName) else {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "`稳定码` 只对错误类型有意义：`实现:` 里同时写 `错误`",
+                    reason: "`稳定码` 只对错误类型有意义：`实现:` 里同时写 `Error`",
                     location: location))
             return
         }
@@ -1366,15 +1370,6 @@ public final class TypeChecker {
             let parent = typeEnv.parentEnum(of: aName)
             if case .simple(let eName, _) = expected, parent == eName { return true }
             if case .generic(let eName, _, _) = expected, parent == eName { return true }
-            // CancelError 是「取消」的独立类型，但在期望 Error 的位置（`err(e)` 载荷、`Result<T, Error>`
-            // 的错误分量）视为可赋值，等价于 Error 的内建子类型。类型层还没有 trait 子类型，
-            // 故靠这张白名单；有能力时该由 conformance 取代。
-            if aName == cancelErrorTypeName,
-                case .simple(let eName, _) = expected,
-                eName == "Error"
-            {
-                return true
-            }
         }
         return false
     }

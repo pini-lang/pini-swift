@@ -238,9 +238,9 @@ final class Dispatch {
             return .tagged(tag: 0, payloads: [value], name: "ok")
         } catch let error as RuntimeError {
             return RuntimeOps.errValue(
-                typeName: "Error", message: error.message, tables: tables)
+                typeName: "ErrorValue", message: error.message, tables: tables)
         } catch {
-            return RuntimeOps.errValue(typeName: "Error", message: "\(error)", tables: tables)
+            return RuntimeOps.errValue(typeName: "ErrorValue", message: "\(error)", tables: tables)
         }
     }
 
@@ -570,7 +570,7 @@ final class Dispatch {
                 slots.write(
                     base + slot,
                     RuntimeOps.errValue(
-                        typeName: "Error", message: failure.message, tables: tables))
+                        typeName: "ErrorValue", message: failure.message, tables: tables))
             }
         case .fileTryWrite(let slot, let path, let content):
             let target = try stringText(slots.read(base + path))
@@ -956,7 +956,7 @@ final class Dispatch {
                 builtin = { [tables] args in
                     Dispatch.errorMessage(args.first ?? .null, tables: tables)
                 }
-            } else if name == "Error" || name == "CancelError" {
+            } else if name == "MessageError" || name == "CancelError" {
                 builtin = { [unowned self] args in try self.builtinErrorValue(name, args) }
             } else if name == "isCancel" {
                 builtin = { [tables] args in
@@ -1125,7 +1125,7 @@ final class Dispatch {
             slots.write(
                 base + slot,
                 RuntimeOps.errValue(
-                    typeName: "Error", message: failure.message, tables: tables))
+                    typeName: "ErrorValue", message: failure.message, tables: tables))
         }
     }
 

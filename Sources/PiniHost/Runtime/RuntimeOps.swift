@@ -983,9 +983,9 @@ public enum RuntimeOps {
         } catch RuntimeError.taskCancelled(let reason, _) {
             return errValue(typeName: "CancelError", message: reason, tables: tables)
         } catch let error as RuntimeError {
-            return errValue(typeName: "Error", message: error.message, tables: tables)
+            return errValue(typeName: "ErrorValue", message: error.message, tables: tables)
         } catch {
-            return errValue(typeName: "Error", message: "\(error)", tables: tables)
+            return errValue(typeName: "ErrorValue", message: "\(error)", tables: tables)
         }
     }
 
@@ -1022,6 +1022,6 @@ public enum RuntimeOps {
     /// 任务族按名应答的名字：要读 `FutureValue`、值表或调度器，进不了纯值表。
     /// 翻译期据它决定发内建调用而不是报缺口；执行器据它分流到对应实现。
     static let taskCallNames: Set<String> = [
-        "Error", "CancelError", "isCancel", "cancel", "joinWithin", "joinAll",
+        "MessageError", "CancelError", "isCancel", "cancel", "joinWithin", "joinAll",
     ]
 }

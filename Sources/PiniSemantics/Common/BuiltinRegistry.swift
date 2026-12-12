@@ -95,13 +95,17 @@ public enum BuiltinRegistry {
         // （registerEnumCaseConstructor / registerConcurrencyBuiltins）登记
         BuiltinDecl(name: "ok", group: .value, paramNames: ["value"], definesRuntimeValue: false),
         BuiltinDecl(name: "err", group: .value, paramNames: ["value"], definesRuntimeValue: false),
-        BuiltinDecl(name: "Error", group: .value, paramNames: ["message"], definesRuntimeValue: false),
+        BuiltinDecl(
+            name: "MessageError", group: .value, paramNames: ["message"],
+            params: [t("String")], returns: [t("ErrorValue")], definesRuntimeValue: false),
         // F64 值构造——没有它整型表达式无法参与浮点算术（E5-003 混合算术拒绝）。
         // 最小面：int→float、float 原样；字符串解析不在其列。
         BuiltinDecl(
             name: "F64", group: .value, paramNames: ["value"],
             params: [t("Any")], returns: [t("F64")]),
-        BuiltinDecl(name: "CancelError", group: .value, paramNames: ["message"], definesRuntimeValue: false),
+        BuiltinDecl(
+            name: "CancelError", group: .value, paramNames: ["message"],
+            params: [t("String")], returns: [t("ErrorValue")], definesRuntimeValue: false),
         // 同步原语构造：锁无形参；原子各收一个初值。运行时值由专属路径定义，本表只登记名字与签名。
         // `AtomicI64` 用 I64 形参，故与 `AtomicI32` 不能共用一个条目 —— 类型不该在那里被放宽。
         BuiltinDecl(
@@ -224,7 +228,7 @@ public enum BuiltinRegistry {
             returns: [
                 .generic(
                     name: "Result",
-                    params: [t("String"), t("Error")],
+                    params: [t("String"), t("ErrorValue")],
                     location: builtinLocation)
             ],
             definesRuntimeValue: false),
@@ -236,7 +240,7 @@ public enum BuiltinRegistry {
                     name: "Result",
                     params: [
                         .tuple(labels: [], elements: [], location: builtinLocation),
-                        t("Error"),
+                        t("ErrorValue"),
                     ],
                     location: builtinLocation)
             ],
@@ -249,7 +253,7 @@ public enum BuiltinRegistry {
                     name: "Result",
                     params: [
                         .tuple(labels: [], elements: [], location: builtinLocation),
-                        t("Error"),
+                        t("ErrorValue"),
                     ],
                     location: builtinLocation)
             ],

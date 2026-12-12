@@ -2746,14 +2746,14 @@ public final class IREmitter {
                 // （一参 String、回**条目名字**数组，排序与错误语义镜像解释器）。
                 usesProcessShims = true
                 symbolName = "pini_list_dir"
-            } else if function == "Error" {
+            } else if function == "MessageError" {
                 // 错误对象构造。err 槽装的是**运行时段对象句柄**（一个 i64 字），
-                //  行不通  不是名义类型指针：`%struct.Error*` 没有类型定义，落成它就是
+                //  行不通  不是名义类型指针：`%struct.ErrorValue*` 没有类型定义，落成它就是
                 // `use of undefined type`。
                 usesErrorShims = true
                 symbolName = "pini_error_create"
             } else if function == "CancelError" {
-                // 与 `Error` 只差那个「是取消」标志； 行不通  ABI 上不多传一个参数，而是各一个符号。
+                // 与 `MessageError` 只差那个「是取消」标志； 行不通  ABI 上不多传一个参数，而是各一个符号。
                 usesErrorShims = true
                 symbolName = "pini_cancel_error_create"
             } else if function == "cancel" {
