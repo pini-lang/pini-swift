@@ -2991,10 +2991,9 @@ public final class IREmitter {
             let value = builder.freshTemp()
             bodyIR += " \(value) = extractvalue \(builder.printed(baseValue.llvmType)) \(baseValue.ssaName), \(index)\n"
             let extracted = IRValue(llvmType: type.llvmTag, ssaName: value)
-            guard type.holdsAShare else { return extracted }
-            // 解构替调用方保留一份，故结果是新份额；聚合本身若是临时值，用完即还。
-            _ = retainCounted(extracted, type: type)
-            releaseHeldTemporary(baseValue)
+            // 成员读是借出：份额仍归元组，接收动作按类别保留或拷贝，这一层不另留一份。
+            // 元组是本层造的临时值时先不还：成员还指着它，还掉就悬垂。借用方向宁可漏一条份额。
+            if !type.holdsAShare { releaseHeldTemporary(baseValue) }
             return extracted
 
         case .fieldGet(let base, let slot, let type):
