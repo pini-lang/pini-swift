@@ -468,3 +468,8 @@ equalArrays|func<T>(a: Array<T>, b: Array<T>,) -> (Bool,):
         else:
             return false
     return true
+
+; 错误值：两个用例只差取消态，消息面同形；取消只经 isCancel 判。
+[ErrorValue]
+normal(String,)
+cancelled(String,)

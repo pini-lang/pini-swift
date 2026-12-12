@@ -194,8 +194,7 @@ public final class TypeChecker {
             ]
         )
 
-        // ErrorValue：内建默认错误类型。两个构造入口都产它，取消态由 isCancel 判，不另立类型。
-        typeEnv.defineStruct(name: "ErrorValue", fields: [(name: "message", type: string)])
+        // ErrorValue：类型由标准库声明成枚举；这里只登记构造入口与读取口，取消态由 isCancel 判。
         typeEnv.defineFunction(
             name: "MessageError",
             params: [string],

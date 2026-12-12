@@ -84,7 +84,7 @@
 
 - **panic 语言面**：补 `panic(消息)` 与 `unreachable` 两个构造，以及 `assert` 到条件 `panic` 的脱糖关系。
 - **除零口径**：解释通道的整数除零仍记 `E5-004`、按任务失败上浮，没走陷阱终止；发射通道已按陷阱处理。
-- **标准库迁移**：`ErrorValue` 仍由编译器内建，未迁到 `stdlib/src/api/error.pini`；表示断点见「错误面」一节。
+- **标准库迁移**：`ErrorValue` 的枚举已由标准库声明，值仍是旧的运行时段错误对象；构造、读取、份额三步待落，见「错误面」一节。
 - **规范口径**：§8.4 的 `TODO(错误面)` 随标准库迁移销账。
 
 ## 终态行为
@@ -183,9 +183,9 @@ panic 路径不执行 `defer`，也不执行 `deinit`。延迟体可能读半改
 `陷阱吸收` 与 `等待失败` 两条既有用例按新口径改写。依赖：无。
 验收：除零不再折进任务 `err`，测试降载里只登记失败。
 
-**标准库迁移**：先裁表示（见「错误面」一节的断点），再新增 `stdlib/src/api/error.pini`、
-撤内建 `ErrorValue`、宿主按 `stdlib` 解析。依赖：表示裁定。
-验收：`^T` 与 `Result<T, ErrorValue>` 同型、`--no-stdlib` 零命中、C 面码值不回退。
+**标准库迁移**：表示已裁「真枚举 + ABI 改造」，分四步：类型面已落（枚举由标准库声明，`^T` 与
+`Result<T, ErrorValue>` 同型）；余下三步依次是构造与读取、码出箱、份额。依赖：无。
+验收：`MessageError` / `CancelError` / `message()` / `isCancel` 全绿、C 面码不回退、循环造错不增长。
 
 **全量验收**：跑 `bash tools/build.sh`、`bash tools/test.sh <root> --skip 自解析`、
 `bash tools/test-gate.sh`、`python3 tools/conformance.py`、`python3 tests/architecture/check-deps.py`；
@@ -212,8 +212,9 @@ stdlib 解析 `ErrorValue`；其余 `实现:` 判定共用 `conformance.pini`，
 判据以零命中核。
 
 标准库迁移卡在表示：`^T` 在类型池里直接驻留名为 `ErrorValue` 的标量，IR 又按名把它擦成一个机器字；
-而 `stdlib` 里要写的是 `normal(String)` / `cancelled(String)` 的枚举。两者要合一，先得裁
-「枚举外壳 + 不透明句柄」还是「真两用例枚举 + 运行时段 ABI 改造」。未裁之前，内建 `ErrorValue` 保留现状。
+而 `stdlib` 里要写的是 `normal(String)` / `cancelled(String)` 的枚举。表示已裁「真枚举 + ABI 改造」：
+枚举是名义箱（头四格 + 标签 + `String` 载荷），值仍是一字；C 码不进箱，导出桩按静态类型与标签算。
+构造与读取先沿用旧错误对象，再换箱布局；份额最后一批上。
 
 ### 终止
 
