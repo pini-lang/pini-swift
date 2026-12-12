@@ -203,8 +203,10 @@ final class Dispatch {
                 expected: "String", got: RuntimeOps.describeValueKind(args[0]),
                 location: RuntimeOps.taskLocation)
         }
+        // 两个入口都产 ErrorValue；取消态靠内部类型名区分，isCancel 只认它。
+        let typeName = (name == "CancelError") ? "CancelError" : "ErrorValue"
         return tables.makeRecord(
-            typeName: name, isObject: false, fields: ["message": .string(text)],
+            typeName: typeName, isObject: false, fields: ["message": .string(text)],
             fieldNames: ["message"], hasDeinit: false)
     }
 

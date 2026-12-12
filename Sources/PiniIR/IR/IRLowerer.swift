@@ -5603,6 +5603,11 @@ public enum IRLowerer {
             )
         }
 
+        // `e.message()`：错误值的消息读口，与 `e.message` 字段读共用同一条降载路径。
+        if memberName == "message", arguments.isEmpty {
+            return lowerErrorMessage(loweredObject.node, at: location)
+        }
+
         throw unsupported("method '\(memberName)' calls are later grids", at: location)
     }
 
