@@ -4402,8 +4402,10 @@ public enum IRLowerer {
             )
 
         case .tryExpression(_, _, _, let location):
+            // 位置判据在 check 期已经拒过（见 TypeChecker）；走到这里说明有入口绕过了检查。
             throw unsupported(
-                "try-else is only supported as a statement or a variable initializer this grid",
+                "try-else appears outside the three whitelisted positions: statement, "
+                    + "variable initializer and return",
                 at: location
             )
 

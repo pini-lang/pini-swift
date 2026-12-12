@@ -2790,7 +2790,7 @@ public final class TypeChecker {
             // （跨枚举同名 case 按标注消歧），其余按标注比对；绑定类型 = 标注（与宿主声明类型语义对齐）。
             let declaredType: TypeAnnotation
             if let initExpr = initializer {
-                try checkExpression(initExpr)
+                try checkExpression(initExpr, allowingTry: true)
                 // 值位：无返回值调用不能做初值 —— 推断侧返 nil 会让下文整段比对被跳过。
                 if isVoidCall(initExpr) {
                     try report(
@@ -2937,7 +2937,7 @@ public final class TypeChecker {
                 }
             }
         case .returnStatement(let value, _):
-            if let v = value { try checkExpression(v) }
+            if let v = value { try checkExpression(v, allowingTry: true) }
 
         case .ifStatement(let condition, let thenBlock, let elifs, let elseBlock, _, _):
             try checkExpression(condition)
@@ -2979,7 +2979,7 @@ public final class TypeChecker {
         // `case _:` 通配作为 case 进入 cases，无独立 default/wildcard 块。
 
         case .expressionStmt(let expr, _):
-            try checkExpression(expr)
+            try checkExpression(expr, allowingTry: true)
 
         case .detachStatement(let expr, _):
             try checkExpression(expr)
@@ -2998,7 +2998,9 @@ public final class TypeChecker {
 
     // MARK: - 表达式检查
 
-    private func checkExpression(_ expr: Expression) throws {
+    /// `allowingTry` 只在三处白名单的根节点传 true：语句位、变量初值位、返回位。
+    /// 它不下传 —— 嵌进操作数或实参的 try 仍在白名单之外。
+    private func checkExpression(_ expr: Expression, allowingTry: Bool = false) throws {
         // 给定块的**类型名不是值** —— 默认实例只能经 `using` 形参取用。
         // 同名局部变量 / 形参在作用域内时按遮蔽放行（那时这个名字确实是值）：类型名只登记进
         // **字段表**（`defineStruct`）、不进**变量表**，故 `lookupVariable` 为 nil 即「未被值遮蔽」。
@@ -3089,6 +3091,9 @@ public final class TypeChecker {
         case .tryExpression(let operand, let errorVar, let handler, let location):
             // try-else 操作数静态要求 Result<T, E>（静态拦截）；
             // `ok(...)`/`err(...)` 为 Result 的用例构造（推断为 case 名），同样放行；推断不可达时由运行时兜底。
+            if !allowingTry {
+                try report(TypeError.tryPositionInvalid(location: location))
+            }
             try checkExpression(operand)
             if let t = inference.infer(expression: operand) {
                 let isResult: Bool

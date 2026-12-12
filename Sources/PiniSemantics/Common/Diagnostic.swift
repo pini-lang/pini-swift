@@ -310,6 +310,7 @@ extension TypeError: DiagnosticProviding {
         case .unownedOperandNotObject: return "\(DiagnosticDomain.type.rawValue)-043"
         case .extensionFormRejectsTarget: return "\(DiagnosticDomain.type.rawValue)-048"
         case .abstractMemberOutsideTrait: return "\(DiagnosticDomain.type.rawValue)-049"
+        case .tryPositionInvalid: return "\(DiagnosticDomain.type.rawValue)-050"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
@@ -333,7 +334,8 @@ extension TypeError: DiagnosticProviding {
         case .exportCInvalid(_, let loc), .errorCodeInvalid(_, let loc),
             .lifecycleShapeInvalid(_, let loc), .missingReturn(_, let loc),
             .weakOperandNotObject(_, let loc), .unownedOperandNotObject(_, let loc),
-            .extensionFormRejectsTarget(_, let loc), .abstractMemberOutsideTrait(_, _, let loc):
+            .extensionFormRejectsTarget(_, let loc), .abstractMemberOutsideTrait(_, _, let loc),
+            .tryPositionInvalid(let loc):
             return loc
         case .foreignTypeNotRepresentable(_, _, let loc), .foreignTypeWidthNotInIR(_, let loc),
             .foreignStringInReturnPosition(let loc), .foreignCallbackNotFreeFunction(_, let loc),
