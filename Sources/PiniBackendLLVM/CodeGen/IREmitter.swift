@@ -167,6 +167,8 @@ public final class IREmitter {
     /// 本模块是否发射过并发面（派发 / 等待 / 剪枝）。三个 `pini_task_*` 的 declare 随之
     /// 条件出现 —— 与 LazyRef / 文件 IO / readLine 同一条契约：**不碰并发面的程序 IR 不变**。
     private var usesTaskRuntime = false
+    /// 整除检查：只在发过除法 / 取模的模块里声明那两个入口。
+    private var usesDivisorCheck = false
     /// 是否发射过容器形参的**份额**保留 —— 只有真要还回时才声明对应的运行时符号。
     private var usesTaskArgRelease = false
     /// 是否调用过 `sleep` —— 它在原语层（按片睡、每片查取消），故落点是运行时符号
@@ -483,6 +485,7 @@ public final class IREmitter {
         usesFileTryAppend = false
         usesReadLine = false
         usesTaskRuntime = false
+        usesDivisorCheck = false
         usesTaskArgRelease = false
         usesSleepShim = false
         usesCharacterShims = false
@@ -670,6 +673,11 @@ public final class IREmitter {
         }
         if usesTaskJoinWithin {
             tail += Builtins.declaration(for: "pini_task_join_within")
+        }
+        // 整除检查：除数过这一关，零即陷阱；模块里没除法就不带这两行。
+        if usesDivisorCheck {
+            tail += "declare i32 @pini_check_divisor_i32(i32)\n"
+            tail += "declare i64 @pini_check_divisor_i64(i64)\n"
         }
         if usesTaskJoinAll {
             tail += Builtins.declaration(for: "pini_task_join_all")
@@ -5444,7 +5452,19 @@ public final class IREmitter {
             default: instruction = "add"
             }
         }
-        bodyIR += " \(temp) = \(instruction) \(builder.printed(lhsValue.llvmType)) \(lhsValue.ssaName), \(rhsValue.ssaName)\n"
+        // 整除先过除数检查：零即陷阱。LLVM 的 sdiv 遇零是未定义行为，不产生可捕获的错。
+        var rhsName = rhsValue.ssaName
+        if (op == .divide || op == .modulo),
+            lhsValue.llvmType == "i32" || lhsValue.llvmType == "i64"
+        {
+            usesDivisorCheck = true
+            let checker = lhsValue.llvmType == "i32" ? "pini_check_divisor_i32" : "pini_check_divisor_i64"
+            let checked = builder.freshTemp()
+            bodyIR +=
+                " \(checked) = call \(lhsValue.llvmType) @\(checker)(\(lhsValue.llvmType) \(rhsName))\n"
+            rhsName = checked
+        }
+        bodyIR += " \(temp) = \(instruction) \(builder.printed(lhsValue.llvmType)) \(lhsValue.ssaName), \(rhsName)\n"
         return IRValue(llvmType: type.llvmTag, ssaName: temp)
     }
 
@@ -6616,10 +6636,15 @@ public final class IREmitter {
         body += builder.fmtStore(value: errField, type: "i64", ptr: errSlot) + "\n"
         body += " ret i32 0\n"
         taskBodyDefs.append("define i32 @\(trapName)(ptr %code, ptr %env, ptr %out) {\n" + body + "}\n\n")
-        // 壳：把陷阱体套进 `pini_trap_run`，体内任一处陷阱长跳回它，三槽按 err 收场。
+        // 壳：测试降载套工具帧，用例内陷阱登记失败后跳下一个；生产构建直接调体，陷阱终止进程。
         let status = builder.freshTemp()
         var shell: String = "define i32 @\(name)(ptr %code, ptr %env, ptr %out) {\n"
-        shell += " \(status) = call i32 @pini_trap_run(ptr @\(trapName), ptr %code, ptr %env, ptr %out)\n"
+        if testMode {
+            shell +=
+                " \(status) = call i32 @pini_trap_run(ptr @\(trapName), ptr %code, ptr %env, ptr %out)\n"
+        } else {
+            shell += " \(status) = call i32 @\(trapName)(ptr %code, ptr %env, ptr %out)\n"
+        }
         shell += " ret i32 \(status)\n}\n\n"
         taskBodyDefs.append(shell)
     }

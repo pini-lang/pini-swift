@@ -40,3 +40,22 @@ int32_t pini_trap_raise(const char *message) {
     longjmp(*pini_trap_frame, 1);
     return 0;
 }
+
+/// 陷阱出口在 Swift 侧：无帧则写 stderr 并退出进程，有帧由上面那层接住。
+extern void pini_panic(const char *message) __attribute__((noreturn));
+
+/// 整除的除数检查：零即陷阱，非零原样返回。调用点先过这一关，
+/// 商与余数不会撞上 LLVM 的未定义行为（除零在那边不产生可捕获的错）。
+int32_t pini_check_divisor_i32(int32_t divisor) {
+    if (divisor == 0) {
+        pini_panic("division by zero");
+    }
+    return divisor;
+}
+
+int64_t pini_check_divisor_i64(int64_t divisor) {
+    if (divisor == 0) {
+        pini_panic("division by zero");
+    }
+    return divisor;
+}

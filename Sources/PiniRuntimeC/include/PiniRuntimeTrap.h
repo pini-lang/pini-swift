@@ -15,4 +15,8 @@ int32_t pini_trap_run_c(pini_trap_body body, void *code, void *env, void *out);
 /// 有陷阱帧就把消息记下并长跳，答 0 表示没接住（调用方按原路径退出进程）。
 int32_t pini_trap_raise(const char *message);
 
+/// 整除的除数检查：零即陷阱，非零原样返回。调用点先过这一关再发 sdiv/urem。
+int32_t pini_check_divisor_i32(int32_t divisor);
+int64_t pini_check_divisor_i64(int64_t divisor);
+
 #endif
