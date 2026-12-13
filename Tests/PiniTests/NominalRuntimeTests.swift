@@ -310,7 +310,7 @@ struct NominalRuntimeTests: Sendable {
                 return ok(7)
 
             坏|func() -> (Result<I32>,):
-                return err("坏了")
+                return err(MessageError("坏了"))
 
             main|func() -> ():
                 let v: I32 = try 取() else e:

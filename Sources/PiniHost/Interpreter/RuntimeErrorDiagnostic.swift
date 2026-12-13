@@ -26,6 +26,7 @@ extension RuntimeError: DiagnosticProviding {
         case .entryMainMismatch: return "\(DiagnosticDomain.runtime.rawValue)-018"
         case .variadicCallUnsupported: return "\(DiagnosticDomain.runtime.rawValue)-019"
         case .stringHandleCallUnsupported: return "\(DiagnosticDomain.runtime.rawValue)-020"
+        case .panic: return "\(DiagnosticDomain.runtime.rawValue)-021"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }

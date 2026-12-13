@@ -2072,6 +2072,9 @@ public class Parser {
         case .keyword(.pass, let l):
             advance()
             return .passStatement(location: l)
+        case .keyword(.unreachable, let l):
+            advance()
+            return .unreachableStatement(location: l)
         case .keyword(.elif, let l):
             // elif/else 是 if 专属的延续关键字——走到此处必为「孤儿」：
             // 无同级 if 可匹配（跨级被 dedent 拦截、其他块关键字不消费它们）。明确报错，
@@ -3422,6 +3425,15 @@ public class Parser {
 
     // MARK: - TypeAnnotation解析
 
+    /// 结果类型的规范形：`^T` 与只写一个实参的 `Result<T>` 都补成 `Result<T, ErrorValue>`。
+    /// 同型的判据落在这里，下游不必各自认两种写法。
+    private func resultAnnotation(_ payload: TypeAnnotation, location: SourceLocation) -> TypeAnnotation {
+        return .generic(
+            name: "Result",
+            params: [payload, .simple(name: "ErrorValue", location: location)],
+            location: location)
+    }
+
     private func parseTypeAnnotation() throws -> TypeAnnotation {
         let loc = currentLocation
 
@@ -3433,13 +3445,13 @@ public class Parser {
             return .generic(name: "Optional", params: [inner], location: loc)
         }
 
-        // 前缀结果类型糖 ^T === Result<T>（类型上下文内 ^ 仅表 Result 糖，
+        // 前缀结果类型糖 ^T ≡ Result<T, ErrorValue>（类型上下文内 ^ 仅表 Result 糖，
         // 类比 <?T> 复用 < 的上下文消歧，与表达式上下文的位异或 ^ 不冲突）。
         // 类型注解起始处特判 ^（复用 .bitwiseXor token）。
         if case .bitwiseXor(_) = currentToken {
             advance()
             let inner = try parseTypeAnnotation()
-            return .generic(name: "Result", params: [inner], location: loc)
+            return resultAnnotation(inner, location: loc)
         }
 
         // 前缀指针类型糖 *T ≡ 原始指针（复用 .star token）。
@@ -3514,6 +3526,10 @@ public class Parser {
                 }
                 _ = consumeTypeCloseAngle()
 
+                // 结果类型只写一个实参时补默认错误位，与 `^T` 落到同一个规范形。
+                if name == "Result" && params.count == 1 {
+                    return resultAnnotation(params[0], location: loc)
+                }
                 return .generic(name: name, params: params, location: loc)
             }
 

@@ -212,12 +212,24 @@ public struct IRExportFunction: Equatable {
     public let pinName: String
     public let params: [IRExportParam]
     public let returnType: IRType?
+    /// 错误码基址：`ErrorValue` 普通/取消按基址加 tag，用户枚举按基址或 tag 与码表算。
+    public let errorBaseCode: Int32
+    /// 错误载荷是枚举、tag 要由导出桩读。
+    public let errorTagged: Bool
+    /// 按 tag 索引的码表；非 nil 时导出桩查表，不按基址或 tag 算。
+    public let errorCodes: [Int32]?
 
-    public init(cName: String, pinName: String, params: [IRExportParam], returnType: IRType?) {
+    public init(
+        cName: String, pinName: String, params: [IRExportParam], returnType: IRType?,
+        errorBaseCode: Int32 = 1, errorTagged: Bool = false, errorCodes: [Int32]? = nil
+    ) {
         self.cName = cName
         self.pinName = pinName
         self.params = params
         self.returnType = returnType
+        self.errorBaseCode = errorBaseCode
+        self.errorTagged = errorTagged
+        self.errorCodes = errorCodes
     }
 
     /// C 原型上的形参：取用位不在其中。
@@ -227,7 +239,7 @@ public struct IRExportFunction: Equatable {
 
     /// `^T` 的载荷：非 nil 即 C 侧看到 `int32_t f(..., T* out)`，0 成功、1 失败。
     public var statusPayload: IRType? {
-        guard case .result(let ok)? = returnType else { return nil }
+        guard case .result(let ok, _)? = returnType else { return nil }
         return ok
     }
 }

@@ -23,7 +23,7 @@
 
 ### 0.3 量具口径
 
-**154 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
+**151 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
 两者相差 2：正文有两处注释提到 `@_cdecl` 却不导出符号。数出来差 1 或 2 时，先分清数的是哪一个。
 器械是 `tools/runtime-abi-check.py`。
 
@@ -34,7 +34,7 @@
 - 集合、并发、LazyRef、FFI 共用同一个运行时段，不另设独立 shim。
 - 新增符号同批登记本件，等式「清单数 = 导出数」是它唯一的自检方式。
 
-## 2. 符号清单（154 个）
+## 2. 符号清单（151 个）
 
 | 族 | 符号 | 数 |
 |---|---|---|
@@ -63,8 +63,8 @@
 | 时钟 | `pini_monotonic_millis` | 1 |
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
-| 错误载荷 | `pini_cancel_error_create` `pini_error_code` `pini_error_create` `pini_error_from_enum` `pini_error_is_cancel` `pini_error_lookup` `pini_error_message` `pini_error_with_code` | 8 |
-| **合计** | | **156** |
+| 错误载荷 | `pini_error_code` `pini_error_lookup` `pini_error_message` | 3 |
+| **合计** | | **151** |
 
 ## 3. 语义约束
 
@@ -80,19 +80,23 @@
 - 头四格是强计数、弱计数、类型标识、弱引用旁表；字段与枚举载荷的索引全由它派生。
 - 对象销毁时先标记旁表已死，再释放载荷；旁表由最后一个弱引用撤销时释放。
 
-### 3.3 错误字
+### 3.3 错误槽
 
-- `result` 的错误槽是**类型擦除的一个机器字**：`0` 表示无载荷，其余是错误对象的句柄位型。
-- 读它只有 `pini_error_is_cancel` 与 `pini_error_message` 两个入口；它既不可解引用，也不参与计数。
+- `result` 的错误槽类型就是 `E` 的 IR 类型：错误值都是名义枚举，槽里是**枚举箱指针**；
+  `Result<T, I32>` 这类普通和类型按 `E` 的实际映射出槽。
+- 错误值按枚举规则解引用与计数；读取走标准库的 `message()` / `isCancel()`，码不在箱里，
+  由导出边界按静态错误类型与标签算。
 
 ### 3.4 陷阱
 
-- `pini_trap_run` 在任务体外面再套一层：体内任一处 `pini_panic` 长跳回它，三槽按 `err` 写好、
-  状态答零，进程继续。`setjmp` 落在它的帧里，该帧在体跑完前一直存活。
-- `pini_panic` 在**任务体里**走上面这条长跳，不在任务体里仍以**退出码 1** 终止进程，
-  消息进 stderr，stdout 不动。
-- 那个退出码与解释器通道对运行时错误的处理同码 ⇒「程序因运行时错误退出」可用单一条判据识别；
-  任务体里的失败则两条通道都归成该任务的 `err`。
+- `pini_trap_run` 是**测试工具面**：测试驱动器按用例套一层；测试降载里的任务壳也各套一层，
+  否则任务线程上的陷阱够不到驱动器的帧。生产构建不生成帧。
+- 帧内的 `pini_panic` 长跳回它，三槽按 `err` 写好、状态答零；帧外登记本用例失败并继续。
+  任务壳另读一个线程本地标记，借此把陷阱与正常的 `err` 结果分开。
+- `pini_panic` 无帧时以**退出码 1** 终止进程，消息进 stderr，stdout 不动；任务体不例外，
+  panic 路径不跑 `defer`，也不跑 `deinit`。
+- 那个退出码与解释器通道对陷阱的处理同码 ⇒「程序因运行时错误退出」可用单一条判据识别；
+  测试降载里的陷阱不走退出，改由工具帧登记失败。
 
 ### 3.5 路径基准
 
@@ -162,9 +166,10 @@
 | `pini_double_bits` `pini_parse_double` | 2 | 只由自举编译器在编译期调用，发射器不产出 |
 | `pini_thread_*` `pini_mutex_*` `pini_cond_*` `pini_atomic_*` `pini_monotonic_millis` | 20 | 语言面同步内建的底层与解释器的线程化面；发射器不产出，接线按解释后端计划的分批推进 |
 | `pini_exe_dir` | 1 | 自举工具链经外部块调用（hostproc）；不进内建清单，发射器不按内建产出 |
+| `pini_error_code` | 1 | 导出桩已按静态错误类型在边界算码；该符号保留给 C 侧与工具面 |
 
-本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 107 条，本表列出其余 48 条，
-两者合计即第 2 节的 155。互补关系由 `tools/builtin-inventory-check.py` 校验。
+本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 102 条，本表列出其余 49 条，
+两者合计即第 2 节的 151。互补关系由 `tools/builtin-inventory-check.py` 校验。
 
 ## 5. 维护条款
 

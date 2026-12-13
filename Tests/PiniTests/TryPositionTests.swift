@@ -32,7 +32,7 @@ struct TryPositionTests: Sendable {
                 return 值
 
             主|func() -> ():
-                let 甲: Result<I32, Error> = ok(7)
+                let 甲: Result<I32, ErrorValue> = ok(7)
                 取(值 = try 甲 else 错误:
                     return
                 )
@@ -46,7 +46,7 @@ struct TryPositionTests: Sendable {
         let 错 = try errors(
             """
             主|func() -> ():
-                let 甲: Result<I32, Error> = ok(7)
+                let 甲: Result<I32, ErrorValue> = ok(7)
                 let 乙: I32 = 1 + try 甲 else 错误:
                     return
                 print(乙)
@@ -58,7 +58,7 @@ struct TryPositionTests: Sendable {
     @Test func 三处白名单在检查期放行() throws {
         let 错 = try errors(
             """
-            取|func(输入: Result<I32, Error>,) -> (I32,):
+            取|func(输入: Result<I32, ErrorValue>,) -> (I32,):
                 try 输入 else 错误:
                     return 9
                 let 值: I32 = try 输入 else 错误二:
@@ -68,7 +68,7 @@ struct TryPositionTests: Sendable {
                     return 9
 
             主|func() -> ():
-                let 甲: Result<I32, Error> = ok(7)
+                let 甲: Result<I32, ErrorValue> = ok(7)
                 print(取(输入 = 甲))
                 return
             """)

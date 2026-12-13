@@ -70,6 +70,8 @@ enum Instruction {
     case print(slot: Int)
     case printMulti(base: Int, count: Int)
     case assertCall(condition: Int, message: Int)
+    /// 无条件陷阱：消息槽即 panic 的正文；测试运行器逐用例捕获。
+    case panicCall(message: Int)
     /// 数组字面量：元素连续落在 base..<base+count，结果写 slot。
     case makeArray(slot: Int, base: Int, count: Int, adopts: [IRAdopt])
     /// 元组构造：成员连续落在 base..<base+count，标签随构造带走。
@@ -1544,7 +1546,7 @@ private final class Emitter {
         case .unownedRefValue(let value, _):
             emitExpr(value, target: target)
 
-        case .resultConstruct(let isOk, let payload, _, _, _, _):
+        case .resultConstruct(let isOk, let payload, _):
             let temp = takeTemps(1)
             emitExpr(payload, target: temp)
             append(
@@ -1684,6 +1686,12 @@ private final class Emitter {
                 append(.stringConst(slot: base + 1, value: ""))
             }
             append(.assertCall(condition: base, message: base + 1))
+            releaseTemps(to: base)
+
+        case .panicCall(let message):
+            let base = takeTemps(1)
+            emitExpr(message, target: base)
+            append(.panicCall(message: base))
             releaseTemps(to: base)
 
         default:

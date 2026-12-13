@@ -468,3 +468,32 @@ equalArrays|func<T>(a: Array<T>, b: Array<T>,) -> (Bool,):
         else:
             return false
     return true
+
+; 错误值：两个用例只差取消态，消息面同形；取消只经 isCancel 判。
+[ErrorValue]
+normal(String,)
+cancelled(String,)
+实现: Error
+
+[[ErrorValue]]
+message|self() -> (String,):
+    match self:
+        case .normal(text,):
+            return text
+        case .cancelled(text,):
+            return text
+
+; 取消判定：只读用例，不看消息。
+isCancel|func(_e: ErrorValue,) -> (Bool,):
+    match _e:
+        case .normal(_,):
+            return false
+        case .cancelled(_,):
+            return true
+
+; 构造入口：两个用例的消息面同形，取消态由用例定。
+MessageError|func(_message: String,) -> (ErrorValue,):
+    return .normal(_message)
+
+CancelError|func(_message: String,) -> (ErrorValue,):
+    return .cancelled(_message)

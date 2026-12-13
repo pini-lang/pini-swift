@@ -426,6 +426,8 @@ extension Printer.SourceWriter {
 
         case .passStatement:
             line("pass")
+        case .unreachableStatement:
+            line("unreachable")
 
         case .captureStatement(let name, _):
             line("capture \(name)")
@@ -716,6 +718,8 @@ extension Printer {
                 + expr(value, indent: indent, fileName: fileName, hints: hints)
         case .passStatement:
             return "pass"
+        case .unreachableStatement:
+            return "unreachable"
         case .breakStatement(let label, _):
             return label.map { "break \($0)" } ?? "break"
         case .continueStatement(let label, _):
@@ -858,6 +862,9 @@ extension Printer {
             return owner + "." + name
         case .pointer(let element, _):
             return "*" + type(element)
+        case .generic(let name, let params, _)
+        where name == "Result" && params.count == 2 && isErrorValueAnnotation(params[1]):
+            return "^" + type(params[0])
         case .generic(let name, let params, _):
             // 末位参数以 `>` 收尾时补一个空格：否则 `>>` 会被词法并成右移，泛型在这里断掉。
             let inner = params.map { type($0) }.joined(separator: ", ")
@@ -876,6 +883,12 @@ extension Printer {
             }
             return "(" + parts.joined(separator: ", ") + ",)"
         }
+    }
+
+    /// 错误位是否就是 `ErrorValue`：是则结果类型回写成 `^T`，与解析期的归一化互逆。
+    private static func isErrorValueAnnotation(_ annotation: TypeAnnotation) -> Bool {
+        if case .simple(let name, _) = annotation { return name == "ErrorValue" }
+        return false
     }
 }
 
@@ -901,6 +914,7 @@ extension Statement {
         case .expressionStmt(_, let l): return l
         case .deferStatement(_, let l): return l
         case .passStatement(let l): return l
+        case .unreachableStatement(let l): return l
         case .captureStatement(_, let l): return l
         }
     }

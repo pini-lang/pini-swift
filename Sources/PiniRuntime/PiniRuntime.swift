@@ -2316,7 +2316,7 @@ public func pini_try_read_file(
         outErr?.pointee = 0
         return _piniStrDup(text)
     case .failure(let message):
-        outErr?.pointee = _piniMakeError(message, isCancel: false, code: 1)
+        outErr?.pointee = _piniErrorWord(message, isCancel: false)
         return nil
     }
 }
@@ -2328,7 +2328,7 @@ public func pini_try_write_file(
 ) -> Int64 {
     switch _piniWriteFileCore(path, content) {
     case .done: return 0
-    case .failure(let message): return _piniMakeError(message, isCancel: false, code: 1)
+    case .failure(let message): return _piniErrorWord(message, isCancel: false)
     }
 }
 
@@ -2339,7 +2339,7 @@ public func pini_try_append_file(
 ) -> Int64 {
     switch _piniAppendFileCore(path, content) {
     case .done: return 0
-    case .failure(let message): return _piniMakeError(message, isCancel: false, code: 1)
+    case .failure(let message): return _piniErrorWord(message, isCancel: false)
     }
 }
 
@@ -2854,28 +2854,21 @@ private func _piniWord(_ p: UnsafeMutableRawPointer) -> Int64 {
 
 // MARK: - Result 的 err 载荷
 
-/// err 槽里那个字的所指：一个错误对象 = 消息 + 是不是取消。槽本身是 64 位字（载荷类型擦除为一个
-/// 机器字），字里放的是本对象的句柄位型。 行不通  不要把它当指针解引用、也不要当计数：读它只有
-/// `pini_error_is_cancel` 与 `pini_error_message` 两个入口。生命周期 = 进程；消息创建时复制自持，读侧零分配。
-private final class _PiniErrorBox {
-    let message: UnsafeMutablePointer<CChar>
-    let isCancel: Bool
-    /// C 边界的码：`Error`/`CancelError` 固定 `1`/`2`，枚举错误由基址与用例 tag 组合。
-    let code: Int32
-
-    /// 消息存成**只读带头串**（`rc == 0`）：它会离开本对象进到 Pini 值域，被归还时必须是空转。
-    ///  行不通  裸 `strdup`：值域里每一条串都带头，归还时读 `p - 16` 就会减掉 malloc 块头，间歇写坏堆。
-    init(_ text: String, isCancel: Bool, code: Int32) {
-        self.message = _piniStrConstant(text)
-        self.isCancel = isCancel
-        self.code = code
+/// 造一个 `ErrorValue` 枚举箱：头四格 + 标签 + 消息载荷，标签 0 普通、1 取消。
+/// 消息存成只读带头串（rc == 0），随箱归还时空转；箱由名义箱分配器给出，份额走同一套计数。
+private func _piniMakeErrorValue(_ text: String, isCancel: Bool) -> UnsafeMutableRawPointer {
+    guard let box = pini_nominal_alloc(40, 0) else {
+        pini_panic("Pini runtime error: error box allocation failed")
     }
+    box.storeBytes(of: Int32(isCancel ? 1 : 0), toByteOffset: 24, as: Int32.self)
+    box.storeBytes(
+        of: _piniStrConstant(text), toByteOffset: 32, as: UnsafeMutablePointer<CChar>.self)
+    return box
 }
 
-/// 造一个错误对象并按字返回（`isCancel` 区分 `CancelError` 与业务 `Error`）。
-private func _piniMakeError(_ text: String, isCancel: Bool, code: Int32) -> Int64 {
-    let box = _PiniErrorBox(text, isCancel: isCancel, code: code)
-    return _piniWord(Unmanaged.passRetained(box).toOpaque())
+/// 错误箱按三槽的字宽交出去：任务与 IO 的槽仍是 8 字节，指针按位型搬。
+private func _piniErrorWord(_ text: String, isCancel: Bool) -> Int64 {
+    _piniWord(_piniMakeErrorValue(text, isCancel: isCancel))
 }
 
 /// 超时归约的消息文案；`nil` 的时限（`pini_task_join` 不设限）不会走到这里。
@@ -2883,57 +2876,21 @@ private func _piniTimeoutText(_ timeoutMs: Int32?) -> String {
     "任务超时: \(timeoutMs ?? 0)ms"
 }
 
-/// 字 → 对象。**0 表示无载荷**（`ok` 结果的占位、以及任何未携带错误的槽）⇒ 读侧答
-/// 空消息、非取消， 行不通  不 fail-loud：读一个 ok 结果的 err 槽是调用方的事，不该炸掉进程。
-private func _piniErrorBox(_ word: Int64) -> _PiniErrorBox? {
-    guard word != 0,
-        let pointer = UnsafeMutableRawPointer(bitPattern: UInt(bitPattern: Int(truncatingIfNeeded: word)))
-    else { return nil }
-    return Unmanaged<_PiniErrorBox>.fromOpaque(pointer).takeUnretainedValue()
+/// `_pini_error_create("msg")` —— 陷阱帧自用的错误值构造；语言面构造已退标准库。
+@_cdecl("_pini_error_create")
+public func pini_error_create(_ message: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? {
+    _piniMakeErrorValue(message.map { String(cString: $0) } ?? "", isCancel: false)
 }
 
-/// `Error("msg")` —— 业务错误。入参可以是常量串：本函数复制一份自持。
-@_cdecl("pini_error_create")
-public func pini_error_create(_ message: UnsafePointer<CChar>?) -> Int64 {
-    _piniMakeError(message.map { String(cString: $0) } ?? "", isCancel: false, code: 1)
-}
-
-/// `CancelError("msg")` —— 取消错误。与 `pini_error_create` 只差那个标志位；
-///  行不通  两者的消息面完全同形，区分只经 `pini_error_is_cancel`，不靠消息约定。
-@_cdecl("pini_cancel_error_create")
-public func pini_cancel_error_create(_ message: UnsafePointer<CChar>?) -> Int64 {
-    _piniMakeError(message.map { String(cString: $0) } ?? "", isCancel: true, code: 2)
-}
-
-/// `err(枚举值)` —— 载荷是枚举：码 = 类型基址或上用例 tag，消息用类型名。枚举布局
-/// `{ i32, i32, i32, ptr, i32 }`：tag 在偏移 24，布局调整时这里与 `IREmitter` 一起改。
-/// `codes` 非 nil 时按 tag 查它（稳定码类型）：表由编译器按用例声明序生成，长度即用例数。
-@_cdecl("pini_error_from_enum")
-public func pini_error_from_enum(
-    _ payload: Int64, _ base: Int32, _ name: UnsafePointer<CChar>?,
-    _ codes: UnsafePointer<Int32>?
-) -> Int64 {
-    let text = name.map { String(cString: $0) } ?? ""
-    guard payload != 0,
-        let pointer = UnsafeMutableRawPointer(
-            bitPattern: UInt(bitPattern: Int(truncatingIfNeeded: payload)))
-    else { return _piniMakeError(text, isCancel: false, code: base) }
-    let tag = pointer.load(fromByteOffset: 24, as: Int32.self)
-    let code = codes.map { $0[Int(tag)] } ?? (base | tag)
-    return _piniMakeError(text, isCancel: false, code: code)
-}
-
-/// `err(非枚举错误值)` —— 载体没有 tag 槽，码就是编译器给的基址。消息留空：类型名不进 ABI。
-@_cdecl("pini_error_with_code")
-public func pini_error_with_code(_ code: Int32) -> Int64 {
-    _piniMakeError("", isCancel: false, code: code)
-}
-
-/// 错误对象上的码：导出桩据它回填状态码。无载荷答 `0`。
+/// 错误箱上的码：标签按基址加，或按静态码表查。无箱答 `0`。
 @_cdecl("pini_error_code")
-public func pini_error_code(_ word: Int64) -> Int32 {
-    guard let box = _piniErrorBox(word) else { return 0 }
-    return box.code
+public func pini_error_code(
+    _ box: UnsafeMutableRawPointer?, _ codes: UnsafePointer<Int32>?, _ base: Int32
+) -> Int32 {
+    guard let box else { return 0 }
+    let tag = box.load(fromByteOffset: 24, as: Int32.self)
+    if let codes { return codes[Int(tag)] }
+    return base + tag
 }
 
 /// `calc_strerror` 的三个固定答案。进程期常驻：C 侧拿到的是静态地址， 行不通  不归调用方释放。
@@ -2969,20 +2926,13 @@ public func pini_error_lookup(
     return nil
 }
 
-/// `isCancel(e)` —— err 字是不是取消类。无载荷（字为 0）答 `0`。
-@_cdecl("pini_error_is_cancel")
-public func pini_error_is_cancel(_ word: Int64) -> Int32 {
-    guard let box = _piniErrorBox(word) else { return 0 }
-    return box.isCancel ? 1 : 0
-}
-
-/// `e.message` / `print(e)` —— err 字的消息。
-/// 返回的是错误对象内部的 C 串， 行不通  调用方不得释放；指针在对象存活期（= 进程期）内稳定。
-/// 无载荷（字为 0）答空串。
+/// `e.message` / `print(e)` —— 错误箱的消息载荷。
+/// 返回的是箱内的只读带头串， 行不通  调用方不得释放；指针在箱存活期内稳定。
+/// 无箱答空串。
 @_cdecl("pini_error_message")
-public func pini_error_message(_ word: Int64) -> UnsafeMutablePointer<CChar>? {
-    guard let box = _piniErrorBox(word) else { return _piniEmptyCString }
-    return box.message
+public func pini_error_message(_ box: UnsafeMutableRawPointer?) -> UnsafeMutablePointer<CChar>? {
+    guard let box else { return _piniEmptyCString }
+    return box.load(fromByteOffset: 32, as: UnsafeMutablePointer<CChar>.self)
 }
 
 /// 无载荷 err 槽的空消息（进程期只读带头串，同样不归调用方释放）。
@@ -3065,7 +3015,7 @@ private func _piniTaskJoinOne(
     if !completed {
         _piniTaskCancelBox(box)
         _piniTaskWaitQuiescent(box)
-        _piniWriteResult(out, tag: 1, ok: 0, err: _piniMakeError(_piniTimeoutText(timeoutMs), isCancel: true, code: 2))
+        _piniWriteResult(out, tag: 1, ok: 0, err: _piniErrorWord(_piniTimeoutText(timeoutMs), isCancel: true))
         return 1
     }
     box.cond.lock()
@@ -3077,7 +3027,7 @@ private func _piniTaskJoinOne(
     box.cond.unlock()
     if cancelled {
         _piniTaskWaitQuiescent(box)
-        _piniWriteResult(out, tag: 1, ok: 0, err: _piniMakeError("任务已取消", isCancel: true, code: 2))
+        _piniWriteResult(out, tag: 1, ok: 0, err: _piniErrorWord("任务已取消", isCancel: true))
         return 1
     }
     guard resolved else {
@@ -3397,7 +3347,7 @@ private func _piniJoinAll(
         // 复用单任务 join：它已含「取消 → err(CancelError)」的归一化，这里不重写一遍。
         if _piniTaskJoinOne(box, timeoutMs: nil, out: out) != 0 {
             for rest in boxes.dropFirst(i + 1) { _piniTaskCancelBox(rest) }
-            _piniWriteResult(out, tag: 1, ok: 0, err: _piniMakeError("任务已取消", isCancel: true, code: 2))
+            _piniWriteResult(out, tag: 1, ok: 0, err: _piniErrorWord("任务已取消", isCancel: true))
             return 1
         }
         let tag = out?.load(fromByteOffset: 0, as: Int64.self) ?? 0
@@ -3484,7 +3434,7 @@ public func pini_scope_close(
     // ② 有界：只在 `out` 当前是 `ok` 时翻。已有 err ⇒ 原样保留。
     let currentTag = out.load(fromByteOffset: 0, as: Int64.self)
     guard currentTag == 0 else { return 0 }
-    _piniWriteResult(out, tag: 1, ok: 0, err: _piniMakeError("\(leaked) 个子任务失败", isCancel: false, code: 1))
+    _piniWriteResult(out, tag: 1, ok: 0, err: _piniErrorWord("\(leaked) 个子任务失败", isCancel: false))
     return 0
 }
 

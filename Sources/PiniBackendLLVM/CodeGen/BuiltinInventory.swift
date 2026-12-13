@@ -499,33 +499,7 @@ public enum Builtins {
 
         // MARK: 错误
         BuiltinSpec(
-            symbol: "pini_cancel_error_create", signature: .init(result: "i64", parameters: ["ptr"]),
-            family: .error, lowerings: ["call"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_error_create", signature: .init(result: "i64", parameters: ["ptr"]),
-            family: .error, lowerings: ["call"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_error_is_cancel", signature: .init(result: "i32", parameters: ["i64"]),
-            family: .error, lowerings: ["call"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_error_message", signature: .init(result: "ptr", parameters: ["i64"]),
-            family: .error, lowerings: ["call"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_error_from_enum",
-            signature: .init(result: "i64", parameters: ["i64", "i32", "ptr", "ptr"]),
-            family: .error, lowerings: ["call"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_error_with_code",
-            signature: .init(result: "i64", parameters: ["i32"]),
-            family: .error, lowerings: ["call"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_error_code", signature: .init(result: "i32", parameters: ["i64"]),
+            symbol: "pini_error_message", signature: .init(result: "ptr", parameters: ["ptr"]),
             family: .error, lowerings: ["call"]
         ),
         BuiltinSpec(

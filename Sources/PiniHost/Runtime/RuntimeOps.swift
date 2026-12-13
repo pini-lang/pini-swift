@@ -983,18 +983,20 @@ public enum RuntimeOps {
         } catch RuntimeError.taskCancelled(let reason, _) {
             return errValue(typeName: "CancelError", message: reason, tables: tables)
         } catch let error as RuntimeError {
-            return errValue(typeName: "Error", message: error.message, tables: tables)
+            return errValue(typeName: "ErrorValue", message: error.message, tables: tables)
         } catch {
-            return errValue(typeName: "Error", message: "\(error)", tables: tables)
+            return errValue(typeName: "ErrorValue", message: "\(error)", tables: tables)
         }
     }
 
     /// 错误值：`err(记录)` 形态，记录只有 `message` 一个字段。
     /// `isCancel` 与 `pini.err.message` 都读类型名与这个字段，不读位置。
     static func errValue(typeName: String, message: String, tables: ValueTables) -> Value {
-        let box = tables.makeRecord(
-            typeName: typeName, isObject: false, fields: ["message": .string(message)],
-            fieldNames: ["message"], hasDeinit: false)
+        // 错误值是 `ErrorValue` 枚举：普通 / 取消两用例只差标签，消息在载荷里。
+        let isCancel = typeName == "CancelError"
+        let box: Value = .tagged(
+            tag: isCancel ? 1 : 0, payloads: [.string(message)],
+            name: isCancel ? "cancelled" : "normal")
         return .tagged(tag: 1, payloads: [box], name: "err")
     }
 
@@ -1022,6 +1024,6 @@ public enum RuntimeOps {
     /// 任务族按名应答的名字：要读 `FutureValue`、值表或调度器，进不了纯值表。
     /// 翻译期据它决定发内建调用而不是报缺口；执行器据它分流到对应实现。
     static let taskCallNames: Set<String> = [
-        "Error", "CancelError", "isCancel", "cancel", "joinWithin", "joinAll",
+        "MessageError", "CancelError", "isCancel", "cancel", "joinWithin", "joinAll",
     ]
 }

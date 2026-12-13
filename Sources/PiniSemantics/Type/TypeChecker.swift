@@ -170,7 +170,7 @@ public final class TypeChecker {
 
     /// 并发内建类型：`Future<T, E>` 是 `=>` 函数的返回类型（运行中的并发进程句柄）；
     /// `Result<T, E>` 是错误即数据的和类型，`await` / `wait` 的结果，用例 `ok(v)` / `err(e)`；
-    /// `Error` 是内建错误特征的默认实现类型，`Error("msg")` 快速构造。
+    /// `Error` 是内建特征，`ErrorValue` 实现它；`MessageError` / `CancelError` 是构造入口。
     private func registerConcurrencyBuiltins(loc: SourceLocation, string: TypeAnnotation) {
         let t = TypeAnnotation.simple(name: "T", location: loc)
         let e = TypeAnnotation.simple(name: "E", location: loc)
@@ -194,44 +194,28 @@ public final class TypeChecker {
             ]
         )
 
-        // Error：内建默认错误类型 + 构造函数 Error("msg")
-        typeEnv.defineStruct(name: "Error", fields: [(name: "message", type: string)])
-        typeEnv.defineFunction(
-            name: "Error",
-            params: [string],
-            returns: [.simple(name: "Error", location: loc)]
+        // 错误特征：要求 message()，准入两检（声明行 + 方法集）；实现由标准库的 ErrorValue 提供。
+        let messageSignature = FuncDecl(
+            name: "message",
+            modifiers: [],
+            genericParams: [],
+            params: [],
+            returnTypes: [string],
+            body: nil,
+            location: loc
         )
-        // CancelError：取消专用的错误类型，与业务 Error 并列而独立。
-        // 结构与 Error 相同（message: String），故 `e.message` 在两者上都可读；
-        // 判别靠内建谓词 isCancel(e)，不靠字符串约定。
-        typeEnv.defineStruct(name: cancelErrorTypeName, fields: [(name: "message", type: string)])
-        typeEnv.defineFunction(
-            name: cancelErrorTypeName,
-            params: [string],
-            returns: [.simple(name: cancelErrorTypeName, location: loc)]
-        )
-        typeEnv.defineFunction(
-            name: "isCancel",
-            params: [.simple(name: "Error", location: loc)],
-            returns: [.simple(name: "Bool", location: loc)]
-        )
-
-        // 错误特征：标记式，没有成员。`实现: 错误` 是类型进入错误集的唯一入口，
-        // 消息与错误码由编译器派生，不由特征约束。
         typeEnv.defineTrait(
             name: Self.errorTraitName,
             trait: TraitDecl(
-                name: Self.errorTraitName, genericParams: [], signatures: [], location: loc))
-        // 稳定码：标记式特征，与 `错误` 一样没有成员。实现它表示该 enum 的用例码按「块名-类型名-用例名」散列，
+                name: Self.errorTraitName, genericParams: [], signatures: [messageSignature], location: loc))
+        // 稳定码：标记式特征，没有成员。实现它表示该 enum 的用例码按「块名-类型名-用例名」散列，
         // 不随声明顺序漂移；非 enum 载体没有用例名，固定码仍走扩展块的 `码()`。
         typeEnv.defineTrait(
             name: Self.stableCodeTraitName,
             trait: TraitDecl(
                 name: Self.stableCodeTraitName, genericParams: [], signatures: [], location: loc))
-        typeEnv.markConformance(typeName: "Error", traits: [Self.errorTraitName])
-        typeEnv.markConformance(typeName: cancelErrorTypeName, traits: [Self.errorTraitName])
 
-        // joinAll：[Future<T, E>] → Future<[T], Error>，`await` / `wait` 接 `joinAll([...])` 得 Result<[T], Error>。
+        // joinAll：[Future<T, E>] → Future<[T], Error>，`await` / `wait` 接 `joinAll([...])` 得 Result<[T], ErrorValue>。
         // 形参锚定 `Array<Future<_, _>>`：元素类型由数组字面量按元素推断给出，`_` 只定住
         // Future 的构造子与元数。写成裸 `Array` 会把推断出的 `Array<Future<...>>` 判成不匹配。
         let wildcard = TypeAnnotation.simple(name: "_", location: loc)
@@ -249,14 +233,14 @@ public final class TypeChecker {
                     name: "Future",
                     params: [
                         .simple(name: "Array", location: loc),
-                        .simple(name: "Error", location: loc),
+                        .simple(name: "ErrorValue", location: loc),
                     ],
                     location: loc
                 )
             ]
         )
 
-        // joinWithin：(Future<_, _>, I32) → Result<_, Error>，本身即阻塞 join，故返回 Result 而非 Future。
+        // joinWithin：(Future<_, _>, I32) → Result<_, ErrorValue>，本身即阻塞 join，故返回 Result 而非 Future。
         // 超时归约为 err(CancelError)；载荷类型此刻不可解（无泛型函数推断），用 `_` 通配位锚定构造子与元数。
         typeEnv.defineFunction(
             name: "joinWithin",
@@ -267,7 +251,7 @@ public final class TypeChecker {
             returns: [
                 .generic(
                     name: "Result",
-                    params: [wildcard, .simple(name: "Error", location: loc)],
+                    params: [wildcard, .simple(name: "ErrorValue", location: loc)],
                     location: loc
                 )
             ]
@@ -334,8 +318,7 @@ public final class TypeChecker {
         }
     }
 
-    /// 取消专用错误类型名（与 Interpreter.builtinCancelErrorTypeName 对齐）。
-    private let cancelErrorTypeName = "CancelError"
+    /// 取消态构造入口名：产 ErrorValue，不另立类型。
 
     /// 异步函数签名的返回归一：源码 `func f() => (T,)` 在类型层记为 `Future<T, Error>`。
     /// 同步函数原样返回其声明的返回类型。
@@ -350,7 +333,7 @@ public final class TypeChecker {
         f.isAsync ? [] : f.returnLabels
     }
 
-    /// `=>` 函数**体内 return 的期望类型**为 `Result<T, Error>`（`return ok(v)` / `return err(e)`）。
+    /// `=>` 函数**体内 return 的期望类型**为 `Result<T, ErrorValue>`（`return ok(v)` / `return err(e)`）。
     /// `=> ()`（无返回值的并发进程）返回空数组，沿用现有 void 放行路径。
     private static func bodyReturns(of f: FuncDecl) -> [TypeAnnotation] {
         guard f.isAsync, !f.returnTypes.isEmpty else { return f.returnTypes }
@@ -358,7 +341,7 @@ public final class TypeChecker {
     }
 
     private static func asyncPayloadAndError(of f: FuncDecl) -> [TypeAnnotation] {
-        let errorType = TypeAnnotation.simple(name: "Error", location: f.location)
+        let errorType = TypeAnnotation.simple(name: "ErrorValue", location: f.location)
         let payload: TypeAnnotation
         if f.returnTypes.count == 1 {
             payload = f.returnTypes[0]
@@ -406,7 +389,7 @@ public final class TypeChecker {
         exportCForeignNames = []
         cSurfaceCount = 0
         cSurfaceFile = nil
-        errorTypes = ["Error", cancelErrorTypeName]
+        errorTypes = []
         for decl in declarations {
             switch decl {
             case .funcDecl(let f): exportCFunctions[f.name] = f
@@ -423,13 +406,13 @@ public final class TypeChecker {
         }
     }
 
-    /// 特征列表里出现 `错误` 即入错误集。标记式特征没有成员，故判据只有这一条。
+    /// 特征列表里出现 `Error` 即入错误集；方法集由声明校验另判。
     private func collectErrorType(name: String, traits: [String]) {
         if traits.contains(Self.errorTraitName) { errorTypes.insert(name) }
     }
 
-    /// 内置错误特征的名字。标记式：没有成员，`实现:` 即入错误集。
-    public static let errorTraitName = "错误"
+    /// 内置错误特征的名字：要求 message()，`实现:` 行 + 方法集两检后入错误集。
+    public static let errorTraitName = "Error"
     /// 稳定码特征的名字。标记式：只有它出现在 enum 的 `实现:` 里，用例码才走名字散列。
     public static let stableCodeTraitName = "稳定码"
 
@@ -1227,14 +1210,14 @@ public final class TypeChecker {
         guard traits.contains(Self.errorTraitName) else {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "`稳定码` 只对错误类型有意义：`实现:` 里同时写 `错误`",
+                    reason: "`稳定码` 只对错误类型有意义：`实现:` 里同时写 `Error`",
                     location: location))
             return
         }
     }
 
     /// 类型可接受性：结构等价优先，其次允许「枚举变体 → 联合类型」（`圆` 之于 `形状`），
-    /// 泛型枚举特化（`Result<I32, Error>`）的用例名 `ok`/`err` 同样可赋值，实参精度另由下推路径校验。
+    /// 泛型枚举特化（`Result<I32, ErrorValue>`）的用例名 `ok`/`err` 同样可赋值，实参精度另由下推路径校验。
     /// 裸名 case 记录：期望类型命中候选则记静态决议供运行期查表，歧义未解析则报「需限定形式」。
     private func noteBareCaseOutcome(_ expr: Expression, actual: TypeAnnotation, location: SourceLocation) throws {
         let bareName: String?
@@ -1366,15 +1349,6 @@ public final class TypeChecker {
             let parent = typeEnv.parentEnum(of: aName)
             if case .simple(let eName, _) = expected, parent == eName { return true }
             if case .generic(let eName, _, _) = expected, parent == eName { return true }
-            // CancelError 是「取消」的独立类型，但在期望 Error 的位置（`err(e)` 载荷、`Result<T, Error>`
-            // 的错误分量）视为可赋值，等价于 Error 的内建子类型。类型层还没有 trait 子类型，
-            // 故靠这张白名单；有能力时该由 conformance 取代。
-            if aName == cancelErrorTypeName,
-                case .simple(let eName, _) = expected,
-                eName == "Error"
-            {
-                return true
-            }
         }
         return false
     }
@@ -1454,6 +1428,12 @@ public final class TypeChecker {
         let location: SourceLocation
 
         switch expr {
+        case .call(.dotCaseRef(let n, _), let arguments, let loc):
+            // 点号构造（成员意图）：不经局部环境——前导点已声明成员归属，
+            // 无同名变量遮蔽问题（与裸名构造的遮蔽守卫相反）。
+            caseName = n
+            args = arguments
+            location = loc
         case .call(let callee, let arguments, let loc):
             guard case .identifier(let n, _) = callee else { return false }
             caseName = n
@@ -1463,12 +1443,6 @@ public final class TypeChecker {
             // 无关联值用例仅当其确为枚举用例、且当前作用域没有同名变量遮蔽时才走此路径
             guard typeEnv.lookupVariable(name: n) == nil else { return false }
             caseName = n
-            location = loc
-        case .call(.dotCaseRef(let n, _), let arguments, let loc):
-            // 点号构造（成员意图）：不经局部环境——前导点已声明成员归属，
-            // 无同名变量遮蔽问题（与裸名构造的遮蔽守卫相反）。
-            caseName = n
-            args = arguments
             location = loc
         case .dotCaseRef(let n, let loc):
             caseName = n
@@ -2498,7 +2472,7 @@ public final class TypeChecker {
         if !funcDecl.returnTypes.isEmpty {
             // 返回类型按可赋值口径比对（与变量初始化、字段写同一把尺）：结构等价之外还收同族加宽，
             // 返回 `I32` 值给 `I64` 返回位因此成立。void 已由 `!isEmpty` 守卫跳过；
-            // `=>` 函数体内 return 的期望类型为 Result<T, Error>（错误即数据）。
+            // `=>` 函数体内 return 的期望类型为 Result<T, ErrorValue>（错误即数据）。
             let expected = TypeChecker.bodyReturns(of: funcDecl)
 
             var findings: [ReturnFinding] = []
@@ -2577,10 +2551,14 @@ public final class TypeChecker {
         case .scopedBlock(_, let body, _):
             return bodyDeliversValue(body)
         case .expressionStmt(let expr, _):
+            // `panic(消息)` 是无条件出口，等同于 return 之后不可达；尾位与否都算交出值。
+            if isPanicCall(expr) { return true }
             // 尾位才是返回值；`print(...)` 这类 void 调用交出的是 ()，仍算缺口。
             return isTrailing && !isVoidCall(expr)
         case .passStatement:
             return isTrailing
+        case .unreachableStatement:
+            return true
         default:
             return false
         }
@@ -2617,7 +2595,7 @@ public final class TypeChecker {
     )
 
     /// 为单个 match case 推入作用域、注入模式绑定变量（取自用例关联参数类型），执行闭包后弹出；
-    /// 「语句检查」与「return 收集」复用。`subjectType` 为泛型枚举特化类型（如 `Result<I32, Error>`）
+    /// 「语句检查」与「return 收集」复用。`subjectType` 为泛型枚举特化类型（如 `Result<I32, ErrorValue>`）
     /// 时用其类型实参特化关联参数，使 `case ok(v)` 的 `v` 精确为 `I32`；为空或非泛型走原路径。
     private func withMatchCaseBindings(
         _ c: MatchCase,
@@ -2990,6 +2968,8 @@ public final class TypeChecker {
         case .breakStatement, .continueStatement:
             break
         case .passStatement(_):
+            break
+        case .unreachableStatement(_):
             break
         case .captureStatement(_):
             break
@@ -3666,6 +3646,18 @@ public final class TypeChecker {
             return isVoidCallee(callee)
         case .unsafe(let operand, _):
             return isVoidCall(operand)
+        default:
+            return false
+        }
+    }
+
+    /// 无条件陷阱调用：`panic(消息)`。它不返回，故算作出口。
+    private func isPanicCall(_ expression: Expression) -> Bool {
+        switch expression {
+        case .call(.identifier(let name, _), _, _):
+            return name == "panic"
+        case .unsafe(let operand, _):
+            return isPanicCall(operand)
         default:
             return false
         }

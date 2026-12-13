@@ -422,7 +422,7 @@ private struct Walker {
             }
             walk(operand, at: location)
             // 错误变量登记在当前帧：发射层在分派前就把它写进作用域，handler 与后续语句都看得见。
-            declare(errorVar, .i64)
+            declare(errorVar, type.resultErrorType ?? .i64)
             walk(handler, at: location)
             if let okTarget, lookup(okTarget) == nil {
                 report(.undeclaredTarget, "try 的 ok 目标 '\(okTarget)' 不可见", at: location)
@@ -538,13 +538,13 @@ private struct Walker {
                 walk(matchCase: matchCase, payloadTypes: [wrapped], at: location)
             }
 
-        case .result(let ok):
-            // 分派面与发射层同规：ok 取载荷槽 1（ok 类型），err 取槽 2（类型擦除的错误字）。
+        case .result(let ok, let error):
+            // 分派面与发射层同规：ok 取载荷槽 1，err 取错误槽 2，两侧都按自己的类型绑定。
             for matchCase in cases {
                 let bindingType: IRType?
                 switch matchCase.caseName {
                 case "ok": bindingType = ok
-                case "err": bindingType = .i64
+                case "err": bindingType = error
                 case "_": bindingType = nil
                 default:
                     report(
@@ -678,7 +678,7 @@ private struct Walker {
         case .printMulti(let arguments):
             for argument in arguments { walk(argument, at: location) }
 
-        case .resultConstruct(_, let payload, _, _, _, let type):
+        case .resultConstruct(_, let payload, let type):
             if type.resultOkType == nil {
                 report(.nodeShape, "ok/err 构造成员的 type 是 \(type.display)，不是 Result", at: location)
             }
@@ -879,13 +879,13 @@ private struct Walker {
                             "Optional 的载荷是 \(wrapped.display)，节点写 \(type.display)",
                             at: location)
                     }
-                case .result(let ok):
+                case .result(let ok, let error):
                     if caseName == "ok" {
                         if !type.isAssignable(to: ok) {
                             report(.typeMismatch, "ok 载荷是 \(ok.display)，节点写 \(type.display)", at: location)
                         }
                     } else if caseName == "err" {
-                        if type != .i64 {
+                        if !type.isAssignable(to: error) {
                             report(
                                 .typeMismatch,
                                 "错误载荷是类型擦除后的 i64，节点写 \(type.display)",
@@ -1034,6 +1034,8 @@ private struct Walker {
         case .assertCall(let condition, let message):
             walk(condition, at: location)
             if let message { walk(message, at: location) }
+        case .panicCall(let message):
+            walk(message, at: location)
 
         case .fileWrite(let path, let content), .fileAppend(let path, let content),
             .fileTryWrite(let path, let content), .fileTryAppend(let path, let content):
@@ -1186,7 +1188,7 @@ private struct Walker {
                             "等待站点的 ok 载荷是 \(settled.display)，句柄携带的是 \(ok.display)",
                             at: location)
                     }
-                case .result(let ok):
+                case .result(let ok, let error):
                     // 已在结算值上等待（`wait joinAll(...)` 这类）：发射层原样透传，故站点类型要与它一致。
                     if form == .awaits {
                         report(
@@ -1197,6 +1199,11 @@ private struct Walker {
                         report(
                             .joinShape,
                             "等待站点的 ok 载荷是 \(settled.display)，操数携带的是 \(ok.display)",
+                            at: location)
+                    } else if let settled = type.resultErrorType, !error.isAssignable(to: settled) {
+                        report(
+                            .joinShape,
+                            "等待站点的错误位是 \(settled.display)，操数携带的是 \(error.display)",
                             at: location)
                     }
                 default:
@@ -1295,7 +1302,7 @@ extension IRType {
         case .boolean: return "Boolean"
         case .string: return "String"
         case .char: return "Char"
-        case .result(let ok): return "Result<\(ok.display)>"
+        case .result(let ok, let error): return "Result<\(ok.display), \(error.display)>"
         case .future(let ok): return "Future<\(ok.display)>"
         case .array(let element): return "Array<\(element.display)>"
         case .optional(let wrapped): return "Optional<\(wrapped.display)>"

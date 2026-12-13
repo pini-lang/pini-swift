@@ -11,7 +11,7 @@ public enum BuiltinSurface {
         "tempByteToInt", "tempIntToByte",
     ]
 
-    /// 普通调用能承载的并发内建：`sleep` 阻塞，`Error` / `CancelError` 造值。
+    /// 普通调用能承载的并发内建：`sleep` 阻塞；错误构造与取消判定已退标准库。
     /// 处理 `Future` 的名字不在内：IR 还表示不了它，白名单与表同进同退。
-    public static let synchronousConcurrency: Set<String> = ["sleep", "Error", "CancelError"]
+    public static let synchronousConcurrency: Set<String> = ["sleep"]
 }

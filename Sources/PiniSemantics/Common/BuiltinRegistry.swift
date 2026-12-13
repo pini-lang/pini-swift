@@ -91,17 +91,18 @@ public enum BuiltinRegistry {
         BuiltinDecl(
             name: "assert", group: .value, paramNames: ["条件", "消息"],
             params: [t("Bool"), t("String")], returns: [], isVariadic: true),
-        // ok/err/Error/CancelError：Result/错误构造器，专属路径
-        // （registerEnumCaseConstructor / registerConcurrencyBuiltins）登记
+        // 无条件陷阱：消息必填；生产构建终止进程，测试降载登记失败。
+        BuiltinDecl(
+            name: "panic", group: .value, paramNames: ["消息"],
+            params: [t("String")], returns: []),
+        // ok/err：Result 构造器，专属路径 registerEnumCaseConstructor 登记。
         BuiltinDecl(name: "ok", group: .value, paramNames: ["value"], definesRuntimeValue: false),
         BuiltinDecl(name: "err", group: .value, paramNames: ["value"], definesRuntimeValue: false),
-        BuiltinDecl(name: "Error", group: .value, paramNames: ["message"], definesRuntimeValue: false),
         // F64 值构造——没有它整型表达式无法参与浮点算术（E5-003 混合算术拒绝）。
         // 最小面：int→float、float 原样；字符串解析不在其列。
         BuiltinDecl(
             name: "F64", group: .value, paramNames: ["value"],
             params: [t("Any")], returns: [t("F64")]),
-        BuiltinDecl(name: "CancelError", group: .value, paramNames: ["message"], definesRuntimeValue: false),
         // 同步原语构造：锁无形参；原子各收一个初值。运行时值由专属路径定义，本表只登记名字与签名。
         // `AtomicI64` 用 I64 形参，故与 `AtomicI32` 不能共用一个条目 —— 类型不该在那里被放宽。
         BuiltinDecl(
@@ -224,7 +225,7 @@ public enum BuiltinRegistry {
             returns: [
                 .generic(
                     name: "Result",
-                    params: [t("String"), t("Error")],
+                    params: [t("String"), t("ErrorValue")],
                     location: builtinLocation)
             ],
             definesRuntimeValue: false),
@@ -236,7 +237,7 @@ public enum BuiltinRegistry {
                     name: "Result",
                     params: [
                         .tuple(labels: [], elements: [], location: builtinLocation),
-                        t("Error"),
+                        t("ErrorValue"),
                     ],
                     location: builtinLocation)
             ],
@@ -249,7 +250,7 @@ public enum BuiltinRegistry {
                     name: "Result",
                     params: [
                         .tuple(labels: [], elements: [], location: builtinLocation),
-                        t("Error"),
+                        t("ErrorValue"),
                     ],
                     location: builtinLocation)
             ],
@@ -282,9 +283,8 @@ public enum BuiltinRegistry {
         BuiltinDecl(
             name: "sleep", group: .concurrency, paramNames: ["ms"],
             params: [t("I32")], returns: []),
-        // isCancel/joinAll/joinWithin：类型签名带泛型/通配位，由
+        // joinAll/joinWithin：类型签名带泛型/通配位，由
         // registerConcurrencyBuiltins 专属路径登记，本表只记名与组
-        BuiltinDecl(name: "isCancel", group: .concurrency, paramNames: ["e"], definesRuntimeValue: false),
         BuiltinDecl(name: "joinAll", group: .concurrency, paramNames: ["futures"], definesRuntimeValue: false),
         BuiltinDecl(name: "joinWithin", group: .concurrency, paramNames: ["future", "ms"], definesRuntimeValue: false),
 

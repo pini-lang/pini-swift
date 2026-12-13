@@ -38,6 +38,8 @@ public enum RuntimeError: Error, CustomStringConvertible {
     case matchNotExhaustive(value: String, location: SourceLocation)
     /// `assert` 内建的条件为 false 时抛出；测试运行器捕获它并记为测试失败。
     case assertionFailed(message: String, location: SourceLocation)
+    /// `panic(消息)`：无条件陷阱。生产运行终止；测试运行器逐用例捕获，记为失败后继续下一个用例。
+    case panic(message: String, location: SourceLocation)
     /// 原生函数实参个数与签名不符（`load` / `store` / `malloc` 等）。
     case argumentCountMismatch(name: String, expected: Int, got: Int, location: SourceLocation)
     /// `[名称|foreign]` 声明的 C 函数不在原生函数表里（未预注册）。
@@ -93,6 +95,8 @@ public enum RuntimeError: Error, CustomStringConvertible {
             return "match 未穷尽: 值 '\(value)' 未匹配任何 case 且无 default/通配子块兜底 at \(loc)"
         case .assertionFailed(let message, let loc):
             return "断言失败: \(message) at \(loc)"
+        case .panic(let message, let loc):
+            return "panic: \(message) at \(loc)"
         case .argumentCountMismatch(let name, let expected, let got, let loc):
             return "原生函数 \(name) 参数数量不匹配: 期望 \(expected), 得到 \(got) at \(loc)"
         case .undefinedNativeFunction(let name, let available, let loc):
@@ -139,6 +143,8 @@ public enum RuntimeError: Error, CustomStringConvertible {
             return .matchNotExhaustive(value: value, location: location)
         case .assertionFailed(let message, _):
             return .assertionFailed(message: message, location: location)
+        case .panic(let message, _):
+            return .panic(message: message, location: location)
         case .argumentCountMismatch(let name, let expected, let got, _):
             return .argumentCountMismatch(name: name, expected: expected, got: got, location: location)
         case .undefinedNativeFunction(let name, let available, _):
@@ -163,7 +169,7 @@ public enum RuntimeError: Error, CustomStringConvertible {
             .entryMainMismatch(_, _, let loc), .notCallable(let loc),
             .arityMismatch(_, _, let loc), .inaccessibleField(_, _, let loc),
             .taskCancelled(_, let loc), .matchNotExhaustive(_, let loc),
-            .assertionFailed(_, let loc), .argumentCountMismatch(_, _, _, let loc),
+            .assertionFailed(_, let loc), .panic(_, let loc), .argumentCountMismatch(_, _, _, let loc),
             .undefinedNativeFunction(_, _, let loc), .libraryNotFound(_, _, let loc),
             .symbolNotFound(_, _, let loc), .variadicCallUnsupported(_, let loc),
             .stringHandleCallUnsupported(_, let loc):

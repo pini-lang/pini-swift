@@ -49,7 +49,7 @@
 | `boolean` | 布尔 | 一位或一字节，由后端定 |
 | `string` | 字节串值 | 指针 |
 | `char` | **一个字素簇**（用户感知的「一个字符」），不是码点、不是字节；表示与 `string` 同构，「恰含一个字素」由类型系统承担 | 与 `string` 同拼写，零新 ABI |
-| `result(ok:)` | `Result<ok, E>`；**错误槽类型擦除** | 三槽 `{ tag, ok, err }`，槽序是布局约定 |
+| `result(ok:error:)` | `Result<ok, E>`；错误槽就是 `E` 的类型 | 三槽 `{ tag, ok, err }`，槽序是布局约定 |
 | `future(ok:)` | `Future<ok, E>`：运行中的任务句柄。与 `result` 不可互换 —— 后者是已结算的值，本条是未结算的句柄。**一次等待、结果恰一次**是语义 | 不透明句柄 |
 | `array(element:)` | 有序、可重复、值语义集合 | 不透明句柄（`pini_array_*` 族） |
 | `optional(wrapped:)` | 有 / 无二态容器 | 带 tag 的按值聚合；tag 0 = some、1 = none 是布局约定 |
@@ -87,7 +87,7 @@
 注意 **形参是共享**（被调方改形参、调用方看得见）—— 这是已裁定的可观察行为，与「绑定即拷贝」
 并存：拷贝只发生在上表四处，不在形参入口。也正因它是可观察行为，写时复制被排除。
 
-## 2. 表达式节点（62 条）
+## 2. 表达式节点（63 条）
 
 ### 2.1 标量常量
 
@@ -122,7 +122,7 @@
 
 | # | 节点 | 语义 | 注记 |
 |---|---|---|---|
-| 15 | `resultConstruct(isOk:payload:type:)` | `ok(v)` / `err(e)` 构造；错误载荷类型擦除为一个机器字 | 该字是运行时错误对象的句柄位型，只有构造与读取两组入口；字为 0 表示无载荷，读作空消息、非取消。构造侧 IR 类型是 `i64`，不是名义类型 |
+| 15 | `resultConstruct(isOk:payload:type:)` | `ok(v)` / `err(e)` 构造；载荷按 `type` 的 T / E 自身拼写入槽 | 错误值都是名义枚举，槽里是箱指针；`Result<T, I32>` 这类普通和类型按 `E` 的实际映射出槽 |
 | 16 | `optionalConstruct(isSome:payload:type:)` | `Optional` 构造：`isSome=false` 为 `none`；`true` 携带载荷 | 切片语法的开放边界到达时为 `none` |
 | 17 | `optionalGet(container:index:type:)` | 宽容读 `container.get(i)`：越界得 `none`，界内得 `some(v)` | 越界返回 `none` 是语义；边界检查方式是约定 |
 
@@ -229,7 +229,7 @@
 | # | 节点 | 语义 | 注记 |
 |---|---|---|---|
 | 57 | `enumTagGet(value:)` | 读带标签值的判别式，结果为 `i32`：枚举答构造时写下的标签，`Optional` 答 `some` / `none`，`Result` 答 `ok` / `err` | `value` 必属这三族之一，其余类型在验证期报形状错。槽位见 §6 |
-| 58 | `enumPayloadGet(value:caseName:index:type:)` | 读该值当前用例的第 `index` 个关联值；`caseName` 是调用方匹配到的用例，`type` 是载荷的静态类型 | 用例名与运行时标签不符即读错了用例，验证期按声明核对载荷数与类型。`Optional` 与 `Result` 各只有一个关联值，序号都是 0，区别只在错误一侧的载荷是类型擦除后的机器字 |
+| 58 | `enumPayloadGet(value:caseName:index:type:)` | 读该值当前用例的第 `index` 个关联值；`caseName` 是调用方匹配到的用例，`type` 是载荷的静态类型 | 用例名与运行时标签不符即读错了用例，验证期按声明核对载荷数与类型。`Optional` 与 `Result` 各只有一个关联值，序号都是 0；错误一侧的载荷类型是 `E` 本身 |
 
 ### 2.17 弱引用
 
@@ -245,6 +245,12 @@
 | 61 | `unownedRefConstruct(target:type:)` | 创建指向对象的无主引用，不增加计数、不登记旁表 | `type` 是 `unownedRef(T)`；目标必须是对象，验证期核对 |
 | 62 | `unownedRefValue(handle:type:)` | 解引用：取出指向的对象，不做存活检查 | `type` 是 `T`；对象已销毁时读取是未定义行为，读侧不补偿 |
 
+### 2.19 陷阱
+
+| # | 节点 | 语义 | 注记 |
+|---|---|---|---|
+| 63 | `panicCall(message:)` | 无条件陷阱：消息求值后终止；与 `assertCall` 共用发射路径 | 测试降载登记本用例失败并退出该用例；生产构建不返回，不跑 `defer` / `deinit` |
+
 ## 3. 语句节点（18 条）
 
 | # | 节点 | 语义 | 注记 |
@@ -257,7 +263,7 @@
 | 6 | `returnStmt(value:adopt:)` | 返回值；`nil` 表示空返回；`adopt` 是返回值的接收动作 | — |
 | 7 | `exprStmt(IRExpr)` | 表达式求值并丢弃结果 | — |
 | 8 | `deferStmt(body:)` | 语句块离开作用域时按 LIFO 执行，含每轮循环结束 | 与局部释放共栈，次序见 7.4；与 `break` / `return` 的交互尚无门控面 |
-| 9 | `tryStmt(operand:errorVar:handler:okTarget:type:)` | `try e else err: ...`；操作数为 `result(ok:)`；错误路径把类型擦除的错误字绑定到 `errorVar` 并运行 handler；表达式位把 ok 载荷存入 `okTarget` | `okTarget` 为 `nil` 表示语句位 |
+| 9 | `tryStmt(operand:errorVar:handler:okTarget:type:)` | `try e else err: ...`；操作数为 `result(ok:error:)`；错误路径把错误值按 `E` 的类型绑定到 `errorVar` 并运行 handler；表达式位把 ok 载荷存入 `okTarget` | `okTarget` 为 `nil` 表示语句位 |
 | 10 | `subscriptStore(container:index:value:elementType:adopt:)` | 下标写 `c[i] = v`；可嵌套；复合赋值降级为读改写 | 越界写报错，不得经赋值扩容 |
 | 11 | `breakStmt(depth:)` | 跳出第 `depth` 个可中断帧；帧 = 循环 + 带标签的 `if` | 目标不可解析时降级为 `panicStmt`，fail-loud |
 | 12 | `continueStmt(depth:)` | 继续第 `depth` 个帧 | 目标只能是循环帧，不能是 `if` 帧 |
@@ -391,7 +397,7 @@ IR 自己从未检查过」的事实逐条核出，以 `E6-011` 报告并附源�
 | 名义箱头 | 四槽，依次为强计数 · 弱计数 · 类型标识 · 弱引用旁表 |
 | 名义字段 | 第 i 个字段（按声明序，从 0 起）落在第 4 + i 槽 |
 | 枚举 | 用例标签在第 4 槽；载荷从第 5 槽起，按该用例关联值的声明序 |
-| `Result` | 三槽：标签 · ok 载荷 · 错误字 |
+| `Result` | 三槽：标签 · ok 载荷 · 错误载荷（`E` 的类型） |
 | `Optional` | 两槽：标签 · 载荷 |
 
 三族名义箱（结构体 · 对象 · 枚举）共用一个头，故字段与标签的槽位基准只有一个数；改头只改这一处，

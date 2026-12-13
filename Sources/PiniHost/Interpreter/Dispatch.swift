@@ -182,30 +182,13 @@ final class Dispatch {
         case .record:
             if let message = tables.fields(of: value)?["message"] { return message }
             return .string(RuntimeOps.stringifyValue(value, tables: tables))
-        case .tagged(_, let payloads, _):
+        // 两来源同一条消息面：运行时自产的错误装箱成带标签值，用户构造的是标准库枚举，都取首个载荷。
+        case .tagged(_, let payloads, _), .enumValue(_, _, let payloads):
             guard let payload = payloads.first else { return .string("") }
             return errorMessage(payload, tables: tables)
         default:
             return .string(RuntimeOps.stringifyValue(value, tables: tables))
         }
-    }
-
-    /// `Error("消息")` / `CancelError("消息")`：两者结构相同，只靠类型名区分。
-    /// 进 `isCancel` 与 `pini.err.message` 都读这个类型名，不读载荷。
-    func builtinErrorValue(_ name: String, _ args: [Value]) throws -> Value {
-        let text: String
-        if let first = args.first, case .string(let message) = first {
-            text = message
-        } else if args.isEmpty {
-            text = ""
-        } else {
-            throw RuntimeError.typeMismatch(
-                expected: "String", got: RuntimeOps.describeValueKind(args[0]),
-                location: RuntimeOps.taskLocation)
-        }
-        return tables.makeRecord(
-            typeName: name, isObject: false, fields: ["message": .string(text)],
-            fieldNames: ["message"], hasDeinit: false)
     }
 
     /// `cancel(句柄)`：标记取消并唤醒等待者，子任务随之向下传播。
@@ -238,9 +221,9 @@ final class Dispatch {
             return .tagged(tag: 0, payloads: [value], name: "ok")
         } catch let error as RuntimeError {
             return RuntimeOps.errValue(
-                typeName: "Error", message: error.message, tables: tables)
+                typeName: "ErrorValue", message: error.message, tables: tables)
         } catch {
-            return RuntimeOps.errValue(typeName: "Error", message: "\(error)", tables: tables)
+            return RuntimeOps.errValue(typeName: "ErrorValue", message: "\(error)", tables: tables)
         }
     }
 
@@ -570,7 +553,7 @@ final class Dispatch {
                 slots.write(
                     base + slot,
                     RuntimeOps.errValue(
-                        typeName: "Error", message: failure.message, tables: tables))
+                        typeName: "ErrorValue", message: failure.message, tables: tables))
             }
         case .fileTryWrite(let slot, let path, let content):
             let target = try stringText(slots.read(base + path))
@@ -624,6 +607,9 @@ final class Dispatch {
                 throw RuntimeError.assertionFailed(
                     message: text, location: IRExecutor.noLocation)
             }
+        case .panicCall(let message):
+            let text = RuntimeOps.stringifyValue(slots.read(base + message), tables: tables)
+            throw RuntimeError.panic(message: text, location: IRExecutor.noLocation)
         case .returnValue(let slot, let adopt):
             try doReturn(
                 value: slot < 0 ? .null : slots.read(base + slot), adopt: adopt,
@@ -956,12 +942,6 @@ final class Dispatch {
                 builtin = { [tables] args in
                     Dispatch.errorMessage(args.first ?? .null, tables: tables)
                 }
-            } else if name == "Error" || name == "CancelError" {
-                builtin = { [unowned self] args in try self.builtinErrorValue(name, args) }
-            } else if name == "isCancel" {
-                builtin = { [tables] args in
-                    .bool(tables.typeName(of: args.first ?? .null) == "CancelError")
-                }
             } else if name == "cancel" {
                 builtin = { args in try Dispatch.builtinCancel(args) }
             } else if name == "joinWithin" {
@@ -1067,8 +1047,7 @@ final class Dispatch {
                 slots.write(base + patterns[0], items[position])
             }
         case .panic(let message):
-            throw RuntimeError.invalidOperation(
-                reason: message, location: IRExecutor.noLocation)
+            throw RuntimeError.panic(message: message, location: IRExecutor.noLocation)
         case .gap(let message):
             throw RuntimeError.invalidOperation(
                 reason: "解释后端缺口：\(message)", location: IRExecutor.noLocation)
@@ -1125,7 +1104,7 @@ final class Dispatch {
             slots.write(
                 base + slot,
                 RuntimeOps.errValue(
-                    typeName: "Error", message: failure.message, tables: tables))
+                    typeName: "ErrorValue", message: failure.message, tables: tables))
         }
     }
 

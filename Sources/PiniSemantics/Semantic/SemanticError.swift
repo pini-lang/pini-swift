@@ -39,4 +39,7 @@ public enum SemanticError: Error, Equatable {
     /// 生成面认识这个名字却没有产出声明：`pini bind` 跳过了一个宏。
     /// 与未定义名的区别在处置：这里要告诉读者去写 shim，而不是去拼写别的名字。
     case untranslatedForeignMacro(name: String, reason: String, location: SourceLocation)
+    /// 延迟体改变了出口：`return` / `break` / `continue` 让带清理的函数多出一条难追踪的退路。
+    /// `reason` 直接进诊断的「无效语句」理由槽，位置落在该语句上，不落在 `defer` 头。
+    case deferBodyExit(reason: String, location: SourceLocation)
 }

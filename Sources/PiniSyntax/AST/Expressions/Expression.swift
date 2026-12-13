@@ -79,7 +79,7 @@ public indirect enum Expression: Equatable, Sendable {
     case selfTypeKeyword(location: SourceLocation)
     case genericConstruct(typeName: String, typeArgs: [TypeAnnotation], arguments: [CallArgument], location: SourceLocation)
     /// `join` 运算符：由 `await`/`wait` 关键字前缀产生；`<=` 前缀写法不被接受。
-    /// 阻塞当前线程直至操作数 Future 完成，求值为 `Result<T, Error>`（错误即数据，不抛出）。
+    /// 阻塞当前线程直至操作数 Future 完成，求值为 `Result<T, ErrorValue>`（错误即数据，不抛出）。
     /// `form` 记录**是哪个关键字写的** —— 它决定该站点可否让出（见 `JoinForm`）。
     case join(Expression, SourceLocation, JoinForm)
     /// try-else：错误传播的唯一原语，语句位与表达式位双形态（语句位由 Parser 包装为 expressionStmt）。

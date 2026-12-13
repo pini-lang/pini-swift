@@ -167,6 +167,8 @@ public final class IREmitter {
     /// 本模块是否发射过并发面（派发 / 等待 / 剪枝）。三个 `pini_task_*` 的 declare 随之
     /// 条件出现 —— 与 LazyRef / 文件 IO / readLine 同一条契约：**不碰并发面的程序 IR 不变**。
     private var usesTaskRuntime = false
+    /// 整除检查：只在发过除法 / 取模的模块里声明那两个入口。
+    private var usesDivisorCheck = false
     /// 是否发射过容器形参的**份额**保留 —— 只有真要还回时才声明对应的运行时符号。
     private var usesTaskArgRelease = false
     /// 是否调用过 `sleep` —— 它在原语层（按片睡、每片查取消），故落点是运行时符号
@@ -483,6 +485,7 @@ public final class IREmitter {
         usesFileTryAppend = false
         usesReadLine = false
         usesTaskRuntime = false
+        usesDivisorCheck = false
         usesTaskArgRelease = false
         usesSleepShim = false
         usesCharacterShims = false
@@ -604,6 +607,16 @@ public final class IREmitter {
             tail += "@\(Self.testFailedGlobal) = internal global i32 0\n"
             tail += "@\(Self.testMsgGlobal) = internal global ptr null\n"
             tail += "@\(Self.testLocGlobal) = internal global ptr null\n"
+            // 逐用例工具帧：接住陷阱、读消息、归还错误箱。别的段已声明过的符号不再重复声明 ——
+            // clang 对重复 `declare` 按重定义拒绝，不按幂等接受。
+            if !usesTaskRuntime {
+                tail += Builtins.declaration(for: "pini_trap_run")
+            }
+            if !usesErrorShims {
+                tail += Builtins.declaration(for: "pini_error_message")
+            }
+            usesNominalBoxes = true
+            tail += "declare i32 @_pini_trap_caught()\n"
         }
         for def in stringConstantDefs {
             tail += def + "\n"
@@ -671,6 +684,11 @@ public final class IREmitter {
         if usesTaskJoinWithin {
             tail += Builtins.declaration(for: "pini_task_join_within")
         }
+        // 整除检查：除数过这一关，零即陷阱；模块里没除法就不带这两行。
+        if usesDivisorCheck {
+            tail += "declare i32 @_pini_check_divisor_i32(i32)\n"
+            tail += "declare i64 @_pini_check_divisor_i64(i64)\n"
+        }
         if usesTaskJoinAll {
             tail += Builtins.declaration(for: "pini_task_join_all")
         }
@@ -719,16 +737,8 @@ public final class IREmitter {
             tail += Builtins.declaration(for: "pini_module_root")
         }
         if usesErrorShims {
-            // err 槽的字：构造侧两个（业务错误 / 取消错误，只差标志位），读侧两个
-            // （判定取消 / 取消息）。 注意  三个 `i64` 参数都是**句柄位型**， 行不通  不是指针。
-            tail += Builtins.declaration(for: "pini_error_create")
-            tail += Builtins.declaration(for: "pini_cancel_error_create")
-            tail += Builtins.declaration(for: "pini_error_is_cancel")
+            // `print(e)` 只读消息；消息读口保留，构造与取消判定已退标准库。
             tail += Builtins.declaration(for: "pini_error_message")
-            // 枚举错误：把载荷的用例 tag 或上类型基址，得到一个带码的错误对象。
-            tail += Builtins.declaration(for: "pini_error_from_enum")
-            tail += Builtins.declaration(for: "pini_error_with_code")
-            tail += Builtins.declaration(for: "pini_error_code")
             // `calc_strerror` 的查表入口：码表与名字表由发射层按导出面生成，运行时只负责扫。
             tail += Builtins.declaration(for: "pini_error_lookup")
         }
@@ -1031,6 +1041,10 @@ public final class IREmitter {
         d += "define i32 @\(Self.testDriverName)() {\n"
         d += " \(failsSlot) = alloca i32\n"
         d += " store i32 0, ptr \(failsSlot)\n"
+        // 陷阱三槽：每个用例调用前清零；异常长跳后标签格被写成 1，错误箱指针落在第三格。
+        let trapSlots = builder.freshTemp()
+        d += " \(trapSlots) = alloca { i64, i64, i64 }, align 8\n"
+        var wrappers = ""
 
         // 报告首行、各片段与每条测试名字的取址全排在第一个标签之前（入口块里），故支配其后每个块。
         // 挪到分支之后就成「用未支配的值」。首行正文由调用方给：它是「测试文件: <路径>」与
@@ -1071,7 +1085,37 @@ public final class IREmitter {
                 args.append("\(param.type.llvmSpelling) \(value)")
             }
             let retSpelling = test.returnType?.llvmSpelling ?? "void"
-            d += " call \(retSpelling) @\(Self.mangle(test.name))(\(args.joined(separator: ", ")))\n"
+            // 逐用例工具帧：用例体放进包装函数，经 `pini_trap_run` 调；陷阱长跳回驱动器，
+            // 本用例记失败，下一个用例照常开始。生产构建不生成驱动器，故也没有帧。
+            let caseName = "__pini_test_case_\(index)"
+            wrappers += "define internal i32 @\(caseName)() {\n"
+            wrappers += "entry:\n"
+            wrappers += " call \(retSpelling) @\(Self.mangle(test.name))(\(args.joined(separator: ", ")))\n"
+            wrappers += " ret i32 0\n"
+            wrappers += "}\n\n"
+            d += " store { i64, i64, i64 } zeroinitializer, ptr \(trapSlots)\n"
+            d += " call i32 @pini_trap_run(ptr @\(caseName), ptr null, ptr null, ptr \(trapSlots))\n"
+            let trapTag = builder.freshTemp()
+            d += " \(trapTag) = load i64, ptr \(trapSlots)\n"
+            let trapped = builder.freshTemp()
+            d += " \(trapped) = icmp eq i64 \(trapTag), 1\n"
+            let trapLabel = "test.trap.\(builder.freshLabel())"
+            let afterLabel = "test.after.\(builder.freshLabel())"
+            d += " br i1 \(trapped), label %\(trapLabel), label %\(afterLabel)\n"
+            d += "\(trapLabel):\n"
+            let errAt = builder.freshTemp()
+            d += " \(errAt) = getelementptr { i64, i64, i64 }, ptr \(trapSlots), i32 0, i32 2\n"
+            let errBox = builder.freshTemp()
+            d += " \(errBox) = load ptr, ptr \(errAt)\n"
+            let errText = builder.freshTemp()
+            d += " \(errText) = call ptr @pini_error_message(ptr \(errBox))\n"
+            d += " store ptr \(errText), ptr @\(Self.testMsgGlobal)\n"
+            let trapLocation = strPtr(test.sourceFile)
+            d += " store ptr \(trapLocation), ptr @\(Self.testLocGlobal)\n"
+            d += " store i32 1, ptr @\(Self.testFailedGlobal)\n"
+            d += " call i32 @pini_nominal_release(ptr \(errBox))\n"
+            d += " br label %\(afterLabel)\n"
+            d += "\(afterLabel):\n"
 
             let flag = builder.freshTemp()
             let bad = builder.freshTemp()
@@ -1166,7 +1210,7 @@ public final class IREmitter {
         d += " call void @pini_runtime_cleanup()\n"
         d += " ret i32 \(code)\n"
         d += "}\n\n"
-        return d
+        return d + "\n" + wrappers
     }
 
     /// 某类型在测试参数注入下的零值文本（LLVM 常量或已取好的 SSA 名）。
@@ -1797,16 +1841,17 @@ public final class IREmitter {
                     return IRValue(llvmType: spelling, ssaName: value)
                 }
             )
-        case .result(let okType):
-            // Result 判别式：tag 0 = ok、1 = err。ok 载荷在第 1 格、err 载荷在第 2 格
-            // （类型擦除的错误字），故两侧不能像 Optional 的单载荷那样共用一套槽位公式。
-            // 少了这一支，tag 就永远分派不出去，任何臂都不会跑。
+        case .result(let okType, let errorType):
+            // Result 判别式：tag 0 = ok、1 = err。ok 载荷在第 1 格、err 载荷在第 2 格，
+            // 两侧各按自己的类型取；错误槽不再擦成一个机器字。
             let aggregate = scrutineeType.llvmSpelling
             emitTaggedMatch(
                 scrutineeValue: subject, cases: cases, aggregate: aggregate, tagType: "i64",
                 tagFor: { $0.caseName == "ok" ? "0" : "1" },
-                payloadSpelling: { arm, _ in arm.caseName == "ok" ? okType.llvmSpelling : "i64" },
-                payloadType: { arm, _ in arm.caseName == "ok" ? okType : .i64 },
+                payloadSpelling: { arm, _ in
+                    arm.caseName == "ok" ? okType.llvmSpelling : errorType.llvmSpelling
+                },
+                payloadType: { arm, _ in arm.caseName == "ok" ? okType : errorType },
                 loadTag: { [self] base in
                     let value = builder.freshTemp()
                     bodyIR += " \(value) = extractvalue \(aggregate) \(base), 0\n"
@@ -2161,10 +2206,14 @@ public final class IREmitter {
     }
 
     private func emitTry(operand: IRExpr, errorVar: String, handler: IRBlock, okTarget: String?, type: IRType) {
+        guard case .result(_, let errorType) = type else {
+            fatalError("IREmitter: tryStmt type is not a Result (IRLowerer guarantees)")
+        }
         //  注意  错误变量的槽在让出点**之前**声明 —— 若它落在栈上，续跑路径（入口 `switch` →
         // `de6b.resume.k`）**不支配**它，续跑之后读到的就是一块悬垂地址。故与其余局部槽同规：
         // 走 `declareLocalSlot`（可恢复体里 = 帧槽；普通体里 = `alloca`，形状一字未改）。
-        let errSlot = declareLocalSlot(named: freshSlot(for: errorVar), spelling: "i64")
+        let errSlot = declareLocalSlot(
+            named: freshSlot(for: errorVar), spelling: errorType.llvmSpelling)
         scopes[scopes.count - 1][errorVar] = errSlot
 
         //  重要  `try` 位若是可让出的 `await` ⇒ 走让出序列，结果落帧槽再读回。
@@ -2188,7 +2237,12 @@ public final class IREmitter {
         terminated = false
         let errWord = builder.freshTemp()
         bodyIR += " \(errWord) = extractvalue \(aggregate) \(resultValue.ssaName), 2\n"
-        bodyIR += builder.fmtStore(value: errWord, type: "i64", ptr: errSlot) + "\n"
+        // 槽持有一份独立份额：先保留再写。聚合那份由下面逐成员归还抵掉，否则槽里是悬垂指针。
+        let storedErr =
+            errorType.holdsAShare
+            ? retainCounted(IRValue(llvmType: errorType.llvmTag, ssaName: errWord), type: errorType)
+            : IRValue(llvmType: errorType.llvmTag, ssaName: errWord)
+        bodyIR += builder.fmtStore(value: storedErr.ssaName, type: errorType.llvmSpelling, ptr: errSlot) + "\n"
         // 两条路径各还一次临时聚合：错误侧的 ok 槽未选中，逐成员归还时被 `select` 换成零值 ⇒ 空转。
         if ownsResult { releaseAggregateMembers(resultValue, type: type) }
         emitBlock(handler)
@@ -2203,7 +2257,7 @@ public final class IREmitter {
             guard let okSlot = lookupSlot(okTarget) else {
                 fatalError("IREmitter: try ok target '\(okTarget)' undeclared (IRLowerer guarantees the allocation)")
             }
-            guard case .result(let okType) = type else {
+            guard case .result(let okType, _) = type else {
                 fatalError("IREmitter: tryStmt type is not a Result (IRLowerer guarantees)")
             }
             let payload = builder.freshTemp()
@@ -2617,7 +2671,7 @@ public final class IREmitter {
             // `joinWithin(future, ms)` 是三槽 join 的带时限形态：超时归约为取消在运行时做，
             // 调用点只多传一个毫秒值。
             if function == "joinWithin", args.count == 2 {
-                guard let type = returnType, case .result(let okType) = type else {
+                guard let type = returnType, case .result(let okType, _) = type else {
                     fatalError(
                         "IREmitter: joinWithin needs a Result return type (IRLowerer guarantees)")
                 }
@@ -2699,19 +2753,6 @@ public final class IREmitter {
                 releaseCallArguments(args)
                 return IRValue(llvmType: "void", ssaName: "")
             }
-            // 运行时段命名的外呼符号按其 `pini_` 名字调用，declare 由声明段按同一开关发。
-            // `isCancel` 同规：运行时段回 `i32`（0/1），到 `i1` 在这里显式转 —— `call i1`
-            // 对 `declare i32` 在 arm64 上只是碰巧能跑，不是 ABI。
-            if function == "isCancel" {
-                usesErrorShims = true
-                let raw = builder.freshTemp()
-                bodyIR += " \(raw) = call i32 @pini_error_is_cancel(\(argList))\n"
-                let flag = builder.freshTemp()
-                bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
-                releaseCallArguments(args)
-                return IRValue(llvmType: "i1", ssaName: flag)
-            }
-
             let symbolName: String
             if function == "toCString" {
                 usesCStrShim = true
@@ -2746,16 +2787,6 @@ public final class IREmitter {
                 // （一参 String、回**条目名字**数组，排序与错误语义镜像解释器）。
                 usesProcessShims = true
                 symbolName = "pini_list_dir"
-            } else if function == "Error" {
-                // 错误对象构造。err 槽装的是**运行时段对象句柄**（一个 i64 字），
-                //  行不通  不是名义类型指针：`%struct.Error*` 没有类型定义，落成它就是
-                // `use of undefined type`。
-                usesErrorShims = true
-                symbolName = "pini_error_create"
-            } else if function == "CancelError" {
-                // 与 `Error` 只差那个「是取消」标志； 行不通  ABI 上不多传一个参数，而是各一个符号。
-                usesErrorShims = true
-                symbolName = "pini_cancel_error_create"
             } else if function == "cancel" {
                 // `Future.cancel()` 降载成一条普通调用；落点是运行时的取消入口，不是同名外部符号。
                 usesTaskCancel = true
@@ -2804,10 +2835,8 @@ public final class IREmitter {
         case .indirectCall(let callee, let arguments, let returnType):
             return emitIndirectCall(callee: callee, arguments: arguments, returnType: returnType)
 
-        case .resultConstruct(
-            let isOk, let payload, let errorBaseCode, let errorTagged, let errorCodes, let type
-        ):
-            guard case .result(let okType) = type else {
+        case .resultConstruct(let isOk, let payload, let type):
+            guard case .result(let okType, let errorType) = type else {
                 fatalError("IREmitter: resultConstruct type is not a Result (IRLowerer guarantees)")
             }
             let p = emitExpr(payload)
@@ -2815,36 +2844,14 @@ public final class IREmitter {
             let withTag = builder.freshTemp()
             bodyIR += " \(withTag) = insertvalue \(aggregate) undef, i64 \(isOk ? 0 : 1), 0\n"
             let filled = builder.freshTemp()
-            if isOk {
-                // 与 `Optional` 同规：聚合持有一份，临时值那份当场还掉。
-                if okType.holdsAShare {
-                    _ = retainCounted(p, type: okType)
-                    releaseHeldTemporary(p)
-                }
-                bodyIR += " \(filled) = insertvalue \(aggregate) \(withTag), \(builder.printed(p.llvmType)) \(p.ssaName), 1\n"
-            } else {
-                var word = widenToWord(p)
-                // 枚举载荷（含散列档）走 pini_error_from_enum：默认码 = 基址或 tag，散列档查码表。
-                // 非枚举载体没有 tag 槽，码就是基址；固定码 1/2 的载荷已造好盒子，原样入槽。
-                if errorCodes != nil || errorTagged {
-                    if errorBaseCode >= 0x0100 {
-                        usesErrorShims = true
-                        let boxed = builder.freshTemp()
-                        let table = errorCodes.map { errorCodeTablePointer($0) } ?? "null"
-                        bodyIR +=
-                            " \(boxed) = call i64 @pini_error_from_enum(i64 \(word.ssaName),"
-                            + " i32 \(errorBaseCode), ptr null, ptr \(table))\n"
-                        word = IRValue(llvmType: "i64", ssaName: boxed)
-                    }
-                } else if errorBaseCode >= 0x0100 {
-                    usesErrorShims = true
-                    let boxed = builder.freshTemp()
-                    bodyIR +=
-                        " \(boxed) = call i64 @pini_error_with_code(i32 \(errorBaseCode))\n"
-                    word = IRValue(llvmType: "i64", ssaName: boxed)
-                }
-                bodyIR += " \(filled) = insertvalue \(aggregate) \(withTag), i64 \(word.ssaName), 2\n"
+            let slotType = isOk ? okType : errorType
+            if slotType.holdsAShare {
+                _ = retainCounted(p, type: slotType)
+                releaseHeldTemporary(p)
             }
+            bodyIR +=
+                " \(filled) = insertvalue \(aggregate) \(withTag),"
+                + " \(slotType.llvmSpelling) \(p.ssaName), \(isOk ? 1 : 2)\n"
             return IRValue(llvmType: aggregate, ssaName: filled)
 
         case .arrayLiteral(let elements, let type):
@@ -3183,6 +3190,9 @@ public final class IREmitter {
         case .assertCall(let condition, let message):
             return emitAssertCall(condition: condition, message: message)
 
+        case .panicCall(let message):
+            return emitPanicCall(message: message)
+
         case .fileWrite(let path, let content):
             return emitFileWrite(path: path, content: content)
 
@@ -3285,7 +3295,8 @@ public final class IREmitter {
             " \(content) = call ptr @pini_try_read_file(ptr \(pathValue.ssaName), ptr \(errSlot))\n"
         let errorWord = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: errorWord, type: "i64", ptr: errSlot) + "\n"
-        let spelling = IRType.result(ok: .string).llvmSpelling
+        let spelling = IRType.result(
+            ok: .string, error: .enumeration(name: "ErrorValue")).llvmSpelling
         let failed = builder.freshTemp()
         bodyIR += " \(failed) = icmp ne i64 \(errorWord), 0\n"
         let tag = builder.freshTemp()
@@ -3298,9 +3309,11 @@ public final class IREmitter {
         bodyIR += " \(withTag) = insertvalue \(spelling) undef, i64 \(tag), 0\n"
         let withPayload = builder.freshTemp()
         bodyIR += " \(withPayload) = insertvalue \(spelling) \(withTag), ptr \(okPayload), 1\n"
+        let errPtr = builder.freshTemp()
+        bodyIR += " \(errPtr) = inttoptr i64 \(errorWord) to ptr\n"
         let aggregate = builder.freshTemp()
         bodyIR +=
-            " \(aggregate) = insertvalue \(spelling) \(withPayload), i64 \(errorWord), 2\n"
+            " \(aggregate) = insertvalue \(spelling) \(withPayload), ptr \(errPtr), 2\n"
         return IRValue(llvmType: spelling, ssaName: aggregate)
     }
 
@@ -3329,7 +3342,9 @@ public final class IREmitter {
     /// 两个「成功不产生值」的可接住写共用的收尾：`{ i64 tag, {  } ok, i64 err }`。
     /// ok 槽是零宽空结构体，填 `undef` 即可；不编一个字节数当载荷 —— 那只是入参的函数，不是新信息。
     private func emitUnitTryIOResult(errorWord: String) -> IRValue {
-        let spelling = IRType.result(ok: .tuple(labels: [], fieldTypes: [])).llvmSpelling
+        let spelling = IRType.result(
+            ok: .tuple(labels: [], fieldTypes: []),
+            error: .enumeration(name: "ErrorValue")).llvmSpelling
         let failed = builder.freshTemp()
         bodyIR += " \(failed) = icmp ne i64 \(errorWord), 0\n"
         let tag = builder.freshTemp()
@@ -3338,8 +3353,10 @@ public final class IREmitter {
         bodyIR += " \(withTag) = insertvalue \(spelling) undef, i64 \(tag), 0\n"
         let withPayload = builder.freshTemp()
         bodyIR += " \(withPayload) = insertvalue \(spelling) \(withTag), \(emptyTupleSpelling) undef, 1\n"
+        let errPtr = builder.freshTemp()
+        bodyIR += " \(errPtr) = inttoptr i64 \(errorWord) to ptr\n"
         let aggregate = builder.freshTemp()
-        bodyIR += " \(aggregate) = insertvalue \(spelling) \(withPayload), i64 \(errorWord), 2\n"
+        bodyIR += " \(aggregate) = insertvalue \(spelling) \(withPayload), ptr \(errPtr), 2\n"
         return IRValue(llvmType: spelling, ssaName: aggregate)
     }
 
@@ -3373,6 +3390,25 @@ public final class IREmitter {
         let isDigit = builder.freshTemp()
         bodyIR += " \(isDigit) = and i1 \(lowerBound), \(upperBound)\n"
         return IRValue(llvmType: "i1", ssaName: isDigit)
+    }
+
+    /// `panic(message)`：无条件陷阱。测试降载登记本用例失败并退出该用例，下一个照常开始；
+    /// 生产构建走 `pini_panic`，不返回、不跑 defer/deinit（终结指令之后的清理段不属于本块）。
+    private func emitPanicCall(message: IRExpr) -> IRValue {
+        let rendered = emitExpr(message)
+        if let exitLabel = currentTestExitLabel {
+            let position = currentStatementLocation?.reportPosition ?? currentTestSourceFile ?? ""
+            let location = emitStringConstant(position)
+            bodyIR += " store ptr \(location.ssaName), ptr @\(Self.testLocGlobal)\n"
+            bodyIR += " store ptr \(rendered.ssaName), ptr @\(Self.testMsgGlobal)\n"
+            bodyIR += " store i32 1, ptr @\(Self.testFailedGlobal)\n"
+            bodyIR += builder.fmtBr(labelName: exitLabel) + "\n"
+        } else {
+            bodyIR += " call void @pini_panic(ptr \(rendered.ssaName))\n"
+            bodyIR += " unreachable\n"
+            terminated = true
+        }
+        return IRValue(llvmType: "void", ssaName: "")
     }
 
     /// `assert(cond, msg?)`：假支打印消息（缺省用默认文案）后调 noreturn 的 panic；
@@ -3811,12 +3847,29 @@ public final class IREmitter {
             bodyIR += " store \(payload.llvmSpelling) \(value), ptr %out\n"
             bodyIR += " br label %\(doneLabel)\n"
             bodyIR += "\(errLabel):\n"
-            // 失败码从错误对象上取：Error/CancelError 是 1/2，枚举错误是「基址或 tag」。
-            usesErrorShims = true
-            let errWord = builder.freshTemp()
-            bodyIR += " \(errWord) = extractvalue \(resultType) \(result), 2\n"
+            // 失败码在导出边界算：ErrorValue 基址加 tag，用户枚举查码表或基址加 tag。
+            let errPtr = builder.freshTemp()
+            bodyIR += " \(errPtr) = extractvalue \(resultType) \(result), 2\n"
             let errCode = builder.freshTemp()
-            bodyIR += " \(errCode) = call i32 @pini_error_code(i64 \(errWord))\n"
+            if function.errorTagged {
+                let tagPtr = builder.freshTemp()
+                bodyIR +=
+                    builder.fmtGEPByteOffset(name: tagPtr, base: errPtr, offset: "24") + "\n"
+                let tag = builder.freshTemp()
+                bodyIR += builder.fmtLoad(name: tag, type: "i32", ptr: tagPtr) + "\n"
+                if let codes = function.errorCodes {
+                    let table = errorCodeTablePointer(codes)
+                    let at = builder.freshTemp()
+                    bodyIR +=
+                        " \(at) = getelementptr [\(codes.count) x i32], ptr \(table),"
+                        + " i64 0, i64 \(tag)\n"
+                    bodyIR += " \(errCode) = load i32, ptr \(at)\n"
+                } else {
+                    bodyIR += " \(errCode) = add i32 \(function.errorBaseCode), \(tag)\n"
+                }
+            } else {
+                bodyIR += " \(errCode) = add i32 \(function.errorBaseCode), 0\n"
+            }
             bodyIR += " br label %\(doneLabel)\n"
             bodyIR += "\(doneLabel):\n"
             let code = builder.freshTemp()
@@ -5444,7 +5497,19 @@ public final class IREmitter {
             default: instruction = "add"
             }
         }
-        bodyIR += " \(temp) = \(instruction) \(builder.printed(lhsValue.llvmType)) \(lhsValue.ssaName), \(rhsValue.ssaName)\n"
+        // 整除先过除数检查：零即陷阱。LLVM 的 sdiv 遇零是未定义行为，不产生可捕获的错。
+        var rhsName = rhsValue.ssaName
+        if (op == .divide || op == .modulo),
+            lhsValue.llvmType == "i32" || lhsValue.llvmType == "i64"
+        {
+            usesDivisorCheck = true
+            let checker = lhsValue.llvmType == "i32" ? "_pini_check_divisor_i32" : "_pini_check_divisor_i64"
+            let checked = builder.freshTemp()
+            bodyIR +=
+                " \(checked) = call \(lhsValue.llvmType) @\(checker)(\(lhsValue.llvmType) \(rhsName))\n"
+            rhsName = checked
+        }
+        bodyIR += " \(temp) = \(instruction) \(builder.printed(lhsValue.llvmType)) \(lhsValue.ssaName), \(rhsName)\n"
         return IRValue(llvmType: type.llvmTag, ssaName: temp)
     }
 
@@ -6436,7 +6501,7 @@ public final class IREmitter {
                 "IREmitter: a resumable `await` must sit at the top level of an async body"
                     + " (nested control flow has no resume entry yet)")
         }
-        guard case .result(let okType) = type else {
+        guard case .result(let okType, let errorType) = type else {
             fatalError("IREmitter: await site type is not a Result (IRLowerer guarantees)")
         }
         //  重要  载荷宽度只在**真搬运**时才成为约束：结果被丢弃的那种让出点没有搬运通道要过，
@@ -6487,14 +6552,15 @@ public final class IREmitter {
             //  注意  仍保留上面那次 `pini_task_await`：丢弃的是结果，不是等待；省掉它会让「丢弃结果」顺带丢掉等待。
             break
         case .frameSlot(let slot):
-            let filled = collectResult(from: out, type: type, okType: okType)
+            let filled = collectResult(
+                from: out, type: type, okType: okType, errorType: errorType)
             bodyIR += builder.fmtStore(value: filled.ssaName, type: type.llvmSpelling, ptr: slot) + "\n"
         }
     }
 
     /// 三槽 → `Result` 聚合（与 `emitJoin` 的装配**同形**；三槽约定只有一处解释）。
     private func collectResult(
-        from out: String, type: IRType, okType: IRType
+        from out: String, type: IRType, okType: IRType, errorType: IRType
     ) -> IRValue {
         let tag = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: tag, type: "i64", ptr: out) + "\n"
@@ -6505,14 +6571,14 @@ public final class IREmitter {
         let errSlot = builder.freshTemp()
         bodyIR += builder.fmtGEPByteOffset(name: errSlot, base: out, offset: "16") + "\n"
         let errValue = builder.freshTemp()
-        bodyIR += builder.fmtLoad(name: errValue, type: "i64", ptr: errSlot) + "\n"
+        bodyIR += builder.fmtLoad(name: errValue, type: errorType.llvmSpelling, ptr: errSlot) + "\n"
         let resultType = type.llvmSpelling
         let withTag = builder.freshTemp()
         bodyIR += " \(withTag) = insertvalue \(resultType) undef, i64 \(tag), 0\n"
         let withOk = builder.freshTemp()
         bodyIR += " \(withOk) = insertvalue \(resultType) \(withTag), \(okType.llvmSpelling) \(okValue), 1\n"
         let filled = builder.freshTemp()
-        bodyIR += " \(filled) = insertvalue \(resultType) \(withOk), i64 \(errValue), 2\n"
+        bodyIR += " \(filled) = insertvalue \(resultType) \(withOk), \(errorType.llvmSpelling) \(errValue), 2\n"
         return IRValue(llvmType: resultType, ssaName: filled)
     }
 
@@ -6555,11 +6621,11 @@ public final class IREmitter {
         let name = "__task_body_\(mangled)"
         guard !taskBodyNames.contains(name) else { return }
         let trapName = "__task_trap_\(mangled)"
-        guard case .result(let okType)? = callee.returnType else {
+        guard case .result(let okType, let errorType)? = callee.returnType else {
             fatalError("IREmitter: task body wrapper needs a Result-returning body (emitTaskSpawn gates this)")
         }
         let okSpelling = okType.llvmSpelling
-        let resultType = IRType.result(ok: okType).llvmSpelling
+        let resultType = IRType.result(ok: okType, error: errorType).llvmSpelling
         taskBodyNames.insert(name)
         var body = ""
         var callArgs: [String] = []
@@ -6597,8 +6663,7 @@ public final class IREmitter {
             body += " \(raw) = bitcast \(container.spelling) \(container.name) to ptr\n"
             body += " call void @pini_handle_release(ptr \(raw))\n"
         }
-        // 三槽：槽 0 = tag · 槽 1 = ok 载荷 · 槽 2 = err 载荷，一律**擦除为 i64 宽度**；
-        // 这与 `_piniTaskRunBody` 读回三槽的方式是同一条约定。
+        // 三槽：槽 0 = tag · 槽 1 = ok 载荷 · 槽 2 = err 载荷；两格都按自己的类型写，槽宽各取 8 字节。
         let tagField = builder.freshTemp()
         body += " \(tagField) = extractvalue \(resultType) \(result), 0\n"
         let okField = builder.freshTemp()
@@ -6613,13 +6678,37 @@ public final class IREmitter {
         body += builder.fmtStore(value: okWord, type: "i64", ptr: okSlot) + "\n"
         let errSlot = builder.freshTemp()
         body += builder.fmtGEPByteOffset(name: errSlot, base: "%out", offset: "16") + "\n"
-        body += builder.fmtStore(value: errField, type: "i64", ptr: errSlot) + "\n"
+        body += builder.fmtStore(value: errField, type: errorType.llvmSpelling, ptr: errSlot) + "\n"
         body += " ret i32 0\n"
         taskBodyDefs.append("define i32 @\(trapName)(ptr %code, ptr %env, ptr %out) {\n" + body + "}\n\n")
-        // 壳：把陷阱体套进 `pini_trap_run`，体内任一处陷阱长跳回它，三槽按 err 收场。
+        // 壳：测试降载套工具帧，用例内陷阱登记失败后跳下一个；生产构建直接调体，陷阱终止进程。
         let status = builder.freshTemp()
         var shell: String = "define i32 @\(name)(ptr %code, ptr %env, ptr %out) {\n"
-        shell += " \(status) = call i32 @pini_trap_run(ptr @\(trapName), ptr %code, ptr %env, ptr %out)\n"
+        if testMode {
+            shell +=
+                " \(status) = call i32 @pini_trap_run(ptr @\(trapName), ptr %code, ptr %env, ptr %out)\n"
+            // 陷阱与正常的 err 结果同为 tag 1，靠线程本地标记区分；命中即记本用例失败。
+            let caught = builder.freshTemp()
+            shell += " \(caught) = call i32 @_pini_trap_caught()\n"
+            let tripped = builder.freshTemp()
+            shell += " \(tripped) = icmp eq i32 \(caught), 1\n"
+            shell += " br i1 \(tripped), label %trap.note, label %trap.done\n"
+            shell += "trap.note:\n"
+            let errAt = builder.freshTemp()
+            shell += " \(errAt) = getelementptr i8, ptr %out, i64 16\n"
+            let box = builder.freshTemp()
+            shell += " \(box) = load ptr, ptr \(errAt)\n"
+            let text = builder.freshTemp()
+            shell += " \(text) = call ptr @pini_error_message(ptr \(box))\n"
+            shell += " store ptr \(text), ptr @\(Self.testMsgGlobal)\n"
+            shell += " store ptr null, ptr @\(Self.testLocGlobal)\n"
+            shell += " store i32 1, ptr @\(Self.testFailedGlobal)\n"
+            shell += " call i32 @pini_nominal_release(ptr \(box))\n"
+            shell += " br label %trap.done\n"
+            shell += "trap.done:\n"
+        } else {
+            shell += " \(status) = call i32 @\(trapName)(ptr %code, ptr %env, ptr %out)\n"
+        }
         shell += " ret i32 \(status)\n}\n\n"
         taskBodyDefs.append(shell)
     }
@@ -6634,7 +6723,7 @@ public final class IREmitter {
                     + " (an async body with no declared Result return, or a closure body)."
                     + " Nested and in-expression positions are refused earlier, in lowering")
         }
-        guard case .result(let okType) = type else {
+        guard case .result(let okType, let errorType) = type else {
             fatalError("IREmitter: join site type is not a Result (IRLowerer guarantees)")
         }
         // 载荷宽度：三槽把载荷**擦除为 i64** ⇒ 只有单字载荷能原样往返。聚合载荷
@@ -6652,7 +6741,7 @@ public final class IREmitter {
         bodyIR += " \(out) = alloca { i64, i64, i64 }, align 8\n"
         bodyIR += " call i32 @pini_task_join(ptr \(handle.ssaName), ptr \(out))\n"
         // 三槽 → `Result` 的装配与让出路径**共用一份**实现：这条约定只该有一处解释。
-        return collectResult(from: out, type: type, okType: okType)
+        return collectResult(from: out, type: type, okType: okType, errorType: errorType)
     }
 
     /// `joinWithin(future, ms)`：与 `pini_task_join` 共用三槽装配与 `Result` 收尾，
@@ -6661,6 +6750,9 @@ public final class IREmitter {
         handle: IRValue, timeout: IRValue, type: IRType, okType: IRType
     ) -> IRValue {
         usesTaskJoinWithin = true
+        guard case .result(_, let errorType) = type else {
+            fatalError("IREmitter: joinWithin type is not a Result (IRLowerer guarantees)")
+        }
         guard handle.llvmType == "ptr" else {
             fatalError("IREmitter: joinWithin operand is not a task handle (IRLowerer guarantees)")
         }
@@ -6671,12 +6763,12 @@ public final class IREmitter {
         let out = builder.freshTemp()
         bodyIR += " \(out) = alloca { i64, i64, i64 }, align 8\n"
         bodyIR += " call i32 @pini_task_join_within(ptr \(handle.ssaName), i32 \(timeout.ssaName), ptr \(out))\n"
-        return collectResult(from: out, type: type, okType: okType)
+        return collectResult(from: out, type: type, okType: okType, errorType: errorType)
     }
 
     /// `joinAll`：字面量形态把成员句柄排进连续区，变量形态把数组盒交给运行时逐槽取。
     private func emitJoinAll(arguments: [IRExpr], returnType: IRType?) -> IRValue {
-        guard let type = returnType, case .result(let okType) = type, case .array = okType else {
+        guard let type = returnType, case .result(let okType, let errorType) = type, case .array = okType else {
             fatalError(
                 "IREmitter: joinAll needs a Result<Array<...>> return type (IRLowerer guarantees)")
         }
@@ -6704,7 +6796,7 @@ public final class IREmitter {
             let box = emitExpr(arguments[0])
             bodyIR += " call i32 @pini_task_join_all_box(ptr \(box.ssaName), ptr \(out))\n"
         }
-        return collectResult(from: out, type: type, okType: okType)
+        return collectResult(from: out, type: type, okType: okType, errorType: errorType)
     }
 
     /// 需要**份额**的句柄类型（容器）：它们的生命周期由运行时的份额计数管，

@@ -307,12 +307,12 @@ public struct ErrorCodePlan: Equatable, Sendable {
         return reachable
     }
 
-    /// `Result<T, E>` 写明就用 E；`^T`（只带 ok）视作 `Result<T, Error>`。非 Result 返回 nil。
+    /// `Result<T, E>` 写明就用 E；`^T`（只带 ok）视作 `Result<T, ErrorValue>`。非 Result 返回 nil。
     private static func declaredErrorType(of function: FuncDecl) -> String? {
         guard let declared = function.returnTypes.first else { return nil }
         guard case .generic(let name, let params, _) = declared, name == "Result" else { return nil }
         if params.count >= 2, case .simple(let errorName, _) = params[1] { return errorName }
-        return "Error"
+        return "ErrorValue"
     }
 
     private static func freeFunction(named name: String, in declarations: [TopLevelDecl]) -> FuncDecl? {

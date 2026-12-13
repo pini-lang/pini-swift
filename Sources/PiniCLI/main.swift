@@ -410,6 +410,8 @@ func describeStatement(_ stmt: Statement, indent: String = "") -> String {
         return String(result.dropLast())
     case .passStatement(_):
         return "\(indent)pass"
+    case .unreachableStatement(_):
+        return "\(indent)unreachable"
     case .captureStatement(let name, _):
         return "\(indent)capture \(name)"
     }

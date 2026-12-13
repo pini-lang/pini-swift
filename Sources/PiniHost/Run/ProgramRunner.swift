@@ -221,6 +221,8 @@ public final class ProgramRunner: DebugHookHost {
             let message: String
             if case .assertionFailed(let text, _) = error {
                 message = text
+            } else if case .panic(let text, _) = error {
+                message = text
             } else {
                 message = ErrorFormatter.runtimeMessage(error)
             }
