@@ -45,4 +45,41 @@ struct ErrorValueTypeTests: Sendable {
             """)
         #expect(不匹配数(错) == 0)
     }
+
+    /// 点号构造走期望类型下推：`^T` 的 `E` 是 `ErrorValue`，写全 `Result<T, E>` 时按 `E` 定型。
+    /// 这两条同时盯住「点号调用被通用 call 分支截走」这类回归。
+    @Test func 点号构造按期望的错误实参定型() throws {
+        let 全写 = try 类型错误(
+            """
+            收|func(输入: Result<I32, String>,) -> (I32,):
+                match 输入:
+                    case .ok(值,):
+                        return 值
+                    case .err(错,):
+                        return 0
+
+            主|func() -> ():
+                let 甲: Result<I32, String> = .err("失败")
+                let 乙: Result<I32, I32> = .err(42)
+                let 丙: ^I32 = .ok(1)
+                let 丁: ^I32 = .err(MessageError("失败"))
+                print(收(输入 = 甲))
+                return
+            """)
+        #expect(不匹配数(全写) == 0)
+
+        let 糖位错 = try 类型错误(
+            """
+            取|func() -> (^I32,):
+                return .err("失败")
+            """)
+        #expect(不匹配数(糖位错) == 1)
+
+        let 全写位错 = try 类型错误(
+            """
+            取|func() -> (Result<I32, I32>,):
+                return .err("失败")
+            """)
+        #expect(不匹配数(全写位错) == 1)
+    }
 }

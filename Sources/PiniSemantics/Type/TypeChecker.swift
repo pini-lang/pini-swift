@@ -1448,6 +1448,12 @@ public final class TypeChecker {
         let location: SourceLocation
 
         switch expr {
+        case .call(.dotCaseRef(let n, _), let arguments, let loc):
+            // 点号构造（成员意图）：不经局部环境——前导点已声明成员归属，
+            // 无同名变量遮蔽问题（与裸名构造的遮蔽守卫相反）。
+            caseName = n
+            args = arguments
+            location = loc
         case .call(let callee, let arguments, let loc):
             guard case .identifier(let n, _) = callee else { return false }
             caseName = n
@@ -1457,12 +1463,6 @@ public final class TypeChecker {
             // 无关联值用例仅当其确为枚举用例、且当前作用域没有同名变量遮蔽时才走此路径
             guard typeEnv.lookupVariable(name: n) == nil else { return false }
             caseName = n
-            location = loc
-        case .call(.dotCaseRef(let n, _), let arguments, let loc):
-            // 点号构造（成员意图）：不经局部环境——前导点已声明成员归属，
-            // 无同名变量遮蔽问题（与裸名构造的遮蔽守卫相反）。
-            caseName = n
-            args = arguments
             location = loc
         case .dotCaseRef(let n, let loc):
             caseName = n
