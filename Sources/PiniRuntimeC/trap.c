@@ -3,7 +3,7 @@
 #include <setjmp.h>
 
 /// 错误值的构造入口在 Swift 侧：消息复制自持，故长跳后才取用它也安全。
-extern void *pini_error_create(const char *message);
+extern void *_pini_error_create(const char *message);
 
 /// 当前线程的陷阱帧：任务独占线程，故一份即可；空表示不在任何任务体里。
 static _Thread_local jmp_buf *pini_trap_frame = 0;
@@ -27,7 +27,7 @@ int32_t pini_trap_run_c(pini_trap_body body, void *code, void *env, void *out) {
     int64_t *slots = (int64_t *)out;
     slots[0] = 1;
     slots[1] = 0;
-    slots[2] = (int64_t)pini_error_create(pini_trap_message);
+    slots[2] = (int64_t)_pini_error_create(pini_trap_message);
     pini_trap_message = 0;
     return 0;
 }

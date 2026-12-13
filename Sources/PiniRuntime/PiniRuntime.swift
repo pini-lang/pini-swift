@@ -2876,17 +2876,10 @@ private func _piniTimeoutText(_ timeoutMs: Int32?) -> String {
     "任务超时: \(timeoutMs ?? 0)ms"
 }
 
-/// `MessageError("msg")` —— 业务错误。入参可以是常量串：本函数复制一份自持。
-@_cdecl("pini_error_create")
+/// `_pini_error_create("msg")` —— 陷阱帧自用的错误值构造；语言面构造已退标准库。
+@_cdecl("_pini_error_create")
 public func pini_error_create(_ message: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? {
     _piniMakeErrorValue(message.map { String(cString: $0) } ?? "", isCancel: false)
-}
-
-/// `CancelError("msg")` —— 取消错误。与 `pini_error_create` 只差那个标志位；
-///  行不通  两者的消息面完全同形，区分只经 `pini_error_is_cancel`，不靠消息约定。
-@_cdecl("pini_cancel_error_create")
-public func pini_cancel_error_create(_ message: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer? {
-    _piniMakeErrorValue(message.map { String(cString: $0) } ?? "", isCancel: true)
 }
 
 /// 错误箱上的码：标签按基址加，或按静态码表查。无箱答 `0`。
@@ -2931,13 +2924,6 @@ public func pini_error_lookup(
         index += 1
     }
     return nil
-}
-
-/// `isCancel(e)` —— 错误箱的标签是不是取消类。无箱答 `0`。
-@_cdecl("pini_error_is_cancel")
-public func pini_error_is_cancel(_ box: UnsafeMutableRawPointer?) -> Int32 {
-    guard let box else { return 0 }
-    return box.load(fromByteOffset: 24, as: Int32.self) == 1 ? 1 : 0
 }
 
 /// `e.message` / `print(e)` —— 错误箱的消息载荷。

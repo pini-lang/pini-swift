@@ -23,7 +23,7 @@
 
 ### 0.3 量具口径
 
-**154 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
+**151 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
 两者相差 2：正文有两处注释提到 `@_cdecl` 却不导出符号。数出来差 1 或 2 时，先分清数的是哪一个。
 器械是 `tools/runtime-abi-check.py`。
 
@@ -34,7 +34,7 @@
 - 集合、并发、LazyRef、FFI 共用同一个运行时段，不另设独立 shim。
 - 新增符号同批登记本件，等式「清单数 = 导出数」是它唯一的自检方式。
 
-## 2. 符号清单（154 个）
+## 2. 符号清单（151 个）
 
 | 族 | 符号 | 数 |
 |---|---|---|
@@ -63,8 +63,8 @@
 | 时钟 | `pini_monotonic_millis` | 1 |
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
-| 错误载荷 | `pini_cancel_error_create` `pini_error_code` `pini_error_create` `pini_error_is_cancel` `pini_error_lookup` `pini_error_message` | 6 |
-| **合计** | | **154** |
+| 错误载荷 | `pini_error_code` `pini_error_lookup` `pini_error_message` | 3 |
+| **合计** | | **151** |
 
 ## 3. 语义约束
 
@@ -166,8 +166,8 @@
 | `pini_exe_dir` | 1 | 自举工具链经外部块调用（hostproc）；不进内建清单，发射器不按内建产出 |
 | `pini_error_code` | 1 | 导出桩已按静态错误类型在边界算码；该符号保留给 C 侧与工具面 |
 
-本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 105 条，本表列出其余 49 条，
-两者合计即第 2 节的 154。互补关系由 `tools/builtin-inventory-check.py` 校验。
+本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 102 条，本表列出其余 49 条，
+两者合计即第 2 节的 151。互补关系由 `tools/builtin-inventory-check.py` 校验。
 
 ## 5. 维护条款
 

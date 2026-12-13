@@ -194,25 +194,7 @@ public final class TypeChecker {
             ]
         )
 
-        // ErrorValue：类型由标准库声明成枚举；这里只登记构造入口与读取口，取消态由 isCancel 判。
-        typeEnv.defineFunction(
-            name: "MessageError",
-            params: [string],
-            returns: [.simple(name: "ErrorValue", location: loc)]
-        )
-        typeEnv.defineFunction(
-            name: cancelErrorTypeName,
-            params: [string],
-            returns: [.simple(name: "ErrorValue", location: loc)]
-        )
-        typeEnv.defineFunction(
-            name: "isCancel",
-            params: [.simple(name: "ErrorValue", location: loc)],
-            returns: [.simple(name: "Bool", location: loc)]
-        )
-        typeEnv.defineMethod(typeName: "ErrorValue", methodName: "message", params: [], returns: [string])
-
-        // 错误特征：要求 message()，准入两检（声明行 + 方法集）；ErrorValue 由编译器保证实现。
+        // 错误特征：要求 message()，准入两检（声明行 + 方法集）；实现由标准库的 ErrorValue 提供。
         let messageSignature = FuncDecl(
             name: "message",
             modifiers: [],
@@ -232,7 +214,6 @@ public final class TypeChecker {
             name: Self.stableCodeTraitName,
             trait: TraitDecl(
                 name: Self.stableCodeTraitName, genericParams: [], signatures: [], location: loc))
-        typeEnv.markConformance(typeName: "ErrorValue", traits: [Self.errorTraitName])
 
         // joinAll：[Future<T, E>] → Future<[T], Error>，`await` / `wait` 接 `joinAll([...])` 得 Result<[T], ErrorValue>。
         // 形参锚定 `Array<Future<_, _>>`：元素类型由数组字面量按元素推断给出，`_` 只定住
@@ -338,7 +319,6 @@ public final class TypeChecker {
     }
 
     /// 取消态构造入口名：产 ErrorValue，不另立类型。
-    private let cancelErrorTypeName = "CancelError"
 
     /// 异步函数签名的返回归一：源码 `func f() => (T,)` 在类型层记为 `Future<T, Error>`。
     /// 同步函数原样返回其声明的返回类型。
@@ -409,7 +389,7 @@ public final class TypeChecker {
         exportCForeignNames = []
         cSurfaceCount = 0
         cSurfaceFile = nil
-        errorTypes = ["ErrorValue"]
+        errorTypes = []
         for decl in declarations {
             switch decl {
             case .funcDecl(let f): exportCFunctions[f.name] = f

@@ -3475,12 +3475,6 @@ public enum IRLowerer {
             }
             // 名义类型字段读：`base.field` / `self.field`。元组标签读：按下标 extractvalue。
             let loweredBase = try lowerExpr(object, expected: nil, into: &context)
-            // err 字上的 `.message`：类型层把 `Error` / `CancelError` 都定义成带 `message`
-            // 字段的结构体，而在 IR 里它只是**一个类型擦除的字** ⇒ 读消息要经运行时段，
-            //  行不通  不是 GEP（对一个字做 GEP 只会得到无意义地址）。
-            if name == "message", isErrorFaced(loweredBase.node, context) {
-                return lowerErrorMessage(loweredBase.node, at: location)
-            }
             /// 无主引用透传：解引用后按元素类型的成员继续；unsafe 门禁已由检查面把关。
             let base = unownedUnwrapped(loweredBase)
             // LazyRef 的 `.value` 读：`pini_lazyref_value(handle)` 返回缓存的元素盒，由调用方装载元素。
@@ -3971,54 +3965,25 @@ public enum IRLowerer {
                 )
             }
 
-            // 普通调用能承载的并发内建：`sleep` 阻塞，`Error` / `CancelError` 造值。
+            // 普通调用能承载的并发内建：`sleep` 阻塞；错误构造已退标准库。
             // 名单即那张表，故不会出现这里降载了、执行器却不应答的名字。
             // 与 `Future` 值打交道的名字不在此列：IR 还表达不了它。
             if BuiltinSurface.synchronousConcurrency.contains(functionName) {
-                if functionName == "sleep" {
-                    // 阻塞且不产出值，值被丢弃。无返回类型的 call 正是本降载器对 void 被调方发出的形状。
-                    guard loweredArgs.count == 1, loweredArgs[0].type == .i32 else {
-                        throw unsupported("sleep expects one I32 argument", at: location)
-                    }
-                    return LoweredExpr(
-                        node: .call(
-                            function: functionName,
-                            arguments: loweredArgs.map { $0.node },
-                            returnType: nil),
-                        type: .i32
-                    )
+                // 阻塞且不产出值，值被丢弃。无返回类型的 call 正是本降载器对 void 被调方发出的形状。
+                guard loweredArgs.count == 1, loweredArgs[0].type == .i32 else {
+                    throw unsupported("sleep expects one I32 argument", at: location)
                 }
-                // `Error("msg")` / `CancelError("msg")`：一个 String 实参，产出的是名义值；
-                // 两者除名字外没有别的共同点 —— 区分它们的是 `isCancel`，从不是载荷。
-                guard loweredArgs.count == 1, loweredArgs[0].type == .string else {
-                    throw unsupported("\(functionName) expects one String argument", at: location)
-                }
-                // 错误值的 IR 承载 = 标准库声明的 `ErrorValue` 枚举箱指针；构造与读取都走名义箱。
-                // 消息载荷由运行时段复制自持，`isCancel` 与 `e.message` 读标签与载荷。
-                let errorType = IRType.enumeration(name: "ErrorValue")
                 return LoweredExpr(
                     node: .call(
                         function: functionName,
                         arguments: loweredArgs.map { $0.node },
-                        returnType: errorType),
-                    type: errorType
+                        returnType: nil),
+                    type: .i32
                 )
             }
             // 产出 Future 的并发内建。它们不在共享表里，因为应答它们需要调度器与任务上下文，
             // 无状态表带不了；两边按名字逐一对应。IR 用异步调用返回的 `Result<T>` 表示 future ——
             // 节点类型就是它的 join 值。
-            if functionName == "isCancel" {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("isCancel expects exactly one argument", at: location)
-                }
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName,
-                        arguments: loweredArgs.map { $0.node },
-                        returnType: .boolean),
-                    type: .boolean
-                )
-            }
             if functionName == "joinAll" {
                 // 字面量与变量两种形态都接：前者由发射器排成连续句柄区，后者由运行时遍历数组盒。
                 // 元素必须是 `Future` —— 不是就到此为止，不让发射器以 fatalError 兜底。
@@ -5626,11 +5591,7 @@ public enum IRLowerer {
             )
         }
 
-        // `e.message()`：错误值的消息读口，与 `e.message` 字段读共用同一条降载路径。
-        if memberName == "message", arguments.isEmpty {
-            return lowerErrorMessage(loweredObject.node, at: location)
-        }
-
+        // `e.message()`：标准库 `[[ErrorValue]]` 的方法，按普通方法调用降载。
         throw unsupported("method '\(memberName)' calls are later grids", at: location)
     }
 

@@ -190,26 +190,6 @@ final class Dispatch {
         }
     }
 
-    /// `Error("消息")` / `CancelError("消息")`：两者结构相同，只靠类型名区分。
-    /// 进 `isCancel` 与 `pini.err.message` 都读这个类型名，不读载荷。
-    func builtinErrorValue(_ name: String, _ args: [Value]) throws -> Value {
-        let text: String
-        if let first = args.first, case .string(let message) = first {
-            text = message
-        } else if args.isEmpty {
-            text = ""
-        } else {
-            throw RuntimeError.typeMismatch(
-                expected: "String", got: RuntimeOps.describeValueKind(args[0]),
-                location: RuntimeOps.taskLocation)
-        }
-        // 两个入口都产 ErrorValue；取消态靠内部类型名区分，isCancel 只认它。
-        let typeName = (name == "CancelError") ? "CancelError" : "ErrorValue"
-        return tables.makeRecord(
-            typeName: typeName, isObject: false, fields: ["message": .string(text)],
-            fieldNames: ["message"], hasDeinit: false)
-    }
-
     /// `cancel(句柄)`：标记取消并唤醒等待者，子任务随之向下传播。
     static func builtinCancel(_ args: [Value]) throws -> Value {
         guard let first = args.first, case .future(let fut) = first else {
@@ -957,12 +937,6 @@ final class Dispatch {
             } else if name == "pini.err.message" {
                 builtin = { [tables] args in
                     Dispatch.errorMessage(args.first ?? .null, tables: tables)
-                }
-            } else if name == "MessageError" || name == "CancelError" {
-                builtin = { [unowned self] args in try self.builtinErrorValue(name, args) }
-            } else if name == "isCancel" {
-                builtin = { [tables] args in
-                    .bool(tables.typeName(of: args.first ?? .null) == "CancelError")
                 }
             } else if name == "cancel" {
                 builtin = { args in try Dispatch.builtinCancel(args) }

@@ -727,11 +727,7 @@ public final class IREmitter {
             tail += Builtins.declaration(for: "pini_module_root")
         }
         if usesErrorShims {
-            // 错误面：构造两个（业务错误 / 取消错误，只差标志位），读侧两个（判定取消 / 取消息）。
-            // 参数与返回都是枚举箱指针；码不再进箱，由导出边界按静态类型算。
-            tail += Builtins.declaration(for: "pini_error_create")
-            tail += Builtins.declaration(for: "pini_cancel_error_create")
-            tail += Builtins.declaration(for: "pini_error_is_cancel")
+            // `print(e)` 只读消息；消息读口保留，构造与取消判定已退标准库。
             tail += Builtins.declaration(for: "pini_error_message")
             // `calc_strerror` 的查表入口：码表与名字表由发射层按导出面生成，运行时只负责扫。
             tail += Builtins.declaration(for: "pini_error_lookup")
@@ -2708,19 +2704,6 @@ public final class IREmitter {
                 releaseCallArguments(args)
                 return IRValue(llvmType: "void", ssaName: "")
             }
-            // 运行时段命名的外呼符号按其 `pini_` 名字调用，declare 由声明段按同一开关发。
-            // `isCancel` 同规：运行时段回 `i32`（0/1），到 `i1` 在这里显式转 —— `call i1`
-            // 对 `declare i32` 在 arm64 上只是碰巧能跑，不是 ABI。
-            if function == "isCancel" {
-                usesErrorShims = true
-                let raw = builder.freshTemp()
-                bodyIR += " \(raw) = call i32 @pini_error_is_cancel(\(argList))\n"
-                let flag = builder.freshTemp()
-                bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
-                releaseCallArguments(args)
-                return IRValue(llvmType: "i1", ssaName: flag)
-            }
-
             let symbolName: String
             if function == "toCString" {
                 usesCStrShim = true
@@ -2755,16 +2738,6 @@ public final class IREmitter {
                 // （一参 String、回**条目名字**数组，排序与错误语义镜像解释器）。
                 usesProcessShims = true
                 symbolName = "pini_list_dir"
-            } else if function == "MessageError" {
-                // 错误对象构造。err 槽装的是**运行时段对象句柄**（一个 i64 字），
-                //  行不通  不是名义类型指针：`%struct.ErrorValue*` 没有类型定义，落成它就是
-                // `use of undefined type`。
-                usesErrorShims = true
-                symbolName = "pini_error_create"
-            } else if function == "CancelError" {
-                // 与 `MessageError` 只差那个「是取消」标志； 行不通  ABI 上不多传一个参数，而是各一个符号。
-                usesErrorShims = true
-                symbolName = "pini_cancel_error_create"
             } else if function == "cancel" {
                 // `Future.cancel()` 降载成一条普通调用；落点是运行时的取消入口，不是同名外部符号。
                 usesTaskCancel = true

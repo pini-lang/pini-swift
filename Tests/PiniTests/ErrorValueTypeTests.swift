@@ -62,7 +62,6 @@ struct ErrorValueTypeTests: Sendable {
                 let 甲: Result<I32, String> = .err("失败")
                 let 乙: Result<I32, I32> = .err(42)
                 let 丙: ^I32 = .ok(1)
-                let 丁: ^I32 = .err(MessageError("失败"))
                 print(收(输入 = 甲))
                 return
             """)
