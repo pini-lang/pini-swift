@@ -24,9 +24,9 @@ public indirect enum IRType: Equatable, Hashable {
     /// 它与 `String` 共用表示，文本里都是 `ptr`，聚合、调用与运行时段都不新增 ABI；
     /// 「恰好一个字形簇」由类型系统保证。
     case char
-    /// `Result<T, E>`：只静态携带 ok 载荷类型 —— Pini 的 `^T` 定住 T 而不约束 E，
-    /// 故错误槽在 IR ABI 里擦除为一个机器字。
-    case result(ok: IRType)
+    /// `Result<T, E>`：两个实参都进类型。`^T` 的错误实参固定 `ErrorValue`，
+    /// 写全 `Result<T, E>` 时按写下的 `E` 出槽。
+    case result(ok: IRType, error: IRType)
     /// `Future<T, E>`：`=>` 函数对外签名的返回类型 —— 运行中的并发进程句柄，表示是不透明句柄。
     /// 与 `result` 不可互换：那是已结算的值，这是未结算的句柄；发射层要静态分辨两者，否则一次异步调用
     /// 与「返回 Result 的同步调用」逐字相同。仅携带 ok 载荷，错误槽与 `result` 同口径（擦除为一个机器字）。
@@ -98,9 +98,9 @@ public indirect enum IRType: Equatable, Hashable {
         case .atomicI32: return .simple(name: "AtomicI32", location: at)
         case .atomicI64: return .simple(name: "AtomicI64", location: at)
         case .atomicBool: return .simple(name: "AtomicBool", location: at)
-        case .result(let ok):
-            guard let payload = ok.typeAnnotation else { return nil }
-            return .generic(name: "Result", params: [payload], location: at)
+        case .result(let ok, let error):
+            guard let payload = ok.typeAnnotation, let failure = error.typeAnnotation else { return nil }
+            return .generic(name: "Result", params: [payload, failure], location: at)
         case .optional(let wrapped):
             guard let payload = wrapped.typeAnnotation else { return nil }
             return .generic(name: "Optional", params: [payload], location: at)
@@ -164,8 +164,8 @@ public indirect enum IRType: Equatable, Hashable {
         /// `Char` 是**八字节内联值**：七字节 UTF-8 载荷加一字节长度，超长才退化成带头堆指针。
         /// 槽宽与指针相同，且不经过分配器 —— `s[i]` 是一次整字读。
         case .char: return "i64"
-        case .result(let ok):
-            return "{ i64, \(ok.llvmSpelling), i64 }"
+        case .result(let ok, let error):
+            return "{ i64, \(ok.llvmSpelling), \(error.llvmSpelling) }"
         case .future:
             // 不透明句柄，与其余 `pini_*` 家族同规：句柄形状属后端事务，没有载荷经它传递。
             return "ptr"
@@ -236,8 +236,8 @@ public indirect enum IRType: Equatable, Hashable {
         case .boolean: return "Bool"
         case .string: return "String"
         case .char: return "Char"
-        case .result(let ok):
-            return "Result<\(ok.describe())>"
+        case .result(let ok, let error):
+            return "Result<\(ok.describe()), \(error.describe())>"
         case .future(let ok):
             return "Future<\(ok.describe())>"
         case .array(let element):
@@ -305,14 +305,22 @@ public indirect enum IRType: Equatable, Hashable {
 
     /// 若本类型是 Result，返回其 ok 载荷类型。
     public var resultOkType: IRType? {
-        if case .result(let ok) = self { return ok }
+        if case .result(let ok, _) = self { return ok }
+        return nil
+    }
+
+    /// 若本类型是 Result，返回其错误实参的类型。
+    public var resultErrorType: IRType? {
+        if case .result(_, let error) = self { return error }
         return nil
     }
 
     /// Future 在汇合点结算后产出的 `Result` 类型。汇合消费句柄并得到已结算的值，
     /// 故该处的类型就是这个 Future 所代表的 Result；换算写在这里，两种类型才不会各走一路。
     public var joinedResultType: IRType? {
-        if case .future(let ok) = self { return .result(ok: ok) }
+        if case .future(let ok) = self {
+            return .result(ok: ok, error: .enumeration(name: "ErrorValue"))
+        }
         return nil
     }
 
@@ -466,12 +474,8 @@ public indirect enum IRExpr: Equatable {
     case call(function: String, arguments: [IRExpr], returnType: IRType?)
     /// 内建 `print(expr)` —— 一个标量实参，无返回值。
     case printCall(argument: IRExpr)
-    /// `ok(v)` / `err(e)` 的 Result 构造。err 载荷在发射时加宽到一个机器字（ABI 上类型擦除）。
-    /// `errorBaseCode` 是载荷所属错误类型的码基址；`errorTagged` 表示载荷是枚举、tag 要由运行时读；
-    /// `errorCodes` 非 nil 时改用按 tag 索引的码表（稳定码类型），此时基址只作兜底。
-    case resultConstruct(
-        isOk: Bool, payload: IRExpr, errorBaseCode: Int32, errorTagged: Bool,
-        errorCodes: [Int32]?, type: IRType)
+    /// `ok(v)` / `err(e)` 的 Result 构造。载荷按 T / E 的自身拼写入槽，不再擦成一个机器字。
+    case resultConstruct(isOk: Bool, payload: IRExpr, type: IRType)
     /// 数组字面量 `[e1, e2, ...]`。`type` 是 `.array(element:)`；发射器经 `pini_array_create`
     /// 与逐元素 `pini_array_set` 建句柄（元素走 C ABI 装箱）。
     case arrayLiteral(elements: [IRExpr], type: IRType)
@@ -662,7 +666,7 @@ extension IRExpr {
         case .unary(_, _, let type): return type
         case .call(_, _, let returnType): return returnType
         case .printCall: return nil
-        case .resultConstruct(_, _, _, _, _, let type): return type
+        case .resultConstruct(_, _, let type): return type
         case .arrayLiteral(_, let type): return type
         case .subscriptGet(_, _, let type): return type
         case .lenCall: return .i32
@@ -706,8 +710,10 @@ extension IRExpr {
         case .fileWrite, .fileAppend: return nil
         case .fileRead: return .string
         /// 写成功的载荷是空元组：写不产出值，也不编造字节数。
-        case .fileTryWrite, .fileTryAppend: return .result(ok: .tuple(labels: [], fieldTypes: []))
-        case .fileTryRead: return .result(ok: .string)
+        case .fileTryWrite, .fileTryAppend:
+            return .result(ok: .tuple(labels: [], fieldTypes: []), error: .enumeration(name: "ErrorValue"))
+        case .fileTryRead:
+            return .result(ok: .string, error: .enumeration(name: "ErrorValue"))
         case .readLine: return .string
         case .isAsciiDigit: return .boolean
         case .join(_, let type, _): return type

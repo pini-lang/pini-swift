@@ -1544,7 +1544,7 @@ private final class Emitter {
         case .unownedRefValue(let value, _):
             emitExpr(value, target: target)
 
-        case .resultConstruct(let isOk, let payload, _, _, _, _):
+        case .resultConstruct(let isOk, let payload, _):
             let temp = takeTemps(1)
             emitExpr(payload, target: temp)
             append(

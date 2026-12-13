@@ -878,7 +878,9 @@ public enum IRLowerer {
         if let block = cBlocks.first {
             exportBlock = try Self.lowerExportBlock(
                 block, declarations: module.declarations, userTypes: userTypes,
-                errorCodes: errorCodePlan.entries)
+                errorCodes: errorCodePlan.entries,
+                errorCodeByType: errorCodePlan.byType,
+                hashedErrorCodes: errorCodePlan.hashedTables)
         }
         return IRModule(
             functions: functions, types: typeDecls,
@@ -890,18 +892,19 @@ public enum IRLowerer {
             givenReferences: references, callReferences: calls)
     }
 
-    /// 错误载荷的码来源。基址来自 `byType`；枚举载荷由运行时读 tag，非 enum 直接取基址；
-    /// 散列类型另带按 tag 索引的码表，非 nil 时运行时不走「基址或 tag」。
-    private static func errorCodeInfo(
-        for type: IRType, in context: FunctionContext
+    /// 导出桩的错误码来源：按返回位的错误类型取基址、是否带标签与码表。
+    /// `ErrorValue` 不在码表里，基址留 1，导出桩按基址加 tag 算普通/取消。
+    private static func exportErrorCodeInfo(
+        _ type: IRType?, byType: [String: Int32], hashed: [String: [Int32]]
     ) -> (base: Int32, tagged: Bool, codes: [Int32]?) {
-        switch type {
+        guard case .result(_, let error)? = type else { return (1, false, nil) }
+        switch error {
         case .enumeration(let name):
-            return (context.errorCodeByType[name] ?? 1, true, context.hashedErrorCodes[name])
+            return (byType[name] ?? 1, true, hashed[name])
         case .nominal(let name, _):
-            return (context.errorCodeByType[name] ?? 1, false, nil)
+            return (byType[name] ?? 1, false, nil)
         default:
-            return (1, false, nil)
+            return (0, false, nil)
         }
     }
 
@@ -909,7 +912,8 @@ public enum IRLowerer {
     /// 名字在这里转成 C 标识符，后端只认转写后的名字，不再各自改名。
     private static func lowerExportBlock(
         _ block: ExportDecl, declarations: [TopLevelDecl], userTypes: [String: IRType],
-        errorCodes: [PiniErrorCode]
+        errorCodes: [PiniErrorCode], errorCodeByType: [String: Int32],
+        hashedErrorCodes: [String: [Int32]]
     ) throws -> IRExportBlock {
         var functions: [IRExportFunction] = []
         var storages: [IRExportStorage] = []
@@ -925,11 +929,17 @@ public enum IRLowerer {
                     }
                     return IRExportParam(type: type, isUsing: param.isUsing)
                 }
+                let returnType = try exportReturnType(function, userTypes: userTypes)
+                let info = Self.exportErrorCodeInfo(
+                    returnType, byType: errorCodeByType, hashed: hashedErrorCodes)
                 functions.append(
                     IRExportFunction(
                         cName: CName.escape(entry.name), pinName: entry.symbol,
                         params: params,
-                        returnType: try exportReturnType(function, userTypes: userTypes)))
+                        returnType: returnType,
+                        errorBaseCode: info.base,
+                        errorTagged: info.tagged,
+                        errorCodes: info.codes))
                 continue
             }
             guard let given = givenBlock(named: entry.symbol, in: declarations) else {
@@ -1526,7 +1536,7 @@ public enum IRLowerer {
     ) -> IRType? {
         guard isAsync else { return declared }
         // `=> ()` 没有载荷，但体的每条出口都要写三槽 Result ⇒ void 也占一个 i32 槽。
-        return .result(ok: declared ?? .i32)
+        return .result(ok: declared ?? .i32, error: .enumeration(name: "ErrorValue"))
     }
 
     /// 调用方看到的异步（`=>`）函数类型：一个运行中的句柄，而非它最终落定的值。必须是独立的 IR 类型 ——
@@ -1707,6 +1717,14 @@ public enum IRLowerer {
             case "LazyRef" where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .lazyRef(element: element)
+            case "Result" where params.count == 1:
+                guard let ok = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
+                return .result(ok: ok, error: .enumeration(name: "ErrorValue"))
+            case "Result" where params.count == 2:
+                guard let ok = resolveAnnotationType(params[0], userTypes: userTypes),
+                    let error = resolveAnnotationType(params[1], userTypes: userTypes)
+                else { return nil }
+                return .result(ok: ok, error: error)
             default:
                 break
             }
@@ -2443,8 +2461,7 @@ public enum IRLowerer {
                 // 载荷没有值，占位槽给 0。
                 return [.returnStmt(
                     value: .resultConstruct(
-                        isOk: true, payload: .intConst(value: 0, type: .i32), errorBaseCode: 0,
-                        errorTagged: false, errorCodes: nil,
+                        isOk: true, payload: .intConst(value: 0, type: .i32),
                         type: returnType),
                     adopt: .none)]
             }
@@ -2971,8 +2988,7 @@ public enum IRLowerer {
         into context: inout FunctionContext
     ) throws -> IRStmt {
         // 裸 `ok(x)` / `err(x)` 操作数没有可采纳的期望 Result：`^T` 两个半边都不约束，
-        // 通用的 ok/err 规则无从读取。`ok` 的载荷定住它那一半，故在此按该类型构造操作数；
-        // `err` 则以 I32 顶上，这个值从不被读 —— 控制流归 handler。
+        // 通用的 ok/err 规则无从读取。`ok` 的载荷定住 ok 侧；`err` 的载荷定住错误侧，ok 侧留空元组。
         let loweredOperand: LoweredExpr
         if case .call(let callee, let arguments, _) = operand,
             case .identifier(let calleeName, _) = callee,
@@ -2980,22 +2996,18 @@ public enum IRLowerer {
             arguments.count == 1
         {
             let payload = try lowerExpr(arguments[0].expression, expected: nil, into: &context)
-            let resultType = IRType.result(ok: calleeName == "ok" ? payload.type : .i32)
-            let info = calleeName == "err"
-                ? Self.errorCodeInfo(for: payload.type, in: context)
-                : (base: Int32(0), tagged: false, codes: nil)
+            let resultType = calleeName == "ok"
+                ? IRType.result(ok: payload.type, error: .enumeration(name: "ErrorValue"))
+                : IRType.result(ok: .tuple(labels: [], fieldTypes: []), error: payload.type)
             loweredOperand = LoweredExpr(
                 node: .resultConstruct(
-                    isOk: calleeName == "ok", payload: payload.node, errorBaseCode: info.base,
-                    errorTagged: info.tagged, errorCodes: info.codes,
-                    type: resultType
-                ),
+                    isOk: calleeName == "ok", payload: payload.node, type: resultType),
                 type: resultType
             )
         } else {
             loweredOperand = try lowerExpr(operand, expected: nil, into: &context)
         }
-        guard case .result(let okType) = loweredOperand.type else {
+        guard case .result(let okType, let errorType) = loweredOperand.type else {
             throw unsupported("try operand is not a Result", at: expressionLocation(operand))
         }
         guard !handler.statements.isEmpty else {
@@ -3008,8 +3020,9 @@ public enum IRLowerer {
             )
         }
         let previousType = context.variableTypes[errorVar]
-        context.variableTypes[errorVar] = .i64
-        context.errorBindings.insert(errorVar)
+        context.variableTypes[errorVar] = errorType
+        let isErrorValue = errorType == .enumeration(name: "ErrorValue")
+        if isErrorValue { context.errorBindings.insert(errorVar) }
         defer {
             if let previousType = previousType {
                 context.variableTypes[errorVar] = previousType
@@ -3045,8 +3058,31 @@ public enum IRLowerer {
         }
         return .tryStmt(
             operand: loweredOperand.node, errorVar: errorVar,
-            handler: .at(handlerStmts, location), okTarget: okTarget, type: .result(ok: okType)
+            handler: .at(handlerStmts, location), okTarget: okTarget,
+            type: .result(ok: okType, error: errorType)
         )
+    }
+
+    /// 结果构造的公共路径：`ok` 对 T、`err` 对 E，载荷按目标槽加宽并校验。
+    private static func lowerResultConstructor(
+        isOk: Bool, arguments: [CallArgument], expected: IRType?,
+        at location: SourceLocation, into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        guard let contextType = expected, case .result(let okType, let errorType) = contextType else {
+            throw unsupported(
+                "'\(isOk ? "ok" : "err")' construction requires a Result-typed context this grid",
+                at: location)
+        }
+        guard arguments.count == 1 else {
+            throw unsupported("'\(isOk ? "ok" : "err")' expects exactly one argument", at: location)
+        }
+        let target = isOk ? okType : errorType
+        let lowered = try lowerExpr(arguments[0].expression, expected: target, into: &context)
+        let payload = widenedInteger(lowered, to: target)
+        try requireAssignable(payload.type, to: target, at: location)
+        return LoweredExpr(
+            node: .resultConstruct(isOk: isOk, payload: payload.node, type: contextType),
+            type: contextType)
     }
 
     // MARK: - 表达式
@@ -3711,6 +3747,11 @@ public enum IRLowerer {
                         type: type
                     )
                 }
+                if dotName == "ok" || dotName == "err" {
+                    return try lowerResultConstructor(
+                        isOk: dotName == "ok", arguments: arguments, expected: expected,
+                        at: location, into: &context)
+                }
                 if let (enumDecl, enumCase) = try resolveEnumCase(dotName, at: location, in: context) {
                     return try lowerEnumCaseConstructor(
                         enumDecl: enumDecl, enumCase: enumCase, arguments: arguments,
@@ -3952,10 +3993,9 @@ public enum IRLowerer {
                 guard loweredArgs.count == 1, loweredArgs[0].type == .string else {
                     throw unsupported("\(functionName) expects one String argument", at: location)
                 }
-                // 错误值的 IR 承载 = 一个 i64 字（err 槽是类型擦除的机器字）。不是名义类型指针：`%struct.Error*`
-                // 从来没有类型定义，落到默认改名就是 `use of undefined type`。字里是什么由运行时段定义，本层读它
-                // 只有两条路 —— `isCancel` 与 `e.message`（后者降成 `pini.err.message`）。
-                let errorType = IRType.i64
+                // 错误值的 IR 承载 = 标准库声明的 `ErrorValue` 枚举箱指针；构造与读取都走名义箱。
+                // 消息载荷由运行时段复制自持，`isCancel` 与 `e.message` 读标签与载荷。
+                let errorType = IRType.enumeration(name: "ErrorValue")
                 return LoweredExpr(
                     node: .call(
                         function: functionName,
@@ -3989,7 +4029,8 @@ public enum IRLowerer {
                     throw unsupported("joinAll expects one array of futures", at: location)
                 }
                 /// 聚合结果是各成员 **ok 载荷** 的数组，不是句柄数组：`join` 之后元素已结算。
-                let aggregated = IRType.result(ok: .array(element: memberOK))
+                let aggregated = IRType.result(
+                    ok: .array(element: memberOK), error: .enumeration(name: "ErrorValue"))
                 return LoweredExpr(
                     node: .call(
                         function: functionName,
@@ -4193,7 +4234,10 @@ public enum IRLowerer {
                     : .fileTryAppend(
                         path: loweredArgs[0].node, content: loweredArgs[1].node)
                 return LoweredExpr(
-                    node: node, type: .result(ok: .tuple(labels: [], fieldTypes: [])))
+                    node: node,
+                    type: .result(
+                        ok: .tuple(labels: [], fieldTypes: []),
+                        error: .enumeration(name: "ErrorValue")))
             }
             if functionName == "tryReadFile" {
                 guard loweredArgs.count == 1 else {
@@ -4203,7 +4247,8 @@ public enum IRLowerer {
                     throw unsupported("tryReadFile expects a String path", at: location)
                 }
                 return LoweredExpr(
-                    node: .fileTryRead(path: loweredArgs[0].node), type: .result(ok: .string))
+                    node: .fileTryRead(path: loweredArgs[0].node),
+                    type: .result(ok: .string, error: .enumeration(name: "ErrorValue")))
             }
             // 门禁之下剩下的两个语料内建：`readLine()`（无参）与 `is_ascii_digit(s)`。
             if functionName == "readLine" {
@@ -4226,31 +4271,9 @@ public enum IRLowerer {
             // Result case 构造（`ok` / `err`）：要求处在 Result 类型的上下文里（返回位置、
             // Result 类型赋值），静态 Result 类型才已知。`^T` 不约束错误类型，故 `err(e)` 采纳上下文的那一个。
             if functionName == "ok" || functionName == "err" {
-                guard let contextType = expected, case .result(let okType) = contextType else {
-                    throw unsupported(
-                        "'\(functionName)' construction requires a Result-typed context this grid",
-                        at: location
-                    )
-                }
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("'\(functionName)' expects exactly one argument", at: location)
-                }
-                let payload = functionName == "ok"
-                    ? widenedInteger(loweredArgs[0], to: okType) : loweredArgs[0]
-                if functionName == "ok" {
-                    try requireAssignable(payload.type, to: okType, at: location)
-                }
-                let info = functionName == "ok"
-                    ? (base: Int32(0), tagged: false, codes: nil)
-                    : Self.errorCodeInfo(for: loweredArgs[0].type, in: context)
-                return LoweredExpr(
-                    node: .resultConstruct(
-                        isOk: functionName == "ok", payload: payload.node,
-                        errorBaseCode: info.base, errorTagged: info.tagged,
-                        errorCodes: info.codes,
-                        type: contextType),
-                    type: contextType
-                )
+                return try lowerResultConstructor(
+                    isOk: functionName == "ok", arguments: arguments, expected: expected,
+                    at: location, into: &context)
             }
             // 经函数值间接调用：被调方是持有闭包或具名函数的变量（函数类型形参 `f(x)`、
             // 闭包变量 `sq(6)`）；using 位随该函数类型一起流动，省略的写法由实例节点补上。裸调用见下文。
@@ -5631,11 +5654,12 @@ public enum IRLowerer {
             }
             let irCases = try lowerEnumCases(cases, enumDecl: enumDecl, into: &context)
             return .matchStmt(scrutinee: loweredValue.node, cases: irCases, scrutineeType: loweredValue.type)
-        case .result(let okType):
+        case .result(let okType, let errorType):
             // Result scrutinee：少了这条分支就落到下面的 `default`，那里的绑定采纳 scrutinee 类型 ——
             // `case ok(v)` 会把 `v` 绑成 Result，之后每次使用（print、算术、有类型拷贝）
             // 都会被一个源码里从未出现的类型挡住。
-            let irCases = try lowerResultCases(cases, okType: okType, into: &context)
+            let irCases = try lowerResultCases(
+                cases, okType: okType, errorType: errorType, into: &context)
             return .matchStmt(scrutinee: loweredValue.node, cases: irCases, scrutineeType: loweredValue.type)
         default:
             // 裸 scrutinee —— 既非 Optional 也非枚举（直接下标读得到的就是普通值）。字面量分支
@@ -5750,6 +5774,7 @@ public enum IRLowerer {
     private static func lowerResultCases(
         _ cases: [MatchCase],
         okType: IRType,
+        errorType: IRType,
         into context: inout FunctionContext
     ) throws -> [IRMatchCase] {
         var irCases: [IRMatchCase] = []
@@ -5785,8 +5810,10 @@ public enum IRLowerer {
                 let wasErrorBinding =
                     bindingName.map { context.errorBindings.contains($0) } ?? false
                 if let bindingName = bindingName {
-                    context.variableTypes[bindingName] = isOk ? okType : .i64
-                    if !isOk { context.errorBindings.insert(bindingName) }
+                    context.variableTypes[bindingName] = isOk ? okType : errorType
+                    if !isOk && errorType == .enumeration(name: "ErrorValue") {
+                        context.errorBindings.insert(bindingName)
+                    }
                 }
                 let body = try lowerBlock(matchCase.block, into: &context)
                 if let bindingName = bindingName {
@@ -6424,6 +6451,8 @@ extension IRType {
             case "Bool": self = .boolean
             case "String": self = .string
             case "Char": self = .char
+            /// 标准库声明的错误值类型：IR 里是名义枚举箱，构造与读取都按枚举规则。
+            case "ErrorValue": self = .enumeration(name: "ErrorValue")
             /// 句柄只该出现在 C 面上：语义层已把普通代码里的这个名字拦下，这里认它是为了让
             /// `|c` 导出函数的签名与 `[..|foreign]` 声明解析得出来。
             case "StringHandle": self = .stringHandle
@@ -6439,7 +6468,12 @@ extension IRType {
             if name == "Result", let first = params.first,
                 let ok = IRType(from: first)
             {
-                self = .result(ok: ok)
+                if params.count > 1 {
+                    guard let error = IRType(from: params[1]) else { return nil }
+                    self = .result(ok: ok, error: error)
+                } else {
+                    self = .result(ok: ok, error: .enumeration(name: "ErrorValue"))
+                }
                 return
             }
             // `Array<T>`：泛型嵌套，元素递归解析。

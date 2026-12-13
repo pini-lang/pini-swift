@@ -63,8 +63,8 @@
 | 时钟 | `pini_monotonic_millis` | 1 |
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
-| 错误载荷 | `pini_cancel_error_create` `pini_error_code` `pini_error_create` `pini_error_from_enum` `pini_error_is_cancel` `pini_error_lookup` `pini_error_message` `pini_error_with_code` | 8 |
-| **合计** | | **156** |
+| 错误载荷 | `pini_cancel_error_create` `pini_error_code` `pini_error_create` `pini_error_is_cancel` `pini_error_lookup` `pini_error_message` | 6 |
+| **合计** | | **154** |
 
 ## 3. 语义约束
 
@@ -164,9 +164,10 @@
 | `pini_double_bits` `pini_parse_double` | 2 | 只由自举编译器在编译期调用，发射器不产出 |
 | `pini_thread_*` `pini_mutex_*` `pini_cond_*` `pini_atomic_*` `pini_monotonic_millis` | 20 | 语言面同步内建的底层与解释器的线程化面；发射器不产出，接线按解释后端计划的分批推进 |
 | `pini_exe_dir` | 1 | 自举工具链经外部块调用（hostproc）；不进内建清单，发射器不按内建产出 |
+| `pini_error_code` | 1 | 导出桩已按静态错误类型在边界算码；该符号保留给 C 侧与工具面 |
 
-本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 107 条，本表列出其余 48 条，
-两者合计即第 2 节的 155。互补关系由 `tools/builtin-inventory-check.py` 校验。
+本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 105 条，本表列出其余 49 条，
+两者合计即第 2 节的 154。互补关系由 `tools/builtin-inventory-check.py` 校验。
 
 ## 5. 维护条款
 

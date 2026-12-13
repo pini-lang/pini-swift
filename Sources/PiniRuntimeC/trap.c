@@ -3,7 +3,7 @@
 #include <setjmp.h>
 
 /// 错误值的构造入口在 Swift 侧：消息复制自持，故长跳后才取用它也安全。
-extern int64_t pini_error_create(const char *message);
+extern void *pini_error_create(const char *message);
 
 /// 当前线程的陷阱帧：任务独占线程，故一份即可；空表示不在任何任务体里。
 static _Thread_local jmp_buf *pini_trap_frame = 0;
@@ -27,7 +27,7 @@ int32_t pini_trap_run_c(pini_trap_body body, void *code, void *env, void *out) {
     int64_t *slots = (int64_t *)out;
     slots[0] = 1;
     slots[1] = 0;
-    slots[2] = pini_error_create(pini_trap_message);
+    slots[2] = (int64_t)pini_error_create(pini_trap_message);
     pini_trap_message = 0;
     return 0;
 }
@@ -46,14 +46,14 @@ extern void pini_panic(const char *message) __attribute__((noreturn));
 
 /// 整除的除数检查：零即陷阱，非零原样返回。调用点先过这一关，
 /// 商与余数不会撞上 LLVM 的未定义行为（除零在那边不产生可捕获的错）。
-int32_t pini_check_divisor_i32(int32_t divisor) {
+int32_t _pini_check_divisor_i32(int32_t divisor) {
     if (divisor == 0) {
         pini_panic("division by zero");
     }
     return divisor;
 }
 
-int64_t pini_check_divisor_i64(int64_t divisor) {
+int64_t _pini_check_divisor_i64(int64_t divisor) {
     if (divisor == 0) {
         pini_panic("division by zero");
     }

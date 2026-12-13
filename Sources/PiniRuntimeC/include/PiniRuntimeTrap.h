@@ -16,7 +16,7 @@ int32_t pini_trap_run_c(pini_trap_body body, void *code, void *env, void *out);
 int32_t pini_trap_raise(const char *message);
 
 /// 整除的除数检查：零即陷阱，非零原样返回。调用点先过这一关再发 sdiv/urem。
-int32_t pini_check_divisor_i32(int32_t divisor);
-int64_t pini_check_divisor_i64(int64_t divisor);
+int32_t _pini_check_divisor_i32(int32_t divisor);
+int64_t _pini_check_divisor_i64(int64_t divisor);
 
 #endif

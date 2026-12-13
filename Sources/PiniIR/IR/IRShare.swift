@@ -86,8 +86,11 @@ extension IRType {
         switch self {
         case .optional(let wrapped):
             return wrapped.holdsAShare ? [(1, wrapped, 0, 0)] : []
-        case .result(let ok):
-            return ok.holdsAShare ? [(1, ok, 0, 0)] : []
+        case .result(let ok, let error):
+            var members: [(slot: Int, type: IRType, tagSlot: Int, tagValue: Int)] = []
+            if ok.holdsAShare { members.append((1, ok, 0, 0)) }
+            if error.holdsAShare { members.append((2, error, 0, 1)) }
+            return members
         case .tuple(_, let fieldTypes):
             return fieldTypes.enumerated().compactMap { index, fieldType in
                 fieldType.holdsAShare ? (index, fieldType, -1, 0) : nil
@@ -172,7 +175,7 @@ extension IRExpr {
         case .tupleIndexGet:
             return .borrowed
         /// 构造出的聚合按成员持有份额：有计数成员就是新份额，否则整块不记账。
-        case .resultConstruct(_, _, _, _, _, let type), .optionalConstruct(_, _, let type),
+        case .resultConstruct(_, _, let type), .optionalConstruct(_, _, let type),
             .tupleConstruct(_, _, let type), .weakRefValue(_, let type):
             return type.holdsAShare ? .fresh : .inert
         /// `call` 与 `indirectCall` 的返回一律按新份额：`returnStmt` 的 `adopt` 已在被调方
