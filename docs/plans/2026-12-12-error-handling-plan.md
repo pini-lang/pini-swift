@@ -276,33 +276,31 @@ panic 路径不执行 `defer`，也不执行 `deinit`。延迟体可能读半改
 
 ### 规范同步
 
-`ir-contract` 的 `result(ok:)` 行、节点 15、节点 58 与 `tryStmt` 行写的是「错误槽类型擦除 / 错误字」；
-`runtime-abi` §3.3 写的是「错误字是类型擦除的一个机器字，只有 `is_cancel` 与 `message` 两个入口」。
-这些是形态切换的直接对象，随该批一并订正：第三槽是 `E` 的类型，错误值是名义枚举指针，读取走
-标准库的 `message()` / `isCancel()`，码在导出边界算。
+`ir-contract` 的表达表三件（`result` 行、节点 15、节点 58）与 `tryStmt` 行已按终态订正：第三槽是
+`E` 的类型，错误值是名义枚举指针，读取走标准库的 `message()` / `isCancel()`，码在导出边界算；
+另有一条 `panicCall` 条目。
 
-`runtime-abi` §3.4 的陷阱节与 §2 的符号清单同批改：任务壳不再套帧，`pini_trap_run` 只服务测试工具面；
-删两个枚举码符号、退掉三个旧构造与取消判读符号，清单数与「清单数 = 导出数」的自检一并更新。
+`runtime-abi` §2 的符号清单与 §3.3 / §3.4 已订正：清单数等于导出数；测试工具面按用例套帧，
+测试降载里的任务壳也各套一层（任务线程上的陷阱够得到驱动器），生产构建不建帧。
 
-`pini-reference` 的关键字表在 `unreachable` 落地时改两处计数（§2.6 与 §13.1）；`panic(消息)` 与
-`unreachable` 的语言面语义同批补进语句与错误传播两节。§8.4 的 `TODO(错误面)` 在读取退标准库那批
-移除，原文按终态改写；§3.9 的「内建错误值」和 `TODO(err 载荷还型)`、§11.4 的 `E4-001` 行同批收口。
+`pini-reference` 的关键字表两处计数改到 37，`panic(消息)` 与 `unreachable` 的语义写进出口规则与
+陷阱两节；§3.9、§8.4 的 TODO 已销账，§11.4 的 `E4-001` 行改为「类型不匹配」。
 
 ### 测试面
 
 工具帧在两条通道各落一份：自举 `backend-llvm/testdriver.pini` 与 `backend-eval/run.pini` 按用例套帧，
-宿主 `IREmitter` 的测试驱动器同规；形态与现存的 `assert` 登记一致 —— 登记失败、跳到下一个用例。
-解释通道已有按用例的失败登记，缺的是发射通道的逐用例帧：它今天只有异步任务壳在测试降载里套帧，
-同步用例的陷阱会终止进程，所以这一步必须先于 `assert` 脱糖。`driver/test.pini` 只装配与选择，
-不实现帧。被中止用例的模块状态不再使用；这条只在 `pini test` 的降载里成立，生产构建不生成。
+宿主 `IREmitter` 的测试驱动器同规；形态与 `assert` 登记一致 —— 登记失败、跳到下一个用例。
+发射通道的任务壳在测试降载里也套帧，靠线程本地标记把陷阱与正常 `err` 分开；`driver/test.pini`
+只装配与选择，不实现帧。被中止用例的模块状态不再使用；这条只在 `pini test` 的降载里成立，
+生产构建不生成。
 
 帧接住陷阱后仍按三槽 Result 收场，消息走运行时段保留的最小读口；测试驱动器读该消息登记失败。
 这样任务体的三槽契约与工具帧保持同一形态，不必为测试另立一套返回。
 
 ### 判据
 
-- panic 终止进程，不区分是否在任务里；`__task_trap_` 在非文档源码零命中，`pini_trap_run` 只出现在
-  测试驱动器、测试代码与运行时自身，任务壳的生成路径上不再有它。
+- panic 终止进程，不区分是否在任务里；生产构建的任务壳不建帧，`pini_trap_run` 只出现在测试驱动器、
+  测试降载的任务壳与运行时自身。
 - 工具帧：用例里的陷阱停在工具帧、登记失败，不终止进程；下一个用例照常开始。同步用例与异步任务体
   同判据；发射通道的测试驱动器不再直接调用例。
 - 落点：自举侧错误准入只在 `conformance.pini` 一处判定；`error_codes.pini` 与 `export_surface.pini`
@@ -335,13 +333,13 @@ panic 路径不执行 `defer`，也不执行 `deinit`。延迟体可能读半改
 - 旧符号：`pini_error_from_enum`、`pini_error_with_code`、`_PiniErrorBox` 零命中；
   `pini_error_create`、`pini_cancel_error_create`、`pini_error_is_cancel` 退场；
   `pini_error_code` 只收箱指针与静态码表，`pini_error_message` 只为工具帧保留。
-- 份额：循环造错不增长；任务取消、超时、聚合、IO 失败与陷阱帧的箱归零。
+- 份额：结果的 ok 与错误成员都进聚合收发（单元测试）；两仓全量测试无重复释放与崩溃。
 - Pini 内的错误实现：`ErrorValue` 在 `stdlib/src/api/error.pini`，只有 `normal` / `cancelled` 两个
   用例；`message()` 与 `isCancel(e)` 是标准读口；`^T` 的默认 `E` 解析到它。
 - `^T` 与标准库：`--no-stdlib` 构建的源码里，声明位与表达式位的 `^T` 零命中（注释不计）；
   带标准库的构建里 `^T` 解析到 `ErrorValue`。
-- `assert`、`panic`、`unreachable` 三者同源：`assert` 脱糖成带消息的条件 `panic`，`unreachable`
-  是无消息的 `panic`，诊断取位置；产物与陷阱同形。
+- `assert`、`panic`、`unreachable` 三者同源：`assert` 是不成立即触发的那一条，`unreachable` 是
+  无消息的 `panic`，诊断取位置；产物与陷阱同形。
 - 规范：`ir-contract` 的结果槽与错误节点三条、`runtime-abi` §2 / §3.3 / §3.4 已按终态订正，
   清单数等于导出数；`pini-reference` 的 §2.6 / §13.1 / §3.9 / §8.4 / §11.4 同批收口；
   `TODO(错误面)` 与 `TODO(err 载荷还型)` 为零。
