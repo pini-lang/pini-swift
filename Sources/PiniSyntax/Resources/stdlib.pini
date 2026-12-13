@@ -484,16 +484,16 @@ message|self() -> (String,):
             return text
 
 ; 取消判定：只读用例，不看消息。
-isCancel|func(e: ErrorValue,) -> (Bool,):
-    match e:
+isCancel|func(_e: ErrorValue,) -> (Bool,):
+    match _e:
         case .normal(_,):
             return false
         case .cancelled(_,):
             return true
 
 ; 构造入口：两个用例的消息面同形，取消态由用例定。
-MessageError|func(message: String,) -> (ErrorValue,):
-    return .normal(message)
+MessageError|func(_message: String,) -> (ErrorValue,):
+    return .normal(_message)
 
-CancelError|func(message: String,) -> (ErrorValue,):
-    return .cancelled(message)
+CancelError|func(_message: String,) -> (ErrorValue,):
+    return .cancelled(_message)
