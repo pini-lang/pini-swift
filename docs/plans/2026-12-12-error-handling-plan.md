@@ -68,9 +68,9 @@
 | 结果槽 | 第三槽仍是擦除的 `i64`；`Result` 的 IR 类型只记 ok 实参，错误实参不进类型 |
 | 构造 | `MessageError` / `CancelError` 是编译器内建调用，落 `pini_error_create` / `pini_cancel_error_create` |
 | 读取 | `e.message()` 落 `pini_error_message`，`isCancel(e)` 落 `pini_error_is_cancel`；两者都按错误对象解 |
-| 枚举错误 | `err(用户枚举)` 经 `pini_error_from_enum` 转成错误对象，关联值不进制，消息填类型名，码按 tag 与码表算 |
+| 枚举错误 | 宿主经 `pini_error_from_enum` 转成错误对象，关联值不进制，消息填类型名，码按 tag 与码表算；自举没有这条路径，`emitResultConstruct` 对所有 `ptr` 载荷一律调 `pini_error_create` |
 | C 码 | 存在错误对象里，导出桩调 `pini_error_code(i64)` 取 |
-| 检查 | 自举的 `err` 只查实参个数：载荷类型不对位，写全 `Result<T, E>` 时 `E` 也不参与比对；宿主按 `E` 校验 |
+| 检查 | 自举的 `err` 只查实参个数：载荷类型不对位，写全 `Result<T, E>` 时 `E` 也不参与比对；`try` 的 err 半写死 `ErrorValue`；宿主按 `E` 校验 |
 
 槽与声明的枚举不同型：对错误值直接 `match` 在降载期报「裸值匹配的绑定」；用例构造在检查期能过，
 降载期同样没有可用路径。经 `Result` 的正常路径不受影响：`err(...)` 的绑定、`isCancel`、`message()`
@@ -82,11 +82,11 @@
 |---|---|
 | 语言面 | 无签名、无内建表条目。正文只在运行期陷阱那一句里出现「显式 `panic`」 |
 | 触发源 | 运行期陷阱（除零、越界、`match` 未穷尽）与 `assert` |
-| 接住点 | **一处**：`pini test` 的工具帧。发射通道的测试降载经 `pini_trap_run` 落 `setjmp`；解释通道在测试模式登记失败并停掉本用例。生产构建不生成帧 |
+| 接住点 | 解释通道按用例套帧：测试模式登记失败、`halted` 停掉本用例。发射通道只有**异步任务壳**在测试降载里经 `pini_trap_run` 落 `setjmp`；测试驱动器直接调用例，没有逐用例帧。生产构建不生成帧 |
 | 其余位置 | 没有帧。`pini_trap_raise` 答 0，`pini_panic` 走 abort 或 exit |
 | 展开 | 无。长跳不经过中间帧，`defer` 体与局部值释放都不执行 |
 | 清理发射 | 两条通道都在出口内联：解释器的 `defers` 是发射期栈，`runDefers` 把块体就地展开；LLVM 的 `pendingCleanup` 同在出口与 `return` 前展开 |
-| 测试面 | `assert` 与陷阱在测试降载里都登记失败并中止本测试；生产构建里任何陷阱都终止进程 |
+| 测试面 | `assert` 在测试降载里登记失败并中止本测试；同步用例里的陷阱没有帧，会走 `pini_panic` 终止进程。生产构建里任何陷阱都终止进程 |
 
 ## 与终态的差距
 
@@ -100,9 +100,11 @@
   `stdlib` 的普通 Pini；编译器内建表与两后端的专属路径退场。
 - **份额**：错误槽进资源规则；运行时段自产的箱同样计数。
 - **panic 语言面**：补 `panic(消息)` 与 `unreachable` 两个构造，以及 `assert` 到条件 `panic` 的脱糖关系。
+  脱糖之前先把逐用例工具帧落进发射通道的测试驱动器：没有帧，测试里第一个失败断言会终止进程。
 - **除零口径**：解释通道的整数除零仍记 `E5-004`、按任务失败上浮，没走陷阱终止；发射通道已按陷阱处理。
-- **规范口径**：`ir-contract` 的擦除口径与 `runtime-abi` 的错误字一节随形态切换订正；
-  §8.4 的 `TODO(错误面)` 随读取退标准库销账。
+- **规范口径**：`ir-contract` 的擦除口径与 `runtime-abi` 的错误字、陷阱两节随形态切换订正，
+  符号清单与计数同批改；`pini-reference` 的 §2.6 / §13.1 关键字表补 `unreachable`，
+  §3.9 的「内建错误值」与 `TODO(err 载荷还型)`、§8.4 的 `TODO(错误面)`、§11.4 的 `E4-001` 行同批收口。
 
 ## 终态行为
 
@@ -220,7 +222,8 @@ panic 路径不执行 `defer`，也不执行 `deinit`。延迟体可能读半改
 `swift build -c release --disable-sandbox` 重建种子与运行时段库 —— `tools/seed.sh` 在
 `PINI_SEED_ROOT` 指认检出且戳记相符时不重建，旧运行时会与新发射错位。
 依赖：结果实参对位。验收：`match e` 可用、C 面码不回退、`pini_error_from_enum` 与
-`pini_error_with_code` 零命中。
+`pini_error_with_code` 零命中；`ErrorValue` 的 C 码按基址加标签算（普通 1、取消 2），
+用户枚举按基址或标签与码表算。
 
 **读取退标准库**：`message()`、`isCancel()`、`MessageError()`、`CancelError()` 写进 `stdlib`；
 两仓撤内建表条目与后端专属路径。依赖：形态切换。验收：四个名字在内建表零命中，既有错误用例
@@ -229,13 +232,14 @@ panic 路径不执行 `defer`，也不执行 `deinit`。延迟体可能读半改
 **份额**：错误槽进资源规则 —— 构造时移交，覆盖与退帧释放；运行时段自产的箱同样计数。
 依赖：读取退标准库。验收：循环造错不增长；任务取消、超时、聚合三处的箱归零。
 
-**panic 构造**：`unreachable` 落 syntax 五件，与 `pass` 同形；`panic(消息)` 进 `builtins.pini`；
-`assert` 脱糖成带消息的条件 `panic`；`body.pini` 把两者算出口。`irPanicStmt` 已在
-`ir/src/api/node.pini`，本批只确认消息字段与 `unreachable` 复用。依赖：无。
-验收：三者同源与终止路径两条判据。
+**panic 构造**：先在发射通道的测试驱动器里按用例套帧 —— 同步用例的陷阱登记失败、跳下一个，
+再落 `unreachable` 五件（与 `pass` 同形）、`panic(消息)` 进 `builtins.pini`；`assert` 脱糖成带消息的
+条件 `panic`；`body.pini` 把两者算出口。`irPanicStmt` 已在 `ir/src/api/node.pini`，本批只确认
+消息字段与 `unreachable` 复用。依赖：无；但工具帧必须先于 `assert` 脱糖。
+验收：三者同源；测试里失败断言不终止进程；生产 panic 不跑 `defer` / `deinit`。
 
-**除零收口**：解释通道的整数除零改走陷阱出口 —— 测试模式登记本用例失败，生产模式终止进程；
-`陷阱吸收` 与 `等待失败` 两条既有用例按新口径改写。依赖：无。
+**除零收口**：两条解释通道的整数除零都改走陷阱出口 —— 测试模式登记本用例失败，生产模式终止进程；
+自举 `backend-eval` 与宿主解释器同改；`陷阱吸收` 与 `等待失败` 两条既有用例按新口径改写。依赖：无。
 验收：除零不再折进任务 `err`，测试降载里只登记失败。
 
 **全量验收**：跑 `bash tools/build.sh`、`bash tools/test.sh <root> --skip 自解析`、
@@ -302,21 +306,30 @@ panic 路径不执行 `defer`，也不执行 `deinit`。延迟体可能读半改
 这些是形态切换的直接对象，随该批一并订正：第三槽是 `E` 的类型，错误值是名义枚举指针，读取走
 标准库的 `message()` / `isCancel()`，码在导出边界算。
 
-`pini-reference` §8.4 的 `TODO(错误面)` 在读取退标准库那批移除，原文按终态改写；「错误传播」
-「类型标记」几节里两个内建错误类型与 `e.message` 字段的写法同批收口。
+`runtime-abi` §3.4 的陷阱节与 §2 的符号清单同批改：任务壳不再套帧，`pini_trap_run` 只服务测试工具面；
+删两个枚举码符号、退掉三个旧构造与取消判读符号，清单数与「清单数 = 导出数」的自检一并更新。
+
+`pini-reference` 的关键字表在 `unreachable` 落地时改两处计数（§2.6 与 §13.1）；`panic(消息)` 与
+`unreachable` 的语言面语义同批补进语句与错误传播两节。§8.4 的 `TODO(错误面)` 在读取退标准库那批
+移除，原文按终态改写；§3.9 的「内建错误值」和 `TODO(err 载荷还型)`、§11.4 的 `E4-001` 行同批收口。
 
 ### 测试面
 
-工具帧在自举的两条测试通道各落一份：`backend-llvm/testdriver.pini` 与 `backend-eval/run.pini`
-按用例套帧，形态与现存的 `assert` 登记一致 —— 登记失败、跳到下一个用例。`driver/test.pini` 只
-装配与选择，不实现帧。被中止用例的模块状态不再使用；这条只在 `pini test` 的降载里成立，生产构建
-不生成。
+工具帧在两条通道各落一份：自举 `backend-llvm/testdriver.pini` 与 `backend-eval/run.pini` 按用例套帧，
+宿主 `IREmitter` 的测试驱动器同规；形态与现存的 `assert` 登记一致 —— 登记失败、跳到下一个用例。
+解释通道已有按用例的失败登记，缺的是发射通道的逐用例帧：它今天只有异步任务壳在测试降载里套帧，
+同步用例的陷阱会终止进程，所以这一步必须先于 `assert` 脱糖。`driver/test.pini` 只装配与选择，
+不实现帧。被中止用例的模块状态不再使用；这条只在 `pini test` 的降载里成立，生产构建不生成。
+
+帧接住陷阱后仍按三槽 Result 收场，消息走运行时段保留的最小读口；测试驱动器读该消息登记失败。
+这样任务体的三槽契约与工具帧保持同一形态，不必为测试另立一套返回。
 
 ### 判据
 
 - panic 终止进程，不区分是否在任务里；`__task_trap_` 在非文档源码零命中，`pini_trap_run` 只出现在
   测试驱动器、测试代码与运行时自身，任务壳的生成路径上不再有它。
-- 工具帧：用例里的陷阱停在工具帧、登记失败，不终止进程；下一个用例照常开始。
+- 工具帧：用例里的陷阱停在工具帧、登记失败，不终止进程；下一个用例照常开始。同步用例与异步任务体
+  同判据；发射通道的测试驱动器不再直接调用例。
 - 落点：自举侧错误准入只在 `conformance.pini` 一处判定；`error_codes.pini` 与 `export_surface.pini`
   只调用，不各写一份字符串匹配。宿主 `TypeChecker` 按同一判定。
 - 包边界：`semantics` 的 `[require]` 不新增 `ir` 或后端；`backend-eval` 与 `backend-llvm`
@@ -328,7 +341,7 @@ panic 路径不执行 `defer`，也不执行 `deinit`。延迟体可能读半改
 - 终止路径：非空返回函数以 `panic(...)` 或 `unreachable` 收尾时不报缺返回。
 - 准入：`Error` 的准入是一步两检 —— `实现:` 行声明 `Error`，且方法集满足 `message() -> (String,)`；
   宿主与自举同句。只有方法、没有声明的类型不进错误集。`traits.contains("错误")` 与自举的
-  `hasTextIn(..., "错误")` 作为判定零命中。
+  `hasTextIn(..., "错误")` 作为判定零命中；`ErrorValue` 不再走 `builtinErrorTypeName` 特判。
 - 改名收口：`错误` 只在自然语言里出现；作为特征名，`errorTraitName`、`traits.contains(...)`、
   `实现: 错误` 三类标识符位零命中（源码、诊断、规范、计划）。内建类型表里 `Error` / `CancelError`
   两个名字零命中，`Result<T, Error>` 与 `Error("msg")` 在源码与示例里零命中；错误值只剩
@@ -340,18 +353,22 @@ panic 路径不执行 `defer`，也不执行 `deinit`。延迟体可能读半改
   两通道同结论。直接构造用例同样可用。
 - 枚举错误：`err(自定义枚举)` 的载荷原样进槽，关联值不丢；`e.message()` 调该类型自己的方法。
 - 实参对位：`err` 的载荷与 `E` 不符报 `E4-001`；`ok` 由期望补 `E`；两仓同结论。
+- `try` 的 err 半：任意 `E` 都收，绑定类型随 `E`；`Result<T, I32>` 也能 try。
 - 标准库读口：`message()`、`isCancel()`、`MessageError()`、`CancelError()` 在内建表与两后端的
-  专属路径零命中；实现只在 `stdlib/src/api/error.pini` 一处。
+  专属路径零命中；实现只在 `stdlib/src/api/error.pini` 一处。`print(e)` 不再走内部名
+  `pini.err.message`，改调 `message()`。
 - 旧符号：`pini_error_from_enum`、`pini_error_with_code`、`_PiniErrorBox` 零命中；
-  `pini_error_code` 只收箱指针与静态码表。
-- 份额：循环造错不增长；任务取消、超时、聚合三处的箱归零。
+  `pini_error_create`、`pini_cancel_error_create`、`pini_error_is_cancel` 退场；
+  `pini_error_code` 只收箱指针与静态码表，`pini_error_message` 只为工具帧保留。
+- 份额：循环造错不增长；任务取消、超时、聚合、IO 失败与陷阱帧的箱归零。
 - Pini 内的错误实现：`ErrorValue` 在 `stdlib/src/api/error.pini`，只有 `normal` / `cancelled` 两个
   用例；`message()` 与 `isCancel(e)` 是标准读口；`^T` 的默认 `E` 解析到它。
 - `^T` 与标准库：`--no-stdlib` 构建的源码里，声明位与表达式位的 `^T` 零命中（注释不计）；
   带标准库的构建里 `^T` 解析到 `ErrorValue`。
 - `assert`、`panic`、`unreachable` 三者同源：`assert` 脱糖成带消息的条件 `panic`，`unreachable`
   是无消息的 `panic`，诊断取位置；产物与陷阱同形。
-- 规范：`ir-contract` 的结果槽与错误节点三条、`runtime-abi` §3.3 已按终态订正；
-  `TODO(错误面)` 在读取退标准库那批为零；「错误传播」「类型标记」几节里的内建错误类型写法零命中。
-- C 面不回退：普通错误 1、取消 2；用户错误类型的码值不变；导出桩不再调 `pini_error_code(i64)`
-  与 `pini_error_from_enum`。
+- 规范：`ir-contract` 的结果槽与错误节点三条、`runtime-abi` §2 / §3.3 / §3.4 已按终态订正，
+  清单数等于导出数；`pini-reference` 的 §2.6 / §13.1 / §3.9 / §8.4 / §11.4 同批收口；
+  `TODO(错误面)` 与 `TODO(err 载荷还型)` 为零。
+- C 面不回退：`ErrorValue` 普通 1、取消 2，按基址加标签算；用户错误类型的码值不变；
+  导出桩不再调 `pini_error_code(i64)` 与 `pini_error_from_enum`。
