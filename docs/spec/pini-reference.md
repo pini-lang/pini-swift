@@ -187,9 +187,10 @@ self own defer import export
 nil capture await wait
 unsafe test foreign detach
 pass using unroll weak as
+unreachable
 ```
 
-共 36 个。
+共 37 个。
 
 **拼写来源**：关键字由词表给出，上面这张是默认词表。中文词表（`变量`、`常量`、`函数` …）是同一套类别的另一种拼写，
 只在编译器选定它时生效；未选定时中文拼写按普通标识符扫描。两套拼写不混用。
@@ -2122,6 +2123,8 @@ return 值
 注意 只认**末句**，且必须是普通表达式语句：`try … else`、`++`、复合赋值在语句位一律降成动作，不产出值；
 `pass` 是空操作，交出常量零。别的出口仍须显式 `return`。
 
+`panic(消息)` 是显式陷阱，`unreachable` 是无消息的同一件事；两者都算出口，非空返回函数以它们收尾不报 `E4-041`。
+
 每个出口都要交出值：有路径既没 `return`、末句也不是交出值的表达式时，报 `E4-041`。
 `if` 要 `else` 与各分支齐全；`match` 要覆盖全部用例或有 `_` 兜底，`^T` 的 `ok`/`err` 与 `?T` 的 `some`/`none` 两支写全同样算覆盖。
 
@@ -2831,7 +2834,10 @@ return try 取数() else 错:
 
 运行期陷阱（除零、越界、`match` 未穷尽、显式 `panic`）一律终止进程，任务不例外：从陷阱点到
 进程终止之间没有用户代码，`defer` 与 `deinit` 都不执行。`pini test` 的工具帧是唯一接住点，
-只存在于测试降载。
+只存在于测试降载；测试里的陷阱登记本用例失败，下一个用例照常开始。
+
+`panic(消息)` 是显式陷阱，消息是任意 `String`；`unreachable` 是无消息的同一件事，诊断写
+`unreachable`。两者产物与断言不通过时同形（见 §11 测试面）。
 
 **joinAll 聚合（fail-fast）**：
 
@@ -3977,11 +3983,12 @@ Sources/PiniSemantics/Resources/Diagnostics.{en,zh}.toml
 | E3-011 | 物理边界违规 |
 | E3-012 | public 门槛 |
 | E3-013 | 注入符号歧义 |
-| E4-001 | unsafe 上下文缺失 |
+| E4-001 | 类型不匹配 |
 | E4-005 | match 绑定数 ≠ 关联值数 |
 | E4-014 | 具名声明位置实参构造 |
 | E5-005 | 下标越界读 panic |
 | E5-006 | UB 陷阱 |
+| E5-021 | panic 陷阱 |
 | E5-016 | 库未找到 |
 | E5-017 | 符号未找到 |
 | E7-002 | 别名不一致弱警告 |
@@ -4555,10 +4562,11 @@ KEYWORD      ::= 'var' | 'let' | 'func' | 'enum' | 'object'
                | 'self' | 'own' | 'defer' | 'import' | 'export'
                | 'nil' | 'capture' | 'await' | 'wait'
                | 'unsafe' | 'test' | 'foreign' | 'detach'
-               | 'pass' | 'using' | 'unroll' | 'weak' | 'as';
+               | 'pass' | 'using' | 'unroll' | 'weak' | 'as'
+               | 'unreachable';
 ```
 
-共 36 个。
+共 37 个。
 
 #### 字面量
 
