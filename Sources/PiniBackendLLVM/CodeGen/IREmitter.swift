@@ -2193,7 +2193,12 @@ public final class IREmitter {
         terminated = false
         let errWord = builder.freshTemp()
         bodyIR += " \(errWord) = extractvalue \(aggregate) \(resultValue.ssaName), 2\n"
-        bodyIR += builder.fmtStore(value: errWord, type: errorType.llvmSpelling, ptr: errSlot) + "\n"
+        // 槽持有一份独立份额：先保留再写。聚合那份由下面逐成员归还抵掉，否则槽里是悬垂指针。
+        let storedErr =
+            errorType.holdsAShare
+            ? retainCounted(IRValue(llvmType: errorType.llvmTag, ssaName: errWord), type: errorType)
+            : IRValue(llvmType: errorType.llvmTag, ssaName: errWord)
+        bodyIR += builder.fmtStore(value: storedErr.ssaName, type: errorType.llvmSpelling, ptr: errSlot) + "\n"
         // 两条路径各还一次临时聚合：错误侧的 ok 槽未选中，逐成员归还时被 `select` 换成零值 ⇒ 空转。
         if ownsResult { releaseAggregateMembers(resultValue, type: type) }
         emitBlock(handler)
