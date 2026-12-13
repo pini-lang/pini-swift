@@ -12,10 +12,21 @@ static _Thread_local jmp_buf *pini_trap_frame = 0;
 /// 发射层传的是全局常量，故指针在长跳之后仍然有效。
 static _Thread_local const char *pini_trap_message = 0;
 
+/// 刚接住陷阱的线程本地标记：任务壳据此把陷阱与正常的 err 结果分开。
+static _Thread_local int32_t pini_trap_caught_flag = 0;
+
+/// 读走并清零标记：一次长跳只答一次真。
+int32_t _pini_trap_caught(void) {
+    int32_t caught = pini_trap_caught_flag;
+    pini_trap_caught_flag = 0;
+    return caught;
+}
+
 int32_t pini_trap_run_c(pini_trap_body body, void *code, void *env, void *out) {
     jmp_buf frame;
     // 外层帧存 volatile：长跳之后非 volatile 局部变量的值不确定，而这一层要复原它。
     jmp_buf *volatile outer = pini_trap_frame;
+    pini_trap_caught_flag = 0;
     if (setjmp(frame) == 0) {
         pini_trap_frame = &frame;
         int32_t status = body(code, env, out);
@@ -23,6 +34,7 @@ int32_t pini_trap_run_c(pini_trap_body body, void *code, void *env, void *out) {
         return status;
     }
     pini_trap_frame = outer;
+    pini_trap_caught_flag = 1;
     // 三槽依次是标签、ok 载荷、错误字；陷阱只有错误字，ok 那一格写零。
     int64_t *slots = (int64_t *)out;
     slots[0] = 1;

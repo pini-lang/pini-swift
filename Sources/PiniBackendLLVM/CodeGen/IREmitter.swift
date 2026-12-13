@@ -616,6 +616,7 @@ public final class IREmitter {
                 tail += Builtins.declaration(for: "pini_error_message")
             }
             usesNominalBoxes = true
+            tail += "declare i32 @_pini_trap_caught()\n"
         }
         for def in stringConstantDefs {
             tail += def + "\n"
@@ -6686,6 +6687,25 @@ public final class IREmitter {
         if testMode {
             shell +=
                 " \(status) = call i32 @pini_trap_run(ptr @\(trapName), ptr %code, ptr %env, ptr %out)\n"
+            // 陷阱与正常的 err 结果同为 tag 1，靠线程本地标记区分；命中即记本用例失败。
+            let caught = builder.freshTemp()
+            shell += " \(caught) = call i32 @_pini_trap_caught()\n"
+            let tripped = builder.freshTemp()
+            shell += " \(tripped) = icmp eq i32 \(caught), 1\n"
+            shell += " br i1 \(tripped), label %trap.note, label %trap.done\n"
+            shell += "trap.note:\n"
+            let errAt = builder.freshTemp()
+            shell += " \(errAt) = getelementptr i8, ptr %out, i64 16\n"
+            let box = builder.freshTemp()
+            shell += " \(box) = load ptr, ptr \(errAt)\n"
+            let text = builder.freshTemp()
+            shell += " \(text) = call ptr @pini_error_message(ptr \(box))\n"
+            shell += " store ptr \(text), ptr @\(Self.testMsgGlobal)\n"
+            shell += " store ptr null, ptr @\(Self.testLocGlobal)\n"
+            shell += " store i32 1, ptr @\(Self.testFailedGlobal)\n"
+            shell += " call i32 @pini_nominal_release(ptr \(box))\n"
+            shell += " br label %trap.done\n"
+            shell += "trap.done:\n"
         } else {
             shell += " \(status) = call i32 @\(trapName)(ptr %code, ptr %env, ptr %out)\n"
         }
