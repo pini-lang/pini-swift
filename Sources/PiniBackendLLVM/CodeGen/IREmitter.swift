@@ -70,6 +70,8 @@ public final class IREmitter {
     /// 当前函数是 `|test` 且本模块正按测试驱动器发射——「此刻是否按测试口径发射」，
     /// 两个条件缺一不可；「是不是测试函数」这一事实在 `IRFunction.isTest` 上。
     private var currentIsTest = false
+    /// 诊断用：当前正在发射的函数名，只在断言消息里出现。
+    private var currentFunctionDescription = ""
 
     /// 本函数的测试出口标签：测试模式下失败断言跳到它。解释器里失败断言是 panic 信号，
     /// 中止本测试剩余语句后在调用边界收成一条失败结果；陷阱做不到「交回控制权」，故设此落点。
@@ -871,6 +873,7 @@ public final class IREmitter {
         // 测试模式下「是不是入口」按角色判，不只看名字：恰好叫 `main` 的 `|test` 函数是测试。
         // 只看名字会让它拿到入口的 i32 返回口径，而驱动器仍按它声明的返回类型调用 ⇒ 签名对不上。
         currentIsMain = function.name == "main" && !(testMode && function.isTest)
+        currentFunctionDescription = function.name
         currentIsTest = testMode && function.isTest
         currentTestExitLabel = currentIsTest ? "test.exit.\(builder.freshLabel())" : nil
         // 断言位置的兜底：语句没有携带位置时（手搭 IR）退回用例声明处，失败行至少指得到文件。
@@ -4352,7 +4355,10 @@ public final class IREmitter {
             guard let enumDecl = moduleEnums.first(where: { $0.name == name }),
                 let aggregate = type.nominalAggregateSpelling
             else {
-                fatalError("IREmitter: release glue for unregistered enum (IRLowerer guarantees)")
+                fatalError(
+                    "IREmitter: release glue for unregistered enum " + name + " in "
+                        + currentFunctionDescription
+                        + " (registered: " + moduleEnums.map(\.name).joined(separator: ",") + ")")
             }
             let tagPtr = builder.freshTemp()
             bodyIR +=
