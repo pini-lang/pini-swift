@@ -139,7 +139,7 @@ public struct JSONBackend: PiniBackend {
             .enumTagGet, .enumPayloadGet,
             .fieldGet, .dictLiteral, .setLiteral, .tupleConstruct, .tupleIndexGet,
             .closureLiteral, .functionValue, .cFunctionAddress, .indirectCall, .pointerLoad, .pointerStore,
-            .addressOfVar, .foreignDataAddress, .printMulti, .assertCall, .fileWrite, .fileAppend, .fileRead,
+            .addressOfVar, .foreignDataAddress, .printMulti, .assertCall, .panicCall, .fileWrite, .fileAppend, .fileRead,
             .fileTryWrite, .fileTryAppend, .fileTryRead, .readLine, .isAsciiDigit,
             .stringCase, .stringContains, .stringSubstring, .stringSplit, .stringTrimLeft,
             .stringTrimRight, .stringIndexOf, .arrayJoin, .stringConcat, .interpString,

@@ -27,6 +27,8 @@ public indirect enum Statement: Equatable, Sendable {
     case expressionStmt(expr: Expression, location: SourceLocation)
     case deferStatement(statement: Statement, location: SourceLocation)
     case passStatement(location: SourceLocation)
+    /// `unreachable`：走不到的出口，等价于无消息的 `panic`。
+    case unreachableStatement(location: SourceLocation)
     /// capture 声明：匿名函数体内部、每行恰一个外部标识符，显式声明闭包捕获。
     /// 仅在匿名函数体顶层语句位合法（解析器强制）；须先于所列名字在体内的首次使用（语义层强制）。
     case captureStatement(name: String, location: SourceLocation)

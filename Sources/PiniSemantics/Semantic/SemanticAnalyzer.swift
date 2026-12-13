@@ -1033,6 +1033,8 @@ public final class SemanticAnalyzer {
             try checkStatement(statement)
         case .passStatement(_):
             break
+        case .unreachableStatement(_):
+            break
         case .captureStatement:
             return
         }

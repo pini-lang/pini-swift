@@ -554,6 +554,8 @@ public indirect enum IRExpr: Equatable {
     /// `assert(cond)` / `assert(cond, message)`：布尔陷阱 —— 条件为 false 时带消息触发运行时 panic。
     /// 只为让 `|test` 块能降载；差分测试台从不执行它们。
     case assertCall(condition: IRExpr, message: IRExpr?)
+    /// `panic(message)`：无条件陷阱。生产构建终止进程；测试降载登记本用例失败并退出该用例。
+    case panicCall(message: IRExpr)
 
     // MARK: 文件 IO
 
@@ -707,6 +709,7 @@ extension IRExpr {
         case .foreignDataAddress(_, let type): return .pointer(element: type)
         case .printMulti: return nil
         case .assertCall: return nil
+        case .panicCall: return nil
         case .fileWrite, .fileAppend: return nil
         case .fileRead: return .string
         /// 写成功的载荷是空元组：写不产出值，也不编造字节数。

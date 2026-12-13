@@ -238,6 +238,8 @@ public enum IRPrinter {
         case .assertCall(let condition, let message):
             let msg = message.map { ", \(exprText($0))" } ?? ""
             return "assert(\(exprText(condition))\(msg))"
+        case .panicCall(let message):
+            return "panic(\(exprText(message)))"
         case .fileWrite(let path, let content):
             return "writeFile(\(exprText(path)), \(exprText(content)))"
         case .fileAppend(let path, let content):

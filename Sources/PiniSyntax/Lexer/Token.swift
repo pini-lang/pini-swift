@@ -290,6 +290,8 @@ public enum Keyword: String, CaseIterable {
     case `import` = "import"
     case `export` = "export"
     case `pass` = "pass"
+    /// 不可达声明：无消息的无条件陷阱，类型检查把它算作出口。
+    case `unreachable` = "unreachable"
     case `step` = "step"
     case `for` = "for"
     case `in` = "in"

@@ -607,6 +607,15 @@ public final class IREmitter {
             tail += "@\(Self.testFailedGlobal) = internal global i32 0\n"
             tail += "@\(Self.testMsgGlobal) = internal global ptr null\n"
             tail += "@\(Self.testLocGlobal) = internal global ptr null\n"
+            // 逐用例工具帧：接住陷阱、读消息、归还错误箱。别的段已声明过的符号不再重复声明 ——
+            // clang 对重复 `declare` 按重定义拒绝，不按幂等接受。
+            if !usesTaskRuntime {
+                tail += Builtins.declaration(for: "pini_trap_run")
+            }
+            if !usesErrorShims {
+                tail += Builtins.declaration(for: "pini_error_message")
+            }
+            usesNominalBoxes = true
         }
         for def in stringConstantDefs {
             tail += def + "\n"
@@ -1031,6 +1040,10 @@ public final class IREmitter {
         d += "define i32 @\(Self.testDriverName)() {\n"
         d += " \(failsSlot) = alloca i32\n"
         d += " store i32 0, ptr \(failsSlot)\n"
+        // 陷阱三槽：每个用例调用前清零；异常长跳后标签格被写成 1，错误箱指针落在第三格。
+        let trapSlots = builder.freshTemp()
+        d += " \(trapSlots) = alloca { i64, i64, i64 }, align 8\n"
+        var wrappers = ""
 
         // 报告首行、各片段与每条测试名字的取址全排在第一个标签之前（入口块里），故支配其后每个块。
         // 挪到分支之后就成「用未支配的值」。首行正文由调用方给：它是「测试文件: <路径>」与
@@ -1071,7 +1084,37 @@ public final class IREmitter {
                 args.append("\(param.type.llvmSpelling) \(value)")
             }
             let retSpelling = test.returnType?.llvmSpelling ?? "void"
-            d += " call \(retSpelling) @\(Self.mangle(test.name))(\(args.joined(separator: ", ")))\n"
+            // 逐用例工具帧：用例体放进包装函数，经 `pini_trap_run` 调；陷阱长跳回驱动器，
+            // 本用例记失败，下一个用例照常开始。生产构建不生成驱动器，故也没有帧。
+            let caseName = "__pini_test_case_\(index)"
+            wrappers += "define internal i32 @\(caseName)() {\n"
+            wrappers += "entry:\n"
+            wrappers += " call \(retSpelling) @\(Self.mangle(test.name))(\(args.joined(separator: ", ")))\n"
+            wrappers += " ret i32 0\n"
+            wrappers += "}\n\n"
+            d += " store { i64, i64, i64 } zeroinitializer, ptr \(trapSlots)\n"
+            d += " call i32 @pini_trap_run(ptr @\(caseName), ptr null, ptr null, ptr \(trapSlots))\n"
+            let trapTag = builder.freshTemp()
+            d += " \(trapTag) = load i64, ptr \(trapSlots)\n"
+            let trapped = builder.freshTemp()
+            d += " \(trapped) = icmp eq i64 \(trapTag), 1\n"
+            let trapLabel = "test.trap.\(builder.freshLabel())"
+            let afterLabel = "test.after.\(builder.freshLabel())"
+            d += " br i1 \(trapped), label %\(trapLabel), label %\(afterLabel)\n"
+            d += "\(trapLabel):\n"
+            let errAt = builder.freshTemp()
+            d += " \(errAt) = getelementptr { i64, i64, i64 }, ptr \(trapSlots), i32 0, i32 2\n"
+            let errBox = builder.freshTemp()
+            d += " \(errBox) = load ptr, ptr \(errAt)\n"
+            let errText = builder.freshTemp()
+            d += " \(errText) = call ptr @pini_error_message(ptr \(errBox))\n"
+            d += " store ptr \(errText), ptr @\(Self.testMsgGlobal)\n"
+            let trapLocation = strPtr(test.sourceFile)
+            d += " store ptr \(trapLocation), ptr @\(Self.testLocGlobal)\n"
+            d += " store i32 1, ptr @\(Self.testFailedGlobal)\n"
+            d += " call i32 @pini_nominal_release(ptr \(errBox))\n"
+            d += " br label %\(afterLabel)\n"
+            d += "\(afterLabel):\n"
 
             let flag = builder.freshTemp()
             let bad = builder.freshTemp()
@@ -1166,7 +1209,7 @@ public final class IREmitter {
         d += " call void @pini_runtime_cleanup()\n"
         d += " ret i32 \(code)\n"
         d += "}\n\n"
-        return d
+        return d + "\n" + wrappers
     }
 
     /// 某类型在测试参数注入下的零值文本（LLVM 常量或已取好的 SSA 名）。
@@ -3146,6 +3189,9 @@ public final class IREmitter {
         case .assertCall(let condition, let message):
             return emitAssertCall(condition: condition, message: message)
 
+        case .panicCall(let message):
+            return emitPanicCall(message: message)
+
         case .fileWrite(let path, let content):
             return emitFileWrite(path: path, content: content)
 
@@ -3343,6 +3389,25 @@ public final class IREmitter {
         let isDigit = builder.freshTemp()
         bodyIR += " \(isDigit) = and i1 \(lowerBound), \(upperBound)\n"
         return IRValue(llvmType: "i1", ssaName: isDigit)
+    }
+
+    /// `panic(message)`：无条件陷阱。测试降载登记本用例失败并退出该用例，下一个照常开始；
+    /// 生产构建走 `pini_panic`，不返回、不跑 defer/deinit（终结指令之后的清理段不属于本块）。
+    private func emitPanicCall(message: IRExpr) -> IRValue {
+        let rendered = emitExpr(message)
+        if let exitLabel = currentTestExitLabel {
+            let position = currentStatementLocation?.reportPosition ?? currentTestSourceFile ?? ""
+            let location = emitStringConstant(position)
+            bodyIR += " store ptr \(location.ssaName), ptr @\(Self.testLocGlobal)\n"
+            bodyIR += " store ptr \(rendered.ssaName), ptr @\(Self.testMsgGlobal)\n"
+            bodyIR += " store i32 1, ptr @\(Self.testFailedGlobal)\n"
+            bodyIR += builder.fmtBr(labelName: exitLabel) + "\n"
+        } else {
+            bodyIR += " call void @pini_panic(ptr \(rendered.ssaName))\n"
+            bodyIR += " unreachable\n"
+            terminated = true
+        }
+        return IRValue(llvmType: "void", ssaName: "")
     }
 
     /// `assert(cond, msg?)`：假支打印消息（缺省用默认文案）后调 noreturn 的 panic；

@@ -156,7 +156,7 @@ extension IRExpr {
         case .intConst, .floatConst, .boolConst, .binary, .shortCircuit, .unary, .lenCall, .isAsciiDigit,
             .stringContains, .stringIndexOf, .pointerLoad, .pointerStore, .addressOfVar,
             .foreignDataAddress, .enumTagGet, .unownedRefConstruct, .unownedRefValue,
-            .printCall, .printMulti, .assertCall, .fileWrite, .fileAppend:
+            .printCall, .printMulti, .assertCall, .panicCall, .fileWrite, .fileAppend:
             return .inert
         // 全局常量与变量 / 字段 / 元素槽：份额在别处。
         case .stringConst, .load, .fieldGet, .enumPayloadGet,

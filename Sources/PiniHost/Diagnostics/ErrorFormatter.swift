@@ -388,6 +388,7 @@ public enum ErrorFormatter {
         case .taskCancelled(let reason, _): return reason
         case .matchNotExhaustive(let value, _): return "match 未穷尽：值 '\(value)' 未匹配任何 case 且无 `case _:` 兜底"
         case .assertionFailed(let message, _): return "断言失败：\(message)"
+        case .panic(let message, _): return "panic：\(message)"
         case .argumentCountMismatch(let name, let expected, let got, _): return "原生函数 \(name) 参数数量不匹配：期望 \(expected) 个，实际 \(got) 个"
         case .undefinedNativeFunction(let name, let available, _): return "未注册的原生函数 '\(name)'（`[名称|foreign]` 声明的 C 函数须在原生函数表内）；可用：\(available.isEmpty ? "（无）" : available.joined(separator: ", "))"
         case .libraryNotFound(let library, let searched, _): return "FFI 库 '\(library)' 未找到（已搜索：\(searched.isEmpty ? "（无搜索路径）" : searched.joined(separator: ", "))）"

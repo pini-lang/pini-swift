@@ -426,6 +426,8 @@ extension Printer.SourceWriter {
 
         case .passStatement:
             line("pass")
+        case .unreachableStatement:
+            line("unreachable")
 
         case .captureStatement(let name, _):
             line("capture \(name)")
@@ -716,6 +718,8 @@ extension Printer {
                 + expr(value, indent: indent, fileName: fileName, hints: hints)
         case .passStatement:
             return "pass"
+        case .unreachableStatement:
+            return "unreachable"
         case .breakStatement(let label, _):
             return label.map { "break \($0)" } ?? "break"
         case .continueStatement(let label, _):
@@ -910,6 +914,7 @@ extension Statement {
         case .expressionStmt(_, let l): return l
         case .deferStatement(_, let l): return l
         case .passStatement(let l): return l
+        case .unreachableStatement(let l): return l
         case .captureStatement(_, let l): return l
         }
     }

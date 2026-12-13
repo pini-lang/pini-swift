@@ -1034,6 +1034,8 @@ private struct Walker {
         case .assertCall(let condition, let message):
             walk(condition, at: location)
             if let message { walk(message, at: location) }
+        case .panicCall(let message):
+            walk(message, at: location)
 
         case .fileWrite(let path, let content), .fileAppend(let path, let content),
             .fileTryWrite(let path, let content), .fileTryAppend(let path, let content):

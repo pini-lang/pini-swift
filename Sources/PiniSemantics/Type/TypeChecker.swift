@@ -2551,10 +2551,14 @@ public final class TypeChecker {
         case .scopedBlock(_, let body, _):
             return bodyDeliversValue(body)
         case .expressionStmt(let expr, _):
+            // `panic(消息)` 是无条件出口，等同于 return 之后不可达；尾位与否都算交出值。
+            if isPanicCall(expr) { return true }
             // 尾位才是返回值；`print(...)` 这类 void 调用交出的是 ()，仍算缺口。
             return isTrailing && !isVoidCall(expr)
         case .passStatement:
             return isTrailing
+        case .unreachableStatement:
+            return true
         default:
             return false
         }
@@ -2964,6 +2968,8 @@ public final class TypeChecker {
         case .breakStatement, .continueStatement:
             break
         case .passStatement(_):
+            break
+        case .unreachableStatement(_):
             break
         case .captureStatement(_):
             break
@@ -3640,6 +3646,18 @@ public final class TypeChecker {
             return isVoidCallee(callee)
         case .unsafe(let operand, _):
             return isVoidCall(operand)
+        default:
+            return false
+        }
+    }
+
+    /// 无条件陷阱调用：`panic(消息)`。它不返回，故算作出口。
+    private func isPanicCall(_ expression: Expression) -> Bool {
+        switch expression {
+        case .call(.identifier(let name, _), _, _):
+            return name == "panic"
+        case .unsafe(let operand, _):
+            return isPanicCall(operand)
         default:
             return false
         }

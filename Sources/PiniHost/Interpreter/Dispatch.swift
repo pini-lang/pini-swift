@@ -606,6 +606,9 @@ final class Dispatch {
                 throw RuntimeError.assertionFailed(
                     message: text, location: IRExecutor.noLocation)
             }
+        case .panicCall(let message):
+            let text = RuntimeOps.stringifyValue(slots.read(base + message), tables: tables)
+            throw RuntimeError.panic(message: text, location: IRExecutor.noLocation)
         case .returnValue(let slot, let adopt):
             try doReturn(
                 value: slot < 0 ? .null : slots.read(base + slot), adopt: adopt,
@@ -1043,8 +1046,7 @@ final class Dispatch {
                 slots.write(base + patterns[0], items[position])
             }
         case .panic(let message):
-            throw RuntimeError.invalidOperation(
-                reason: message, location: IRExecutor.noLocation)
+            throw RuntimeError.panic(message: message, location: IRExecutor.noLocation)
         case .gap(let message):
             throw RuntimeError.invalidOperation(
                 reason: "解释后端缺口：\(message)", location: IRExecutor.noLocation)

@@ -91,6 +91,10 @@ public enum BuiltinRegistry {
         BuiltinDecl(
             name: "assert", group: .value, paramNames: ["条件", "消息"],
             params: [t("Bool"), t("String")], returns: [], isVariadic: true),
+        // 无条件陷阱：消息必填；生产构建终止进程，测试降载登记失败。
+        BuiltinDecl(
+            name: "panic", group: .value, paramNames: ["消息"],
+            params: [t("String")], returns: []),
         // ok/err：Result 构造器，专属路径 registerEnumCaseConstructor 登记。
         BuiltinDecl(name: "ok", group: .value, paramNames: ["value"], definesRuntimeValue: false),
         BuiltinDecl(name: "err", group: .value, paramNames: ["value"], definesRuntimeValue: false),
