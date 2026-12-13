@@ -197,4 +197,28 @@ struct FormatterLayoutTests: Sendable {
             """
         #expect(格式化(源码) == 源码)
     }
+
+    /// 嵌套泛型并写 `>>` 收尾：字段、形参、返回与构造调用四个位都不插空格，补空格的旧写法归形。
+    @Test func 嵌套泛型并写尖号() {
+        let 源码 = """
+            (外层)
+            内: Array<Array<I32> > = []
+
+            取|func(参: Array<Array<I32> >) -> (Array<Array<I32> >,):
+                let 深 = 容器<Array<Array<I32> > >()
+                return 参
+
+            """
+        let 期望 = """
+            (外层)
+            内: Array<Array<I32>> = []
+
+            取|func(参: Array<Array<I32>>,) -> (Array<Array<I32>>,):
+                let 深 = 容器<Array<Array<I32>>>()
+                return 参
+
+            """
+        #expect(格式化(源码) == 期望)
+        #expect(格式化(期望) == 期望)
+    }
 }

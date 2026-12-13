@@ -548,9 +548,9 @@ extension Printer {
             return funcLiteral(decl, indent: indent, fileName: fileName, hints: hints)
         case .genericConstruct(let typeName, let typeArgs, let arguments, _):
             let types = typeArgs.map { type($0) }.joined(separator: ", ")
-            let tail = types.hasSuffix(">") ? " >" : ">"
+            let head = typeName + "<" + types + ">("
             return wrapper(
-                "\(typeName)<\(types)\(tail)(",
+                head,
                 callArguments(arguments, indent: indent, fileName: fileName, hints: hints), ")", column: indent.column)
         case .join(let operand, _, let form):
             return "\(form.keyword) " + atom(operand, indent: indent, fileName: fileName, hints: hints)
@@ -866,9 +866,9 @@ extension Printer {
         where name == "Result" && params.count == 2 && isErrorValueAnnotation(params[1]):
             return "^" + type(params[0])
         case .generic(let name, let params, _):
-            // 末位参数以 `>` 收尾时补一个空格：否则 `>>` 会被词法并成右移，泛型在这里断掉。
+            // 嵌套泛型照原样并写 `>>` 收尾：解析器在类型位按两颗 `>` 消费并写记号，打印不补空格。
             let inner = params.map { type($0) }.joined(separator: ", ")
-            return name + "<" + inner + (inner.hasSuffix(">") ? " >" : ">")
+            return name + "<" + inner + ">"
         case .function(let params, let returns, _, _, _):
             let parameters = params.isEmpty ? "" : params.map { type($0) }.joined(separator: ", ") + ","
             let results = returns.isEmpty ? "" : returns.map { type($0) }.joined(separator: ", ") + ","
