@@ -402,6 +402,12 @@ private struct Builder {
             emitLine("\(passLabel):")
             return loadConstant(.integer(0), into: freshRegister())
 
+        case .panicCall(let message):
+            // 无条件陷阱：与断言假支同一条 opcode，省掉条件与通过标签。
+            let note = try emit(message)
+            emitLine("  \(EmbeddedMinOpcode.panic.rawValue) \(note)")
+            return loadConstant(.integer(0), into: freshRegister())
+
         case .shortCircuit:
             throw unsupported("shortCircuit", .variablesAndOperators, "短路要在表达式内造分支，本 profile 只在语句层跳转")
         case .resultConstruct:
