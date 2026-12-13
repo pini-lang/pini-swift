@@ -460,6 +460,18 @@ public enum IRLowerer {
             default: break
             }
         }
+        // 错误值由内建名驻留：不装标准库时源码里没有它的声明，而内建签名固定引用它。
+        // 释放粘合要读用例载荷，故缺声明时补一条与标准库同形的两用例声明。
+        if enums["ErrorValue"] == nil {
+            enumOrder.append("ErrorValue")
+            enums["ErrorValue"] = IREnumDecl(
+                name: "ErrorValue",
+                cases: [
+                    IREnumCase(name: "normal", tag: 0, paramNames: ["消息"], payloadTypes: [.string]),
+                    IREnumCase(name: "cancelled", tag: 1, paramNames: ["消息"], payloadTypes: [.string]),
+                ])
+            userTypes["ErrorValue"] = .enumeration(name: "ErrorValue")
+        }
         for (name, info) in nominals {
             userTypes[name] = .nominal(name: name, isObject: info.isObject)
         }
