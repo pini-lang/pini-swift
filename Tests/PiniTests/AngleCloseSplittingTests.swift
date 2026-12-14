@@ -3,7 +3,7 @@ import PiniSyntax
 import Testing
 
 /// 右尖号闭合的拆分面：词法把并写 `>>` 压成一条右移记号，类型位与块头按两颗 `>` 供给。
-/// 覆盖嵌套泛型的字段 / 形参 / 返回三个标注位、嵌套实参的构造调用、泛型特征扩展头与相邻扩展块，
+/// 覆盖嵌套泛型的字段 / 形参 / 返回三个标注位、嵌套实参的构造调用、泛型特征实现块头与相邻实现块，
 /// 并钉住前瞻回退后移位记号仍在原位。
 struct AngleCloseSplittingTests: Sendable {
 
@@ -105,26 +105,26 @@ struct AngleCloseSplittingTests: Sendable {
         #expect(innerElementName(双层实参.first) == "I32")
     }
 
-    @Test("泛型特征扩展头的三连尖号仍按两颗闭合")
-    func genericTraitExtensionClosesWithTwoAngles() throws {
+    @Test("泛型特征实现块头的三连尖号仍按两颗闭合")
+    func genericTraitImplClosesWithTwoAngles() throws {
         let 模块 = try module(
             """
             <<容器<T>>>
             容量|self() -> (I32,):
                 return 0
             """)
-        guard case .extensionDecl(let 扩展)? = 模块.declarations.first else {
-            Issue.record("首条声明应为特征扩展块")
+        guard case .implDecl(let 实现块)? = 模块.declarations.first else {
+            Issue.record("首条声明应为特征实现块")
             return
         }
-        #expect(扩展.kind == .traitExt)
-        #expect(扩展.targetType == "容器")
-        #expect(扩展.genericParams.map(\.name) == ["T"])
-        #expect(扩展.methods.count == 1)
+        #expect(实现块.kind == .traitImpl)
+        #expect(实现块.targetType == "容器")
+        #expect(实现块.genericParams.map(\.name) == ["T"])
+        #expect(实现块.methods.count == 1)
     }
 
-    @Test("相邻特征扩展块各自成块")
-    func adjacentTraitExtensionsStaySeparate() throws {
+    @Test("相邻特征实现块各自成块")
+    func adjacentTraitImplsStaySeparate() throws {
         let 模块 = try module(
             """
             <<甲>>
@@ -136,8 +136,8 @@ struct AngleCloseSplittingTests: Sendable {
                 pass
             """)
         let 目标 = 模块.declarations.compactMap { decl -> String? in
-            guard case .extensionDecl(let 扩展) = decl else { return nil }
-            return 扩展.targetType
+            guard case .implDecl(let 实现块) = decl else { return nil }
+            return 实现块.targetType
         }
         #expect(目标 == ["甲", "乙"])
     }

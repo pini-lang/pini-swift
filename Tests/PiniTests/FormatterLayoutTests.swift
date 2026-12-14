@@ -96,7 +96,7 @@ struct FormatterLayoutTests: Sendable {
         #expect(格式化(源码) == 期望)
     }
 
-    @Test func 扩展块体随文件步长() {
+    @Test func 实现块体随文件步长() {
         let 源码 = """
             (点)
             x: I32 = 0

@@ -438,28 +438,28 @@ public class Parser {
     private func parseTopLevelDecl() throws -> TopLevelDecl {
         // 顶级导入导出只有块形式：`[当前文件名|import]` / `[当前文件名|export]`。
 
-        // 按括号类型分派：行首 `((`/`{{`/`[[`/`<<` 双定界符 → 扩展块
+        // 按括号类型分派：行首 `((`/`{{`/`[[`/`<<` 双定界符 → 实现块
         switch currentToken {
         case .leftParen(_):
             if case .leftParen(_) = peek(offset: 1) {
-                return .extensionDecl(try parseExtensionDecl())
+                return .implDecl(try parseImplDecl())
             }
             return .structDecl(try parseStructDecl())
         case .leftBracket(_):
             if case .leftBracket(_) = peek(offset: 1) {
-                return .extensionDecl(try parseExtensionDecl())
+                return .implDecl(try parseImplDecl())
             }
             return try parseBracketDecl()
         case .leftBrace(_):
             if case .leftBrace(_) = peek(offset: 1) {
-                return .extensionDecl(try parseExtensionDecl())
+                return .implDecl(try parseImplDecl())
             }
             // 行首 `{名}` 恒为对象声明糖。
             return .objectDecl(try parseObjectDecl())
         case .lessThan(_):
-            // 行首 `<<` → 特征扩展；`<名称>` → 特征声明
+            // 行首 `<<` → 特征实现块；`<名称>` → 特征声明
             if case .lessThan(_) = peek(offset: 1) {
-                return .extensionDecl(try parseExtensionDecl())
+                return .implDecl(try parseImplDecl())
             }
             // 特征体声明头：<名称>
             if isTopLevelDeclStart() {
@@ -665,7 +665,7 @@ public class Parser {
             if case .indent(_) = currentToken { advance(); skipNewlines(); continue }
             // 顶层函数 `name|func(...)` 或「裸函数签名 + 缩进体」→ foreign 块结束
             if isFreeFunctionDeclStart() || isBareFunctionWithBodyStart() { break }
-            // 类型 / 扩展块 / import 等声明头 → foreign 块结束。
+            // 类型 / 实现块 / import 等声明头 → foreign 块结束。
             // 注意：不能用 isTopLevelDeclStart() 整体判断——符号条目也以标识符起头。
             if isForeignBlockEndMarker() { break }
             guard case .identifier = currentToken else {
@@ -780,7 +780,7 @@ public class Parser {
         return false
     }
 
-    /// foreign 块的结束标记：类型 / 扩展块 / import 等非签名声明头。
+    /// foreign 块的结束标记：类型 / 实现块 / import 等非签名声明头。
     /// 裸函数签名（foreign 签名本身）不是结束标记。
     private func isForeignBlockEndMarker() -> Bool {
         switch currentToken {
@@ -793,73 +793,74 @@ public class Parser {
         }
     }
 
-    // MARK: - 扩展块解析
+    // MARK: - 实现块解析
 
-    /// 解析扩展块 `((T))` / `{{T}}` / `[[T]]` / `<<T>>`：行首双定界符由 Lexer 拆成 token 对送达，
-    /// 特征扩展的 `<<` 需在此再消歧。数据与逻辑分离——类型体只含字段/用例，方法必须写在本文件
-    /// 扩展块并显式 `|self`/`|Self`，块内禁止自由函数。
-    private func parseExtensionDecl() throws -> ExtensionDecl {
+    /// 解析实现块 `((T))` / `{{T}}` / `[[T]]` / `<<T>>`：行首双定界符由 Lexer 拆成 token 对送达，
+    /// 特征实现块的 `<<` 需在此再消歧。数据与逻辑分离——类型体只含字段/用例，方法必须写在本文件
+    /// 实现块并显式 `|self`/`|Self`，块内禁止自由函数。
+    private func parseImplDecl() throws -> ImplDecl {
         let loc = currentLocation
-        let kind: ExtensionDecl.Kind
+        let kind: ImplDecl.Kind
         switch currentToken {
-        case .leftParen(_): kind = .structExt
-        case .leftBrace(_): kind = .objectExt
-        case .leftBracket(_): kind = .bracketExt
-        case .lessThan(_): kind = .traitExt
+        case .leftParen(_): kind = .structImpl
+        case .leftBrace(_): kind = .objectImpl
+        case .leftBracket(_): kind = .universalImpl
+        case .lessThan(_): kind = .traitImpl
         default:
-            throw ParserError.invalidDeclaration(reason: "无法识别的扩展块起始定界符", location: loc)
+            throw ParserError.invalidDeclaration(reason: "无法识别的实现块起始定界符", location: loc)
         }
         advance()  // 第一个定界符
         advance()  // 第二个定界符
 
         let target = try parseIdentifier()
 
-        // 可选泛型参数（`((盒<T>))` 泛型扩展）：存进节点供打印器还原，合并仍按 targetType 名称匹配。
+        // 可选泛型参数（`((盒<T>))` 泛型实现块）：存进节点供打印器还原，合并仍按 targetType 名称匹配。
         var genericParams: [GenericParam] = []
         if case .lessThan(_) = currentToken {
             genericParams = try parseGenericParams()
         }
 
-        // 可选的 `: type-annotation`（泛型特化扩展限定，暂只解析存储，合并按 targetType 名称匹配）
+        // 通用实现块 `[[类型]]` 可带 `: type-annotation`（暂只解析存储，合并按 targetType 名称匹配）；
+        // `((值))`、`{{引用}}` 不承载特征遵循语法，块头不接受该槽位。
         var targetAnnotation: TypeAnnotation? = nil
-        if kind != .traitExt, case .colon(_) = currentToken {
+        if kind == .universalImpl, case .colon(_) = currentToken {
             advance()
             targetAnnotation = try parseTypeAnnotation()
         }
 
         // 闭合定界符：)) / }} / ]] / >>
         switch kind {
-        case .structExt:
+        case .structImpl:
             _ = try expectBlockEnd(.rightParen(loc)); _ = try expectBlockEnd(.rightParen(loc))
-        case .objectExt:
+        case .objectImpl:
             _ = try expectBlockEnd(.rightBrace(loc)); _ = try expectBlockEnd(.rightBrace(loc))
-        case .bracketExt:
+        case .universalImpl:
             _ = try expectBlockEnd(.rightBracket(loc)); _ = try expectBlockEnd(.rightBracket(loc))
-        case .traitExt:
+        case .traitImpl:
             // 闭合两颗 `>`：并写 `>>` 由拆分让出前一颗，`<<T >>` 的空格形态本就是两条单记号。
             for _ in 0..<2 {
                 if !consumeTypeCloseAngle() { _ = try expectBlockEnd(.greaterThan(loc)) }
             }
         }
 
-        // 方法体（method-body / trait-body）：扩展块头与方法签名同顶格（0 层），方法体缩进；
+        // 方法体（method-body / trait-body）：实现块头与方法签名同顶格（0 层），方法体缩进；
         // 结束 = DEDENT / EOF / 下一个非 `|self` 顶级声明。
         var methods: [FuncDecl] = []
         skipNewlines()
         if case .indent(_) = currentToken { advance(); skipNewlines() }
         while !isEOF() {
             if case .dedent(_) = currentToken { advance(); break }
-            let isTraitExt = (kind == .traitExt)
+            let isTraitImpl = (kind == .traitImpl)
             if case .identifier = currentToken, isBareFunctionDeclStart() {
-                if !isTraitExt && !isSelfMethodStart() {
-                    // 类型扩展：顶格非 `|self`/`|own`（如 `main|func`、字段）→ 扩展块结束
+                if !isTraitImpl && !isSelfMethodStart() {
+                    // 专形实现块：顶格非 `|self`/`|own`（如 `main|func`、字段）→ 实现块结束
                     break
                 }
-                // 成员体可缺省：特征扩展按特征体文法收抽象签名，通用扩展交语义期按目标类别裁
-                let allowsEmptyBody = isTraitExt || kind == .bracketExt
+                // 成员体可缺省：特征实现块按特征体文法收抽象签名，通用实现块交语义期按目标类别裁
+                let allowsEmptyBody = isTraitImpl || kind == .universalImpl
                 let funcDecl = try parseBareFuncDecl(position: .typeBodyMethod, allowEmptyBody: allowsEmptyBody)
-                // 类型扩展与通用扩展都只收 `|self`/`|own` 成员；特征扩展保持 trait-body 宽松
-                if !isTraitExt {
+                // 专形实现块与通用实现块都只收 `|self`/`|own` 成员；特征实现块保持 trait-body 宽松
+                if !isTraitImpl {
                     let hasSelfModifier = funcDecl.modifiers.contains("self") || funcDecl.modifiers.contains("own")
                     if !hasSelfModifier {
                         throw ParserError.methodDefaultAssumptionTerminated(location: funcDecl.location)
@@ -874,17 +875,17 @@ public class Parser {
                 throw ParserError.missingMethodName(location: currentLocation)
             } else {
                 throw ParserError.invalidStatement(
-                    reason: "扩展块内只允许方法声明（规则 3.14）：自由函数应移至模块顶层",
+                    reason: "实现块内只允许方法声明（规则 3.14）：自由函数应移至模块顶层",
                     location: currentLocation
                 )
             }
         }
-        return ExtensionDecl(
+        return ImplDecl(
             kind: kind, targetType: target, genericParams: genericParams,
             targetTypeAnnotation: targetAnnotation, methods: methods, location: loc)
     }
 
-    /// 当前是否为 `方法名|self(...)` / `方法名|own(...)` 的方法声明头（扩展块方法预判）。
+    /// 当前是否为 `方法名|self(...)` / `方法名|own(...)` 的方法声明头（实现块方法预判）。
     private func isSelfMethodStart() -> Bool {
         guard case .identifier = currentToken else { return false }
         guard case .pipe(_) = peek(offset: 1) else { return false }
@@ -914,7 +915,7 @@ public class Parser {
         // 期望 )
         _ = try expectBlockEnd(.rightParen(loc))
 
-        // 内容态：类型体内只允许字段，方法移至扩展块。
+        // 内容态：类型体内只允许字段，方法移至实现块。
         var fields: [FieldDecl] = []
 
         skipNewlines()
@@ -1003,16 +1004,16 @@ public class Parser {
     }
 
     /// 解析类型体内容（`{名称}` 对象糖 / `[名称|object]` / `[名称|given]` 共用）。
-    /// 给定块体与对象体同规：只含字段，方法移至扩展块，`实现: T` 在解析期摘出，故不复写第二份语义。
-    /// - Parameter extensionBracket: 错误提示里「方法该移到哪个扩展块」的括号形态，缺省为对象扩展 `{{名称}}`，给定块传 `[[名称]]`。
+    /// 给定块体与对象体同规：只含字段，方法移至实现块，`实现: T` 在解析期摘出，故不复写第二份语义。
+    /// - Parameter implBracket: 错误提示里「方法该移到哪个实现块」的括号形态，缺省为对象实现块 `{{名称}}`，给定块传 `[[名称]]`。
     private func parseObjectDeclContent(
         name: String,
         genericParams: [GenericParam],
         location: SourceLocation,
-        extensionBracket: String? = nil
+        implBracket: String? = nil
     ) throws -> ObjectDecl {
-        let bracket = extensionBracket ?? "{{\(name)}}"
-        // 内容态：对象体内只允许字段，方法移至扩展块。
+        let bracket = implBracket ?? "{{\(name)}}"
+        // 内容态：对象体内只允许字段，方法移至实现块。
         var fields: [FieldDecl] = []
 
         skipNewlines()
@@ -1047,11 +1048,11 @@ public class Parser {
     // MARK: - 给定块解析
 
     /// 解析给定块内容（`[名称|given]` 的 `]` 已被消费）：与对象体同规（字段 + `实现: T`，
-    /// 方法移至扩展块），故复用 `parseObjectDeclContent`，只把错误提示里的扩展块括号换成 `[[名称]]`。
+    /// 方法移至实现块），故复用 `parseObjectDeclContent`，只把错误提示里的实现块括号换成 `[[名称]]`。
     private func parseGivenDeclContent(name: String, genericParams: [GenericParam], location: SourceLocation) throws -> GivenDecl {
         let body = try parseObjectDeclContent(
             name: name, genericParams: genericParams, location: location,
-            extensionBracket: "[[\(name)]]"
+            implBracket: "[[\(name)]]"
         )
         return GivenDecl(
             name: body.name,
@@ -1066,7 +1067,7 @@ public class Parser {
     // MARK: - 枚举块解析
 
     private func parseEnumDeclContent(name: String, genericParams: [GenericParam], location: SourceLocation) throws -> EnumDecl {
-        // 内容态：枚举体内只允许用例，方法移至扩展块。
+        // 内容态：枚举体内只允许用例，方法移至实现块。
         var cases: [EnumCase] = []
         // `实现:` 与用例同属体内声明，但形状是「名: 特征」，故在用例分支之前摘出。
         var traits: [String] = []
@@ -1082,9 +1083,9 @@ public class Parser {
             if case .leftBracket(_) = currentToken { break }
             if case .lessThan(_) = currentToken { break }
             if case .leftBrace(_) = currentToken {
-                // `{{` 是对象扩展块（下一顶级声明）→ 结束类型体；单 `{` 是类型体内函数声明 → 报错
+                // `{{` 是对象实现块（下一顶级声明）→ 结束类型体；单 `{` 是类型体内函数声明 → 报错
                 if case .leftBrace(_) = peek(offset: 1) { break }
-                // 类型体内禁止函数声明；方法须移到同文件扩展块并显式写 `|self` 或 `|Self`。
+                // 类型体内禁止函数声明；方法须移到同文件实现块并显式写 `|self` 或 `|Self`。
                 throw ParserError.methodDefaultAssumptionTerminated(location: currentLocation)
             } else if case .identifier = currentToken, isBareFunctionDeclStart() {
                 // `name|func` 是顶级自由函数（类型体结束）；其余函数声明是类型体内方法 → 报错
@@ -1571,7 +1572,7 @@ public class Parser {
             advance()
             let modifier = try parseIdentifier()
             // `|unsafe` 仅限自由函数（顶层函数或 `[名称|foreign]` 块签名）；
-            // 禁止用于类型扩展方法与 trait 签名。
+            // 禁止用于类型实现块方法与 trait 签名。
             if modifier == "unsafe" && !allowUnsafeModifier {
                 throw ParserError.invalidStatement(
                     reason: "`|unsafe` 仅限自由函数（顶层函数或 `[名称|foreign]` 块签名）：`\(name)` 不在此列",
@@ -1758,9 +1759,9 @@ public class Parser {
                 let sig = try parseBareFuncDecl(position: .traitSignature, allowEmptyBody: true)
                 signatures.append(sig)
             } else if isTopLevelDeclStart() {
-                // 顶级声明起始（结构块/扩展块/对象糖/import/export/后续特征块等）→ trait 体终止。
+                // 顶级声明起始（结构块/实现块/对象糖/import/export/后续特征块等）→ trait 体终止。
                 // 顶格方法与后续声明间无 dedent，故终止检查不能只挂在 justDedented 分支
-                // （issue-trait-body-termination：对齐扩展块循环的无条件收束）。
+                // （issue-trait-body-termination：对齐实现块循环的无条件收束）。
                 break
             } else {
                 let sig = try parseTraitVarSignature()
@@ -3626,7 +3627,7 @@ public class Parser {
         while true {
             let name = try parseIdentifier(missing: ParserError.missingGenericParam)
 
-            // 可选的约束：分隔符为 `:`，与扩展块特征约束 `((块:特征))` 同形；`|` 不作分隔符，
+            // 可选的约束：分隔符为 `:`，与实现块特征约束 `((块:特征))` 同形；`|` 不作分隔符，
             // 那里是块形态的关键字位。
             var constraint: TypeAnnotation? = nil
             if case .colon(_) = currentToken {
@@ -3665,7 +3666,7 @@ public class Parser {
     enum UsingParamPosition {
         /// 顶层普通函数：Pini 调用方存在。
         case freeFunction
-        /// 类型体内 / 扩展块方法（`|self` / `|own`）：同上。
+        /// 类型体内 / 实现块方法（`|self` / `|own`）：同上。
         case typeBodyMethod
         /// 匿名函数：同上。
         case anonymousFunction
@@ -3779,7 +3780,7 @@ public class Parser {
             //（`{name|func}` 函数块或 `{name}` 对象块），不再需要方法缺省假定区分。
             return true
         case .lessThan(_):
-            // 行首 `<` 起两条顶级形态：特征声明头 `<名>` 与特征扩展头 `<<名>>`。
+            // 行首 `<` 起两条顶级形态：特征声明头 `<名>` 与特征实现块头 `<<名>>`。
             if case .lessThan(_) = peek(offset: 1) { return true }
             if case .identifier(_, _) = peek(offset: 1), case .greaterThan(_) = peek(offset: 2) {
                 return true

@@ -44,9 +44,9 @@ public enum ConstantFolder {
         case .traitDecl(let t):
             // 仅签名，无函数体，无需折叠
             return .traitDecl(t)
-        case .extensionDecl(let x):
-            return .extensionDecl(
-                ExtensionDecl(
+        case .implDecl(let x):
+            return .implDecl(
+                ImplDecl(
                     kind: x.kind, targetType: x.targetType,
                     genericParams: x.genericParams,
                     targetTypeAnnotation: x.targetTypeAnnotation,

@@ -13,7 +13,7 @@ public class Lexer {
     private var prevTokenIsDot = false
 
     /// 行首判定：本行尚未产出 token 时为 true，此时行首 `<<` 拆成两个 `.lessThan`——正是 Parser
-    /// `parseTopLevelDecl` 分派特征扩展块所需的 token 对；行内 `<<` 仍按移位合并。每行开工置位、
+    /// `parseTopLevelDecl` 分派特征实现块所需的 token 对；行内 `<<` 仍按移位合并。每行开工置位、
     /// 产出 token 后清除；整行注释不发 token，故不影响判定。
     private var awaitingFirstTokenOfLine = true
 
@@ -477,7 +477,7 @@ public class Lexer {
             return .bitwiseXor(loc)
         case "<":
             _ = advance()
-            // 行首 `<<` 是特征扩展：只消费第一个 `<` 返回 `.lessThan`，第二个由下一轮正常路径产出，
+            // 行首 `<<` 是特征实现块：只消费第一个 `<` 返回 `.lessThan`，第二个由下一轮正常路径产出，
             // 恰为 `parseTopLevelDecl` 分派期望的 lessThan 对；括号内续行的 `<<` 仍是移位。
             // 排除 `<<=`（行首 `<<=` 在合法语句中不可达），词法层最长匹配契约不变。
             if awaitingFirstTokenOfLine, !suppressesLayout, currentChar == "<", peekAfter(offset: 1) != "=" {

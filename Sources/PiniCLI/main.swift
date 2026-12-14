@@ -609,8 +609,8 @@ func describeTopLevelDecl(_ decl: TopLevelDecl, indent: String = "") -> String {
             out += "\(indent)export \(entry.name)\(target) = \(entry.symbol)\n"
         }
         return out.hasSuffix("\n") ? String(out.dropLast()) : out
-    case .extensionDecl(let ext):
-        var result = "\(indent)extension \(ext.targetType):\n"
+    case .implDecl(let ext):
+        var result = "\(indent)impl \(ext.targetType):\n"
         for m in ext.methods {
             result += describeFuncDecl(m, indent: indent + " ") + "\n"
         }
@@ -924,7 +924,7 @@ func semanticWarningMessage(_ warning: SemanticWarning) -> String {
     case .automaticErrorCode(let typeName, let code, _):
         return
             "类型 '\(typeName)' 未指定错误码，已自动分配 \(code)。该码不保证跨版本稳定；"
-            + "要固定它，在扩展块写 `码() -> (I32,)` 返回一个常量"
+            + "要固定它，在实现块写 `码() -> (I32,)` 返回一个常量"
     case .duplicateErrorCode(let code, let first, let others, _):
         return
             "错误码 \(code) 同时属于 '\(first)' 与 \(others)：C 侧无法据此区分两者。"

@@ -21,7 +21,7 @@ public final class SemanticAnalyzer {
     /// 进入块 / 函数时快照、离开时回滚，使同名遮蔽不把外层类型带给内层之后的判断。
     private var declaredTypes: [String: String] = [:]
 
-    /// 类型字段表（登记阶段填充），供扩展块方法体检查时注入 self 字段作用域。
+    /// 类型字段表（登记阶段填充），供实现块方法体检查时注入 self 字段作用域。
     private var typeFields: [String: [FieldDecl]] = [:]
 
     /// 语义警告（非致命）：目前只含未使用局部变量，检测点在块作用域。
@@ -469,7 +469,7 @@ public final class SemanticAnalyzer {
                 visitMethod(f)
             case .traitDecl(let t):
                 for s in t.signatures { visitMethod(s) }
-            case .extensionDecl(let e):
+            case .implDecl(let e):
                 for m in e.methods { visitMethod(m) }
             case .varDecl(let st), .statement(let st):
                 if case .varDecl(_, let annotation, _, _, _) = st { visit(annotation) }
@@ -653,7 +653,7 @@ public final class SemanticAnalyzer {
             for symbol in fd.symbols where registeredForeignNames.insert(symbol.name).inserted {
                 symbolTable.define(Symbol(name: symbol.name, kind: .foreignSymbol, location: symbol.location))
             }
-        case .extensionDecl, .varDecl, .statement, .importDecl, .exportDecl:
+        case .implDecl, .varDecl, .statement, .importDecl, .exportDecl:
             break
         }
     }
@@ -697,8 +697,8 @@ public final class SemanticAnalyzer {
             try defineUnique(name: f.name, kind: .function, location: f.location)
         case .traitDecl(let t):
             try defineUnique(name: t.name, kind: .trait, location: t.location)
-        case .extensionDecl(let x):
-            // 扩展块不引入新符号；方法名须与目标类型字段 / 其它方法不冲突。
+        case .implDecl(let x):
+            // 实现块不引入新符号；方法名须与目标类型字段 / 其它方法不冲突。
             let targetFields = typeFields[x.targetType] ?? []
             var seen: [String: SourceLocation] = [:]
             for f in targetFields { seen[f.name] = f.location }
@@ -757,7 +757,7 @@ public final class SemanticAnalyzer {
     }
 
     /// 声明期禁重名：本型方法参与的同一目标类型同名报 E3-004，纯实例方法之间沿用按名合并。
-    /// 先收类型成员再收扩展块方法，与书写顺序无关；字段与用例名同处一张名字空间表。
+    /// 先收类型成员再收实现块方法，与书写顺序无关；字段与用例名同处一张名字空间表。
     private func checkTypeNameConflicts(_ declarations: [TopLevelDecl]) throws {
         var names: [String: [String: Bool]] = [:]
         func reserve(_ target: String, _ name: String, _ isOwn: Bool, _ location: SourceLocation) throws {
@@ -804,7 +804,7 @@ public final class SemanticAnalyzer {
             }
         }
         for decl in declarations {
-            guard case .extensionDecl(let x) = decl, x.kind != .traitExt else { continue }
+            guard case .implDecl(let x) = decl, x.kind != .traitImpl else { continue }
             for method in x.methods {
                 try reserve(x.targetType, method.name, method.modifiers.contains("own"), method.location)
             }
@@ -829,14 +829,14 @@ public final class SemanticAnalyzer {
             for method in e.methods {
                 try checkFuncDecl(method)
             }
-        case .extensionDecl(let x):
-            // 扩展方法体检查：注入目标类型字段作用域（同文件扩展块可访问私有字段）。
+        case .implDecl(let x):
+            // 实现块方法体检查：注入目标类型字段作用域（同文件实现块可访问私有字段）。
             let targetFields = typeFields[x.targetType] ?? []
             for method in x.methods {
                 try checkFuncDecl(method, fields: targetFields)
             }
         case .givenDecl(let g):
-            // 给定块的方法体按字段作用域检查（`methods` 目前恒空 —— 方法写扩展块再归并；
+            // 给定块的方法体按字段作用域检查（`methods` 目前恒空 —— 方法写实现块再归并；
             // 此处按同规处理，归并实装后无需回改本处）。
             for method in g.methods {
                 try checkFuncDecl(method, fields: g.fields)

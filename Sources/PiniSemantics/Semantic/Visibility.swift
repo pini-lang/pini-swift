@@ -185,7 +185,7 @@ public struct PackageSymbolIndex: Equatable, Sendable {
 typealias TopLevelSymbolInfo = (name: String, kind: SymbolKind, location: SourceLocation)
 
 /// 从一个顶级声明抽取（名字, 种类, 位置）。一条声明可带出多个符号：foreign 块是一张符号表，
-/// 块名只是标签。扩展块与 import / export 不引入包级名字，空数组返回。
+/// 块名只是标签。实现块与 import / export 不引入包级名字，空数组返回。
 func topLevelSymbolInfos(_ decl: TopLevelDecl) -> [TopLevelSymbolInfo] {
     switch decl {
     case .structDecl(let s): return [(s.name, .struct, s.location)]
@@ -196,7 +196,7 @@ func topLevelSymbolInfos(_ decl: TopLevelDecl) -> [TopLevelSymbolInfo] {
     case .enumDecl(let e): return [(e.name, .enum, e.location)]
     case .funcDecl(let f): return [(f.name, .function, f.location)]
     case .traitDecl(let t): return [(t.name, .trait, t.location)]
-    case .extensionDecl: return []  // 扩展块不引入新符号（方法归并到目标类型）
+    case .implDecl: return []  // 实现块不引入新符号（方法归并到目标类型）
     // 外部符号是模块的公共资源：声明一次、全包可用，故每条都进索引。
     case .foreignDecl(let block):
         return block.symbols.map { ($0.name, .foreignSymbol, $0.location) }

@@ -25,7 +25,7 @@ public enum Desugar {
         case .enumDecl(let e): return .enumDecl(desugar(e))
         case .funcDecl(let f): return .funcDecl(desugar(f))
         case .traitDecl(let t): return .traitDecl(desugar(t))
-        case .extensionDecl(let x): return .extensionDecl(desugar(x))
+        case .implDecl(let x): return .implDecl(desugar(x))
         case .foreignDecl(let fd): return .foreignDecl(desugar(fd))
         case .varDecl(let stmt): return .varDecl(desugar(stmt))
         case .statement(let stmt): return .statement(desugar(stmt))
@@ -39,8 +39,8 @@ public enum Desugar {
         return fd
     }
 
-    public static func desugar(_ x: ExtensionDecl) -> ExtensionDecl {
-        return ExtensionDecl(
+    public static func desugar(_ x: ImplDecl) -> ImplDecl {
+        return ImplDecl(
             kind: x.kind,
             targetType: x.targetType,
             genericParams: x.genericParams,

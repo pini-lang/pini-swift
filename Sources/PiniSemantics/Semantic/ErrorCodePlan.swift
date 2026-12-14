@@ -138,7 +138,7 @@ public struct ErrorCodePlan: Equatable, Sendable {
 
         var issues: [ErrorCodeIssue] = []
         for decl in module.declarations {
-            guard case .extensionDecl(let ext) = decl, errorEnums.contains(ext.targetType),
+            guard case .implDecl(let ext) = decl, errorEnums.contains(ext.targetType),
                 ext.methods.contains(where: { $0.name == "码" && $0.params.isEmpty })
             else { continue }
             issues.append(
@@ -322,7 +322,7 @@ public struct ErrorCodePlan: Equatable, Sendable {
         return nil
     }
 
-    /// 作者写的固定码：扩展块里 `码()` 的函数体只有一条 `return <整数字面量>`。
+    /// 作者写的固定码：实现块里 `码()` 的函数体只有一条 `return <整数字面量>`。
     /// 写了却没写对时报出来， 行不通  不能当作未申报 —— 作者会以为码已固定，实际拿到的是自动码。
     private enum DeclaredCode {
         case absent
@@ -334,7 +334,7 @@ public struct ErrorCodePlan: Equatable, Sendable {
         typeName: String, declarations: [TopLevelDecl]
     ) -> DeclaredCode {
         for decl in declarations {
-            guard case .extensionDecl(let ext) = decl, ext.targetType == typeName else { continue }
+            guard case .implDecl(let ext) = decl, ext.targetType == typeName else { continue }
             for method in ext.methods where method.name == "码" && method.params.isEmpty {
                 guard let body = method.body else {
                     return .invalid("`码()` 需要函数体：一条 `return <整数字面量>`")

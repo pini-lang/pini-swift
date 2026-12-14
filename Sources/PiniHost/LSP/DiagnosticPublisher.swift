@@ -207,7 +207,7 @@ public struct DiagnosticPublisher {
         case .missingReturn(_, let loc): return loc
         case .weakOperandNotObject(_, let loc): return loc
         case .unownedOperandNotObject(_, let loc): return loc
-        case .extensionFormRejectsTarget(_, let loc), .abstractMemberOutsideTrait(_, _, let loc): return loc
+        case .implFormRejectsTarget(_, let loc), .abstractMemberOutsideTrait(_, _, let loc): return loc
         case .tryPositionInvalid(let loc): return loc
         }
     }

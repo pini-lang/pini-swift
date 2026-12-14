@@ -331,10 +331,10 @@ public enum BuiltinRegistry {
     }
 
     /// 内建成员方法全集（唯一事实源：TypeChecker.defineMethod 与 Interpreter.evaluateMember 都从
-    /// 本表派生）。`inTrait = true` 的方法属 collection 特征面，其余为类型扩展面；slice 参数用 Any
+    /// 本表派生）。`inTrait = true` 的方法属 collection 特征面，其余为类型实现块面；slice 参数用 Any
     /// 通配——开放边界传 nil = Optional.none。
     public static let memberMethods: [MemberDecl] = [
-        // String（collection 子集：contains/slice；扩展面：upper/lower/substring/split）
+        // String（collection 子集：contains/slice；实现块面：upper/lower/substring/split）
         MemberDecl(
             typeName: "String", name: "upper", paramNames: [],
             params: [], returns: [t("String")], inTrait: false),
@@ -355,7 +355,7 @@ public enum BuiltinRegistry {
             params: [t("Any"), t("Any")], returns: [t("String")], inTrait: true),
         // String 的 trim / index 内建：按字素索引取首次出现（空针返回 0，无匹配返回 -1），
         // trim 只削首尾 ASCII 空格 U+0020——制表符不在其列。
-        // `inTrait = false`：属扩展面，不是 collection 特征的方法面。
+        // `inTrait = false`：属实现块面，不是 collection 特征的方法面。
         MemberDecl(
             typeName: "String", name: "trimLeft", paramNames: [],
             params: [], returns: [t("String")], inTrait: false),
@@ -374,7 +374,7 @@ public enum BuiltinRegistry {
         MemberDecl(
             typeName: "String", name: "getUnchecked", paramNames: ["index"],
             params: [t("I32")], returns: [t("Char")], inTrait: false),
-        // Array（collection 子集：append/pop/slice/join；扩展面：last）
+        // Array（collection 子集：append/pop/slice/join；实现块面：last）
         // `T` 是内建容器的元素类型占位：查询时按接收者的类型实参回填，故 `Array<I32>.append` 收 I32、
         // 回 `Array<I32>`。它不是 `genericTypes` 里的类型参数——Array 没有泛型声明，别处看不见这个名。
         MemberDecl(

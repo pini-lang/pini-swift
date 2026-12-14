@@ -10,9 +10,9 @@ public enum TopLevelDecl: Equatable, Sendable {
     case enumDecl(EnumDecl)
     case funcDecl(FuncDecl)
     case traitDecl(TraitDecl)
-    /// 扩展块 `((T))` / `{{T}}` / `[[T]]` / `<<T>>`，
+    /// 实现块 `((T))` / `{{T}}` / `[[T]]` / `<<T>>`，
     /// 承载类型的 `|self` / `|Self` 方法（数据与逻辑分离）。
-    case extensionDecl(ExtensionDecl)
+    case implDecl(ImplDecl)
     /// 外部 C 函数声明块 `[名称|foreign]`。
     case foreignDecl(ForeignDecl)
     case varDecl(Statement)

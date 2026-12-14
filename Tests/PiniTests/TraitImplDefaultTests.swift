@@ -2,9 +2,9 @@ import Testing
 import PiniHost
 import PiniSyntax
 
-/// 特征扩展块的默认实现面：`<<T>>` 与通用形 `[[T]]` 写的带体成员要和 `<T>` 体内那一份同等可用。
+/// 特征实现块的默认实现面：`<<T>>` 与通用形 `[[T]]` 写的带体成员要和 `<T>` 体内那一份同等可用。
 /// 判据落在调用点——实现方自己没覆盖时，默认实现按接收者的名义类型降载并代入 `self`。
-struct TraitExtensionDefaultTests: Sendable {
+struct TraitImplDefaultTests: Sendable {
 
     private func 跑(_ source: String) throws -> [String] {
         let module = try FrontEnd.parse(source: source, fileName: "/tmp/trait-ext.pini")
@@ -15,8 +15,8 @@ struct TraitExtensionDefaultTests: Sendable {
         return lines
     }
 
-    @Test("特征扩展写的默认实现可被实现方调用，自身方法优先")
-    func traitExtensionDefaultIsReachable() throws {
+    @Test("特征实现块写的默认实现可被实现方调用，自身方法优先")
+    func traitImplDefaultIsReachable() throws {
         let source = """
             <可描述>
             描述|self() -> (String,)
@@ -42,8 +42,8 @@ struct TraitExtensionDefaultTests: Sendable {
         #expect(try 跑(source) == ["原点", "默认简介"])
     }
 
-    @Test("通用扩展写的默认实现对对象实现方同样可用")
-    func universalExtensionDefaultReachesObject() throws {
+    @Test("通用实现块写的默认实现对对象实现方同样可用")
+    func universalImplDefaultReachesObject() throws {
         let source = """
             <可描述>
             描述|self() -> (String,)
@@ -96,8 +96,8 @@ struct TraitExtensionDefaultTests: Sendable {
         #expect(try 跑(source) == ["7", "14"])
     }
 
-    @Test("扩展块写在特征声明之前也生效")
-    func extensionBeforeTraitDeclarationStillWorks() throws {
+    @Test("实现块写在特征声明之前也生效")
+    func implBeforeTraitDeclarationStillWorks() throws {
         let source = """
             [[可比较]]
             等于|self(x: I32) -> (Bool,):

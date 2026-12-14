@@ -3,10 +3,10 @@ import PiniSemantics
 import PiniSyntax
 import Testing
 
-/// 扩展块形与目标类别的互斥面：`(( ))` 只接结构、`{{ }}` 只接对象、`<< >>` 只接特征，
+/// 实现块形与目标类别的互斥面：`(( ))` 只接结构、`{{ }}` 只接对象、`<< >>` 只接特征，
 /// `[[ ]]` 是通用形（结构 / 对象 / 枚举 / 给定 / 内建 / 特征都收）。
 /// 抽象签名只在特征目标上成立；其余目标的成员必须带体。
-struct ExtensionBlockKindTests: Sendable {
+struct ImplBlockKindTests: Sendable {
 
     private func typeErrors(_ source: String) throws -> [TypeError] {
         let lexer = Lexer(source: source, fileName: "inline.pini")
@@ -18,8 +18,14 @@ struct ExtensionBlockKindTests: Sendable {
         return TypeChecker().checkCollecting(module: module, foreignConstantFailures: [:])
     }
 
-    @Test("结构扩展指向对象：E4-048")
-    func structExtensionRejectsObjectTarget() throws {
+    private func parserErrors(_ source: String) throws -> [ParserError] {
+        let lexer = Lexer(source: source, fileName: "inline.pini")
+        return Parser(tokens: try lexer.tokenize(), fileName: "inline.pini")
+            .parseModuleCollectingErrors().errors
+    }
+
+    @Test("结构实现块指向对象：E4-048")
+    func structImplRejectsObjectTarget() throws {
         let errors = try typeErrors(
             """
             {计数器}
@@ -35,8 +41,8 @@ struct ExtensionBlockKindTests: Sendable {
         #expect(errors.map(\.diagnosticCode) == ["E4-048"])
     }
 
-    @Test("对象扩展指向结构：E4-048")
-    func objectExtensionRejectsStructTarget() throws {
+    @Test("对象实现块指向结构：E4-048")
+    func objectImplRejectsStructTarget() throws {
         let errors = try typeErrors(
             """
             (点)
@@ -52,8 +58,8 @@ struct ExtensionBlockKindTests: Sendable {
         #expect(errors.map(\.diagnosticCode) == ["E4-048"])
     }
 
-    @Test("特征扩展指向结构：E4-048")
-    func traitExtensionRejectsStructTarget() throws {
+    @Test("特征实现块指向结构：E4-048")
+    func traitImplRejectsStructTarget() throws {
         let errors = try typeErrors(
             """
             (点)
@@ -69,8 +75,8 @@ struct ExtensionBlockKindTests: Sendable {
         #expect(errors.map(\.diagnosticCode) == ["E4-048"])
     }
 
-    @Test("扩展指向未登记的名字：E4-002")
-    func extensionRejectsUnregisteredTarget() throws {
+    @Test("实现块指向未登记的名字：E4-002")
+    func implRejectsUnregisteredTarget() throws {
         let traitForm = try typeErrors(
             """
             <<不存在>>
@@ -112,8 +118,8 @@ struct ExtensionBlockKindTests: Sendable {
         #expect(errors.isEmpty)
     }
 
-    @Test("结构扩展指向枚举与给定块：E4-048")
-    func structExtensionRejectsEnumAndGivenTargets() throws {
+    @Test("结构实现块指向枚举与给定块：E4-048")
+    func structImplRejectsEnumAndGivenTargets() throws {
         let enumErrors = try typeErrors(
             """
             [形状]
@@ -143,8 +149,8 @@ struct ExtensionBlockKindTests: Sendable {
         #expect(givenErrors.map(\.diagnosticCode) == ["E4-048"])
     }
 
-    @Test("通用扩展指向结构只写签名：E4-049")
-    func universalExtensionRejectsAbstractMemberOnStruct() throws {
+    @Test("通用实现块指向结构只写签名：E4-049")
+    func universalImplRejectsAbstractMemberOnStruct() throws {
         let errors = try typeErrors(
             """
             (盒)
@@ -159,8 +165,8 @@ struct ExtensionBlockKindTests: Sendable {
         #expect(errors.map(\.diagnosticCode) == ["E4-049"])
     }
 
-    @Test("通用扩展指向特征：签名合法，且并入特征后约束实现方")
-    func universalExtensionOnTraitAddsAbstractSignature() throws {
+    @Test("通用实现块指向特征：签名合法，且并入特征后约束实现方")
+    func universalImplOnTraitAddsAbstractSignature() throws {
         let errors = try typeErrors(
             """
             <可比较>
@@ -184,8 +190,8 @@ struct ExtensionBlockKindTests: Sendable {
         #expect(errors.map(\.diagnosticCode) == ["E4-007"])
     }
 
-    @Test("通用扩展指向内建与枚举：带体成员一律放行")
-    func universalExtensionAcceptsBuiltinAndEnumTargets() throws {
+    @Test("通用实现块指向内建与枚举：带体成员一律放行")
+    func universalImplAcceptsBuiltinAndEnumTargets() throws {
         let errors = try typeErrors(
             """
             [形状]
@@ -203,5 +209,98 @@ struct ExtensionBlockKindTests: Sendable {
                 return
             """)
         #expect(errors.isEmpty)
+    }
+
+    @Test("((值)) 实现块头不接受 : 类型注解")
+    func structImplRejectsHeaderAnnotation() throws {
+        let errors = try parserErrors(
+            """
+            (点)
+            x: I32 = 0
+
+            ((点: 可比较))
+            取|self() -> (I32,):
+                return 0
+
+            main|func() -> ():
+                return
+            """)
+        #expect(!errors.isEmpty)
+    }
+
+    @Test("{{引用}} 实现块头不接受 : 类型注解")
+    func objectImplRejectsHeaderAnnotation() throws {
+        let errors = try parserErrors(
+            """
+            {计}
+            数: I32 = 0
+
+            {{计: 可比较}}
+            取|self() -> (I32,):
+                return 0
+
+            main|func() -> ():
+                return
+            """)
+        #expect(!errors.isEmpty)
+    }
+
+    @Test("[[类型]] 通用实现块保留 : 类型注解槽")
+    func universalImplKeepsHeaderAnnotation() throws {
+        let errors = try parserErrors(
+            """
+            (点)
+            x: I32 = 0
+
+            [[点: 可比较]]
+            取|self() -> (I32,):
+                return 0
+
+            main|func() -> ():
+                return
+            """)
+        #expect(errors.isEmpty)
+    }
+
+    @Test("特征遵循方法写在 ((值)) 实现块不满足遵循：E4-007")
+    func conformanceMethodInStructImplRejected() throws {
+        let errors = try typeErrors(
+            """
+            <可描述>
+            描述|self() -> (String,)
+
+            (甲)
+            值: I32 = 0
+            实现: 可描述
+
+            ((甲))
+            描述|self() -> (String,):
+                return "甲"
+
+            main|func() -> ():
+                return
+            """)
+        #expect(errors.map(\.diagnosticCode) == ["E4-007"])
+    }
+
+    @Test("特征遵循方法写在 {{引用}} 实现块不满足遵循：E4-007")
+    func conformanceMethodInObjectImplRejected() throws {
+        let errors = try typeErrors(
+            """
+            <可描述>
+            描述|self() -> (String,)
+
+            [乙|object]
+            值: I32 = 0
+            实现: 可描述
+
+            {{乙}}
+            描述|self() -> (String,):
+                return "乙"
+
+            main|func() -> ():
+                return
+            """)
+        #expect(errors.map(\.diagnosticCode) == ["E4-007"])
     }
 }

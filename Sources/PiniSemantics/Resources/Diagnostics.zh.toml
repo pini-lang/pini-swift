@@ -29,7 +29,7 @@ suggestion = "物化时它会要求自己 ⇒ `pini run` 必崩；把字段初�
 
 [E7-004]
 message = "类型 '{typeName}' 未指定错误码，已自动分配 {code}"
-suggestion = "该码不保证跨版本稳定；要固定它，在扩展块写 `码() -> (I32,)` 返回一个常量"
+suggestion = "该码不保证跨版本稳定；要固定它，在实现块写 `码() -> (I32,)` 返回一个常量"
 
 [E7-005]
 message = "错误码 {code} 同时属于 '{first}' 与 {others}"
@@ -318,7 +318,7 @@ message = "不支持的特性 '{feature}'"
 [E6-005]
 message = "类型不匹配：期望 '{expected}'，实际 '{got}'"
 [E6-006]
-message = "无法归并的扩展目标 '{feature}'"
+message = "无法归并的实现目标 '{feature}'"
 [E6-007]
 message = "无可用默认实例 '{feature}'"
 
@@ -375,11 +375,11 @@ message = "包 '{name}' 没有公开名 '{detail}'"
 suggestion = "跨包只能引用目标包导出的名字；确认拼写，或让目标包导出它"
 
 [E4-048]
-message = "扩展块 `{block}` 只收本形目标：结构扩展收结构、对象扩展收对象、特征扩展收特征"
-suggestion = "其余目标一律用通用形 `[[名称]]`；`{{名称}}` 收对象，`<<名称>>` 收特征"
+message = "实现块 `{block}` 只收本形目标：结构实现块收结构、对象实现块收对象、特征实现块收特征"
+suggestion = "其余目标一律用通用实现块 `[[名称]]`；特征遵循方法只写在 `[[类型]]` 通用实现块里"
 
 [E4-049]
-message = "扩展块目标 '{targetType}' 不是特征：成员 '{methodName}' 没有方法体"
+message = "实现块目标 '{targetType}' 不是特征：成员 '{methodName}' 没有方法体"
 suggestion = "抽象签名只在特征目标上成立；给成员补方法体，或让它指向特征"
 
 

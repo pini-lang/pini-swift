@@ -157,7 +157,7 @@ extension Printer {
         }
 
         /// 进入缩进块：增量恒取文件级步长。逐块按源宽度差分会让归一过块头的文件算出两倍步长，
-        /// 例如四格文件的扩展块头归一成顶格后，体就变成八格。`source` 只留给跨行字面量算相对列。
+        /// 例如四格文件的实现块头归一成顶格后，体就变成八格。`source` 只留给跨行字面量算相对列。
         mutating func enterBlock(sourceLine: Int?) {
             savedIndents.append(indent)
             let step = hints.step
@@ -256,8 +256,8 @@ extension Printer.SourceWriter {
         case .traitDecl(let node):
             line("<\(node.name)>")
             for signature in node.signatures { write(funcDecl: signature) }
-        case .extensionDecl(let node):
-            line(Printer.extensionHeader(node))
+        case .implDecl(let node):
+            line(Printer.implHeader(node))
             for method in node.methods { write(funcDecl: method) }
         case .foreignDecl(let node):
             line("[\(node.name)|foreign]")
@@ -816,13 +816,13 @@ extension Printer {
         return text + ": " + type(node.annotation)
     }
 
-    static func extensionHeader(_ node: ExtensionDecl) -> String {
+    static func implHeader(_ node: ImplDecl) -> String {
         let delimiters: (String, String)
         switch node.kind {
-        case .structExt: delimiters = ("((", "))")
-        case .objectExt: delimiters = ("{{", "}}")
-        case .bracketExt: delimiters = ("[[", "]]")
-        case .traitExt: delimiters = ("<<", ">>")
+        case .structImpl: delimiters = ("((", "))")
+        case .objectImpl: delimiters = ("{{", "}}")
+        case .universalImpl: delimiters = ("[[", "]]")
+        case .traitImpl: delimiters = ("<<", ">>")
         }
         var text = delimiters.0 + node.targetType + genericParams(node.genericParams)
         if let annotation = node.targetTypeAnnotation { text += ": " + type(annotation) }
@@ -930,7 +930,7 @@ extension TopLevelDecl {
         case .enumDecl(let node): return node.location
         case .funcDecl(let node): return node.location
         case .traitDecl(let node): return node.location
-        case .extensionDecl(let node): return node.location
+        case .implDecl(let node): return node.location
         case .foreignDecl(let node): return node.location
         case .varDecl(let statement), .statement(let statement): return statement.location
         case .importDecl(let node): return node.location
