@@ -274,8 +274,14 @@ public enum IRLowerer {
             case .traitDecl(let td): traits[td.name] = td
             case .structDecl(let sd) where !sd.traits.isEmpty: typeTraits[sd.name] = sd.traits
             case .objectDecl(let od) where !od.traits.isEmpty: typeTraits[od.name] = od.traits
+            case .enumDecl(let ed) where !ed.traits.isEmpty: typeTraits[ed.name] = ed.traits
+            case .givenDecl(let gd) where !gd.traits.isEmpty: typeTraits[gd.name] = gd.traits
             default: break
             }
+        }
+        // 编译器内置的 Collection 骨架先登记，标准库的特征实现块随后并入其默认成员。
+        if traits["Collection"] == nil {
+            traits["Collection"] = BuiltinRegistry.collectionTrait()
         }
         // 特征实现块（`<<T>>` 与通用形 `[[T]]`）的成员并入特征体：默认回退按这张表找同名带体签名，
         // 只留 `<T>` 体内那一份，实现块写的默认实现就永远命中不到。
@@ -1279,6 +1285,216 @@ public enum IRLowerer {
         }
     }
 
+    /// 特化函数体里出现的类型标注一并替换：`Array<T>()`、局部变量标注与转换目标在降载期不再看见模板形参。
+    private static func substituting(
+        _ decl: FuncDecl, _ substitution: [String: TypeAnnotation]
+    ) -> FuncDecl {
+        var out = decl
+        if let body = decl.body {
+            out = FuncDecl(
+                name: decl.name,
+                modifiers: decl.modifiers,
+                genericParams: decl.genericParams.map {
+                    GenericParam(name: $0.name, constraint: $0.constraint.map { substituting($0, substitution) })
+                },
+                params: decl.params.map {
+                    Parameter(
+                        name: $0.name,
+                        typeAnnotation: $0.typeAnnotation.map { substituting($0, substitution) },
+                        isUsing: $0.isUsing)
+                },
+                returnTypes: decl.returnTypes.map { substituting($0, substitution) },
+                returnLabels: decl.returnLabels,
+                isAsync: decl.isAsync,
+                body: substituting(body, substitution),
+                location: decl.location,
+                captured: decl.captured)
+        }
+        return out
+    }
+
+    private static func substituting(
+        _ block: Block, _ substitution: [String: TypeAnnotation]
+    ) -> Block {
+        Block(
+            statements: block.statements.map { substituting($0, substitution) },
+            location: block.location)
+    }
+
+    private static func substituting(
+        _ statement: Statement, _ substitution: [String: TypeAnnotation]
+    ) -> Statement {
+        switch statement {
+        case .varDecl(let name, let type, let initializer, let isMutable, let location):
+            return .varDecl(
+                name: name, typeAnnotation: type.map { substituting($0, substitution) },
+                initializer: initializer.map { substituting($0, substitution) },
+                isMutable: isMutable, location: location)
+        case .varDestructure(let names, let type, let initializer, let isMutable, let location):
+            return .varDestructure(
+                names: names, typeAnnotation: type.map { substituting($0, substitution) },
+                initializer: initializer.map { substituting($0, substitution) },
+                isMutable: isMutable, location: location)
+        case .assign(let target, let value, let location):
+            let newTarget: AssignTarget
+            switch target {
+            case .identifier: newTarget = target
+            case .member(let object, let name):
+                newTarget = .member(object: substituting(object, substitution), name: name)
+            case .subscript(let expr, let index):
+                newTarget = .subscript(
+                    expr: substituting(expr, substitution), index: substituting(index, substitution))
+            }
+            return .assign(
+                target: newTarget, value: substituting(value, substitution), location: location)
+        case .returnStatement(let value, let location):
+            return .returnStatement(
+                value: value.map { substituting($0, substitution) }, location: location)
+        case .ifStatement(let condition, let thenBlock, let elifs, let elseBlock, let label, let location):
+            return .ifStatement(
+                condition: substituting(condition, substitution),
+                thenBlock: substituting(thenBlock, substitution),
+                elifs: elifs.map {
+                    ElifBranch(
+                        condition: substituting($0.condition, substitution),
+                        block: substituting($0.block, substitution), location: $0.location)
+                },
+                elseBlock: elseBlock.map { substituting($0, substitution) },
+                label: label, location: location)
+        case .whileStatement(let condition, let body, let step, let label, let location):
+            return .whileStatement(
+                condition: substituting(condition, substitution),
+                body: substituting(body, substitution),
+                step: step.map { substituting($0, substitution) },
+                label: label, location: location)
+        case .forStatement(let pattern, let iterable, let body, let step, let label, let location):
+            return .forStatement(
+                pattern: pattern, iterable: substituting(iterable, substitution),
+                body: substituting(body, substitution),
+                step: step.map { substituting($0, substitution) },
+                label: label, location: location)
+        case .unrollStatement(let pattern, let table, let body, let location):
+            return .unrollStatement(
+                pattern: pattern, table: substituting(table, substitution),
+                body: substituting(body, substitution), location: location)
+        case .matchStatement(let value, let cases, let location):
+            return .matchStatement(
+                value: substituting(value, substitution),
+                cases: cases.map {
+                    MatchCase(
+                        pattern: $0.pattern, bindings: $0.bindings,
+                        block: substituting($0.block, substitution),
+                        location: $0.location, spelling: $0.spelling,
+                        patternLocation: $0.patternLocation)
+                },
+                location: location)
+        case .scopedBlock(let label, let body, let location):
+            return .scopedBlock(
+                label: label, body: substituting(body, substitution), location: location)
+        case .detachStatement(let expression, let location):
+            return .detachStatement(
+                expression: substituting(expression, substitution), location: location)
+        case .expressionStmt(let expr, let location):
+            return .expressionStmt(
+                expr: substituting(expr, substitution), location: location)
+        case .deferStatement(let inner, let location):
+            return .deferStatement(
+                statement: substituting(inner, substitution), location: location)
+        default:
+            return statement
+        }
+    }
+
+    private static func substituting(
+        _ expression: Expression, _ substitution: [String: TypeAnnotation]
+    ) -> Expression {
+        switch expression {
+        case .stringInterpolation(let segments, let location):
+            return .stringInterpolation(
+                segments: segments.map {
+                    switch $0 {
+                    case .literal: return $0
+                    case .expression(let inner):
+                        return .expression(substituting(inner, substitution))
+                    }
+                },
+                location: location)
+        case .binary(let left, let op, let right, let location):
+            return .binary(
+                left: substituting(left, substitution), op: op,
+                right: substituting(right, substitution), location: location)
+        case .unary(let op, let operand, let location):
+            return .unary(op: op, operand: substituting(operand, substitution), location: location)
+        case .call(let callee, let arguments, let location):
+            return .call(
+                callee: substituting(callee, substitution),
+                arguments: arguments.map {
+                    CallArgument(
+                        label: $0.label, expression: substituting($0.expression, substitution),
+                        location: $0.location)
+                },
+                location: location)
+        case .member(let object, let name, let location):
+            return .member(
+                object: substituting(object, substitution), name: name, location: location)
+        case .tupleIndex(let object, let index, let location):
+            return .tupleIndex(
+                object: substituting(object, substitution), index: index, location: location)
+        case .tuple(let labels, let elements, let location):
+            return .tuple(
+                labels: labels, elements: elements.map { substituting($0, substitution) },
+                location: location)
+        case .arrayLiteral(let elements, let location):
+            return .arrayLiteral(
+                elements: elements.map { substituting($0, substitution) }, location: location)
+        case .dictionaryLiteral(let entries, let location):
+            return .dictionaryLiteral(
+                entries: entries.map {
+                    DictEntry(
+                        key: substituting($0.key, substitution),
+                        value: substituting($0.value, substitution),
+                        valueType: $0.valueType.map { substituting($0, substitution) })
+                }, location: location)
+        case .setLiteral(let elements, let location):
+            return .setLiteral(
+                elements: elements.map { substituting($0, substitution) }, location: location)
+        case .subscript(let expr, let index, let location):
+            return .subscript(
+                expr: substituting(expr, substitution), index: substituting(index, substitution),
+                location: location)
+        case .funcLiteral(let decl, let location):
+            return .funcLiteral(decl: substituting(decl, substitution), location: location)
+        case .genericConstruct(let typeName, let typeArgs, let arguments, let location):
+            return .genericConstruct(
+                typeName: typeName,
+                typeArgs: typeArgs.map { substituting($0, substitution) },
+                arguments: arguments.map {
+                    CallArgument(
+                        label: $0.label, expression: substituting($0.expression, substitution),
+                        location: $0.location)
+                },
+                location: location)
+        case .join(let inner, let location, let form):
+            return .join(substituting(inner, substitution), location, form)
+        case .tryExpression(let operand, let errorVar, let handler, let location):
+            return .tryExpression(
+                operand: substituting(operand, substitution), errorVar: errorVar,
+                handler: substituting(handler, substitution), location: location)
+        case .unsafe(let operand, let location):
+            return .unsafe(operand: substituting(operand, substitution), location: location)
+        case .addressOf(let operand, let location):
+            return .addressOf(operand: substituting(operand, substitution), location: location)
+        case .weakRef(let operand, let location):
+            return .weakRef(operand: substituting(operand, substitution), location: location)
+        case .cast(let operand, let target, let location):
+            return .cast(
+                operand: substituting(operand, substitution),
+                target: substituting(target, substitution), location: location)
+        default:
+            return expression
+        }
+    }
+
     /// 登记一份特化函数声明（`身份<I32>` -> `身份_I32`），参数与返回里的类型参数已替换。幂等。
     private static func registerFuncSpecialization(
         _ template: FuncDecl,
@@ -1299,6 +1515,7 @@ public enum IRLowerer {
             Parameter(name: param.name, typeAnnotation: resolveType(param.typeAnnotation))
         }
         let newReturns = template.returnTypes.map(resolveType).compactMap { $0 }
+        let newBody = template.body.map { substituting($0, substitution) }
         state.funcSpecializations[specializedName] = FuncDecl(
             name: specializedName,
             modifiers: template.modifiers,
@@ -1307,7 +1524,7 @@ public enum IRLowerer {
             returnTypes: newReturns,
             returnLabels: template.returnLabels,
             isAsync: template.isAsync,
-            body: template.body,
+            body: newBody,
             location: template.location
         )
     }
@@ -2656,9 +2873,24 @@ public enum IRLowerer {
         into context: inout FunctionContext
     ) throws -> IRStmt {
         let lowered = try lowerExpr(iterable, expected: nil, into: &context)
+        // 字符串按字素遍历与字典单字段遍历都收敛到数组遍历：前者走 chars，后者走 Dictionary.toArray，
+        // 单字段字典元素即 (K, V) 二元组，与 toArray 的产出序列一致。
+        var iterNode = lowered.node
+        var iterType = lowered.type
+        if case .string = lowered.type {
+            let charsType = IRType.array(element: .char)
+            iterNode = .call(function: "chars", arguments: [lowered.node], returnType: charsType)
+            iterType = charsType
+        } else if case .dict(let key, let value) = lowered.type, pattern.count == 1 {
+            let pair = IRType.tuple(labels: [nil, nil], fieldTypes: [key, value])
+            let arrayType = IRType.array(element: pair)
+            iterNode = .call(
+                function: "Dictionary.toArray", arguments: [lowered.node], returnType: arrayType)
+            iterType = arrayType
+        }
         let kind: IRForIterableKind
         let elementTypes: [IRType]
-        switch lowered.type {
+        switch iterType {
         case .array(let element):
             kind = .array
             elementTypes = [element]
@@ -2670,7 +2902,7 @@ public enum IRLowerer {
             elementTypes = [key, value]
         default:
             throw unsupported(
-                "for-in over '\(lowered.type)' (iterable must be a collection)",
+                "for-in over '\(iterType)' (iterable must be a collection)",
                 at: location
             )
         }
@@ -2705,7 +2937,7 @@ public enum IRLowerer {
         let stepStmts = try step.map { try lowerBlock($0, into: &context) }
         return .forInStmt(
             pattern: pattern, elementTypes: elementTypes, kind: kind,
-            iterable: lowered.node, body: bodyStmts, step: stepStmts
+            iterable: iterNode, body: bodyStmts, step: stepStmts
         )
     }
 
@@ -4151,8 +4383,8 @@ public enum IRLowerer {
                     type: .i32
                 )
             }
-            // 内建 len：数组/字典/集合走运行时句柄，字符串走内联 strlen 扫描。
-            // 元组的元数是其类型的静态属性，故 len(tuple) 折叠成常量。
+            // 内建 len：数组/字典/集合走运行时句柄，字符串走运行时字素计数；
+            // 遵循 Collection 的用户名义类型分派到其 `len|self` 实现方法。
             if functionName == "len" {
                 guard loweredArgs.count == 1 else {
                     throw unsupported("len expects exactly one argument", at: location)
@@ -4160,10 +4392,20 @@ public enum IRLowerer {
                 switch loweredArgs[0].type {
                 case .array, .dict, .set, .string:
                     return LoweredExpr(node: .lenCall(argument: loweredArgs[0].node), type: .i32)
-                case .tuple(_, let fieldTypes):
+                case .nominal(let typeName, _):
+                    guard let info = context.nominalTypes[typeName],
+                        info.methods.contains(where: { $0.name == "len" })
+                    else {
+                        throw unsupported(
+                            "len on '\(loweredArgs[0].type)' has no Collection len implementation",
+                            at: location)
+                    }
+                    let irName = "\(IRName.mangle("len"))__\(IRName.mangle(typeName))"
+                    context.recordCall(irName)
                     return LoweredExpr(
-                        node: .intConst(value: fieldTypes.count, type: .i32), type: .i32
-                    )
+                        node: .call(
+                            function: irName, arguments: [loweredArgs[0].node], returnType: .i32),
+                        type: .i32)
                 default:
                     throw unsupported(
                         "len on '\(loweredArgs[0].type)' is outside this grid",
@@ -5328,6 +5570,38 @@ public enum IRLowerer {
             )
         }
 
+        // Collection 的必选成员 toArray：Array 留同值句柄；String 走 chars 通道；
+        // Dictionary/Set 以命名内建交给两后端按条目物化（不新增 IRExpr 节点）。
+        if arguments.isEmpty {
+            if case .array = objectType, memberName == "toArray" {
+                return loweredObject
+            }
+            if case .string = objectType, memberName == "toArray" {
+                let resultType = IRType.array(element: .char)
+                return LoweredExpr(
+                    node: .call(
+                        function: "chars", arguments: [loweredObject.node], returnType: resultType),
+                    type: resultType)
+            }
+            if case .dict(let key, let value) = objectType, memberName == "toArray" {
+                let pair = IRType.tuple(labels: [nil, nil], fieldTypes: [key, value])
+                let resultType = IRType.array(element: pair)
+                return LoweredExpr(
+                    node: .call(
+                        function: "Dictionary.toArray", arguments: [loweredObject.node],
+                        returnType: resultType),
+                    type: resultType)
+            }
+            if case .set(let element) = objectType, memberName == "toArray" {
+                let resultType = IRType.array(element: element)
+                return LoweredExpr(
+                    node: .call(
+                        function: "Set.toArray", arguments: [loweredObject.node],
+                        returnType: resultType),
+                    type: resultType)
+            }
+        }
+
         // String 成员方法：upper/lower/contains/substring/split，加上 trim/index 三件套
         // （去掉首尾 ASCII 空格、按字形簇下标找首次出现）。`slice` / `get` 落到宽容读通道。
         if case .string = objectType,
@@ -5441,8 +5715,8 @@ public enum IRLowerer {
                         })
                     else { continue }
                     let loweredCall = try lowerTraitDefaultCall(
-                        defaultMethod, receiver: loweredObject.node, receiverType: objectType,
-                        arguments: arguments, at: location, into: &context
+                        defaultMethod, trait: trait, receiver: loweredObject.node,
+                        receiverType: objectType, arguments: arguments, at: location, into: &context
                     )
                     return loweredCall
                 }
@@ -5614,6 +5888,23 @@ public enum IRLowerer {
                 node: .call(function: "cancel", arguments: [loweredObject.node], returnType: nil),
                 type: .i32
             )
+        }
+
+        // 内置集合的 Collection 默认成员回退：isEmpty 等带体签名按具体接收者特化后调用。
+        let builtinTraitNames: [String]
+        switch objectType {
+        case .array, .string, .dict, .set: builtinTraitNames = ["Collection"]
+        default: builtinTraitNames = []
+        }
+        for traitName in builtinTraitNames {
+            guard let trait = context.traitRegistry.traits[traitName],
+                let defaultMethod = trait.signatures.first(where: {
+                    $0.name == memberName && $0.body != nil
+                })
+            else { continue }
+            return try lowerTraitDefaultCall(
+                defaultMethod, trait: trait, receiver: loweredObject.node,
+                receiverType: objectType, arguments: arguments, at: location, into: &context)
         }
 
         // `e.message()`：标准库 `[[ErrorValue]]` 的方法，按普通方法调用降载。
@@ -6140,36 +6431,94 @@ public enum IRLowerer {
 
     // MARK: - trait 默认分派
 
+    /// 默认方法特化的 IR 名后缀：名义类型用类型名，内置集合用类型名加元素类型标签，避免不同实例撞名。
+    private static func traitDefaultReceiverKey(_ type: IRType) -> String {
+        switch type {
+        case .nominal(let name, _): return name
+        case .array(let element): return "Array_" + traitDefaultReceiverKey(element)
+        case .set(let element): return "Set_" + traitDefaultReceiverKey(element)
+        case .dict(let key, let value):
+            return "Dictionary_" + traitDefaultReceiverKey(key) + "_" + traitDefaultReceiverKey(value)
+        case .string: return "String"
+        case .i32: return "I32"
+        case .i64: return "I64"
+        case .u64: return "U64"
+        case .u8: return "U8"
+        case .i8: return "I8"
+        case .f64: return "F64"
+        case .boolean: return "Bool"
+        case .char: return "Char"
+        case .tuple(_, let fields):
+            return "Tuple_" + fields.map { traitDefaultReceiverKey($0) }.joined(separator: "_")
+        default:
+            return type.describe().map { ch in
+                (ch.isLetter || ch.isNumber) ? String(ch) : "_"
+            }.joined()
+        }
+    }
+
+    /// 特征泛型形参在具体接收者上的绑定：供默认体的类型标注与 `Array<T>()` 特化。
+    private static func traitGenericSubstitution(
+        trait: TraitDecl, receiverType: IRType, context: FunctionContext
+    ) -> [String: TypeAnnotation] {
+        guard trait.genericParams.count == 1 else { return [:] }
+        let paramName = trait.genericParams[0].name
+        let loc = SourceLocation(line: 0, column: 0, fileName: "<trait>")
+        switch receiverType {
+        case .array(let element):
+            if let annotation = element.typeAnnotation { return [paramName: annotation] }
+        case .set(let element):
+            if let annotation = element.typeAnnotation { return [paramName: annotation] }
+        case .string:
+            return [paramName: .simple(name: "Char", location: loc)]
+        case .dict(let key, let value):
+            if let keyAnnotation = key.typeAnnotation, let valueAnnotation = value.typeAnnotation {
+                return [paramName: .tuple(labels: [], elements: [keyAnnotation, valueAnnotation], location: loc)]
+            }
+        case .nominal(let typeName, _):
+            if let info = context.nominalTypes[typeName],
+                let method = info.methods.first(where: { $0.name == "toArray" }),
+                let ret = method.returnTypes.first,
+                case .generic(let head, let args, _) = ret, head == "Array",
+                let element = args.first
+            {
+                return [paramName: element]
+            }
+        default:
+            break
+        }
+        return [:]
+    }
+
     /// 经已实现的 trait 默认体降载成员调用：体按接收者类型特化成名为 `方法__类型` 的方法
     /// （self = 接收者），排进 `pendingTraitDefaults` 待模块发射，
     /// 调用点以接收者作隐式第一个实参调用它。
     private static func lowerTraitDefaultCall(
         _ defaultMethod: FuncDecl,
+        trait: TraitDecl,
         receiver: IRExpr,
         receiverType: IRType,
         arguments: [CallArgument],
         at location: SourceLocation,
         into context: inout FunctionContext
     ) throws -> LoweredExpr {
-        guard case .nominal(let typeName, _) = receiverType else {
-            throw unsupported(
-                "trait default dispatch requires a nominal receiver, got '\(receiverType)'",
-                at: location
-            )
-        }
+        let substitution = traitGenericSubstitution(
+            trait: trait, receiverType: receiverType, context: context)
+        let method = substitution.isEmpty ? defaultMethod : substituting(defaultMethod, substitution)
+        let typeName = traitDefaultReceiverKey(receiverType)
         let bodyParams =
-            defaultMethod.params.first?.name == "self"
-            ? Array(defaultMethod.params.dropFirst()) : defaultMethod.params
+            method.params.first?.name == "self"
+            ? Array(method.params.dropFirst()) : method.params
         guard arguments.count == bodyParams.count else {
             throw unsupported(
-                "trait default '\(defaultMethod.name)' expects \(bodyParams.count) arguments, got \(arguments.count)",
+                "trait default '\(method.name)' expects \(bodyParams.count) arguments, got \(arguments.count)",
                 at: location
             )
         }
-        let returnType = try defaultMethod.returnTypes.first.map { annotation -> IRType in
+        let returnType = try method.returnTypes.first.map { annotation -> IRType in
             guard let type = resolveAnnotationType(annotation, userTypes: context.userTypes) else {
                 throw unsupported(
-                    "return type of trait default '\(defaultMethod.name)' is not resolvable",
+                    "return type of trait default '\(method.name)' is not resolvable",
                     at: location
                 )
             }
@@ -6181,7 +6530,7 @@ public enum IRLowerer {
                 let paramType = resolveAnnotationType(annotation, userTypes: context.userTypes)
             else {
                 throw unsupported(
-                    "parameter '\(bodyParams[index].name)' of trait default '\(defaultMethod.name)' lacks a resolvable type",
+                    "parameter '\(bodyParams[index].name)' of trait default '\(method.name)' lacks a resolvable type",
                     at: location
                 )
             }
@@ -6189,12 +6538,12 @@ public enum IRLowerer {
             try requireAssignable(loweredArg.type, to: paramType, at: location)
             loweredArgs.append(loweredArg)
         }
-        // 为这个接收者类型特化默认体（与 lowerMethod 同形：self = 接收者名义类型 + 声明的参数）。
+        // 为这个接收者类型特化默认体（与 lowerMethod 同形：self = 接收者类型 + 声明的参数）。
         // 按 IR 名去重，重复的调用点共用一份函数。
-        let irName = "\(IRName.mangle(defaultMethod.name))__\(IRName.mangle(typeName))"
+        let irName = "\(IRName.mangle(method.name))__\(IRName.mangle(typeName))"
         context.traitDefaultsCollector.add(
             try lowerMethod(
-                defaultMethod, typeName: typeName, selfType: receiverType,
+                method, typeName: typeName, selfType: receiverType,
                 typeInference: context.typeInference, moduleSignatures: context.moduleSignatures,
                 nominalTypes: context.nominalTypes, userTypes: context.userTypes,
                 enums: context.enums, genericFuncTemplates: context.genericFuncTemplates,

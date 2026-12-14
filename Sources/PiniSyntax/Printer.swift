@@ -254,7 +254,7 @@ extension Printer.SourceWriter {
             write(traits: node.traits)
             for method in node.methods { write(funcDecl: method) }
         case .traitDecl(let node):
-            line("<\(node.name)>")
+            line("<\(node.name)\(Printer.genericParams(node.genericParams))>")
             for signature in node.signatures { write(funcDecl: signature) }
         case .implDecl(let node):
             line(Printer.implHeader(node))
@@ -764,7 +764,7 @@ extension Printer {
         guard !params.isEmpty else { return "" }
         let parts = params.map { param -> String in
             guard let constraint = param.constraint else { return param.name }
-            return "\(param.name)|\(type(constraint))"
+            return "\(param.name): \(type(constraint))"
         }
         return "<" + parts.joined(separator: ", ") + ">"
     }

@@ -829,6 +829,34 @@ final class Dispatch {
         case .stringCase(let slot, let source, let isUpper):
             let text = try stringText(slots.read(base + source))
             slots.write(base + slot, .string(isUpper ? text.uppercased() : text.lowercased()))
+        case .stringChars(let slot, let source):
+            let text = try stringText(slots.read(base + source))
+            var items: [Value] = []
+            for char in text { items.append(.char(String(char))) }
+            slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: items))
+        case .containerToArray(let slot, let receiver, let isDict):
+            let value = slots.read(base + receiver)
+            guard case .collection = value, let items = tables.items(of: value) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "toArray：接收者不是容器", location: IRExecutor.noLocation)
+            }
+            var out: [Value] = []
+            if isDict {
+                var index = 0
+                while index + 1 < items.count {
+                    out.append(
+                        .tuple(
+                            labels: [],
+                            elements: [
+                                tables.adopt(.retain, on: items[index]),
+                                tables.adopt(.retain, on: items[index + 1]),
+                            ]))
+                    index += 2
+                }
+            } else {
+                for item in items { out.append(tables.adopt(.retain, on: item)) }
+            }
+            slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: out))
         case .stringContains(let slot, let receiver, let needle):
             let haystack = Array(try stringText(slots.read(base + receiver)).utf8)
             let pin = Array(try stringText(slots.read(base + needle)).utf8)

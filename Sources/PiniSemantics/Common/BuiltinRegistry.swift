@@ -297,13 +297,36 @@ public enum BuiltinRegistry {
             returns: [t("String")], definesRuntimeValue: false),
     ]
 
-    /// 内建类型 conformance 声明面：使 String/Array 在类型环境中可查询「遵循 collection」。
-    /// 特征方法派发落地前，成员方法仍走 evaluateMember 既有路径。方法集为 append/pop/slice/join/
-    /// contains 加 len（len 现为自由函数）；下标读属运算符通道，不入方法表。
+    /// 内建类型遵循表：四类内置集合遵循编译器内置的 `Collection<T>` 特征。
     public static let conformances: [String: [String]] = [
-        "String": ["collection"],
-        "Array": ["collection"],
+        "String": ["Collection"],
+        "Array": ["Collection"],
+        "Dictionary": ["Collection"],
+        "Set": ["Collection"],
     ]
+
+    /// 内置 `Collection<T>` 特征骨架：必选 len / toArray；默认成员由标准库特征实现块并入。
+    public static func collectionTrait(
+        location: SourceLocation = SourceLocation(line: 0, column: 0, fileName: "<builtin>")
+    ) -> TraitDecl {
+        let element = TypeAnnotation.simple(name: "T", location: location)
+        func method(_ name: String, returns: [TypeAnnotation]) -> FuncDecl {
+            FuncDecl(
+                name: name, modifiers: [], genericParams: [],
+                params: [Parameter(name: "self")], returnTypes: returns,
+                body: nil, location: location)
+        }
+        return TraitDecl(
+            name: "Collection",
+            genericParams: [GenericParam(name: "T")],
+            signatures: [
+                method("len", returns: [TypeAnnotation.simple(name: "I32", location: location)]),
+                method(
+                    "toArray",
+                    returns: [.generic(name: "Array", params: [element], location: location)]),
+            ],
+            location: location)
+    }
 
     // MARK: - 内建成员方法表（内建特征化 步骤 B）
 
@@ -374,6 +397,12 @@ public enum BuiltinRegistry {
         MemberDecl(
             typeName: "String", name: "getUnchecked", paramNames: ["index"],
             params: [t("I32")], returns: [t("Char")], inTrait: false),
+        MemberDecl(
+            typeName: "String", name: "isEmpty", paramNames: [],
+            params: [], returns: [t("Bool")], inTrait: true),
+        MemberDecl(
+            typeName: "String", name: "toArray", paramNames: [],
+            params: [], returns: [TypeAnnotation.generic(name: "Array", params: [t("Char")], location: builtinLocation)], inTrait: true),
         // Array（collection 子集：append/pop/slice/join；实现块面：last）
         // `T` 是内建容器的元素类型占位：查询时按接收者的类型实参回填，故 `Array<I32>.append` 收 I32、
         // 回 `Array<I32>`。它不是 `genericTypes` 里的类型参数——Array 没有泛型声明，别处看不见这个名。
@@ -404,13 +433,34 @@ public enum BuiltinRegistry {
         MemberDecl(
             typeName: "Array", name: "getUnchecked", paramNames: ["index"],
             params: [t("I32")], returns: [t("T")], inTrait: false),
-        // Dictionary 的成员面只有 `get`/`getUnchecked`（下标是语法级的）——缺失键与越界同义。
+        MemberDecl(
+            typeName: "Array", name: "isEmpty", paramNames: [],
+            params: [], returns: [t("Bool")], inTrait: true),
+        MemberDecl(
+            typeName: "Array", name: "toArray", paramNames: [],
+            params: [], returns: [TypeAnnotation.generic(name: "Array", params: [t("T")], location: builtinLocation)], inTrait: true),
+        // Dictionary 的成员面：`get`/`getUnchecked` 加 Collection 的默认/必选面（下标是语法级的）。
         MemberDecl(
             typeName: "Dictionary", name: "get", paramNames: ["key"],
             params: [t("K")], returns: [TypeAnnotation.generic(name: "Optional", params: [t("V")], location: builtinLocation)], inTrait: false),
         MemberDecl(
             typeName: "Dictionary", name: "getUnchecked", paramNames: ["key"],
             params: [t("K")], returns: [t("V")], inTrait: false),
+        MemberDecl(
+            typeName: "Dictionary", name: "isEmpty", paramNames: [],
+            params: [], returns: [t("Bool")], inTrait: true),
+        MemberDecl(
+            typeName: "Dictionary", name: "toArray", paramNames: [],
+            params: [],
+            returns: [TypeAnnotation.generic(name: "Array", params: [.tuple(labels: [], elements: [t("K"), t("V")], location: builtinLocation)], location: builtinLocation)],
+            inTrait: true),
+        // Set 的 Collection 成员面。
+        MemberDecl(
+            typeName: "Set", name: "isEmpty", paramNames: [],
+            params: [], returns: [t("Bool")], inTrait: true),
+        MemberDecl(
+            typeName: "Set", name: "toArray", paramNames: [],
+            params: [], returns: [TypeAnnotation.generic(name: "Array", params: [t("T")], location: builtinLocation)], inTrait: true),
         // 同步原语：锁只有 `withLock` 一个入口，实参是同步函数值（`() -> ()`），故持锁期内无法让出。
         // 原子各带读、写、加、比较交换；布尔没有 `add` —— 加在布尔上没有意义。
         MemberDecl(
@@ -460,6 +510,7 @@ public enum BuiltinRegistry {
     public static let containerPlaceholders: [String: [String]] = [
         "Array": ["T"],
         "Dictionary": ["K", "V"],
+        "Set": ["T"],
     ]
 
     public static func member(typeName: String, name: String) -> MemberDecl? {

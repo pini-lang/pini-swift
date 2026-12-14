@@ -10,6 +10,9 @@ public final class TypeInference {
     /// 同一份签名表，别名只是查找前缀；少了这份集合，限定调用的返回类型会推不出来。
     public var importAliasNames: Set<String> = []
 
+    /// 当前泛型函数体的形参约束：接收者为受约束形参时，成员调用按特征方法签名推返回类型。
+    public var activeGenericConstraints: [String: TypeAnnotation] = [:]
+
     public init(environment: TypeEnvironment? = nil) {
         self.environment = environment
     }
@@ -206,6 +209,20 @@ public final class TypeInference {
                 case .simple(let typeName, _):
                     if let sig = env.lookupAnyMethod(typeName: typeName, typeArgs: nil, methodName: memberName) {
                         return methodReturn(for: sig, loc: loc)
+                    }
+                    if let constraint = activeGenericConstraints[typeName] {
+                        let parts: (traitName: String, args: [TypeAnnotation])
+                        switch constraint {
+                        case .simple(let name, _): parts = (name, [])
+                        case .generic(let name, let args, _): parts = (name, args)
+                        default: parts = ("", [])
+                        }
+                        if !parts.traitName.isEmpty,
+                            let sig = env.lookupTraitMethodSignature(
+                                traitName: parts.traitName, typeArgs: parts.args, methodName: memberName)
+                        {
+                            return methodReturn(for: sig, loc: loc)
+                        }
                     }
                 case .generic(let typeName, let typeArgs, _):
                     if let sig = env.lookupAnyMethod(typeName: typeName, typeArgs: typeArgs, methodName: memberName) {

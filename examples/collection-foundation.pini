@@ -1,0 +1,48 @@
+; 集合特征底座：内置集合的 Collection 成员、约束泛型、用户遵循与默认方法。
+; 运行：pini run examples/collection-foundation.pini；解释器与 LLVM 通道输出一致。
+(袋)
+数: I32 = 7
+实现: Collection
+
+[[袋]]
+len|self() -> (I32,):
+    return 1
+toArray|self() -> (Array<I32>,):
+    return [self.数]
+
+个数|func<T, C: Collection<T>>(c: C,) -> (I32,):
+    return len(c)
+
+空|func<T, C: Collection<T>>(c: C,) -> (Bool,):
+    return c.isEmpty()
+
+建|func<T>(x: T,) -> (Array<T>,):
+    var out = Array<T>()
+    out = out.append(x)
+    return out
+
+main|func() -> ():
+    let xs = [1, 2, 3]
+    print(xs.isEmpty())
+    print(xs.toArray())
+    print("ab".isEmpty())
+    print("ab".toArray())
+    print({"k" = 9}.toArray())
+    let b = 袋()
+    print(len(b))
+    print(b.isEmpty())
+    print(b.toArray())
+    print(个数<I32, 袋>(c = b))
+    print(空<I32, 袋>(c = b))
+    for (c,) in "甲a":
+        print(c)
+    for (e,) in {"k" = 9}:
+        print(e)
+    print(建<I32>(x = 5))
+    print(xs.首元素())
+    return
+
+<<Collection<T>>>
+首元素|self() -> (T,):
+    let items = self.toArray()
+    return items[0]

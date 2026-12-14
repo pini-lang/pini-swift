@@ -740,6 +740,8 @@ public class Parser {
                 let tok = peek(offset: offset)
                 if case .lessThan(_) = tok { depth += 1 }
                 if case .greaterThan(_) = tok { depth -= 1 }
+                // 并写的 `>>` 一次合两颗右尖号：嵌套泛型 `Collection<T>>` 全靠这里收平。
+                if case .rightShift(_) = tok { depth -= 2 }
                 offset += 1
             }
         }
@@ -852,6 +854,8 @@ public class Parser {
             if case .dedent(_) = currentToken { advance(); break }
             let isTraitImpl = (kind == .traitImpl)
             if case .identifier = currentToken, isBareFunctionDeclStart() {
+                // `名|func(...)` 是顶层自由函数：实现块到此闭合，特征实现块也不例外。
+                if isFreeFunctionDeclStart() { break }
                 if !isTraitImpl && !isSelfMethodStart() {
                     // 专形实现块：顶格非 `|self`/`|own`（如 `main|func`、字段）→ 实现块结束
                     break
@@ -1501,6 +1505,8 @@ public class Parser {
                 let tok = peek(offset: offset)
                 if case .lessThan(_) = tok { depth += 1 }
                 if case .greaterThan(_) = tok { depth -= 1 }
+                // 并写的 `>>` 一次合两颗右尖号：嵌套泛型 `Collection<T>>` 全靠这里收平。
+                if case .rightShift(_) = tok { depth -= 2 }
                 offset += 1
             }
         }
@@ -1550,6 +1556,8 @@ public class Parser {
                 let tok = peek(offset: offset)
                 if case .lessThan(_) = tok { depth += 1 }
                 if case .greaterThan(_) = tok { depth -= 1 }
+                // 并写的 `>>` 一次合两颗右尖号：嵌套泛型 `Collection<T>>` 全靠这里收平。
+                if case .rightShift(_) = tok { depth -= 2 }
                 offset += 1
             }
         }
@@ -1717,11 +1725,14 @@ public class Parser {
         // 解析名称
         let name = try parseIdentifier(missing: ParserError.missingTraitName)
 
+        // 泛型形参表（可选）：`<容器<T>>` 闭外尖号由这里消费一颗、下面再收一颗。
+        var genericParams: [GenericParam] = []
+        if case .lessThan(_) = currentToken {
+            genericParams = try parseGenericParams()
+        }
+
         // 期望 >
         _ = try expectBlockEnd(.greaterThan(loc))
-
-        // 泛型参数（可选，暂不处理）
-        let genericParams: [GenericParam] = []
 
         // 解析内容态：函数签名（可带 body 作为默认实现）和变量签名
         var signatures: [FuncDecl] = []

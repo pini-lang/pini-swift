@@ -4,6 +4,12 @@
 
 ; 复杂度记法：n 为接收者字素数，m 为串参数字素数，w 为宽度，t 为次数。
 ; 计时口径取 LLVM 运行时段：len 读缓存头 O(1)；slice 整串解码重扫 O(n)；自赋值拼接按片长摊还。
+<<Collection<T>>>
+; 判空：按元素计数判定，空白不算空；口径与 len 一致。
+; 复杂度 O(1)：内置集合读长度；用户遵循类型按其 len 实现计。
+isEmpty|self() -> (Bool,):
+    return len(self) == 0
+
 [[String]]
 ; 两端去空格：只剥 U+0020，与 trimLeft / trimRight 同口径；制表符不算空白。
 ; 复杂度 O(n)：trimLeft 与 trimRight 各扫并复制一遍整串，共两次线性分配。
@@ -99,10 +105,6 @@ lastIndexOf|self(_needle: String,) -> (I32,):
             return i
         i = i - 1
     return -1
-; 判空：按字素数判定，空白不算空；口径与 len 一致。
-; 复杂度 O(1)：len 读字素缓存头；非 ASCII 串首次取长需 O(n)。
-isEmpty|self() -> (Bool,):
-    return len(self) == 0
 ; 计数：按子串非重叠匹配；空模板答零，与 replace 的空模板口径一致。
 ; 复杂度 O(n²)：至多 n 个起点，每次 slice(i, i + m) 均为 O(n)。
 count|self(_sub: String,) -> (I32,):
