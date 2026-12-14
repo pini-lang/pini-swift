@@ -51,11 +51,11 @@ status = "stable"
 since = "2026-08-28"
 contexts = ["类型体"]
 
-[term.extension]
-en = "extension"
-zh = "扩展块"
+[term.impl]
+en = "impl"
+zh = "实现块"
 status = "stable"
-since = "2026-08-28"
+since = "2026-12-14"
 
 [term.block]
 en = "block"

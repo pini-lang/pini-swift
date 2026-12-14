@@ -23,7 +23,7 @@
 
 ### 0.3 量具口径
 
-**151 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
+**153 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
 两者相差 2：正文有两处注释提到 `@_cdecl` 却不导出符号。数出来差 1 或 2 时，先分清数的是哪一个。
 器械是 `tools/runtime-abi-check.py`。
 
@@ -34,11 +34,11 @@
 - 集合、并发、LazyRef、FFI 共用同一个运行时段，不另设独立 shim。
 - 新增符号同批登记本件，等式「清单数 = 导出数」是它唯一的自检方式。
 
-## 2. 符号清单（151 个）
+## 2. 符号清单（153 个）
 
 | 族 | 符号 | 数 |
 |---|---|---|
-| 数组 | `pini_array_append` `pini_array_create` `pini_array_destroy` `pini_array_ensure_unique_at` `pini_array_get` `pini_array_len` `pini_array_set` `pini_array_set_element_hooks` | 8 |
+| 数组 | `pini_array_append` `pini_array_create` `pini_array_destroy` `pini_array_ensure_unique_at` `pini_array_get` `pini_array_len` `pini_array_set` `pini_array_set_element_hooks` `pini_array_slice` `pini_slice_to_array` | 10 |
 | 字典 | `pini_dict_contains` `pini_dict_create` `pini_dict_destroy` `pini_dict_ensure_unique_at` `pini_dict_get` `pini_dict_key_at` `pini_dict_len` `pini_dict_set` `pini_dict_val_at` | 9 |
 | 集合 | `pini_set_add` `pini_set_at` `pini_set_create` `pini_set_destroy` `pini_set_len` | 5 |
 | 句柄 / COW | `pini_handle_ensure_unique` `pini_handle_release` `pini_handle_retain` `pini_handle_shares` | 4 |
@@ -64,7 +64,7 @@
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
 | 错误载荷 | `pini_error_code` `pini_error_lookup` `pini_error_message` | 3 |
-| **合计** | | **151** |
+| **合计** | | **153** |
 
 ## 3. 语义约束
 
@@ -151,6 +151,13 @@
 - `pini_exe_dir` 返回可执行文件所在目录，供工具链定位随行的标准库与运行时库；与程序基准无关。
 - 返回值是**借用**指针、活到进程结束，调用方不释放；取不到答空串。
 
+### 3.12 切片
+
+- `pini_array_slice(handle, hasStart, start, hasEnd, end) -> handle` 从数组句柄创建切片视图：共享底层存储并记录活跃区间；`hasStart=false` / `hasEnd=false` 表示开放边界，负界按尾部计数、两端夹紧，空区间得独立空视图且不引用源存储。
+- 视图不复制元素、不 retain 单个元素箱；写入路径（`get` / `set` / `append` / `ensure_unique_at` 等）先按活跃区间分离再修改。
+- `pini_slice_to_array(handle) -> handle` 把切片活跃区间复制到从 0 起下标的新数组句柄。
+- 数组与切片共用同族句柄布局与元素聚合钩子：`len` 读活跃区间长度，释放按整段存储归还元素。
+
 ## 4. 零调用点登记
 
 以下符号没有内建发射点：多数是零调用点，`pini_exe_dir` 只经外部块调用。
@@ -168,8 +175,8 @@
 | `pini_exe_dir` | 1 | 自举工具链经外部块调用（hostproc）；不进内建清单，发射器不按内建产出 |
 | `pini_error_code` | 1 | 导出桩已按静态错误类型在边界算码；该符号保留给 C 侧与工具面 |
 
-本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 102 条，本表列出其余 49 条，
-两者合计即第 2 节的 151。互补关系由 `tools/builtin-inventory-check.py` 校验。
+本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 104 条，本表列出其余 49 条，
+两者合计即第 2 节的 153。互补关系由 `tools/builtin-inventory-check.py` 校验。
 
 ## 5. 维护条款
 
