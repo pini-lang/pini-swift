@@ -1,0 +1,368 @@
+; 对等示例：Collection 默认算法、切片视图、遍历与实现块规则在两通道同读数。
+; 运行：pini run examples/collection-parity.pini；与 run-llvm 输出一致。
+(袋)
+数: I32 = 3
+实现: Collection
+
+[[袋]]
+len|self() -> (I32,):
+    return self.数
+toArray|self() -> (Array<I32>,):
+    return [1, 2, 3]
+
+{资源}
+名: String = ""
+
+{{资源}}
+deinit|self() -> ():
+    if len(self.名) > 0:
+        print(self.名)
+    return
+
+加倍|func(_x: I32,) -> (I32,):
+    return _x * 2
+
+偶数|func(_x: I32,) -> (Bool,):
+    return _x % 2 == 0
+
+正整数|func(_x: I32,) -> (Bool,):
+    return _x > 0
+
+同字|func(_c: Char,) -> (Char,):
+    return _c
+
+是乙|func(_c: Char,) -> (Bool,):
+    return _c == "b".toArray()[0]
+
+正字|func(_c: Char,) -> (Bool,):
+    return _c >= "a".toArray()[0]
+
+对身|func(_p: (String, I32,),) -> ((String, I32,),):
+    return _p
+
+值大于一|func(_p: (String, I32,),) -> (Bool,):
+    return _p.1 > 1
+
+值是二|func(_p: (String, I32,),) -> (Bool,):
+    return _p.1 == 2
+
+值为正|func(_p: (String, I32,),) -> (Bool,):
+    return _p.1 > 0
+
+映射|func<T, C: Collection<T>>(c: C, f: (T,) -> (T,),) -> (Array<T>,):
+    return c.map(f)
+
+筛选|func<T, C: Collection<T>>(c: C, p: (T,) -> (Bool,),) -> (Array<T>,):
+    return c.filter(p)
+
+遍历数|func<T, C: Collection<T>>(c: C,) -> (I32,):
+    var total = 0
+    for (x,) in c:
+        total = total + 1
+    return total
+
+整|func<T, C: Collection<T>>(c: C,) -> (I32,):
+    return len(c)
+
+空吗|func<T, C: Collection<T>>(c: C,) -> (Bool,):
+    return c.isEmpty()
+
+数组算法|func() -> ():
+    let xs: Array<I32> = [1, 2, 3, 4]
+    assert(len(xs) == 4 && !xs.isEmpty(), "长度与判空")
+    let m = xs.map(加倍)
+    assert(len(m) == 4 && m[0] == 2 && m[3] == 8, "map")
+    let f = xs.filter(偶数)
+    assert(len(f) == 2 && f[0] == 2 && f[1] == 4, "filter")
+    var sum = 0
+    let 累加 = func (x: I32,) -> ():
+        capture sum
+        sum = sum + x
+    xs.forEach(累加)
+    assert(sum == 10, "forEach")
+    let r = xs.reverse()
+    assert(len(r) == 4 && r[0] == 4 && r[3] == 1, "reverse")
+    let rep = xs.repeatElements(2)
+    assert(len(rep) == 8 && rep[4] == 1 && rep[7] == 4, "repeatElements")
+    let rot = xs.rotate(1)
+    assert(len(rot) == 4 && rot[0] == 2 && rot[3] == 1, "rotate")
+    let ins = xs.insertAt(1, 9)
+    assert(len(ins) == 5 && ins[1] == 9 && ins[4] == 4, "insertAt")
+    let rem = xs.removeAt(1)
+    assert(len(rem) == 3 && rem[0] == 1 && rem[2] == 4, "removeAt")
+    assert(xs.any(偶数) && !xs.any(func (x: I32,) -> (Bool,): return x > 9), "any")
+    assert(xs.all(正整数) && !xs.all(偶数), "all")
+    assert(xs.countWhere(偶数) == 2, "countWhere")
+    assert(xs.findIndex(偶数) == 1 && xs.findIndex(func (x: I32,) -> (Bool,): return x > 9) == -1, "findIndex")
+    assert(xs.containsElement(3) && !xs.containsElement(9), "containsElement")
+    assert(xs.indexOfElement(3) == 2 && xs.indexOfElement(9) == -1, "indexOfElement")
+    let un = [1, 2, 1, 3].unique()
+    assert(len(un) == 3 && un[2] == 3, "unique")
+    assert(xs.minElement() == 1 && xs.maxElement() == 4, "极值")
+    let so = [3, 1, 2].sorted()
+    assert(so[0] == 1 && so[2] == 3, "sorted")
+    assert([1, 2, 2].isSorted() && ![2, 1].isSorted(), "isSorted")
+    let cp: Array<I32> = xs.toArray()
+    assert(len(cp) == 4, "toArray")
+    return
+
+切片算法|func() -> ():
+    let xs: Array<I32> = [1, 2, 3, 4]
+    let sl: Slice<I32> = xs.slice(1, 4)
+    assert(len(sl) == 3 && !sl.isEmpty() && sl[0] == 2, "切片视图")
+    let m = sl.map(加倍)
+    assert(len(m) == 3 && m[0] == 4 && m[2] == 8, "map")
+    assert(len(sl.filter(偶数)) == 2, "filter")
+    var sum = 0
+    let 累加 = func (x: I32,) -> ():
+        capture sum
+        sum = sum + x
+    sl.forEach(累加)
+    assert(sum == 9, "forEach")
+    let r = sl.reverse()
+    assert(r[0] == 4 && r[2] == 2, "reverse")
+    assert(len(sl.repeatElements(2)) == 6, "repeatElements")
+    let rot = sl.rotate(1)
+    assert(rot[0] == 3 && rot[2] == 2, "rotate")
+    let ins = sl.insertAt(0, 9)
+    assert(len(ins) == 4 && ins[0] == 9, "insertAt")
+    assert(len(sl.removeAt(1)) == 2, "removeAt")
+    assert(sl.any(偶数) && !sl.any(func (x: I32,) -> (Bool,): return x > 9), "any")
+    assert(sl.all(正整数), "all")
+    assert(sl.countWhere(偶数) == 2, "countWhere")
+    assert(sl.findIndex(偶数) == 0, "findIndex")
+    assert(sl.containsElement(3) && !sl.containsElement(9), "containsElement")
+    assert(sl.indexOfElement(3) == 1, "indexOfElement")
+    assert(len(sl.unique()) == 3, "unique")
+    assert(sl.minElement() == 2 && sl.maxElement() == 4, "极值")
+    assert(sl.sorted()[0] == 2 && sl.sorted()[2] == 4, "sorted")
+    assert(sl.isSorted(), "isSorted")
+    assert(len(sl.toArray()) == 3, "toArray")
+    let empty: Slice<I32> = Slice<I32>()
+    assert(empty.isEmpty() && len(empty) == 0 && len(empty.toArray()) == 0, "空切片")
+    return
+
+字串算法|func() -> ():
+    let s = "cba"
+    let m = s.map(同字)
+    assert(len(m) == 3 && m[0] == "c".toArray()[0], "map")
+    let f = s.filter(是乙)
+    assert(len(f) == 1 && f[0] == "b".toArray()[0], "filter")
+    var count = 0
+    let 计数 = func (c: Char,) -> ():
+        capture count
+        count = count + 1
+    s.forEach(计数)
+    assert(count == 3, "forEach")
+    let r = s.reverse()
+    assert(len(r) == 3 && r[0] == "a".toArray()[0], "reverse")
+    assert(len(s.repeatElements(2)) == 6, "repeatElements")
+    assert(len(s.rotate(1)) == 3, "rotate")
+    let ins = s.insertAt(0, "a".toArray()[0])
+    assert(len(ins) == 4 && ins[0] == "a".toArray()[0], "insertAt")
+    assert(len(s.removeAt(1)) == 2, "removeAt")
+    assert(s.any(是乙) && s.all(正字), "any/all")
+    assert(s.countWhere(是乙) == 1 && s.findIndex(是乙) == 1, "countWhere/findIndex")
+    assert(s.containsElement("b".toArray()[0]) && !s.containsElement("z".toArray()[0]), "containsElement")
+    assert(s.indexOfElement("c".toArray()[0]) == 0 && s.indexOfElement("z".toArray()[0]) == -1, "indexOfElement")
+    assert(len(s.unique()) == 3, "unique")
+    assert(s.minElement() == "a".toArray()[0] && s.maxElement() == "c".toArray()[0], "极值")
+    let sorted = "cba".sorted()
+    assert(sorted[0] == "a".toArray()[0] && sorted[2] == "c".toArray()[0], "sorted")
+    assert("abc".isSorted() && !"cba".isSorted(), "isSorted")
+    let arr = s.toArray()
+    assert(len(arr) == 3 && arr[0] == "c".toArray()[0], "toArray")
+    var chars = 0
+    for (c,) in "甲a":
+        chars = chars + 1
+    assert(chars == 2, "字串遍历")
+    return
+
+字典算法|func() -> ():
+    let d: Dictionary<String, I32> = {"b" = 2, "a" = 1, "c" = 3}
+    let pair: (String, I32,) = ("a", 1,)
+    let m = d.map(对身)
+    assert(len(m) == 3 && m.sorted()[0].0 == "a", "map")
+    let f = d.filter(值大于一)
+    assert(len(f) == 2 && f.sorted()[0].1 == 2, "filter")
+    var sum = 0
+    let 累加 = func (p: (String, I32,),) -> ():
+        capture sum
+        sum = sum + p.1
+    d.forEach(累加)
+    assert(sum == 6, "forEach")
+    assert(len(d.reverse()) == 3 && d.reverse().sorted()[0].0 == "a", "reverse")
+    assert(len(d.repeatElements(2)) == 6, "repeatElements")
+    assert(len(d.rotate(1)) == 3, "rotate")
+    let ins = d.insertAt(0, ("z", 9,))
+    assert(len(ins) == 4 && ins.containsElement(("z", 9,)), "insertAt")
+    assert(len(d.removeAt(0)) == 2, "removeAt")
+    assert(d.any(值是二) && d.all(值为正), "any/all")
+    assert(d.countWhere(值大于一) == 2 && d.findIndex(值是二) >= 0, "countWhere/findIndex")
+    assert(d.containsElement(pair) && d.indexOfElement(pair) >= 0, "contains/indexOf")
+    assert(len(d.unique()) == 3, "unique")
+    assert(d.minElement().0 == "a" && d.maxElement().0 == "c", "极值")
+    let so = d.sorted()
+    assert(so[0].0 == "a" && so[2].0 == "c", "sorted")
+    assert(d.isSorted() == d.toArray().isSorted(), "isSorted 与遍历一致")
+    let pairs = d.toArray()
+    var idx = 0
+    for (k, v,) in d:
+        assert(k == pairs[idx].0 && v == pairs[idx].1, "字典双字段遍历与物化同序")
+        idx = idx + 1
+    assert(idx == 3, "字典双字段计数")
+    var single = 0
+    for (e,) in d:
+        assert(e == pairs[single], "字典单字段遍历元组")
+        single = single + 1
+    assert(single == 3, "字典单字段计数")
+    return
+
+集合算法|func() -> ():
+    let s: Set<I32> = {1, 2, 3}
+    assert(len(s) == 3 && !s.isEmpty(), "长度与判空")
+    let m = s.map(加倍)
+    assert(len(m) == 3 && m.sorted()[0] == 2 && m.sorted()[2] == 6, "map")
+    let f = s.filter(偶数)
+    assert(len(f) == 1 && f[0] == 2, "filter")
+    var sum = 0
+    let 累加 = func (x: I32,) -> ():
+        capture sum
+        sum = sum + x
+    s.forEach(累加)
+    assert(sum == 6, "forEach")
+    assert(len(s.reverse()) == 3, "reverse")
+    assert(len(s.repeatElements(2)) == 6, "repeatElements")
+    assert(len(s.rotate(1)) == 3, "rotate")
+    let ins = s.insertAt(0, 9)
+    assert(len(ins) == 4 && ins.containsElement(9), "insertAt")
+    assert(len(s.removeAt(0)) == 2, "removeAt")
+    assert(s.any(偶数) && s.all(正整数), "any/all")
+    assert(s.countWhere(偶数) == 1 && s.findIndex(偶数) >= 0, "countWhere/findIndex")
+    assert(s.containsElement(2) && !s.containsElement(9), "containsElement")
+    assert(s.indexOfElement(2) >= 0 && s.indexOfElement(9) == -1, "indexOfElement")
+    assert(len(s.unique()) == 3, "unique")
+    assert(s.minElement() == 1 && s.maxElement() == 3, "极值")
+    assert(s.sorted()[0] == 1 && s.sorted()[2] == 3, "sorted")
+    assert(s.isSorted() == s.toArray().isSorted(), "isSorted 与遍历一致")
+    var seen = 0
+    for (x,) in s:
+        seen = seen + 1
+    assert(seen == 3, "集合遍历")
+    return
+
+用户类型算法|func() -> ():
+    let bag = 袋()
+    assert(len(bag) == 3 && !bag.isEmpty(), "长度与判空")
+    assert(bag.map(加倍)[0] == 2, "map")
+    assert(len(bag.filter(偶数)) == 1, "filter")
+    var sum = 0
+    let 累加 = func (x: I32,) -> ():
+        capture sum
+        sum = sum + x
+    bag.forEach(累加)
+    assert(sum == 6, "forEach")
+    assert(bag.reverse()[0] == 3, "reverse")
+    assert(len(bag.repeatElements(2)) == 6, "repeatElements")
+    assert(len(bag.rotate(1)) == 3, "rotate")
+    assert(bag.insertAt(0, 9)[0] == 9, "insertAt")
+    assert(len(bag.removeAt(0)) == 2, "removeAt")
+    assert(bag.any(偶数) && bag.all(正整数), "any/all")
+    assert(bag.countWhere(偶数) == 1 && bag.findIndex(偶数) >= 0, "countWhere/findIndex")
+    assert(bag.containsElement(2) && bag.indexOfElement(3) == 2, "contains/indexOf")
+    assert(len(bag.unique()) == 3, "unique")
+    assert(bag.minElement() == 1 && bag.maxElement() == 3, "极值")
+    assert(bag.sorted()[0] == 1 && bag.sorted()[2] == 3, "sorted")
+    assert(bag.isSorted(), "isSorted")
+    assert(len(bag.toArray()) == 3, "toArray")
+    return
+
+约束泛型|func() -> ():
+    let xs: Array<I32> = [1, 2, 3]
+    let sl: Slice<I32> = xs.slice(0, 2)
+    let s: Set<I32> = {2, 4}
+    let d: Dictionary<String, I32> = {"a" = 1, "b" = 2}
+    assert(映射<I32, Array<I32>>(c = xs, f = 加倍)[0] == 2, "Array 默认成员")
+    assert(筛选<I32, Array<I32>>(c = xs, p = 偶数)[0] == 2, "Array 默认谓词")
+    assert(映射<I32, Slice<I32>>(c = sl, f = 加倍)[1] == 4, "Slice 默认成员")
+    assert(筛选<I32, Set<I32>>(c = s, p = 偶数)[0] == 2, "Set 默认谓词")
+    assert(映射<Char, String>(c = "ab", f = 同字)[0] == "a".toArray()[0], "String 默认成员")
+    let df: Array<(String, I32,)> = 映射<(String, I32,), Dictionary<String, I32>>(c = d, f = 对身)
+    assert(len(df) == 2, "Dictionary 默认成员")
+    assert(遍历数<I32, Array<I32>>(c = xs) == 3, "Array 约束遍历")
+    assert(遍历数<I32, Set<I32>>(c = s) == 2, "Set 约束遍历")
+    assert(遍历数<Char, String>(c = "ab") == 2, "String 约束遍历")
+    assert(遍历数<(String, I32,), Dictionary<String, I32>>(c = d) == 2, "Dictionary 约束遍历")
+    assert(整<I32, Array<I32>>(c = xs) == 3, "约束 len")
+    let emptyArr: Array<I32> = []
+    assert(空吗<I32, Array<I32>>(c = emptyArr) == true, "约束 isEmpty")
+    return
+
+切片视图与生命周期|func() -> ():
+    var a: Array<I32> = [10, 20, 30, 40]
+    var view: Slice<I32> = a.slice(1, 3)
+    assert(len(view) == 2 && view[0] == 20 && view[1] == 30, "视图区间")
+    view[0] = 99
+    assert(a[1] == 20 && view[0] == 99, "写视图分离")
+    a[2] = 77
+    assert(view[1] == 30 && a[2] == 77, "写原数组分离")
+    let cut: Slice<I32> = view.slice(1, 2)
+    assert(cut[0] == 30 && len(cut) == 1, "切片再切")
+    var back = view.toArray()
+    back[0] = 5
+    assert(view[0] == 99, "物化独立")
+    var grow: Slice<I32> = view.append(50)
+    assert(len(grow) == 3 && grow[2] == 50 && len(view) == 2, "切片追加分离")
+    let popped = grow.pop()
+    assert(popped.1 == 50 && len(popped.0) == 2, "切片弹出")
+    let base: Array<I32> = [1, 2, 3]
+    let empty: Slice<I32> = base.slice(1, 1)
+    assert(empty.isEmpty() && len(base) == 3, "空区间切片")
+    let neg: Slice<I32> = base.slice(-2, -1)
+    assert(len(neg) == 1 && neg[0] == 2, "负界")
+    var first = 资源()
+    first.名 = "甲"
+    let watch = weak first
+    var storage: Array<资源> = [first]
+    var kept: Slice<资源> = storage.slice(0, 1)
+    storage = []
+    first = 资源()
+    match watch.value:
+        case .some(值,):
+            assert(true, "切片延续底层元素")
+        case .none:
+            assert(false, "切片应留住底层元素")
+    kept = storage.slice(0, 0)
+    match watch.value:
+        case .none:
+            assert(true, "最后一个视图释放后析构")
+        case .some(值,):
+            assert(false, "最后一个视图释放后应析构")
+    return
+
+实现块规则|func() -> ():
+    let bag = 袋()
+    assert(bag.isEmpty() == false && bag.toArray()[0] == 1, "通用实现块遵循与默认方法")
+    return
+
+main|func() -> ():
+    print("开始")
+    数组算法()
+    print("数组通过")
+    切片算法()
+    print("切片通过")
+    字串算法()
+    print("字串通过")
+    字典算法()
+    print("字典通过")
+    集合算法()
+    print("集合通过")
+    用户类型算法()
+    print("用户类型通过")
+    约束泛型()
+    print("约束泛型通过")
+    切片视图与生命周期()
+    print("生命周期通过")
+    实现块规则()
+    print("实现块通过")
+    return

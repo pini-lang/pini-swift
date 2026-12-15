@@ -2907,6 +2907,33 @@ public final class TypeChecker {
         }
     }
 
+    /// 元组分量可比性：同型标量可等值，数值可按同族拓宽；排序只收数值、String 与 Char。
+    private func tupleComponentComparable(
+        _ left: TypeAnnotation, _ right: TypeAnnotation, ordering: Bool
+    ) -> Bool {
+        switch (left.unqualified, right.unqualified) {
+        case (.simple(let leftName, _), .simple(let rightName, _)):
+            if leftName == rightName {
+                if ordering {
+                    let ordered: Set<String> = ["I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64",
+                        "F32", "F64", "String", "Char"]
+                    return ordered.contains(leftName)
+                }
+                return true
+            }
+            if NumericPromotion.widerName(leftName, rightName) != nil { return true }
+            if !ordering && isCharStringPair(leftName, rightName) { return true }
+            return false
+        case (.tuple(_, let leftElements, _), .tuple(_, let rightElements, _)):
+            guard leftElements.count == rightElements.count else { return false }
+            return zip(leftElements, rightElements).allSatisfy {
+                tupleComponentComparable($0, $1, ordering: ordering)
+            }
+        default:
+            return false
+        }
+    }
+
     // MARK: - 语句检查
 
     private func checkStatement(_ stmt: Statement) throws {
@@ -3782,6 +3809,33 @@ public final class TypeChecker {
             let rightType = inference.infer(expression: right)
         else {
             // 类型无法推断（如标识符、调用等），交由运行时处理
+            return
+        }
+
+        // 元组比较：逐分量可比，标签不参与；大小比较要求每个分量可排序。
+        let isComparison: Bool
+        switch op {
+        case .equal, .notEqual, .lessThan, .lessThanOrEqual, .greaterThan, .greaterThanOrEqual:
+            isComparison = true
+        default:
+            isComparison = false
+        }
+        if isComparison, case .tuple(_, let leftElements, _) = leftType,
+            case .tuple(_, let rightElements, _) = rightType
+        {
+            let ordering = !(op == .equal || op == .notEqual)
+            if leftElements.count != rightElements.count {
+                try report(TypeError.mismatch(
+                    expected: leftType.describe(), got: rightType.describe(), location: location))
+                return
+            }
+            for (leftElement, rightElement) in zip(leftElements, rightElements)
+            where !tupleComponentComparable(leftElement, rightElement, ordering: ordering)
+            {
+                try report(TypeError.mismatch(
+                    expected: leftElement.describe(), got: rightElement.describe(), location: location))
+                return
+            }
             return
         }
 

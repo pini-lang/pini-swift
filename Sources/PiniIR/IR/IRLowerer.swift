@@ -3586,7 +3586,9 @@ public enum IRLowerer {
                 // `Char` / `String` 是**相容对**（表示同构：Char 的表示与 String 同构）⇒
                 // 「两操作数类型名必须字面相等」这条判据对这一对不适用。
                 // 放宽只覆盖这一对；两侧同为 `Char` 或同为 `String` 的情形本就走通。
-                guard lhs.type == rhs.type || lhs.type.formsCharStringPair(with: rhs.type) else {
+                guard lhs.type.isLabelInsensitivelyEqual(to: rhs.type)
+                    || lhs.type.formsCharStringPair(with: rhs.type)
+                else {
                     throw unsupported(
                         "comparison operand types differ (\(lhs.type) vs \(rhs.type))",
                         at: location
