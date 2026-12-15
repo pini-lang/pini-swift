@@ -94,6 +94,52 @@ struct CollectionFoundationTests: Sendable {
         #expect(errors.map(\.diagnosticCode) == ["E4-007"])
     }
 
+    @Test("特征实现块的方法签名作为遵循要求被检查与调用")
+    func traitImplSignatureActsAsRequirement() throws {
+        let errors = try 类型错误("""
+            <可写>
+            读数|self() -> (I32,)
+
+            <<可写>>
+            写数|self(x: I32,) -> (I32,)
+
+            (甲)
+            值: I32 = 1
+            实现: 可写
+
+            [[甲]]
+            读数|self() -> (I32,):
+                return self.值
+
+            main|func() -> ():
+                return
+            """)
+        #expect(errors.map(\.diagnosticCode) == ["E4-007"])
+
+        let output = try 跑("""
+            <可写>
+            读数|self() -> (I32,)
+
+            <<可写>>
+            写数|self(x: I32,) -> (I32,)
+
+            (甲)
+            值: I32 = 1
+            实现: 可写
+
+            [[甲]]
+            读数|self() -> (I32,):
+                return self.值
+            写数|self(x: I32,) -> (I32,):
+                return x + 1
+
+            main|func() -> ():
+                print(甲().写数(x = 4))
+                return
+            """)
+        #expect(output == ["5"])
+    }
+
     @Test("字符串字素遍历、字典单字段遍历与 Array<T>() 泛型构造")
     func traversalAndGenericEmptyArray() throws {
         let output = try 跑("""
