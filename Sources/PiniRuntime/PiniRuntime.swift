@@ -1869,6 +1869,148 @@ public func pini_stdin_read_line(_ limit: Int32) -> UnsafeMutablePointer<CChar> 
     return _piniStrDup(String(decoding: bytes.prefix(cap), as: UTF8.self))
 }
 
+// MARK: - 标准流字节入口（语言服务）
+
+/// 标准流读取状态：待取字节、输入结束标记与交回缓冲都在锁内读写。
+/// 与内建 `readLine` 分属两条入口：那条走逐行文本读，这条走系统字节读，互不混用。
+private let _piniStreamLock = NSLock()
+nonisolated(unsafe) private var _piniStreamPending: [UInt8] = []
+nonisolated(unsafe) private var _piniStreamEOF = false
+nonisolated(unsafe) private var _piniStreamOut: UnsafeMutablePointer<CChar>? = nil
+nonisolated(unsafe) private var _piniStreamOutCapacity = 0
+
+/// 单帧正文上限：超过即拒绝，防止畸形头部诱发的无界分配。
+private let _piniStreamMaxBody = 16 * 1024 * 1024
+
+/// 等标准输入可读：返回真表示有数据或对端已关闭，返回假表示等待超时。
+private func _piniStreamWait(_ timeoutMs: Int32) -> Bool {
+    var descriptor = pollfd(fd: 0, events: Int16(POLLIN), revents: 0)
+    let limit = timeoutMs < 0 ? -1 : timeoutMs
+    while true {
+        let ready = poll(&descriptor, 1, limit)
+        if ready > 0 { return true }
+        if ready == 0 { return false }
+        if errno == EINTR { continue }
+        return false
+    }
+}
+
+/// 读一块原始字节追加进待取缓冲：返回正数读到的字节数，零表示输入结束，负表示读失败。
+private func _piniStreamReadChunk() -> Int32 {
+    var scratch = [UInt8](repeating: 0, count: 4096)
+    while true {
+        let count = scratch.withUnsafeMutableBytes { buffer in
+            read(0, buffer.baseAddress, buffer.count)
+        }
+        if count > 0 {
+            _piniStreamPending.append(contentsOf: scratch[0..<count])
+            return Int32(count)
+        }
+        if count == 0 {
+            _piniStreamEOF = true
+            return 0
+        }
+        if errno == EINTR { continue }
+        _piniStreamEOF = true
+        return -1
+    }
+}
+
+/// 把交回的字节放进稳定缓冲并补 NUL；指针有效到下一次标准流读取调用为止。
+private func _piniStreamPush(_ bytes: [UInt8]) -> UnsafeMutablePointer<CChar>? {
+    let needed = bytes.count + 1
+    if _piniStreamOutCapacity < needed {
+        if let old = _piniStreamOut { old.deallocate() }
+        let capacity = max(needed, 4096)
+        _piniStreamOut = UnsafeMutablePointer<CChar>.allocate(capacity: capacity)
+        _piniStreamOutCapacity = capacity
+    }
+    guard let out = _piniStreamOut else { return nil }
+    for index in 0..<bytes.count {
+        out[index] = CChar(bitPattern: bytes[index])
+    }
+    out[bytes.count] = 0
+    return out
+}
+
+/// `stdinReadLine(limit, timeoutMs)` 的运行时段入口：取一行含换行符的字节。
+/// 空串表示超时或输入结束，由 `pini_stdin_eof` 分辨；超长无换行时交回已收字节供调用方判头错。
+@_cdecl("pini_stdin_read_line_wait")
+public func pini_stdin_read_line_wait(_ limit: Int32, _ timeoutMs: Int32) -> UnsafeMutablePointer<CChar>? {
+    let cap = max(1, Int(limit))
+    _piniStreamLock.lock()
+    defer { _piniStreamLock.unlock() }
+    while true {
+        if let newline = _piniStreamPending.firstIndex(of: 10) {
+            let line = Array(_piniStreamPending.prefix(min(newline + 1, cap)))
+            _piniStreamPending.removeFirst(newline + 1)
+            return _piniStreamPush(line)
+        }
+        if _piniStreamPending.count >= cap {
+            let line = Array(_piniStreamPending.prefix(cap))
+            _piniStreamPending.removeFirst(cap)
+            return _piniStreamPush(line)
+        }
+        if _piniStreamEOF {
+            let line = Array(_piniStreamPending)
+            _piniStreamPending.removeAll()
+            return _piniStreamPush(line)
+        }
+        if timeoutMs >= 0 && !_piniStreamWait(timeoutMs) {
+            return _piniStreamPush([])
+        }
+        _ = _piniStreamReadChunk()
+    }
+}
+
+/// `stdinReadBytes(count, timeoutMs)` 的运行时段入口：取满 count 字节交回。
+/// 不足 count 即超时或输入结束，返回空指针；已收字节留在缓冲，同参重试可续取。
+@_cdecl("pini_stdin_read_bytes_wait")
+public func pini_stdin_read_bytes_wait(_ count: Int32, _ timeoutMs: Int32) -> UnsafeMutablePointer<CChar>? {
+    guard count > 0, Int(count) <= _piniStreamMaxBody else { return nil }
+    let want = Int(count)
+    _piniStreamLock.lock()
+    defer { _piniStreamLock.unlock() }
+    while _piniStreamPending.count < want {
+        if _piniStreamEOF { return nil }
+        if timeoutMs >= 0 && !_piniStreamWait(timeoutMs) { return nil }
+        _ = _piniStreamReadChunk()
+    }
+    let body = Array(_piniStreamPending.prefix(want))
+    _piniStreamPending.removeFirst(want)
+    return _piniStreamPush(body)
+}
+
+/// 输入是否已结束：读到零字节且缓冲已取空才答一，超时答零。
+@_cdecl("pini_stdin_eof")
+public func pini_stdin_eof() -> Int32 {
+    _piniStreamLock.lock()
+    defer { _piniStreamLock.unlock() }
+    return _piniStreamEOF && _piniStreamPending.isEmpty ? 1 : 0
+}
+
+/// `stdoutWrite(text)` 的运行时段入口：把整串 UTF-8 字节写入标准输出，成功答零。
+/// 与 `print` 共用同一把打印锁保段完整；不追加换行、不做转义，供协议帧原样写出。
+@_cdecl("pini_stdout_write")
+public func pini_stdout_write(_ text: UnsafePointer<CChar>?) -> Int32 {
+    guard let text else { return -1 }
+    let length = Int(strlen(text))
+    guard length > 0 else { return 0 }
+    _piniPrintLock.lock()
+    defer { _piniPrintLock.unlock() }
+    var offset = 0
+    while offset < length {
+        let count = write(1, text + offset, length - offset)
+        if count < 0 {
+            if errno == EINTR { continue }
+            return -1
+        }
+        if count == 0 { return -1 }
+        offset += count
+    }
+    return 0
+}
+
 // MARK: - FFI：Pini String → C 串
 
 /// 把 Swift String 落成 NUL 结尾、`malloc` 分配的 UTF-8 C 串：调用方负责 free，与解释器的

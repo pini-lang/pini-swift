@@ -23,7 +23,7 @@
 
 ### 0.3 量具口径
 
-**153 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
+**157 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
 两者相差 2：正文有两处注释提到 `@_cdecl` 却不导出符号。数出来差 1 或 2 时，先分清数的是哪一个。
 器械是 `tools/runtime-abi-check.py`。
 
@@ -34,7 +34,7 @@
 - 集合、并发、LazyRef、FFI 共用同一个运行时段，不另设独立 shim。
 - 新增符号同批登记本件，等式「清单数 = 导出数」是它唯一的自检方式。
 
-## 2. 符号清单（153 个）
+## 2. 符号清单（157 个）
 
 | 族 | 符号 | 数 |
 |---|---|---|
@@ -54,6 +54,7 @@
 | 闭包 / 结构体胶水 | `pini_nominal_alloc` `pini_nominal_release` `pini_nominal_retain` `pini_slot_alloc` | 4 |
 | IO / 宿主查询 | `pini_append_file` `pini_argv` `pini_ensure_dir` `pini_exe_dir` `pini_exists` `pini_is_dir` `pini_list_dir` `pini_module_root` `pini_read_file` `pini_set_program_base` `pini_try_append_file` `pini_try_read_file` `pini_try_write_file` `pini_write_file` | 14 |
 | 行输入 | `pini_stdin_read_line` | 1 |
+| 标准流 | `pini_stdin_read_line_wait` `pini_stdin_read_bytes_wait` `pini_stdin_eof` `pini_stdout_write` | 4 |
 | 进程 | `pini_process_release` `pini_process_spawn` `pini_process_stderr` `pini_process_stdout` `pini_process_wait` | 5 |
 | 任务 / 并发 | `pini_capabilities` `pini_scope_close` `pini_task_cancel` `pini_task_detach` `pini_task_is_cancelled` `pini_task_join` `pini_task_join_all` `pini_task_join_all_box` `pini_task_join_within` `pini_task_spawn` `pini_task_yield` `pini_trap_run` | 12 |
 | 线程 | `pini_thread_join` `pini_thread_release` `pini_thread_self` `pini_thread_spawn` | 4 |
@@ -64,7 +65,7 @@
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
 | 错误载荷 | `pini_error_code` `pini_error_lookup` `pini_error_message` | 3 |
-| **合计** | | **153** |
+| **合计** | | **157** |
 
 ## 3. 语义约束
 
@@ -146,6 +147,12 @@
 - 返回计数串（+1），调用方按 `pini_str_release` 归还；不预读、不改标准流状态。
 - 拼写只有这一条：发射器不引 `stdin` 与 `__stdinp`，平台差异由 Swift 的 `readLine` 承担。
 
+### 3.10.1 标准流
+
+- 读取入口按行或按量从标准输入取字节，保留在运行时段缓冲；`timeoutMs` 非负为等待上限，负值一直等。
+- 取回的指针指向运行时段内稳定缓冲，活到下一次标准流读取调用；调用方须立即复制，空指针表示未取满。
+- `pini_stdin_eof` 只在输入结束且缓冲已取空时答一；`pini_stdout_write` 写整串字节并刷出，成功答零。
+
 ### 3.11 工具链位置
 
 - `pini_exe_dir` 返回可执行文件所在目录，供工具链定位随行的标准库与运行时库；与程序基准无关。
@@ -173,10 +180,11 @@
 | `pini_double_bits` `pini_parse_double` | 2 | 只由自举编译器在编译期调用，发射器不产出 |
 | `pini_thread_*` `pini_mutex_*` `pini_cond_*` `pini_atomic_*` `pini_monotonic_millis` | 20 | 语言面同步内建的底层与解释器的线程化面；发射器不产出，接线按解释后端计划的分批推进 |
 | `pini_exe_dir` | 1 | 自举工具链经外部块调用（hostproc）；不进内建清单，发射器不按内建产出 |
+| `pini_stdin_read_line_wait` `pini_stdin_read_bytes_wait` `pini_stdin_eof` `pini_stdout_write` | 4 | 自举工具链经外部块调用（lsp 标准流）；不进内建清单，发射器不按内建产出 |
 | `pini_error_code` | 1 | 导出桩已按静态错误类型在边界算码；该符号保留给 C 侧与工具面 |
 
-本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 104 条，本表列出其余 49 条，
-两者合计即第 2 节的 153。互补关系由 `tools/builtin-inventory-check.py` 校验。
+本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 104 条，本表列出其余 53 条，
+两者合计即第 2 节的 157。互补关系由 `tools/builtin-inventory-check.py` 校验。
 
 ## 5. 维护条款
 
