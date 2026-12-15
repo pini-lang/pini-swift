@@ -2277,11 +2277,14 @@ public final class TypeChecker {
         case .implDecl(let x):
             // 块形按收受面排异、抽象签名的位置规则，都在这一层判（此时类型表已完整）。
             try admitImpl(x)
-            // 实现块方法体检查：注入目标类型字段（同文件实现块可访问私有字段）。
+            // 特征实现块的默认体按具体接收者展开后检查，模板期不查体。
+            // 其余实现块按目标类型作用域检查方法体，字段表供同文件私有字段访问。
             let targetFields = typeFieldsByName[x.targetType] ?? []
-            for method in x.methods {
-                try checkLifecycleMember(method, owner: x.targetType)
-                try checkFuncBody(method, fields: targetFields, typeName: x.targetType)
+            if x.kind != .traitImpl {
+                for method in x.methods {
+                    try checkLifecycleMember(method, owner: x.targetType)
+                    try checkFuncBody(method, fields: targetFields, typeName: x.targetType)
+                }
             }
         case .foreignDecl(let fd):
             // 顶层签名静态校验：拒绝 by-value 结构体、元组、函数指针、泛型；

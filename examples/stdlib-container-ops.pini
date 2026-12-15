@@ -1,18 +1,18 @@
-; 标准库容器操作：谓词判定与计数、末段取放、整份重复、轮转、插位与删位
+; 标准库容器操作：谓词判定与计数、整份重复、轮转、插删为默认成员；末段取放为切片自由函数
 ; 运行：pini run examples/stdlib-container-ops.pini
 ; 预期：十组读数依次为 存在 / 全称 / 条件计数 / 首命中 / 末段 / 弃末 / 重复 / 轮转 / 插位 / 删位
 isEven|func(_x: I32,) -> (Bool,):
     return _x % 2 == 0
 
 main|func() -> ():
-    print(any<I32>([1, 2, 3], isEven))
-    print(all<I32>([2, 4], isEven))
-    print(countWhere<I32>([1, 2, 3, 4], isEven))
-    print(findIndex<I32>([2, 4], isEven))
+    print([1, 2, 3].any(isEven))
+    print([2, 4].all(isEven))
+    print([1, 2, 3, 4].countWhere(isEven))
+    print([2, 4].findIndex(isEven))
     print(takeLast<I32>([1, 2, 3], 2))
     print(dropLast<I32>([1, 2, 3], 1))
-    print(repeatElements<I32>([1, 2], 2))
-    print(rotate<I32>([1, 2, 3], 1))
-    print(insertAt<I32>([1, 2, 3], 1, 9))
-    print(removeAt<I32>([1, 2, 3], 1))
+    print([1, 2].repeatElements(2))
+    print([1, 2, 3].rotate(1))
+    print([1, 2, 3].insertAt(1, 9))
+    print([1, 2, 3].removeAt(1))
     return
