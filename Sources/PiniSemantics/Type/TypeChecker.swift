@@ -2896,15 +2896,9 @@ public final class TypeChecker {
     }
 
     private func typeName(from annotation: TypeAnnotation) -> String {
-        switch annotation {
-        case .simple, .qualified:
-            return annotation.typeName ?? ""
-        case .tuple, .generic, .function:
-            return ""  // 复杂类型暂不深入比较
-        case .pointer:
-            // 指针参与比较用完整拼写：空串会让诊断印出「expected , got I32」。
-            return annotation.describe()
-        }
+        // 复杂类型与指针都取完整拼写：空串会让诊断印出「expected , got I32」，
+        // 还会让两种不同的泛型类型名同为空串而漏报。
+        return annotation.describe()
     }
 
     /// 元组分量可比性：同型标量可等值，数值可按同族拓宽；排序只收数值、String 与 Char。
