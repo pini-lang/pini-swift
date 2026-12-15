@@ -103,9 +103,9 @@ extension UnrollExpander {
                         name: node.name, genericParams: node.genericParams,
                         signatures: node.signatures.map { funcDecl($0, map: map) },
                         location: node.location))
-            case .extensionDecl(let node):
-                return .extensionDecl(
-                    ExtensionDecl(
+            case .implDecl(let node):
+                return .implDecl(
+                    ImplDecl(
                         kind: node.kind, targetType: node.targetType,
                         genericParams: node.genericParams,
                         targetTypeAnnotation: node.targetTypeAnnotation,

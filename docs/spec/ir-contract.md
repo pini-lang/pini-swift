@@ -38,7 +38,7 @@
 **62 个表达式节点 + 18 个语句节点 = 80**。表内编号即条目号，与节点数严格相等。
 语句位的两个指针（`tryStmt`、`matchStmt`）不占表达式编号。
 
-## 1. 类型层（IRType，29 case）
+## 1. 类型层（IRType，30 case）
 
 | 类型 | 语义（后端无关） | 实现注记 |
 |---|---|---|
@@ -52,6 +52,7 @@
 | `result(ok:error:)` | `Result<ok, E>`；错误槽就是 `E` 的类型 | 三槽 `{ tag, ok, err }`，槽序是布局约定 |
 | `future(ok:)` | `Future<ok, E>`：运行中的任务句柄。与 `result` 不可互换 —— 后者是已结算的值，本条是未结算的句柄。**一次等待、结果恰一次**是语义 | 不透明句柄 |
 | `array(element:)` | 有序、可重复、值语义集合 | 不透明句柄（`pini_array_*` 族） |
+| `slice(element:)` | `Slice<T>`：数组连续存储上的共享视图，携带偏移与长度；创建共享底层存储，写入按活跃区间写时分离 | 与 `array` 同族不透明句柄（`pini_array_*` / `pini_slice_*` 族） |
 | `optional(wrapped:)` | 有 / 无二态容器 | 带 tag 的按值聚合；tag 0 = some、1 = none 是布局约定 |
 | `nominal(name:isObject:)` | 用户具名类型。`isObject=true` 为引用语义；`false` 为值语义，四个存储点即时深拷贝（见 1.1） | 头四格之后是字段；值类型与对象同形 |
 | `enumeration(name:)` | 用户枚举（带关联值的 tagged union），引用语义 | 头四格之后是用例标签，载荷按最大元数定型 |
@@ -135,7 +136,7 @@
 | 20 | `setLiteral(elements:type:)` | 集合字面量，元素唯一 | — |
 | 21 | `subscriptGet(container:index:type:)` | 安全断言读 `c[i]`：越界即 panic（`E5-005`） | 负索引尾部计数；String 的元素按字素簇 |
 | 22 | `lenCall(argument:)` | 容器长度 | String 的「字符」是字素簇，不是码点也不是字节 |
-| 23 | `sliceCall(container:start:end:type:)` | 切片：负界尾部计数，夹到 `[0, len]`，`hi < lo` 得空 | String 切片按字素簇；开放边界以标志位表达，不用哨兵 |
+| 23 | `sliceCall(container:start:end:type:)` | 切片：负界尾部计数，夹到 `[0, len]`，`hi < lo` 得空；数组接收者得 `Slice<T>` 共享视图，切片接收者得相对当前区间的 `Slice<T>`，字符串接收者得 `String`（按字素簇） | 开放边界以标志位表达，不用哨兵；结果类型由 `type` 给定，数组与切片的写时分离见语言参考 |
 | 24 | `tupleConstruct(labels:elements:type:)` | 带标签元组构造 | — |
 | 25 | `tupleIndexGet(base:index:type:)` | 元组成员读，按字段序 | — |
 
@@ -259,7 +260,7 @@
 | 2 | `storeVar(name:type:value:adopt:releaseOld:)` | 向既有变量写值；`releaseOld` 说槽里旧值要不要还 | — |
 | 3 | `ifStmt(label:condition:thenBody:elseBody:)` | 条件分支。`label` 非空时本节点是可中断帧，`break` 可定向到它 | 条件为布尔；`label` 运行时不读，只有解析好的深度随信号走；`if` 帧不是 `continue` 目标 |
 | 4 | `whileStmt(condition:body:step:)` | `while` 循环；`step` 块每轮体后执行一次 —— 正常完成与无标签 `continue` 时均执行，`break` 跳过 | 带标签且深度大于 1 的 `continue` 跳到循环头，该臂不执行 `step`，属已知偏离 |
-| 5 | `forInStmt(pattern:elementTypes:kind:iterable:body:step:)` | `for` 遍历；`kind` 决定元素读取方式；`_` 占位仍占槽位并带类型 | 同一处偏离在此更重：深度大于 1 的 `continue` 跳过索引自增 |
+| 5 | `forInStmt(pattern:elementTypes:kind:iterable:body:step:)` | `for` 遍历；`kind` 决定元素读取方式：数组、切片、集合与字符串按元素（字符串按字素簇），字典按两字段键值或单字段 `(K, V)` 二元组；`_` 占位仍占槽位并带类型 | 同一处偏离在此更重：深度大于 1 的 `continue` 跳过索引自增 |
 | 6 | `returnStmt(value:adopt:)` | 返回值；`nil` 表示空返回；`adopt` 是返回值的接收动作 | — |
 | 7 | `exprStmt(IRExpr)` | 表达式求值并丢弃结果 | — |
 | 8 | `deferStmt(body:)` | 语句块离开作用域时按 LIFO 执行，含每轮循环结束 | 与局部释放共栈，次序见 7.4；与 `break` / `return` 的交互尚无门控面 |

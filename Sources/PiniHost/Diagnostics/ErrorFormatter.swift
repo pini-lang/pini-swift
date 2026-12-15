@@ -362,10 +362,10 @@ public enum ErrorFormatter {
         case .missingReturn(let function, _): return "值返回体缺少返回：`\(function)` 有路径既没有 return，末句也不是交出值的表达式"
         case .weakOperandNotObject(let type, _): return "`weak` 的操作数必须是对象：`\(type)` 没有弱引用旁表"
         case .unownedOperandNotObject(let type, _): return "`UnownedRef` 的操作数必须是对象：`\(type)` 没有可借的对象箱"
-        case .extensionFormRejectsTarget(let block, _):
-            return "扩展块 `\(block)` 只收本形目标：结构扩展收结构、对象扩展收对象、特征扩展收特征，其余目标写 `[[名称]]`"
+        case .implFormRejectsTarget(let block, _):
+            return "实现块 `\(block)` 只收本形目标：结构实现块收结构、对象实现块收对象、特征实现块收特征，其余目标写 `[[名称]]`"
         case .abstractMemberOutsideTrait(let targetType, let methodName, _):
-            return "扩展块目标 `\(targetType)` 不是特征：成员 `\(methodName)` 没有方法体，抽象签名只在特征目标上成立"
+            return "实现块目标 `\(targetType)` 不是特征：成员 `\(methodName)` 没有方法体，抽象签名只在特征目标上成立"
         case .tryPositionInvalid:
             return "try 只许语句位、变量初值位与返回位三处；先取到变量里再展开"
         }

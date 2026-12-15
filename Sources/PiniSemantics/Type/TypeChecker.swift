@@ -27,7 +27,7 @@ public final class TypeChecker {
 
     /// 已登记成员方法的内建类型（见 `registerBuiltinTypes`）。在这两类值上调用未登记的成员
     /// 必须报 unknownMember，不能静默放行。
-    private static let builtinTypesWithMembers: Set<String> = ["String", "Array"]
+    private static let builtinTypesWithMembers: Set<String> = ["String", "Array", "Dictionary", "Set"]
 
     /// 引用类型（object）的名字：其 `let` 仅约束引用本身、对象内容仍可变，故成员赋值不可变性
     /// 拦截须豁免这些类型名，值类型（struct）才须拦截。类型层把 struct/object 都注册为 `defineStruct`，
@@ -35,10 +35,10 @@ public final class TypeChecker {
     private var referenceTypeNames: Set<String> = []
 
     /// 结构类型的名字（含泛型结构模板）。类型层把 struct/object/给定块都注册为 `defineStruct`，
-    /// 无法凭类型名区分，故显式维护；扩展块的块形互斥判定要靠它。
+    /// 无法凭类型名区分，故显式维护；实现块的块形互斥判定要靠它。
     private var structTypeNames: Set<String> = []
 
-    /// 给定块的名字。同上，供扩展块形与目标类别比对。
+    /// 给定块的名字。同上，供实现块形与目标类别比对。
     private var givenTypeNames: Set<String> = []
 
     /// `=>` 并发进程的函数名 → 形参名列表。只登记 async 函数：隔离规则只约束跨任务边界，
@@ -49,10 +49,17 @@ public final class TypeChecker {
     /// `Type.method` → 形参名列表，覆盖标了 `=>` 的方法（与自由函数同等对待）。
     private var asyncMethodParamNames: [String: [String]] = [:]
 
-    /// 类型名 → 字段表（登记阶段填充），供扩展块方法体检查注入 self 字段作用域。
+    /// 类型名 → 字段表（登记阶段填充），供实现块方法体检查注入 self 字段作用域。
     private var typeFieldsByName: [String: [(name: String, type: TypeAnnotation)]] = [:]
-    /// 已声明析构的类型名：每个类型至多一个 `deinit`，跨扩展块累计。
+    /// 已声明析构的类型名：每个类型至多一个 `deinit`，跨实现块累计。
     private var lifecycleOwners: Set<String> = []
+
+    /// 实现块方法键（`类型.方法`）是否由通用实现块 `[[类型]]` 声明：
+    /// 特征遵循只认通用实现块里的最终定义，`((值))` / `{{引用}}` 的同名方法不算遵循。
+    private var implMethodIsUniversal: [String: Bool] = [:]
+
+    /// 当前正在检查的泛型函数体的形参约束（形参名 → 约束注解）；体内成员查表与 len 约束都读它。
+    private var activeGenericConstraints: [String: TypeAnnotation] = [:]
 
     /// 多文件包分析时的包级符号索引与当前正在分析的文件名。
     /// 单文件模式（`check(module:)`）下恒为 `nil`，故单文件路径不受影响。
@@ -126,36 +133,33 @@ public final class TypeChecker {
 
         registerConcurrencyBuiltins(loc: loc, string: string)
 
-        // 内建特征 collection 的声明面：方法集即 append/pop/slice/join/contains 加 len（len 现为自由
-        // 函数，下标读走运算符通道，都不入方法表）。抽象签名参数与返回一律 `_` 通配位——`Any` 非顶部
-        // 类型，`isAssignable` 对 expected=Any 不放行。String/Array 的遵循为标记式登记，不触发严格校验。
-        let any = TypeAnnotation.simple(name: "_", location: loc)
+        // 内建特征 `Collection<T>` 骨架：必选 len / toArray；默认 isEmpty 由标准库特征实现块并入。
+        // 四类内置集合的遵循在类型环境标记，方法派发由各层按遵循表分派。
+        let elementType = TypeAnnotation.simple(name: "T", location: loc)
         let selfParam = Parameter(name: "self")
-        func collectionMethod(_ name: String, extra: [Parameter], returns: [TypeAnnotation]) -> FuncDecl {
+        func collectionMethod(_ name: String, returns: [TypeAnnotation]) -> FuncDecl {
             return FuncDecl(
                 name: name,
                 modifiers: [],
                 genericParams: [],
-                params: [selfParam] + extra,
+                params: [selfParam],
                 returnTypes: returns,
                 body: nil,
                 location: loc
             )
         }
         let collectionTrait = TraitDecl(
-            name: "collection",
-            genericParams: [],
+            name: "Collection",
+            genericParams: [GenericParam(name: "T")],
             signatures: [
-                collectionMethod("len", extra: [], returns: [any]),
-                collectionMethod("contains", extra: [Parameter(name: "v", typeAnnotation: any)], returns: [any]),
-                collectionMethod("append", extra: [Parameter(name: "v", typeAnnotation: any)], returns: [any]),
-                collectionMethod("pop", extra: [], returns: [any]),
-                collectionMethod("slice", extra: [Parameter(name: "a", typeAnnotation: any), Parameter(name: "b", typeAnnotation: any)], returns: [any]),
-                collectionMethod("join", extra: [Parameter(name: "sep", typeAnnotation: any)], returns: [any]),
+                collectionMethod("len", returns: [.simple(name: "I32", location: loc)]),
+                collectionMethod(
+                    "toArray",
+                    returns: [.generic(name: "Array", params: [elementType], location: loc)]),
             ],
             location: loc
         )
-        typeEnv.defineTrait(name: "collection", trait: collectionTrait)
+        typeEnv.defineTrait(name: "Collection", trait: collectionTrait)
         for (typeName, traitNames) in BuiltinRegistry.conformances {
             typeEnv.markConformance(typeName: typeName, traits: traitNames)
         }
@@ -209,7 +213,7 @@ public final class TypeChecker {
             trait: TraitDecl(
                 name: Self.errorTraitName, genericParams: [], signatures: [messageSignature], location: loc))
         // 稳定码：标记式特征，没有成员。实现它表示该 enum 的用例码按「块名-类型名-用例名」散列，
-        // 不随声明顺序漂移；非 enum 载体没有用例名，固定码仍走扩展块的 `码()`。
+        // 不随声明顺序漂移；非 enum 载体没有用例名，固定码仍走实现块的 `码()`。
         typeEnv.defineTrait(
             name: Self.stableCodeTraitName,
             trait: TraitDecl(
@@ -266,7 +270,7 @@ public final class TypeChecker {
         )
 
         // 语言预置的调度特征：登记名字使其可被 `实现:` 引用，派发点由编译器插入取用；方法集两个
-        // （`收下` 接任务 / `选择下一个任务` 空队返空句柄），是策略层接口，可被用户扩展块覆盖。
+        // （`收下` 接任务 / `选择下一个任务` 空队返空句柄），是策略层接口，可被用户实现块覆盖。
         // 两个签名都带最小默认体而非纯抽象：校验只对无体签名要求实现，且真实现要访问队列字段。
         let schedulerSelfParam = Parameter(name: "self")
         let schedulerHandleType = TypeAnnotation.pointer(
@@ -904,7 +908,7 @@ public final class TypeChecker {
             // 给定块与对象同规：字段类型与 `实现: T` 都是类型名引用，须过可见性强制。
             for f in g.fields { try enforceAnnotationVisibility(f.typeAnnotation) }
             for t in g.traits { try enforceTypeVisibility(name: t, location: g.location) }
-        case .traitDecl, .extensionDecl, .varDecl, .statement, .importDecl, .exportDecl:
+        case .traitDecl, .implDecl, .varDecl, .statement, .importDecl, .exportDecl:
             break
         }
     }
@@ -1065,6 +1069,7 @@ public final class TypeChecker {
 
     /// 预注册所有 trait 声明（在类型声明注册前，保证 `traits` 引用可解析）。
     private func preregisterTraits(_ module: Module) {
+        implMethodIsUniversal = [:]
         for decl in module.declarations {
             if case .traitDecl(let t) = decl {
                 typeEnv.defineTrait(name: t.name, trait: t)
@@ -1089,8 +1094,11 @@ public final class TypeChecker {
     /// 使 `obj.traitDefault()` 的成员调用能通过类型检查（lookupMethod 可命中）。抽象方法不注册，
     /// 由 verifyTraitConformance 校验缺失；缺省类型注解的形参以 "_" 哨兵占位。
     private func registerTraitMethods(for typeName: String, traits: [String], location: SourceLocation) {
+        typeEnv.markConformance(typeName: typeName, traits: traits)
         for traitName in traits {
             guard let trait = typeEnv.lookupTrait(name: traitName) else { continue }
+            // 泛型特征的默认体按接收者实参在查询时实例化，不在这里把模板形参当类型名固化进方法表。
+            if !trait.genericParams.isEmpty { continue }
             for sig in trait.signatures where sig.body != nil {
                 let kept = traitParamsDroppingSelf(sig.params)
                 let params = kept.map {
@@ -1127,6 +1135,20 @@ public final class TypeChecker {
                 try report(TypeError.undefined(name: traitName, location: location))
                 continue
             }
+            var traitBindings: [String: TypeAnnotation] = [:]
+            if trait.genericParams.count == 1,
+                let reqToArray = trait.signatures.first(where: { $0.name == "toArray" && $0.body == nil }),
+                let reqRet = reqToArray.returnTypes.first,
+                case .generic(let reqHead, let reqArgs, _) = reqRet, reqHead == "Array",
+                let reqPattern = reqArgs.first, case .simple(let paramName, _) = reqPattern,
+                let providedToArray = typeEnv.lookupMethod(typeName: typeName, methodName: "toArray"),
+                let providedRet = providedToArray.returns.first,
+                case .generic(let providedHead, let providedArgs, _) = providedRet,
+                providedHead == "Array", let providedElem = providedArgs.first
+            {
+                traitBindings[paramName] = providedElem
+            }
+            let traitSubstitutor = TypeSubstitutor(bindings: traitBindings)
             for req in trait.signatures where req.body == nil {
                 guard let provided = typeEnv.lookupMethod(typeName: typeName, methodName: req.name) else {
                     try report(
@@ -1135,7 +1157,16 @@ public final class TypeChecker {
                         ))
                     continue
                 }
-                let reqParams = traitParamsWithoutSelf(req.params, location: location).map { replaceSelf($0, with: typeName) }
+                guard implMethodIsUniversal["\(typeName).\(req.name)"] == true else {
+                    try report(
+                        TypeError.traitRequirementNotSatisfied(
+                            typeName: typeName, traitName: traitName, methodName: req.name, location: location
+                        ))
+                    continue
+                }
+                let reqParams = traitParamsWithoutSelf(req.params, location: location).map {
+                    traitSubstitutor.substitute(type: replaceSelf($0, with: typeName))
+                }
                 if reqParams.count != provided.params.count {
                     try report(
                         TypeError.traitMethodSignatureMismatch(
@@ -1169,7 +1200,9 @@ public final class TypeChecker {
                             ))
                     }
                 }
-                let reqReturns = req.returnTypes.map { replaceSelf($0, with: typeName) }
+                let reqReturns = req.returnTypes.map {
+                    traitSubstitutor.substitute(type: replaceSelf($0, with: typeName))
+                }
                 if reqReturns.count != provided.returns.count {
                     try report(
                         TypeError.traitMethodSignatureMismatch(
@@ -1190,6 +1223,100 @@ public final class TypeChecker {
                             ))
                     }
                 }
+            }
+        }
+    }
+
+    /// 类型注解的基名：裸名与泛型特化都取外层名字，其余形状答 nil。
+    private func baseTypeName(of type: TypeAnnotation) -> String? {
+        switch type {
+        case .simple(let name, _): return name
+        case .generic(let name, _, _): return name
+        default: return nil
+        }
+    }
+
+    /// 约束注解拆成特征名与实参：`Collection<T>` 与裸特征名两种写法都收。
+    private func traitConstraintParts(_ constraint: TypeAnnotation) -> (traitName: String, args: [TypeAnnotation]) {
+        switch constraint {
+        case .simple(let name, _): return (name, [])
+        case .generic(let name, let args, _): return (name, args)
+        default: return ("", [])
+        }
+    }
+
+    /// 集合的元素类型：Array / Set 的唯一实参、Dictionary 的二元组、String 的 Char、
+    /// 受 Collection 约束的泛型形参，以及实现 Collection 的用户名义类型（由 toArray 返回类型绑定）。
+    private func collectionElementType(of type: TypeAnnotation) -> TypeAnnotation? {
+        let loc = SourceLocation(line: 0, column: 0, fileName: "<collection>")
+        switch type {
+        case .simple(let name, _):
+            if name == "String" { return .simple(name: "Char", location: loc) }
+            // 特征实现块里的 self 以特征名出现：本体内只按 Collection 约束使用它。
+            if name == "Collection" { return .simple(name: "_", location: loc) }
+            if let constraint = activeGenericConstraints[name] {
+                let parts = traitConstraintParts(constraint)
+                if parts.traitName == "Collection" { return parts.args.first }
+            }
+            if typeEnv.conformanceTraits(typeName: name).contains("Collection"),
+                let toArray = typeEnv.lookupMethod(typeName: name, methodName: "toArray"),
+                let ret = toArray.returns.first,
+                case .generic(let container, let args, _) = ret, container == "Array",
+                let elem = args.first
+            {
+                return elem
+            }
+            return nil
+        case .generic(let name, let args, _):
+            if name == "Array" || name == "Set" || name == "Slice" {
+                return args.count == 1 ? args[0] : nil
+            }
+            if name == "Dictionary", args.count == 2 {
+                return .tuple(labels: [], elements: args, location: loc)
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    /// 泛型调用点的约束求解：实参类型须满足形参声明的特征约束，Collection 还核对元素类型一致。
+    private func checkGenericFunctionConstraints(
+        functionName: String, typeArgs: [TypeAnnotation], at location: SourceLocation
+    ) throws {
+        let constraints = typeEnv.genericFunctionConstraints(name: functionName)
+        guard !constraints.isEmpty, let names = typeEnv.genericFunctionParamNames(name: functionName) else { return }
+        var bindings: [String: TypeAnnotation] = [:]
+        for (index, name) in names.enumerated() where index < typeArgs.count {
+            bindings[name] = typeArgs[index]
+        }
+        let substitutor = TypeSubstitutor(bindings: bindings)
+        for (paramName, rawConstraint) in constraints {
+            guard let actual = bindings[paramName] else { continue }
+            let constraint = substitutor.substitute(type: rawConstraint)
+            let parts = traitConstraintParts(constraint)
+            guard !parts.traitName.isEmpty else { continue }
+            if parts.traitName == "Collection" {
+                guard let actualElem = collectionElementType(of: actual) else {
+                    let expected = parts.args.first.map { "Collection<\($0.describe())> 的遵循者" } ?? "Collection 的遵循者"
+                    try report(
+                        TypeError.mismatch(expected: expected, got: actual.describe(), location: location))
+                    continue
+                }
+                if let expectedElem = parts.args.first, actualElem.describe() != expectedElem.describe() {
+                    try report(
+                        TypeError.mismatch(
+                            expected: "Collection<\(expectedElem.describe())> 的元素类型",
+                            got: "\(actual.describe())（元素 \(actualElem.describe())）",
+                            location: location))
+                }
+            } else if let base = baseTypeName(of: actual),
+                !typeEnv.conformsTo(typeName: base, traitName: parts.traitName)
+            {
+                try report(
+                    TypeError.mismatch(
+                        expected: "遵循 \(parts.traitName) 的类型",
+                        got: actual.describe(), location: location))
             }
         }
     }
@@ -1651,7 +1778,7 @@ public final class TypeChecker {
                 guard loadedImportRoots.insert(loaded.rootPath).inserted else { continue }
                 var extensions: [TopLevelDecl] = []
                 for decl in loaded.declarations {
-                    if case .extensionDecl(let ext) = decl {
+                    if case .implDecl(let ext) = decl {
                         if loaded.publicSymbols.contains(ext.targetType) {
                             extensions.append(decl)
                         }
@@ -1680,9 +1807,16 @@ public final class TypeChecker {
             let paramCalls = Self.paramCalls(of: f.params, at: f.location)
             if !f.genericParams.isEmpty {
                 // 泛型函数按模板注册，供调用点以 T 占位做通配比对（端到端）。
+                var constraints: [String: TypeAnnotation] = [:]
+                for param in f.genericParams {
+                    if let constraint = param.constraint {
+                        constraints[param.name] = constraint
+                    }
+                }
                 typeEnv.defineGenericFunction(
                     name: f.name,
                     genericParams: f.genericParams.map { $0.name },
+                    constraints: constraints,
                     params: paramTypes,
                     returns: returnTypes,
                     paramCalls: paramCalls
@@ -1819,9 +1953,9 @@ public final class TypeChecker {
             }
         case .traitDecl(let t):
             typeEnv.defineTrait(name: t.name, trait: t)
-        case .extensionDecl(let x):
-            // 扩展块的方法注册到目标类型，与类型自身声明的方法同等对待。
-            registerExtensionMethods(x)
+        case .implDecl(let x):
+            // 实现块的方法注册到目标类型，与类型自身声明的方法同等对待。
+            registerImplMethods(x)
         case .foreignDecl(let fd):
             // 一条外部符号要么是函数、要么是数据：种类由类型决定，两张表分开登记。
             for symbol in fd.symbols {
@@ -1868,7 +2002,7 @@ public final class TypeChecker {
             try validateFuncDeclPointerTypes(f)
         case .traitDecl(let t):
             for sig in t.signatures { try validateFuncDeclPointerTypes(sig) }
-        case .extensionDecl(let x):
+        case .implDecl(let x):
             for m in x.methods { try validateFuncDeclPointerTypes(m) }
         case .foreignDecl:
             // 导入面的闭合表（`FFIType.resolve`）判的是同一件事，且码更精确，这里不再插手。
@@ -1991,17 +2125,19 @@ public final class TypeChecker {
         }
     }
 
-    /// 把扩展块方法注册进目标类型的方法表（struct/object/enum 统一走 defineMethod）。
-    /// 目标类型必须已注册（扩展块与其类型同文件、声明顺序由「数据与逻辑分离」保证类型在前）。
-    private func registerExtensionMethods(_ x: ExtensionDecl) {
+    /// 把实现块方法注册进目标类型的方法表（struct/object/enum 统一走 defineMethod）。
+    /// 目标类型必须已注册（实现块与其类型同文件、声明顺序由「数据与逻辑分离」保证类型在前）。
+    private func registerImplMethods(_ x: ImplDecl) {
+        let isUniversal = x.kind == .universalImpl
         for method in x.methods {
             let paramTypes = method.params.map { $0.typeAnnotation ?? TypeAnnotation.simple(name: "_", location: method.location) }
             registerMethodSignature(method, typeName: x.targetType, paramTypes: paramTypes)
+            implMethodIsUniversal["\(x.targetType).\(method.name)"] = isUniversal
             if method.isAsync { asyncMethodParamNames["\(x.targetType).\(method.name)"] = method.params.map { $0.name } }
         }
         // 目标为特征：方法追加进特征签名（抽象签名与默认实现并存），供 conformance 校验可见。
-        // 特征扩展 `<<T>>` 与通用扩展 `[[T]]` 在这一层同归，块形差异已在目标比对时判过。
-        if x.kind == .traitExt || x.kind == .bracketExt, let trait = typeEnv.lookupTrait(name: x.targetType) {
+        // 特征实现块 `<<T>>` 与通用实现块 `[[T]]` 在这一层同归，块形差异已在目标比对时判过。
+        if x.kind == .traitImpl || x.kind == .universalImpl, let trait = typeEnv.lookupTrait(name: x.targetType) {
             let merged = TraitDecl(
                 name: trait.name,
                 genericParams: trait.genericParams,
@@ -2012,9 +2148,9 @@ public final class TypeChecker {
         }
     }
 
-    /// 扩展块目标的实际类别：块形收受面与「签名有没有体」都按它判。
+    /// 实现块目标的实际类别：块形收受面与「签名有没有体」都按它判。
     /// 类型层把 struct / object / 给定块都注册成 `defineStruct`，故类别靠上面三个名字集合分辨。
-    private enum ExtensionTargetKind {
+    private enum ImplTargetKind {
         case structure
         case objectType
         case enumeration
@@ -2026,7 +2162,7 @@ public final class TypeChecker {
         case unresolved
     }
 
-    private func extensionTargetKind(_ name: String) -> ExtensionTargetKind {
+    private func implTargetKind(_ name: String) -> ImplTargetKind {
         if typeEnv.lookupTrait(name: name) != nil { return .trait }
         if structTypeNames.contains(name) { return .structure }
         if referenceTypeNames.contains(name) { return .objectType }
@@ -2037,38 +2173,38 @@ public final class TypeChecker {
         return .unresolved
     }
 
-    /// 扩展块形的源码写法，报错时原样回显。
-    private func extensionBlockSpelling(_ x: ExtensionDecl) -> String {
+    /// 实现块形的源码写法，报错时原样回显。
+    private func implBlockSpelling(_ x: ImplDecl) -> String {
         switch x.kind {
-        case .structExt: return "((\(x.targetType)))"
-        case .objectExt: return "{{\(x.targetType)}}"
-        case .bracketExt: return "[[\(x.targetType)]]"
-        case .traitExt: return "<<\(x.targetType)>>"
+        case .structImpl: return "((\(x.targetType)))"
+        case .objectImpl: return "{{\(x.targetType)}}"
+        case .universalImpl: return "[[\(x.targetType)]]"
+        case .traitImpl: return "<<\(x.targetType)>>"
         }
     }
 
     /// 块形的收受面：每形只收本形目标，面外的目标一律排异。
     /// `(( ))` 收结构、`{{ }}` 收对象、`<< >>` 收特征；`[[ ]]` 是通用形，六类目标都在面内。
-    private func extensionFormAccepts(_ kind: ExtensionDecl.Kind, target: ExtensionTargetKind) -> Bool {
+    private func implFormAccepts(_ kind: ImplDecl.Kind, target: ImplTargetKind) -> Bool {
         switch kind {
-        case .structExt: return target == .structure
-        case .objectExt: return target == .objectType
-        case .traitExt: return target == .trait
-        case .bracketExt: return true
+        case .structImpl: return target == .structure
+        case .objectImpl: return target == .objectType
+        case .traitImpl: return target == .trait
+        case .universalImpl: return true
         }
     }
 
     /// 按收受面排异：面外的目标、面外的签名形态都在落点处拒掉，不必再查别的东西。
     /// 未登记的通用形目标留待归并层报「无法归并」；无体成员只有特征收得下。
-    private func admitExtension(_ x: ExtensionDecl) throws {
-        let target = extensionTargetKind(x.targetType)
-        // 目标必须在场：扩展没有可挂的地方，比「归并不了」更早说清楚。
+    private func admitImpl(_ x: ImplDecl) throws {
+        let target = implTargetKind(x.targetType)
+        // 目标必须在场：实现块没有可挂的地方，比「归并不了」更早说清楚。
         guard target != .unresolved else {
             throw TypeError.undefined(name: x.targetType, location: x.location)
         }
-        guard extensionFormAccepts(x.kind, target: target) else {
-            throw TypeError.extensionFormRejectsTarget(
-                block: extensionBlockSpelling(x), location: x.location)
+        guard implFormAccepts(x.kind, target: target) else {
+            throw TypeError.implFormRejectsTarget(
+                block: implBlockSpelling(x), location: x.location)
         }
         guard target != .trait else { return }
         for method in x.methods where method.body == nil {
@@ -2138,10 +2274,10 @@ public final class TypeChecker {
             if !e.traits.isEmpty { try verifyTraitConformance(typeName: e.name, traits: e.traits, location: e.location) }
             try checkStableCodeTrait(
                 typeName: e.name, traits: e.traits, isEnum: true, location: e.location)
-        case .extensionDecl(let x):
+        case .implDecl(let x):
             // 块形按收受面排异、抽象签名的位置规则，都在这一层判（此时类型表已完整）。
-            try admitExtension(x)
-            // 扩展方法体检查：注入目标类型字段（同文件扩展块可访问私有字段）。
+            try admitImpl(x)
+            // 实现块方法体检查：注入目标类型字段（同文件实现块可访问私有字段）。
             let targetFields = typeFieldsByName[x.targetType] ?? []
             for method in x.methods {
                 try checkLifecycleMember(method, owner: x.targetType)
@@ -2227,7 +2363,7 @@ public final class TypeChecker {
         case .givenDecl(let g):
             try rejectStringHandle(in: g.fields.compactMap(\.typeAnnotation))
             for method in g.methods { try rejectStringHandle(in: Self.signatureAnnotations(of: method)) }
-        case .extensionDecl(let x):
+        case .implDecl(let x):
             for method in x.methods { try rejectStringHandle(in: Self.signatureAnnotations(of: method)) }
         case .traitDecl(let t):
             for signature in t.signatures {
@@ -2446,13 +2582,24 @@ public final class TypeChecker {
         let bodyUnsafe = funcDecl.modifiers.contains("unsafe")
         if bodyUnsafe { unsafeContextDepth += 1 }
         defer { if bodyUnsafe { unsafeContextDepth -= 1 } }
+        let savedConstraints = activeGenericConstraints
+        for param in funcDecl.genericParams {
+            if let constraint = param.constraint {
+                activeGenericConstraints[param.name] = constraint
+            }
+        }
+        inference.activeGenericConstraints = activeGenericConstraints
+        defer {
+            activeGenericConstraints = savedConstraints
+            inference.activeGenericConstraints = savedConstraints
+        }
         typeEnv.pushScope()
         // 方法体作用域：注册 self 与所属类型字段，使字段引用可参与类型推断；字段先于参数注册，
         // 参数可遮蔽同名字段。二者都传 `persistent: false`——按类型注入的名字进跨作用域兜底表会顶掉
         // 别处同名局部变量（该表按裸名索引、模块内共享），成员归字段表、self 归方法签名，都不归它管。
         if let tn = typeName {
             // self 的注册不得以「类型有字段」为前提——否则无字段类型
-            // （或字段表未传入）的扩展方法拿不到 self，方法体内 self 调用退化 Any。
+            // （或字段表未传入）的实现块方法拿不到 self，方法体内 self 调用退化 Any。
             typeEnv.defineVariable(
                 name: "self", type: .simple(name: tn, location: funcDecl.location), persistent: false)
         }
@@ -3142,6 +3289,17 @@ public final class TypeChecker {
                 }
                 // 词法作用域优先：形参与顶层函数同名时，调用点的答案在局部那份；标准库的形参
                 // 因此不会被用户的同名函数顶替。
+                if calleeName == "len", typeEnv.lookupVariable(name: "len") == nil {
+                    if arguments.count == 1, let argType = inference.infer(expression: arguments[0].expression),
+                        collectionElementType(of: argType) == nil
+                    {
+                        try report(
+                            TypeError.mismatch(
+                                expected: "Collection（数组 / 字典 / 集合 / 字符串 / 切片）",
+                                got: argType.describe(),
+                                location: location))
+                    }
+                }
                 if calleeName == "LazyRef" {
                     // 类型构造器不是用户函数：只判「一个初值闭包」，元素类型由初值的返回给出。
                     if arguments.count != 1 {
@@ -3386,6 +3544,8 @@ public final class TypeChecker {
                 } else if let sig = typeEnv.lookupSpecializedFunctionSignature(name: typeName, typeArgs: typeArgs) {
                     try validateCallArguments(
                         arguments: arguments, signature: sig, location: location, callee: typeName)
+                    try checkGenericFunctionConstraints(
+                        functionName: typeName, typeArgs: typeArgs, at: location)
                 }
             } else if let expectedCount = typeEnv.genericParamCount(name: typeName) {
                 // 泛型实例化实参个数须与声明的泛型形参个数一致。
@@ -3867,7 +4027,17 @@ public final class TypeChecker {
         let objType = unwrapUnownedReceiver(raw).type
         switch objType {
         case .simple(let typeName, _):
-            return typeEnv.lookupAnyMethod(typeName: typeName, typeArgs: nil, methodName: memberName)
+            if let sig = typeEnv.lookupAnyMethod(typeName: typeName, typeArgs: nil, methodName: memberName) {
+                return sig
+            }
+            if let constraint = activeGenericConstraints[typeName] {
+                let parts = traitConstraintParts(constraint)
+                if !parts.traitName.isEmpty {
+                    return typeEnv.lookupTraitMethodSignature(
+                        traitName: parts.traitName, typeArgs: parts.args, methodName: memberName)
+                }
+            }
+            return nil
         case .generic(let typeName, let typeArgs, _):
             return typeEnv.lookupAnyMethod(typeName: typeName, typeArgs: typeArgs, methodName: memberName)
         default:

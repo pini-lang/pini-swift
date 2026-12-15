@@ -143,7 +143,7 @@ public final class ModuleDependencyLoader: @unchecked Sendable {
         return loaded
     }
 
-    /// 顶级声明的符号名（extension 无名——方法随宿主类型派发，不跨模块携带）。
+    /// 顶级声明的符号名（实现块无名——方法随宿主类型派发，不跨模块携带）。
     static func declName(_ decl: TopLevelDecl) -> String? {
         switch decl {
         case .funcDecl(let f): return f.name

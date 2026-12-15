@@ -2,7 +2,7 @@ import PiniSyntax
 import Testing
 
 /// 标准库装配：让位主张按整包收集，写在非首个单元里的同名项同样摘掉标准库那份。
-/// 只按首个单元收集时，两份同名扩展方法都会发射，LLVM 通道报重定义。
+/// 只按首个单元收集时，两份同名实现块方法都会发射，LLVM 通道报重定义。
 struct StdlibAssemblyTests {
 
     @Test func 跨文件同名成员摘掉标准库那份() throws {
@@ -40,7 +40,7 @@ struct StdlibAssemblyTests {
     private func stringMembers(in module: Module) -> [String] {
         var names: [String] = []
         for decl in module.declarations {
-            guard case .extensionDecl(let decl) = decl, decl.targetType == "String" else { continue }
+            guard case .implDecl(let decl) = decl, decl.targetType == "String" else { continue }
             for method in decl.methods {
                 names.append(method.name)
             }

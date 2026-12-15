@@ -268,6 +268,30 @@ public final class TypeEnvironment {
         return traits[name]
     }
 
+    /// 按特征的泛型实参实例化一条方法签名：剥掉前导 self 接收者，返回调用点可比对的签名。
+    public func lookupTraitMethodSignature(
+        traitName: String,
+        typeArgs: [TypeAnnotation],
+        methodName: String
+    ) -> FunctionSignature? {
+        guard let trait = traits[traitName] else { return nil }
+        guard let sig = trait.signatures.first(where: { $0.name == methodName }) else { return nil }
+        var bindings: [String: TypeAnnotation] = [:]
+        if trait.genericParams.count == typeArgs.count {
+            for (index, param) in trait.genericParams.enumerated() {
+                bindings[param.name] = typeArgs[index]
+            }
+        }
+        let substitutor = TypeSubstitutor(bindings: bindings)
+        let kept = sig.params.first?.name == "self" ? Array(sig.params.dropFirst()) : sig.params
+        let params = kept.map {
+            substitutor.substitute(
+                type: $0.typeAnnotation ?? TypeAnnotation.simple(name: "_", location: sig.location))
+        }
+        let returns = sig.returnTypes.map { substitutor.substitute(type: $0) }
+        return FunctionSignature(params: params, returns: returns, paramCalls: [])
+    }
+
     // MARK: - 内建类型 conformance 标记（内建特征化 步骤 A）
 
     /// 内建类型的特征遵循标记（typeName -> trait 集合）。仅承载声明：用户源码的 `实现: 特征`
@@ -280,6 +304,10 @@ public final class TypeEnvironment {
 
     public func conformsTo(typeName: String, traitName: String) -> Bool {
         return builtinConformances[typeName]?.contains(traitName) ?? false
+    }
+
+    public func conformanceTraits(typeName: String) -> Set<String> {
+        return builtinConformances[typeName] ?? []
     }
 
     // MARK: - 泛型类型
@@ -370,31 +398,78 @@ public final class TypeEnvironment {
         methodName: String
     ) -> FunctionSignature? {
         guard let typeArgs else {
-            return lookupMethod(typeName: typeName, methodName: methodName)
+            if let direct = lookupMethod(typeName: typeName, methodName: methodName) {
+                return direct
+            }
+            return lookupBuiltinTraitMethod(
+                typeName: typeName, typeArgs: nil, methodName: methodName)
         }
         if let specialized = lookupSpecializedMethod(
             typeName: typeName, typeArgs: typeArgs, methodName: methodName)
         {
             return specialized
         }
-        guard let placeholders = BuiltinRegistry.containerPlaceholders[typeName],
+        if let placeholders = BuiltinRegistry.containerPlaceholders[typeName],
             placeholders.count == typeArgs.count,
             let template = typeMethods[typeName]?[methodName]
-        else { return nil }
-        let substitutor = TypeSubstitutor(
-            bindings: Swift.Dictionary(uniqueKeysWithValues: zip(placeholders, typeArgs)))
-        return FunctionSignature(
-            params: template.params.map { substitutor.substitute(type: $0) },
-            returns: template.returns.map { substitutor.substitute(type: $0) },
-            returnLabels: template.returnLabels,
-            usingParamIndices: template.usingParamIndices,
-            paramCalls: template.paramCalls)
+        {
+            let substitutor = TypeSubstitutor(
+                bindings: Swift.Dictionary(uniqueKeysWithValues: zip(placeholders, typeArgs)))
+            return FunctionSignature(
+                params: template.params.map { substitutor.substitute(type: $0) },
+                returns: template.returns.map { substitutor.substitute(type: $0) },
+                returnLabels: template.returnLabels,
+                usingParamIndices: template.usingParamIndices,
+                paramCalls: template.paramCalls)
+        }
+        return lookupBuiltinTraitMethod(
+            typeName: typeName, typeArgs: typeArgs, methodName: methodName)
+    }
+
+    /// 内置集合的 Collection 默认成员：按接收者类型实参把特征泛型形参实例化后查特征方法。
+    public func lookupBuiltinTraitMethod(
+        typeName: String,
+        typeArgs: [TypeAnnotation]?,
+        methodName: String
+    ) -> FunctionSignature? {
+        guard let traitNames = builtinConformances[typeName], !traitNames.isEmpty else { return nil }
+        let loc = SourceLocation(line: 0, column: 0, fileName: "<builtin>")
+        for traitName in traitNames {
+            guard let trait = traits[traitName] else { continue }
+            var traitArgs: [TypeAnnotation] = []
+            if trait.genericParams.count == 1 {
+                if typeName == "String" {
+                    traitArgs = [.simple(name: "Char", location: loc)]
+                } else if (typeName == "Array" || typeName == "Set"),
+                    let args = typeArgs, args.count == 1
+                {
+                    traitArgs = [args[0]]
+                } else if typeName == "Dictionary", let args = typeArgs, args.count == 2 {
+                    traitArgs = [.tuple(labels: [], elements: args, location: loc)]
+                } else if let toArray = typeMethods[typeName]?["toArray"],
+                    let ret = toArray.returns.first,
+                    case .generic(let head, let args, _) = ret, head == "Array",
+                    let element = args.first
+                {
+                    traitArgs = [element]
+                } else {
+                    continue
+                }
+            }
+            if let sig = lookupTraitMethodSignature(
+                traitName: traitName, typeArgs: traitArgs, methodName: methodName)
+            {
+                return sig
+            }
+        }
+        return nil
     }
 
     // MARK: - 泛型函数
 
     private struct GenericFunctionTemplate {
         let genericParams: [String]
+        let constraints: [String: TypeAnnotation]
         let params: [TypeAnnotation]
         let returns: [TypeAnnotation]
         let paramCalls: [ParamCallInfo]
@@ -405,12 +480,14 @@ public final class TypeEnvironment {
     public func defineGenericFunction(
         name: String,
         genericParams: [String],
+        constraints: [String: TypeAnnotation] = [:],
         params: [TypeAnnotation],
         returns: [TypeAnnotation],
         paramCalls: [ParamCallInfo] = []
     ) {
         genericFunctions[name] = GenericFunctionTemplate(
             genericParams: genericParams,
+            constraints: constraints,
             params: params.map { $0.unqualified },
             returns: returns.map { $0.unqualified },
             paramCalls: paramCalls
@@ -419,6 +496,14 @@ public final class TypeEnvironment {
 
     public func genericFunctionParamCount(name: String) -> Int? {
         return genericFunctions[name]?.genericParams.count
+    }
+
+    public func genericFunctionParamNames(name: String) -> [String]? {
+        return genericFunctions[name]?.genericParams
+    }
+
+    public func genericFunctionConstraints(name: String) -> [String: TypeAnnotation] {
+        return genericFunctions[name]?.constraints ?? [:]
     }
 
     /// 把泛型函数签名中的类型形参 T 按实参 bindings 替换，得到特化 FunctionSignature。

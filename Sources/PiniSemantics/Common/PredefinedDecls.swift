@@ -22,7 +22,7 @@ package enum PredefinedDecls {
         let handleType = TypeAnnotation.pointer(
             element: .simple(name: "U8", location: loc), location: loc)
         /// 策略层方法的真实现住在这份声明自己身上：方法是声明的组成部分，故这份声明让位（用户声明同名块）
-        /// 时方法跟着让位，无需额外机制；挂在扩展块上则会归并到用户那份声明上，而那里没有队列字段。
+        /// 时方法跟着让位，无需额外机制；挂在实现块上则会归并到用户那份声明上，而那里没有队列字段。
         /// 给定块体内本不许写方法（解析层拒），本处由宿主构造、不经解析器；形参表不含 `self`。
         let selfExpr = Expression.selfKeyword(location: loc)
         let queueRead = Expression.member(object: selfExpr, name: queueField, location: loc)
@@ -162,7 +162,7 @@ package enum PredefinedDecls {
     /// 读取方与声明方各写一份，迟早在改名时对不上而无一条判据变红。
     package static let yieldCapabilityField = "可让出"
 
-    /// 就绪队列的字段名。名字住在这里而不是读取处：声明方与扩展块里的两个真实现都要用它，
+    /// 就绪队列的字段名。名字住在这里而不是读取处：声明方与实现块里的两个真实现都要用它，
     /// 各写一份必然在改名时对不上，而那一刻不会有一条判据变红。
     package static let queueField = "元素"
 
@@ -171,7 +171,7 @@ package enum PredefinedDecls {
 
     /// 本模块**占用**了哪些顶级名字（占用 ⇒ 预置声明让位）。这里是这条规则的唯一定义：类型层的
     /// 值位诊断与降载层的名义表 / 类型表都从本函数取。判据取「占用名字」而非「同名且同类」，因为
-    /// 用户同名函数也会被当成构造调用而静默换义；扩展块与 `foreign` 块名刻意不算占名。
+    /// 用户同名函数也会被当成构造调用而静默换义；实现块与 `foreign` 块名刻意不算占名。
     package static func claimedNames(in declarations: [TopLevelDecl]) -> Set<String> {
         var names: Set<String> = []
         for decl in declarations {
@@ -186,7 +186,7 @@ package enum PredefinedDecls {
                 for symbol in d.symbols { names.insert(symbol.name) }
             case .varDecl(let statement), .statement(let statement):
                 if case .varDecl(let name, _, _, _, _) = statement { names.insert(name) }
-            case .extensionDecl, .importDecl, .exportDecl: break
+            case .implDecl, .importDecl, .exportDecl: break
             }
         }
         return names

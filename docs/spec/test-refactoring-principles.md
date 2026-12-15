@@ -21,7 +21,7 @@ itself — not only in the source.
 ```swift
 @Test("类型体带 trait 约束被拒")
 func testParserRejectsConstraintOnStructBody() throws {
-    /// 意图：`(盒<T>:显示)` 被拒 —— 约束写在扩展块位，不写在类型体位。
+    /// 意图：`(盒<T>:显示)` 被拒 —— 约束写在实现块位，不写在类型体位。
 }
 ```
 

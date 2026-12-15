@@ -2047,7 +2047,8 @@ public func pini_chars(_ s: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer {
         let hi = text.utf8.distance(from: text.utf8.startIndex, to: next)
         let start = UnsafeRawPointer(s).advanced(by: lo).assumingMemoryBound(to: CChar.self)
         var word = _piniCharPack(start, hi - lo)
-        handle = pini_array_set_unsafe(handle, index, &word, 8, 0) ?? handle
+        // `Char` 元素按 tag 7 落槽，与发射层 `arrayElementABI` 的 Char 口径一致。
+        handle = pini_array_set_unsafe(handle, index, &word, 8, 7) ?? handle
         index += 1
         cursor = next
     }

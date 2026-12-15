@@ -282,7 +282,7 @@ public enum Keyword: String, CaseIterable {
     case `break` = "break"
     case `continue` = "continue"
     case `self` = "self"
-    // `own`：类型内自指 + 扩展块方法修饰符 `|own`（与 `|self` 配对）。
+    // `own`：类型内自指 + 实现块方法修饰符 `|own`（与 `|self` 配对）。
     case `own` = "own"
     case `defer` = "defer"
     // `await` / `wait` 两个关键字都映射到 `.join` AST 节点：前者在异步体内让出，后者在同步上下文阻塞。

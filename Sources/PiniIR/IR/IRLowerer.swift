@@ -36,7 +36,7 @@ public enum IRLowerer {
     }
 
     /// 单态化暂存：每个具体类型实参组合一份特化，按特化后的源名（`盒_I32`、`身份_I32`）为键。
-    /// 结构体实例带上它的替换表，扩展方法才能按实例重新特化。
+    /// 结构体实例带上它的替换表，实现块方法才能按实例重新特化。
     fileprivate struct G10SpecializationState {
         var structSpecializations: [String: StructDecl] = [:]
         /// 泛型**给定块**的特化体（按特化名键，形如 `匣_I32`）。
@@ -65,20 +65,20 @@ public enum IRLowerer {
         return "\(base)_\(argNames.joined(separator: "_"))"
     }
 
-    /// 名义类型登记项：struct / object 的 AST 声明，加上从 `((T))` / `{{T}}` 扩展块并入的方法
-    /// （数据与逻辑分离 —— 解析器把方法放进扩展块）。
+    /// 名义类型登记项：struct / object 的 AST 声明，加上从 `((T))` / `{{T}}` 实现块并入的方法
+    /// （数据与逻辑分离 —— 解析器把方法放进实现块）。
     fileprivate struct NominalInfo {
         let name: String
         let isObject: Bool
         var decl: TopLevelDecl
-        var extensionMethods: [FuncDecl] = []
+        var implMethods: [FuncDecl] = []
 
         var fields: [FieldDecl] {
             switch decl {
             case .structDecl(let sd): return sd.fields
             case .objectDecl(let od): return od.fields
             /// 给定块与对象同规 —— 块内字段即其字段表（`[[T]]` 追加的
-            /// 只有方法，从不追加字段，故这里不含 `extensionMethods` 对应物）。
+            /// 只有方法，从不追加字段，故这里不含 `implMethods` 对应物）。
             case .givenDecl(let gd): return gd.fields
             default: return []
             }
@@ -90,16 +90,16 @@ public enum IRLowerer {
             case .structDecl(let sd): own = sd.methods
             case .objectDecl(let od): own = od.methods
             /// 给定块**自带的方法**与 `[[给定块名]]` 归并进来的方法合成一张表 ——
-            /// 须显式列出；`default:` 分支只给 `extensionMethods`，会丢块内方法。
+            /// 须显式列出；`default:` 分支只给 `implMethods`，会丢块内方法。
             case .givenDecl(let gd): own = gd.methods
             default: own = []
             }
-            let instanceMethods = (own + extensionMethods).filter { !$0.modifiers.contains("own") }
+            let instanceMethods = (own + implMethods).filter { !$0.modifiers.contains("own") }
             return Self.merging(own: instanceMethods, extensions: [])
         }
 
-        /// 合并一个名义类型的两处方法来源：类型自身带的方法，与各扩展块按声明顺序归并进来的方法。
-        /// 按名合并、同名者后者胜：无重载 ⇒ 一名一体；扩展块声明在后 ⇒ 覆盖块压过自身那份。位置取首次
+        /// 合并一个名义类型的两处方法来源：类型自身带的方法，与各实现块按声明顺序归并进来的方法。
+        /// 按名合并、同名者后者胜：无重载 ⇒ 一名一体；实现块声明在后 ⇒ 覆盖块压过自身那份。位置取首次
         /// 出现处，故发射顺序与方法表顺序稳定。不去重则同名两条成为两个同名定义，模块被执行前即被拒。
         static func merging(own: [FuncDecl], extensions: [FuncDecl]) -> [FuncDecl] {
             var byName: [String: FuncDecl] = [:]
@@ -118,8 +118,8 @@ public enum IRLowerer {
             }
         }
 
-        /// 用合并后的字段 / 方法重建本项（组合摊平的结果）。完整合并表（自有 + 扩展 + 继承）
-        /// 作为扩展方法放回，故 `methods` 保持「自有 + 扩展」形状，mangling 仍在子类型一侧。
+        /// 用合并后的字段 / 方法重建本项（组合摊平的结果）。完整合并表（自有 + 实现块 + 继承）
+        /// 作为实现块方法放回，故 `methods` 保持「自有 + 实现块」形状，mangling 仍在子类型一侧。
         func replacing(fields: [FieldDecl], methods: [FuncDecl]) -> NominalInfo {
             var copy = self
             switch decl {
@@ -138,7 +138,7 @@ public enum IRLowerer {
                     ))
             default: break
             }
-            copy.extensionMethods = methods
+            copy.implMethods = methods
             return copy
         }
     }
@@ -274,14 +274,20 @@ public enum IRLowerer {
             case .traitDecl(let td): traits[td.name] = td
             case .structDecl(let sd) where !sd.traits.isEmpty: typeTraits[sd.name] = sd.traits
             case .objectDecl(let od) where !od.traits.isEmpty: typeTraits[od.name] = od.traits
+            case .enumDecl(let ed) where !ed.traits.isEmpty: typeTraits[ed.name] = ed.traits
+            case .givenDecl(let gd) where !gd.traits.isEmpty: typeTraits[gd.name] = gd.traits
             default: break
             }
         }
-        // 特征扩展块（`<<T>>` 与通用形 `[[T]]`）的成员并入特征体：默认回退按这张表找同名带体签名，
-        // 只留 `<T>` 体内那一份，扩展块写的默认实现就永远命中不到。
+        // 编译器内置的 Collection 骨架先登记，标准库的特征实现块随后并入其默认成员。
+        if traits["Collection"] == nil {
+            traits["Collection"] = BuiltinRegistry.collectionTrait()
+        }
+        // 特征实现块（`<<T>>` 与通用形 `[[T]]`）的成员并入特征体：默认回退按这张表找同名带体签名，
+        // 只留 `<T>` 体内那一份，实现块写的默认实现就永远命中不到。
         for decl in module.declarations {
-            guard case .extensionDecl(let ext) = decl,
-                ext.kind == .traitExt || ext.kind == .bracketExt,
+            guard case .implDecl(let ext) = decl,
+                ext.kind == .traitImpl || ext.kind == .universalImpl,
                 let trait = traits[ext.targetType]
             else { continue }
             traits[ext.targetType] = TraitDecl(
@@ -293,7 +299,7 @@ public enum IRLowerer {
         }
         let traitRegistry = TraitRegistry(traits: traits, typeTraits: typeTraits)
         let traitDefaultsCollector = TraitDefaultCollector()
-        // 名义类型登记前置扫描：struct / object，加上从扩展块 `((T))` / `{{T}}` 并入的方法。
+        // 名义类型登记前置扫描：struct / object，加上从实现块 `((T))` / `{{T}}` 并入的方法。
         var nominals: [String: NominalInfo] = [:]
         var genericStructTemplates: [String: StructDecl] = [:]
         var genericFuncTemplates: [String: FuncDecl] = [:]
@@ -335,41 +341,41 @@ public enum IRLowerer {
         let genericEnums = IRGenericEnumIndex(
             templates: genericEnumTemplates, caseOwners: genericEnumCaseOwners
         )
-        // 三形扩展的目标按实际注册类别分四类处置。放过但不归并的名单 = 已声明、却不在 `nominals` 里的
+        // 实现块的目标按实际注册类别分四类处置。放过但不归并的名单 = 已声明、却不在 `nominals` 里的
         // 类型名：枚举（含泛型枚举）无归并路径；泛型结构模板在特化段落按 `盒_<实参>` 另行归并。
-        // 内建类型（`String` / `Array`）同样不归并 —— 它们的扩展体由下方 `builtinExtensionMethods` 通道降载。
-        var toleratedExtensionTargets: Set<String> = []
-        var traitExtensionTargets: Set<String> = []
+        // 内建类型（`String` / `Array`）同样不归并 —— 它们的实现块体由下方 `builtinImplMethods` 通道降载。
+        var toleratedImplTargets: Set<String> = []
+        var traitImplTargets: Set<String> = []
         for decl in module.declarations {
             switch decl {
-            case .enumDecl(let ed): toleratedExtensionTargets.insert(ed.name)
+            case .enumDecl(let ed): toleratedImplTargets.insert(ed.name)
             case .structDecl(let sd) where !sd.genericParams.isEmpty:
-                toleratedExtensionTargets.insert(sd.name)
-            case .traitDecl(let td): traitExtensionTargets.insert(td.name)
+                toleratedImplTargets.insert(sd.name)
+            case .traitDecl(let td): traitImplTargets.insert(td.name)
             default: break
             }
         }
         for decl in module.declarations {
-            // `.bracketExt`（方括号）与 `((` / `{{` 两形同权：归并条件只看「目标是否注册为名义类型」，不看
+            // `.universalImpl`（方括号）与 `((` / `{{` 两形同权：归并条件只看「目标是否注册为名义类型」，不看
             // kind 本身。四类处置：在 `nominals` 里 ⇒ 归并；内建类型 ⇒ 放过（另有降载通道）；在
-            // `toleratedExtensionTargets` 里（枚举 / 泛型模板）⇒ 放过；其余 ⇒ 响亮拒绝 —— 静默丢弃无从定位。
-            if case .extensionDecl(let ext) = decl,
-                ext.kind == .structExt || ext.kind == .objectExt || ext.kind == .bracketExt
+            // `toleratedImplTargets` 里（枚举 / 泛型模板）⇒ 放过；其余 ⇒ 响亮拒绝 —— 静默丢弃无从定位。
+            if case .implDecl(let ext) = decl,
+                ext.kind == .structImpl || ext.kind == .objectImpl || ext.kind == .universalImpl
             {
-                // 通用扩展指向特征：成员已在语义层并入特征签名表，这里不归并、也不报无法归并。
-                if ext.kind == .bracketExt, traitExtensionTargets.contains(ext.targetType) {
+                // 通用实现块指向特征：成员已在语义层并入特征签名表，这里不归并、也不报无法归并。
+                if ext.kind == .universalImpl, traitImplTargets.contains(ext.targetType) {
                     continue
                 }
                 if nominals[ext.targetType] != nil {
-                    nominals[ext.targetType]!.extensionMethods.append(contentsOf: ext.methods)
-                } else if !toleratedExtensionTargets.contains(ext.targetType),
+                    nominals[ext.targetType]!.implMethods.append(contentsOf: ext.methods)
+                } else if !toleratedImplTargets.contains(ext.targetType),
                     builtinReceiverType(named: ext.targetType) == nil
                 {
                     let spelling =
-                        ext.kind == .structExt ? "((\(ext.targetType)))"
-                        : ext.kind == .objectExt ? "{{\(ext.targetType)}}" : "[[\(ext.targetType)]]"
+                        ext.kind == .structImpl ? "((\(ext.targetType)))"
+                        : ext.kind == .objectImpl ? "{{\(ext.targetType)}}" : "[[\(ext.targetType)]]"
                     throw IRLoweringError(
-                        message: "extension block `\(spelling)`：目标 `\(ext.targetType)` 未声明为"
+                        message: "impl block `\(spelling)`：目标 `\(ext.targetType)` 未声明为"
                             + "可归并的类型（结构 / 对象 / 给定块），或指向特征 —— 方法无处可归",
                         location: ext.location,
                         code: "\(DiagnosticDomain.irgen.rawValue)-006"
@@ -393,7 +399,7 @@ public enum IRLowerer {
                 for m in sd.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &closureCounter, into: &closureIds) }
             case .objectDecl(let od):
                 for m in od.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &closureCounter, into: &closureIds) }
-            case .extensionDecl(let ext):
+            case .implDecl(let ext):
                 for m in ext.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &closureCounter, into: &closureIds) }
             default: break
             }
@@ -418,17 +424,17 @@ public enum IRLowerer {
             // `((盒<T>))` 解析出的 targetType 是 `盒`（类型参数已剥掉），而实例名是 `盒_I32`，
             // 故模板按前缀 `盒_` 或全名 `盒` 匹配；同名非泛型结构体无法与该模板共存。
             for decl in module.declarations {
-                if case .extensionDecl(let ext) = decl, ext.kind == .structExt,
+                if case .implDecl(let ext) = decl, ext.kind == .structImpl,
                     specializedName == ext.targetType || specializedName.hasPrefix("\(ext.targetType)_")
                 {
-                    // 泛型结构体模板的方法经 `((盒<T>))` 扩展到达；按实例逐个重新特化。
+                    // 泛型结构体模板的方法经 `((盒<T>))` 实现块到达；按实例逐个重新特化。
                     for method in ext.methods {
                         let specializedMethod = specializeMethodForGenericStruct(
                             method, structTemplate: specialized,
                             substitution: substitution,
                             specializedName: specializedName
                         )
-                        nominals[specializedName]!.extensionMethods.append(specializedMethod)
+                        nominals[specializedName]!.implMethods.append(specializedMethod)
                     }
                 }
             }
@@ -616,13 +622,13 @@ public enum IRLowerer {
 
         var functions: [IRFunction] = []
 
-        // 三级派发（用户扩展 > 标准库 > 宿主原生）的第一级。内建类型（`String` / `Array`）不是名义声明，
-        // 上面的扩展注册收不到它们，方法体从未降载 ⇒ 这里降载成普通 `IRFunction`（IR 名 `方法__类型`），
+        // 三级派发（用户实现块 > 标准库 > 宿主原生）的第一级。内建类型（`String` / `Array`）不是名义声明，
+        // 上面的实现块注册收不到它们，方法体从未降载 ⇒ 这里降载成普通 `IRFunction`（IR 名 `方法__类型`），
         // 调用点按名分派。必须先于函数降载跑，否则该表进不了先降载函数的上下文。`Array` 的 self 取 i32 占位。
-        var builtinExtensionMethods: [String: [String: (irName: String, returnType: IRType)]] = [:]
+        var builtinImplMethods: [String: [String: (irName: String, returnType: IRType)]] = [:]
         for decl in module.declarations {
-            guard case .extensionDecl(let ext) = decl,
-                ext.kind == .structExt || ext.kind == .objectExt || ext.kind == .bracketExt,
+            guard case .implDecl(let ext) = decl,
+                ext.kind == .structImpl || ext.kind == .objectImpl || ext.kind == .universalImpl,
                 let selfType = builtinReceiverType(named: ext.targetType)
             else { continue }
             for method in ext.methods {
@@ -635,15 +641,15 @@ public enum IRLowerer {
                     traitDefaultsCollector: traitDefaultsCollector
                 )
                 functions.append(lowered)
-                builtinExtensionMethods[ext.targetType, default: [:]][method.name] =
+                builtinImplMethods[ext.targetType, default: [:]][method.name] =
                     (irName: lowered.name, returnType: lowered.returnType ?? .i32)
             }
         }
 
         // 本型方法以类型名为接收者：不带 self，降载成顶层函数，调用点按 IR 名直发。
-        // 只认扩展块写法，故枚举目标也在这里落地，不经名义类型归并。
+        // 只认实现块写法，故枚举目标也在这里落地，不经名义类型归并。
         for decl in module.declarations {
-            guard case .extensionDecl(let ext) = decl else { continue }
+            guard case .implDecl(let ext) = decl else { continue }
             for method in ext.methods where method.modifiers.contains("own") {
                 functions.append(
                     try lowerMethod(
@@ -691,13 +697,13 @@ public enum IRLowerer {
                         nominalTypes: nominals, userTypes: userTypes, enums: enums, genericEnums: genericEnums,
                         genericFuncTemplates: genericFuncTemplates, closureIds: closureIds,
                         traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector,
-                        builtinExtensionMethods: builtinExtensionMethods,
+                        builtinImplMethods: builtinImplMethods,
                         foreignData: foreignData, foreignConstants: constantTable,
                         declaredMacros: declaredMacroNames,
                         errorCodeByType: errorCodePlan.byType,
                         hashedErrorCodes: errorCodePlan.hashedTables)
                 )
-            case .traitDecl, .structDecl, .objectDecl, .extensionDecl, .enumDecl:
+            case .traitDecl, .structDecl, .objectDecl, .implDecl, .enumDecl:
                 // 由下面的名义类型 / 枚举各趟处理；特征默认体在各自的派发点特化。
                 continue
             case .foreignDecl:
@@ -730,7 +736,7 @@ public enum IRLowerer {
                     nominalTypes: nominals, userTypes: userTypes, enums: enums, genericEnums: genericEnums,
                     genericFuncTemplates: genericFuncTemplates, closureIds: closureIds,
                     traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector,
-                    builtinExtensionMethods: builtinExtensionMethods,
+                    builtinImplMethods: builtinImplMethods,
                     foreignData: foreignData, foreignConstants: constantTable,
                     declaredMacros: declaredMacroNames)
             )
@@ -817,7 +823,7 @@ public enum IRLowerer {
                 ))
         }
 
-        // 为特化后的结构实例发射 typeDecl（字段 + 重新特化的扩展方法，两者都已登记进 `nominals`）。
+        // 为特化后的结构实例发射 typeDecl（字段 + 重新特化的实现块方法，两者都已登记进 `nominals`）。
         for specializedName in specializationState.structSpecializations.keys {
             let info = nominals[specializedName]!
             guard case .structDecl(let sd) = info.decl else { continue }
@@ -1048,7 +1054,7 @@ public enum IRLowerer {
                     genericFuncTemplates: genericFuncTemplates,
                     state: &state)
             }
-        case .extensionDecl(let ext):
+        case .implDecl(let ext):
             for m in ext.methods {
                 precollectGenericUses(
                     in: m.body?.statements ?? [],
@@ -1279,6 +1285,216 @@ public enum IRLowerer {
         }
     }
 
+    /// 特化函数体里出现的类型标注一并替换：`Array<T>()`、局部变量标注与转换目标在降载期不再看见模板形参。
+    private static func substituting(
+        _ decl: FuncDecl, _ substitution: [String: TypeAnnotation]
+    ) -> FuncDecl {
+        var out = decl
+        if let body = decl.body {
+            out = FuncDecl(
+                name: decl.name,
+                modifiers: decl.modifiers,
+                genericParams: decl.genericParams.map {
+                    GenericParam(name: $0.name, constraint: $0.constraint.map { substituting($0, substitution) })
+                },
+                params: decl.params.map {
+                    Parameter(
+                        name: $0.name,
+                        typeAnnotation: $0.typeAnnotation.map { substituting($0, substitution) },
+                        isUsing: $0.isUsing)
+                },
+                returnTypes: decl.returnTypes.map { substituting($0, substitution) },
+                returnLabels: decl.returnLabels,
+                isAsync: decl.isAsync,
+                body: substituting(body, substitution),
+                location: decl.location,
+                captured: decl.captured)
+        }
+        return out
+    }
+
+    private static func substituting(
+        _ block: Block, _ substitution: [String: TypeAnnotation]
+    ) -> Block {
+        Block(
+            statements: block.statements.map { substituting($0, substitution) },
+            location: block.location)
+    }
+
+    private static func substituting(
+        _ statement: Statement, _ substitution: [String: TypeAnnotation]
+    ) -> Statement {
+        switch statement {
+        case .varDecl(let name, let type, let initializer, let isMutable, let location):
+            return .varDecl(
+                name: name, typeAnnotation: type.map { substituting($0, substitution) },
+                initializer: initializer.map { substituting($0, substitution) },
+                isMutable: isMutable, location: location)
+        case .varDestructure(let names, let type, let initializer, let isMutable, let location):
+            return .varDestructure(
+                names: names, typeAnnotation: type.map { substituting($0, substitution) },
+                initializer: initializer.map { substituting($0, substitution) },
+                isMutable: isMutable, location: location)
+        case .assign(let target, let value, let location):
+            let newTarget: AssignTarget
+            switch target {
+            case .identifier: newTarget = target
+            case .member(let object, let name):
+                newTarget = .member(object: substituting(object, substitution), name: name)
+            case .subscript(let expr, let index):
+                newTarget = .subscript(
+                    expr: substituting(expr, substitution), index: substituting(index, substitution))
+            }
+            return .assign(
+                target: newTarget, value: substituting(value, substitution), location: location)
+        case .returnStatement(let value, let location):
+            return .returnStatement(
+                value: value.map { substituting($0, substitution) }, location: location)
+        case .ifStatement(let condition, let thenBlock, let elifs, let elseBlock, let label, let location):
+            return .ifStatement(
+                condition: substituting(condition, substitution),
+                thenBlock: substituting(thenBlock, substitution),
+                elifs: elifs.map {
+                    ElifBranch(
+                        condition: substituting($0.condition, substitution),
+                        block: substituting($0.block, substitution), location: $0.location)
+                },
+                elseBlock: elseBlock.map { substituting($0, substitution) },
+                label: label, location: location)
+        case .whileStatement(let condition, let body, let step, let label, let location):
+            return .whileStatement(
+                condition: substituting(condition, substitution),
+                body: substituting(body, substitution),
+                step: step.map { substituting($0, substitution) },
+                label: label, location: location)
+        case .forStatement(let pattern, let iterable, let body, let step, let label, let location):
+            return .forStatement(
+                pattern: pattern, iterable: substituting(iterable, substitution),
+                body: substituting(body, substitution),
+                step: step.map { substituting($0, substitution) },
+                label: label, location: location)
+        case .unrollStatement(let pattern, let table, let body, let location):
+            return .unrollStatement(
+                pattern: pattern, table: substituting(table, substitution),
+                body: substituting(body, substitution), location: location)
+        case .matchStatement(let value, let cases, let location):
+            return .matchStatement(
+                value: substituting(value, substitution),
+                cases: cases.map {
+                    MatchCase(
+                        pattern: $0.pattern, bindings: $0.bindings,
+                        block: substituting($0.block, substitution),
+                        location: $0.location, spelling: $0.spelling,
+                        patternLocation: $0.patternLocation)
+                },
+                location: location)
+        case .scopedBlock(let label, let body, let location):
+            return .scopedBlock(
+                label: label, body: substituting(body, substitution), location: location)
+        case .detachStatement(let expression, let location):
+            return .detachStatement(
+                expression: substituting(expression, substitution), location: location)
+        case .expressionStmt(let expr, let location):
+            return .expressionStmt(
+                expr: substituting(expr, substitution), location: location)
+        case .deferStatement(let inner, let location):
+            return .deferStatement(
+                statement: substituting(inner, substitution), location: location)
+        default:
+            return statement
+        }
+    }
+
+    private static func substituting(
+        _ expression: Expression, _ substitution: [String: TypeAnnotation]
+    ) -> Expression {
+        switch expression {
+        case .stringInterpolation(let segments, let location):
+            return .stringInterpolation(
+                segments: segments.map {
+                    switch $0 {
+                    case .literal: return $0
+                    case .expression(let inner):
+                        return .expression(substituting(inner, substitution))
+                    }
+                },
+                location: location)
+        case .binary(let left, let op, let right, let location):
+            return .binary(
+                left: substituting(left, substitution), op: op,
+                right: substituting(right, substitution), location: location)
+        case .unary(let op, let operand, let location):
+            return .unary(op: op, operand: substituting(operand, substitution), location: location)
+        case .call(let callee, let arguments, let location):
+            return .call(
+                callee: substituting(callee, substitution),
+                arguments: arguments.map {
+                    CallArgument(
+                        label: $0.label, expression: substituting($0.expression, substitution),
+                        location: $0.location)
+                },
+                location: location)
+        case .member(let object, let name, let location):
+            return .member(
+                object: substituting(object, substitution), name: name, location: location)
+        case .tupleIndex(let object, let index, let location):
+            return .tupleIndex(
+                object: substituting(object, substitution), index: index, location: location)
+        case .tuple(let labels, let elements, let location):
+            return .tuple(
+                labels: labels, elements: elements.map { substituting($0, substitution) },
+                location: location)
+        case .arrayLiteral(let elements, let location):
+            return .arrayLiteral(
+                elements: elements.map { substituting($0, substitution) }, location: location)
+        case .dictionaryLiteral(let entries, let location):
+            return .dictionaryLiteral(
+                entries: entries.map {
+                    DictEntry(
+                        key: substituting($0.key, substitution),
+                        value: substituting($0.value, substitution),
+                        valueType: $0.valueType.map { substituting($0, substitution) })
+                }, location: location)
+        case .setLiteral(let elements, let location):
+            return .setLiteral(
+                elements: elements.map { substituting($0, substitution) }, location: location)
+        case .subscript(let expr, let index, let location):
+            return .subscript(
+                expr: substituting(expr, substitution), index: substituting(index, substitution),
+                location: location)
+        case .funcLiteral(let decl, let location):
+            return .funcLiteral(decl: substituting(decl, substitution), location: location)
+        case .genericConstruct(let typeName, let typeArgs, let arguments, let location):
+            return .genericConstruct(
+                typeName: typeName,
+                typeArgs: typeArgs.map { substituting($0, substitution) },
+                arguments: arguments.map {
+                    CallArgument(
+                        label: $0.label, expression: substituting($0.expression, substitution),
+                        location: $0.location)
+                },
+                location: location)
+        case .join(let inner, let location, let form):
+            return .join(substituting(inner, substitution), location, form)
+        case .tryExpression(let operand, let errorVar, let handler, let location):
+            return .tryExpression(
+                operand: substituting(operand, substitution), errorVar: errorVar,
+                handler: substituting(handler, substitution), location: location)
+        case .unsafe(let operand, let location):
+            return .unsafe(operand: substituting(operand, substitution), location: location)
+        case .addressOf(let operand, let location):
+            return .addressOf(operand: substituting(operand, substitution), location: location)
+        case .weakRef(let operand, let location):
+            return .weakRef(operand: substituting(operand, substitution), location: location)
+        case .cast(let operand, let target, let location):
+            return .cast(
+                operand: substituting(operand, substitution),
+                target: substituting(target, substitution), location: location)
+        default:
+            return expression
+        }
+    }
+
     /// 登记一份特化函数声明（`身份<I32>` -> `身份_I32`），参数与返回里的类型参数已替换。幂等。
     private static func registerFuncSpecialization(
         _ template: FuncDecl,
@@ -1299,6 +1515,7 @@ public enum IRLowerer {
             Parameter(name: param.name, typeAnnotation: resolveType(param.typeAnnotation))
         }
         let newReturns = template.returnTypes.map(resolveType).compactMap { $0 }
+        let newBody = template.body.map { substituting($0, substitution) }
         state.funcSpecializations[specializedName] = FuncDecl(
             name: specializedName,
             modifiers: template.modifiers,
@@ -1307,7 +1524,7 @@ public enum IRLowerer {
             returnTypes: newReturns,
             returnLabels: template.returnLabels,
             isAsync: template.isAsync,
-            body: template.body,
+            body: newBody,
             location: template.location
         )
     }
@@ -1456,7 +1673,7 @@ public enum IRLowerer {
         )
     }
 
-    /// 为一个具体实例重新特化一条 `((盒<T>))` 扩展方法：类型参数替换，名字不动
+    /// 为一个具体实例重新特化一条 `((盒<T>))` 实现块方法：类型参数替换，名字不动
     /// （名义派发经接收者把它绑到特化后的类型上）。
     fileprivate static func specializeMethodForGenericStruct(
         _ method: FuncDecl,
@@ -1573,7 +1790,7 @@ public enum IRLowerer {
         closureIds: [String: Int] = [:],
         traitRegistry: TraitRegistry = TraitRegistry(traits: [:], typeTraits: [:]),
         traitDefaultsCollector: TraitDefaultCollector = TraitDefaultCollector(),
-        builtinExtensionMethods: [String: [String: (irName: String, returnType: IRType)]] = [:],
+        builtinImplMethods: [String: [String: (irName: String, returnType: IRType)]] = [:],
         foreignData: [String: IRType] = [:],
         foreignConstants: [String: IRForeignConstant] = [:],
         declaredMacros: Set<String> = [],
@@ -1618,7 +1835,7 @@ public enum IRLowerer {
             closureIds: closureIds,
             traitRegistry: traitRegistry,
             traitDefaultsCollector: traitDefaultsCollector,
-            builtinExtensionMethods: builtinExtensionMethods
+            builtinImplMethods: builtinImplMethods
         )
         context.foreignData = foreignData
         context.errorCodeByType = errorCodeByType
@@ -1756,7 +1973,7 @@ public enum IRLowerer {
             })
     }
 
-    /// 一个顶层声明里全部参数表（自由函数 / 方法 / 特征默认体 / 扩展方法）。泛型给定块的特化只出现在
+    /// 一个顶层声明里全部参数表（自由函数 / 方法 / 特征默认体 / 实现块方法）。泛型给定块的特化只出现在
     /// `using` 形参的类型标注上，故扫描面就是参数表本身：语句级预扫看不见类型标注，两者互补而非重复。
     private static func usingAnnotationParamLists(of decl: TopLevelDecl) -> [[Parameter]] {
         switch decl {
@@ -1764,7 +1981,7 @@ public enum IRLowerer {
         case .structDecl(let sd): return sd.methods.map(\.params)
         case .objectDecl(let od): return od.methods.map(\.params)
         case .givenDecl(let gd): return gd.methods.map(\.params)
-        case .extensionDecl(let x): return x.methods.map(\.params)
+        case .implDecl(let x): return x.methods.map(\.params)
         case .traitDecl(let td): return td.signatures.filter { $0.body != nil }.map(\.params)
         case .enumDecl(let ed): return ed.methods.map(\.params)
         case .foreignDecl: return []
@@ -2656,9 +2873,24 @@ public enum IRLowerer {
         into context: inout FunctionContext
     ) throws -> IRStmt {
         let lowered = try lowerExpr(iterable, expected: nil, into: &context)
+        // 字符串按字素遍历与字典单字段遍历都收敛到数组遍历：前者走 chars，后者走 Dictionary.toArray，
+        // 单字段字典元素即 (K, V) 二元组，与 toArray 的产出序列一致。
+        var iterNode = lowered.node
+        var iterType = lowered.type
+        if case .string = lowered.type {
+            let charsType = IRType.array(element: .char)
+            iterNode = .call(function: "chars", arguments: [lowered.node], returnType: charsType)
+            iterType = charsType
+        } else if case .dict(let key, let value) = lowered.type, pattern.count == 1 {
+            let pair = IRType.tuple(labels: [nil, nil], fieldTypes: [key, value])
+            let arrayType = IRType.array(element: pair)
+            iterNode = .call(
+                function: "Dictionary.toArray", arguments: [lowered.node], returnType: arrayType)
+            iterType = arrayType
+        }
         let kind: IRForIterableKind
         let elementTypes: [IRType]
-        switch lowered.type {
+        switch iterType {
         case .array(let element):
             kind = .array
             elementTypes = [element]
@@ -2670,7 +2902,7 @@ public enum IRLowerer {
             elementTypes = [key, value]
         default:
             throw unsupported(
-                "for-in over '\(lowered.type)' (iterable must be a collection)",
+                "for-in over '\(iterType)' (iterable must be a collection)",
                 at: location
             )
         }
@@ -2705,7 +2937,7 @@ public enum IRLowerer {
         let stepStmts = try step.map { try lowerBlock($0, into: &context) }
         return .forInStmt(
             pattern: pattern, elementTypes: elementTypes, kind: kind,
-            iterable: lowered.node, body: bodyStmts, step: stepStmts
+            iterable: iterNode, body: bodyStmts, step: stepStmts
         )
     }
 
@@ -4151,8 +4383,8 @@ public enum IRLowerer {
                     type: .i32
                 )
             }
-            // 内建 len：数组/字典/集合走运行时句柄，字符串走内联 strlen 扫描。
-            // 元组的元数是其类型的静态属性，故 len(tuple) 折叠成常量。
+            // 内建 len：数组/字典/集合走运行时句柄，字符串走运行时字素计数；
+            // 遵循 Collection 的用户名义类型分派到其 `len|self` 实现方法。
             if functionName == "len" {
                 guard loweredArgs.count == 1 else {
                     throw unsupported("len expects exactly one argument", at: location)
@@ -4160,10 +4392,20 @@ public enum IRLowerer {
                 switch loweredArgs[0].type {
                 case .array, .dict, .set, .string:
                     return LoweredExpr(node: .lenCall(argument: loweredArgs[0].node), type: .i32)
-                case .tuple(_, let fieldTypes):
+                case .nominal(let typeName, _):
+                    guard let info = context.nominalTypes[typeName],
+                        info.methods.contains(where: { $0.name == "len" })
+                    else {
+                        throw unsupported(
+                            "len on '\(loweredArgs[0].type)' has no Collection len implementation",
+                            at: location)
+                    }
+                    let irName = "\(IRName.mangle("len"))__\(IRName.mangle(typeName))"
+                    context.recordCall(irName)
                     return LoweredExpr(
-                        node: .intConst(value: fieldTypes.count, type: .i32), type: .i32
-                    )
+                        node: .call(
+                            function: irName, arguments: [loweredArgs[0].node], returnType: .i32),
+                        type: .i32)
                 default:
                     throw unsupported(
                         "len on '\(loweredArgs[0].type)' is outside this grid",
@@ -5178,7 +5420,7 @@ public enum IRLowerer {
         )
     }
 
-    /// 内建接收者类型名 → `IRType`。`Array` 在扩展块里不署名元素类型 ⇒ 取 i32 占位；这个值只用于登记扩展
+    /// 内建接收者类型名 → `IRType`。`Array` 在实现块里不署名元素类型 ⇒ 取 i32 占位；这个值只用于登记实现块
     /// 方法（`lowerMethod` 需要一个 self 类型），调用点的接收者类型由实际值决定，故占位不参与语义。
     private static func builtinReceiverType(named name: String) -> IRType? {
         switch name {
@@ -5188,7 +5430,7 @@ public enum IRLowerer {
         }
     }
 
-    /// 反向映射：接收者类型 → 内建类型名（查扩展方法表用）。
+    /// 反向映射：接收者类型 → 内建类型名（查实现块方法表用）。
     private static func builtinReceiverName(of type: IRType) -> String? {
         switch type {
         case .string: return "String"
@@ -5308,11 +5550,11 @@ public enum IRLowerer {
         }
         let objectType = loweredObject.type
 
-        // 三级派发的第一级：内建类型（`String` / `Array`）的用户扩展方法排在语言内标准库（下面按名硬编码的
+        // 三级派发的第一级：内建类型（`String` / `Array`）的用户实现块方法排在语言内标准库（下面按名硬编码的
         // 分支）与宿主原生之前。缺这一支时，新增方法会落到尾部兜底报「未支持」，覆盖同名成员则直接读到
         // 内建结果 —— 用户实现被静默压过。
         if let receiverName = builtinReceiverName(of: objectType),
-            let ext = context.builtinExtensionMethods[receiverName]?[memberName]
+            let ext = context.builtinImplMethods[receiverName]?[memberName]
         {
             let loweredArgs = try arguments.map {
                 try lowerExpr($0.expression, expected: nil, into: &context)
@@ -5326,6 +5568,38 @@ public enum IRLowerer {
                 ),
                 type: ext.returnType
             )
+        }
+
+        // Collection 的必选成员 toArray：Array 留同值句柄；String 走 chars 通道；
+        // Dictionary/Set 以命名内建交给两后端按条目物化（不新增 IRExpr 节点）。
+        if arguments.isEmpty {
+            if case .array = objectType, memberName == "toArray" {
+                return loweredObject
+            }
+            if case .string = objectType, memberName == "toArray" {
+                let resultType = IRType.array(element: .char)
+                return LoweredExpr(
+                    node: .call(
+                        function: "chars", arguments: [loweredObject.node], returnType: resultType),
+                    type: resultType)
+            }
+            if case .dict(let key, let value) = objectType, memberName == "toArray" {
+                let pair = IRType.tuple(labels: [nil, nil], fieldTypes: [key, value])
+                let resultType = IRType.array(element: pair)
+                return LoweredExpr(
+                    node: .call(
+                        function: "Dictionary.toArray", arguments: [loweredObject.node],
+                        returnType: resultType),
+                    type: resultType)
+            }
+            if case .set(let element) = objectType, memberName == "toArray" {
+                let resultType = IRType.array(element: element)
+                return LoweredExpr(
+                    node: .call(
+                        function: "Set.toArray", arguments: [loweredObject.node],
+                        returnType: resultType),
+                    type: resultType)
+            }
         }
 
         // String 成员方法：upper/lower/contains/substring/split，加上 trim/index 三件套
@@ -5374,7 +5648,7 @@ public enum IRLowerer {
         }
 
         // 名义方法派发：接收者是隐式第一个实参，被调方是 mangled 的 IR 名 `方法__类型`。
-        // 该名义类型没有同名自有或扩展方法时，回退到已实现 trait 的默认体，
+        // 该名义类型没有同名自有或实现块方法时，回退到已实现 trait 的默认体，
         // 并按接收者类型特化。
         if case .nominal(let typeName, _) = objectType {
             let dispatchInfo = context.nominalTypes[typeName]
@@ -5430,7 +5704,7 @@ public enum IRLowerer {
                     type: returnType ?? .i32
                 )
             }
-            // trait 默认回退：自身与扩展方法都没命中后，沿接收者类型的 trait 列表找同名默认体。
+            // trait 默认回退：自身与实现块方法都没命中后，沿接收者类型的 trait 列表找同名默认体。
             // 体以接收者的名义类型为 self 重新降载，于是看得到接收者的字段 ——
             // 自身方法优先，其次 trait 默认，与解释器一致。
             if let traitNames = context.traitRegistry.typeTraits[typeName] {
@@ -5441,8 +5715,8 @@ public enum IRLowerer {
                         })
                     else { continue }
                     let loweredCall = try lowerTraitDefaultCall(
-                        defaultMethod, receiver: loweredObject.node, receiverType: objectType,
-                        arguments: arguments, at: location, into: &context
+                        defaultMethod, trait: trait, receiver: loweredObject.node,
+                        receiverType: objectType, arguments: arguments, at: location, into: &context
                     )
                     return loweredCall
                 }
@@ -5614,6 +5888,23 @@ public enum IRLowerer {
                 node: .call(function: "cancel", arguments: [loweredObject.node], returnType: nil),
                 type: .i32
             )
+        }
+
+        // 内置集合的 Collection 默认成员回退：isEmpty 等带体签名按具体接收者特化后调用。
+        let builtinTraitNames: [String]
+        switch objectType {
+        case .array, .string, .dict, .set: builtinTraitNames = ["Collection"]
+        default: builtinTraitNames = []
+        }
+        for traitName in builtinTraitNames {
+            guard let trait = context.traitRegistry.traits[traitName],
+                let defaultMethod = trait.signatures.first(where: {
+                    $0.name == memberName && $0.body != nil
+                })
+            else { continue }
+            return try lowerTraitDefaultCall(
+                defaultMethod, trait: trait, receiver: loweredObject.node,
+                receiverType: objectType, arguments: arguments, at: location, into: &context)
         }
 
         // `e.message()`：标准库 `[[ErrorValue]]` 的方法，按普通方法调用降载。
@@ -6140,36 +6431,94 @@ public enum IRLowerer {
 
     // MARK: - trait 默认分派
 
+    /// 默认方法特化的 IR 名后缀：名义类型用类型名，内置集合用类型名加元素类型标签，避免不同实例撞名。
+    private static func traitDefaultReceiverKey(_ type: IRType) -> String {
+        switch type {
+        case .nominal(let name, _): return name
+        case .array(let element): return "Array_" + traitDefaultReceiverKey(element)
+        case .set(let element): return "Set_" + traitDefaultReceiverKey(element)
+        case .dict(let key, let value):
+            return "Dictionary_" + traitDefaultReceiverKey(key) + "_" + traitDefaultReceiverKey(value)
+        case .string: return "String"
+        case .i32: return "I32"
+        case .i64: return "I64"
+        case .u64: return "U64"
+        case .u8: return "U8"
+        case .i8: return "I8"
+        case .f64: return "F64"
+        case .boolean: return "Bool"
+        case .char: return "Char"
+        case .tuple(_, let fields):
+            return "Tuple_" + fields.map { traitDefaultReceiverKey($0) }.joined(separator: "_")
+        default:
+            return type.describe().map { ch in
+                (ch.isLetter || ch.isNumber) ? String(ch) : "_"
+            }.joined()
+        }
+    }
+
+    /// 特征泛型形参在具体接收者上的绑定：供默认体的类型标注与 `Array<T>()` 特化。
+    private static func traitGenericSubstitution(
+        trait: TraitDecl, receiverType: IRType, context: FunctionContext
+    ) -> [String: TypeAnnotation] {
+        guard trait.genericParams.count == 1 else { return [:] }
+        let paramName = trait.genericParams[0].name
+        let loc = SourceLocation(line: 0, column: 0, fileName: "<trait>")
+        switch receiverType {
+        case .array(let element):
+            if let annotation = element.typeAnnotation { return [paramName: annotation] }
+        case .set(let element):
+            if let annotation = element.typeAnnotation { return [paramName: annotation] }
+        case .string:
+            return [paramName: .simple(name: "Char", location: loc)]
+        case .dict(let key, let value):
+            if let keyAnnotation = key.typeAnnotation, let valueAnnotation = value.typeAnnotation {
+                return [paramName: .tuple(labels: [], elements: [keyAnnotation, valueAnnotation], location: loc)]
+            }
+        case .nominal(let typeName, _):
+            if let info = context.nominalTypes[typeName],
+                let method = info.methods.first(where: { $0.name == "toArray" }),
+                let ret = method.returnTypes.first,
+                case .generic(let head, let args, _) = ret, head == "Array",
+                let element = args.first
+            {
+                return [paramName: element]
+            }
+        default:
+            break
+        }
+        return [:]
+    }
+
     /// 经已实现的 trait 默认体降载成员调用：体按接收者类型特化成名为 `方法__类型` 的方法
     /// （self = 接收者），排进 `pendingTraitDefaults` 待模块发射，
     /// 调用点以接收者作隐式第一个实参调用它。
     private static func lowerTraitDefaultCall(
         _ defaultMethod: FuncDecl,
+        trait: TraitDecl,
         receiver: IRExpr,
         receiverType: IRType,
         arguments: [CallArgument],
         at location: SourceLocation,
         into context: inout FunctionContext
     ) throws -> LoweredExpr {
-        guard case .nominal(let typeName, _) = receiverType else {
-            throw unsupported(
-                "trait default dispatch requires a nominal receiver, got '\(receiverType)'",
-                at: location
-            )
-        }
+        let substitution = traitGenericSubstitution(
+            trait: trait, receiverType: receiverType, context: context)
+        let method = substitution.isEmpty ? defaultMethod : substituting(defaultMethod, substitution)
+        let typeName = traitDefaultReceiverKey(receiverType)
         let bodyParams =
-            defaultMethod.params.first?.name == "self"
-            ? Array(defaultMethod.params.dropFirst()) : defaultMethod.params
+            method.params.first?.name == "self"
+            ? Array(method.params.dropFirst()) : method.params
         guard arguments.count == bodyParams.count else {
             throw unsupported(
-                "trait default '\(defaultMethod.name)' expects \(bodyParams.count) arguments, got \(arguments.count)",
+                "trait default '\(method.name)' expects \(bodyParams.count) arguments, got \(arguments.count)",
                 at: location
             )
         }
-        let returnType = try defaultMethod.returnTypes.first.map { annotation -> IRType in
+        let returnType = try method.returnTypes.first.map { annotation -> IRType in
             guard let type = resolveAnnotationType(annotation, userTypes: context.userTypes) else {
                 throw unsupported(
-                    "return type of trait default '\(defaultMethod.name)' is not resolvable",
+                    "return type of trait default '\(method.name)' is not resolvable",
                     at: location
                 )
             }
@@ -6181,7 +6530,7 @@ public enum IRLowerer {
                 let paramType = resolveAnnotationType(annotation, userTypes: context.userTypes)
             else {
                 throw unsupported(
-                    "parameter '\(bodyParams[index].name)' of trait default '\(defaultMethod.name)' lacks a resolvable type",
+                    "parameter '\(bodyParams[index].name)' of trait default '\(method.name)' lacks a resolvable type",
                     at: location
                 )
             }
@@ -6189,12 +6538,12 @@ public enum IRLowerer {
             try requireAssignable(loweredArg.type, to: paramType, at: location)
             loweredArgs.append(loweredArg)
         }
-        // 为这个接收者类型特化默认体（与 lowerMethod 同形：self = 接收者名义类型 + 声明的参数）。
+        // 为这个接收者类型特化默认体（与 lowerMethod 同形：self = 接收者类型 + 声明的参数）。
         // 按 IR 名去重，重复的调用点共用一份函数。
-        let irName = "\(IRName.mangle(defaultMethod.name))__\(IRName.mangle(typeName))"
+        let irName = "\(IRName.mangle(method.name))__\(IRName.mangle(typeName))"
         context.traitDefaultsCollector.add(
             try lowerMethod(
-                defaultMethod, typeName: typeName, selfType: receiverType,
+                method, typeName: typeName, selfType: receiverType,
                 typeInference: context.typeInference, moduleSignatures: context.moduleSignatures,
                 nominalTypes: context.nominalTypes, userTypes: context.userTypes,
                 enums: context.enums, genericFuncTemplates: context.genericFuncTemplates,
@@ -6252,7 +6601,7 @@ public enum IRLowerer {
     }
 
     /// 声明绑定的顶层名字，供 import 合并做重名检查。不绑定名字的声明（import、export）返回 nil；
-    /// 扩展挂到别处已命名的类型上。
+    /// 实现块挂到别处已命名的类型上。
     private static func topLevelName(of decl: TopLevelDecl) -> String? {
         switch decl {
         case .funcDecl(let funcDecl): return funcDecl.name
@@ -6262,7 +6611,7 @@ public enum IRLowerer {
         case .enumDecl(let enumDecl): return enumDecl.name
         case .traitDecl(let traitDecl): return traitDecl.name
         case .foreignDecl(let foreignDecl): return foreignDecl.name
-        case .extensionDecl(let extensionDecl): return extensionDecl.targetType
+        case .implDecl(let implDecl): return implDecl.targetType
         case .varDecl(let statement), .statement(let statement):
             if case .varDecl(let name, _, _, _, _) = statement { return name }
             return nil
@@ -6777,10 +7126,10 @@ private struct FunctionContext {
     /// 在派发点特化的 trait 默认体（IR 名 `方法__类型`），收集在此供模块发射。
     /// 引用类型，故嵌套 FunctionContext 里的追加能传到 `lower()`。
     let traitDefaultsCollector: IRLowerer.TraitDefaultCollector
-    /// 三级派发的第一级：内建类型（`String` / `Array`）的**用户扩展方法**。
+    /// 三级派发的第一级：内建类型（`String` / `Array`）的**用户实现块方法**。
     /// 接收者类型名 → 方法名 → （降载后的 IR 函数名, 返回类型）。由模块级预扫描填
-    /// （见 `lower(module:)` 的扩展块分支）；空表即「本模块没有内建扩展」。
-    var builtinExtensionMethods: [String: [String: (irName: String, returnType: IRType)]] = [:]
+    /// （见 `lower(module:)` 的实现块分支）；空表即「本模块没有内建实现块」。
+    var builtinImplMethods: [String: [String: (irName: String, returnType: IRType)]] = [:]
     /// 尾表达式位：值返回的体，最后一句若是普通表达式语句，那一句的值就是返回值。
     /// 只由 `lowerBlock` 为末句置位、被 `.exprStmt` 那一支消费；别处读到 nil 即「不是尾位」。
     /// 取用后立刻清空，故嵌套语句里的表达式不会误继承这个位置。
@@ -6867,7 +7216,7 @@ private struct FunctionContext {
         closureIds: [String: Int] = [:],
         traitRegistry: IRLowerer.TraitRegistry = IRLowerer.TraitRegistry(traits: [:], typeTraits: [:]),
         traitDefaultsCollector: IRLowerer.TraitDefaultCollector = IRLowerer.TraitDefaultCollector(),
-        builtinExtensionMethods: [String: [String: (irName: String, returnType: IRType)]] = [:],
+        builtinImplMethods: [String: [String: (irName: String, returnType: IRType)]] = [:],
         isAsync: Bool = false
     ) {
         self.functionName = functionName
@@ -6883,7 +7232,7 @@ private struct FunctionContext {
         self.closureIds = closureIds
         self.traitRegistry = traitRegistry
         self.traitDefaultsCollector = traitDefaultsCollector
-        self.builtinExtensionMethods = builtinExtensionMethods
+        self.builtinImplMethods = builtinImplMethods
         self.isAsync = isAsync
     }
 

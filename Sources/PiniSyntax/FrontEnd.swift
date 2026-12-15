@@ -15,7 +15,7 @@ public enum FrontEnd {
         try UnrollExpander.expand(ConstantFolder.foldConstants(in: module))
     }
 
-    /// 让位主张：用户占用的顶层名与扩展方法键。装配方按整包算出，多文件包里因此跨文件同效。
+    /// 让位主张：用户占用的顶层名与实现块方法键。装配方按整包算出，多文件包里因此跨文件同效。
     public struct StdlibClaims: Sendable {
         public let names: Set<String>
         public let methods: Set<String>
@@ -26,7 +26,7 @@ public enum FrontEnd {
         }
     }
 
-    /// 整包主张：逐单元扫顶层声明与扩展方法；只喂一个单元时即单文件语义。
+    /// 整包主张：逐单元扫顶层声明与实现块方法；只喂一个单元时即单文件语义。
     public static func claims(in modules: [Module]) -> StdlibClaims {
         var names = Set<String>()
         var methods = Set<String>()
@@ -36,7 +36,7 @@ public enum FrontEnd {
                     names.insert(name)
                     continue
                 }
-                guard case .extensionDecl(let ext) = decl else { continue }
+                guard case .implDecl(let ext) = decl else { continue }
                 for method in ext.methods {
                     methods.insert(methodKey(target: ext.targetType, name: method.name))
                 }
@@ -46,7 +46,7 @@ public enum FrontEnd {
     }
 
     /// 装配：标准库并入模块并排在用户声明之前；主张里的同名项把标准库那份摘掉，同名只留一份。
-    /// 摘而不只靠「后声明者覆盖」：扩展方法按 `名__类型` 出符号，两份同名会在 LLVM 通道重定义。
+    /// 摘而不只靠「后声明者覆盖」：实现块方法按 `名__类型` 出符号，两份同名会在 LLVM 通道重定义。
     /// 幂等，且不属于 `passes`：语法与后端测试拿的是给定片段，不是完整程序。
     public static func assemble(module: Module) -> Module {
         assemble(module: module, claims: claims(in: [module]))
@@ -64,7 +64,7 @@ public enum FrontEnd {
                 if !claims.names.contains(name) { declarations.append(decl) }
                 continue
             }
-            guard case .extensionDecl(let ext) = decl else {
+            guard case .implDecl(let ext) = decl else {
                 declarations.append(decl)
                 continue
             }
@@ -73,8 +73,8 @@ public enum FrontEnd {
             }
             guard !kept.isEmpty else { continue }
             declarations.append(
-                .extensionDecl(
-                    ExtensionDecl(
+                .implDecl(
+                    ImplDecl(
                         kind: ext.kind, targetType: ext.targetType, genericParams: ext.genericParams,
                         targetTypeAnnotation: ext.targetTypeAnnotation, methods: kept, location: ext.location)))
         }
@@ -87,7 +87,7 @@ public enum FrontEnd {
         )
     }
 
-    /// 顶层声明的名字；扩展块、foreign 块与语句没有可被用户占用的名字，返回 nil。
+    /// 顶层声明的名字；实现块、foreign 块与语句没有可被用户占用的名字，返回 nil。
     private static func topLevelName(of decl: TopLevelDecl) -> String? {
         switch decl {
         case .funcDecl(let value): return value.name
@@ -96,14 +96,14 @@ public enum FrontEnd {
         case .enumDecl(let value): return value.name
         case .givenDecl(let value): return value.name
         case .traitDecl(let value): return value.name
-        case .extensionDecl, .foreignDecl, .varDecl, .statement, .importDecl, .exportDecl: return nil
+        case .implDecl, .foreignDecl, .varDecl, .statement, .importDecl, .exportDecl: return nil
         }
     }
 
-    /// 模块是否已含标准库声明。标准库恒含至少一个扩展块，故按扩展块的位置判定。
+    /// 模块是否已含标准库声明。标准库恒含至少一个实现块，故按实现块的位置判定。
     private static func containsStdlibDeclaration(_ module: Module) -> Bool {
         for decl in module.declarations {
-            guard case .extensionDecl(let ext) = decl else { continue }
+            guard case .implDecl(let ext) = decl else { continue }
             if ext.location.fileName == stdlibFileName { return true }
         }
         return false

@@ -151,6 +151,13 @@
 - `pini_exe_dir` 返回可执行文件所在目录，供工具链定位随行的标准库与运行时库；与程序基准无关。
 - 返回值是**借用**指针、活到进程结束，调用方不释放；取不到答空串。
 
+### 3.12 切片
+
+- `pini_array_slice(handle, hasStart, start, hasEnd, end) -> handle` 从数组句柄创建切片视图：共享底层存储并记录活跃区间；`hasStart=false` / `hasEnd=false` 表示开放边界，负界按尾部计数、两端夹紧，空区间得独立空视图且不引用源存储。
+- 视图不复制元素、不 retain 单个元素箱；写入路径（`get` / `set` / `append` / `ensure_unique_at` 等）先按活跃区间分离再修改。
+- `pini_slice_to_array(handle) -> handle` 把切片活跃区间复制到从 0 起下标的新数组句柄。
+- 数组与切片共用同族句柄布局与元素聚合钩子：`len` 读活跃区间长度，释放按整段存储归还元素。
+
 ## 4. 零调用点登记
 
 以下符号没有内建发射点：多数是零调用点，`pini_exe_dir` 只经外部块调用。

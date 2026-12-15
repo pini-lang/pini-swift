@@ -9,7 +9,7 @@
 名字: String = "旺财"
 实现: 可描述
 
-((狗))
+[[狗]]
 描述|self() -> (String,):
     return self.名字
 

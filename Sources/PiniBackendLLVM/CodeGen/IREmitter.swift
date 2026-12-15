@@ -2671,6 +2671,15 @@ public final class IREmitter {
                     receiver: args[0], elementType: fields[1], resultType: resultType)
             }
 
+            if function == "Dictionary.toArray", args.count == 1, let resultType = returnType {
+                defer { releaseOperand(arguments[0], args[0]) }
+                return emitDictionaryToArray(receiver: args[0], resultType: resultType)
+            }
+            if function == "Set.toArray", args.count == 1, let resultType = returnType {
+                defer { releaseOperand(arguments[0], args[0]) }
+                return emitSetToArray(receiver: args[0], resultType: resultType)
+            }
+
             // `joinWithin(future, ms)` 是三槽 join 的带时限形态：超时归约为取消在运行时做，
             // 调用点只多传一个毫秒值。
             if function == "joinWithin", args.count == 2 {
@@ -4621,6 +4630,133 @@ public final class IREmitter {
         bodyIR += builder.fmtStore(value: kNext, type: "i32", ptr: kSlot) + "\n"
         bodyIR += builder.fmtBr(labelName: condLabel) + "\n"
 
+        bodyIR += "\(endLabel):\n"
+        let result = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: result, type: "%pini_array*", ptr: handleSlot) + "\n"
+        return IRValue(llvmType: "%pini_array*", ssaName: result)
+    }
+
+    /// `Dictionary.toArray()`：按条目序建立 `Array<(K, V)>`，键值各取一份份额装进元组聚合。
+    private func emitDictionaryToArray(receiver: IRValue, resultType: IRType) -> IRValue {
+        guard case .array(let elementType) = resultType,
+            case .tuple(_, let fields) = elementType, fields.count == 2
+        else {
+            fatalError("IREmitter: Dictionary.toArray result must be Array<(K, V)> (IRLowerer guarantees)")
+        }
+        let keyType = fields[0]
+        let valueType = fields[1]
+        let (tupleSpelling, width, elemTag) = arrayElementABI(elementType, allowAggregate: true)
+        let raw = receiver.ssaName
+        let count = builder.freshTemp()
+        bodyIR += " \(count) = call i32 @pini_dict_len(ptr \(raw))\n"
+        let create = builder.freshTemp()
+        bodyIR += " \(create) = call ptr @pini_array_create(i32 \(count))\n"
+        emitAggregateElementHooks(create, elementType: elementType)
+        let handleSlot = builder.freshTemp()
+        entryAlloca(name: handleSlot, type: "%pini_array*")
+        bodyIR += builder.fmtStore(value: create, type: "%pini_array*", ptr: handleSlot) + "\n"
+        let indexSlot = builder.freshTemp()
+        entryAlloca(name: indexSlot, type: "i32")
+        bodyIR += builder.fmtStore(value: "0", type: "i32", ptr: indexSlot) + "\n"
+        let id = builder.freshLabel()
+        let condLabel = "dict.toarray.cond.\(id)"
+        let bodyLabel = "dict.toarray.body.\(id)"
+        let incLabel = "dict.toarray.inc.\(id)"
+        let endLabel = "dict.toarray.end.\(id)"
+        bodyIR += builder.fmtBr(labelName: condLabel) + "\n"
+        bodyIR += "\(condLabel):\n"
+        let index = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: index, type: "i32", ptr: indexSlot) + "\n"
+        let inBounds = builder.freshTemp()
+        bodyIR += " \(inBounds) = icmp slt i32 \(index), \(count)\n"
+        bodyIR += builder.fmtCondBr(cond: inBounds, thenLabelName: bodyLabel, elseLabelName: endLabel) + "\n"
+        bodyIR += "\(bodyLabel):\n"
+        let current = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: current, type: "%pini_array*", ptr: handleSlot) + "\n"
+        let keyBox = builder.freshTemp()
+        bodyIR += " \(keyBox) = call ptr @pini_dict_key_at(ptr \(raw), i32 \(index))\n"
+        let valueBox = builder.freshTemp()
+        bodyIR += " \(valueBox) = call ptr @pini_dict_val_at(ptr \(raw), i32 \(index))\n"
+        let keyValue = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: keyValue, type: keyType.llvmSpelling, ptr: keyBox) + "\n"
+        let valueValue = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: valueValue, type: valueType.llvmSpelling, ptr: valueBox) + "\n"
+        let first = builder.freshTemp()
+        bodyIR += " \(first) = insertvalue \(tupleSpelling) undef, \(keyType.llvmSpelling) \(keyValue), 0\n"
+        let packed = builder.freshTemp()
+        bodyIR += " \(packed) = insertvalue \(tupleSpelling) \(first), \(valueType.llvmSpelling) \(valueValue), 1\n"
+        let boxPtr = builder.freshTemp()
+        entryAlloca(name: boxPtr, type: tupleSpelling)
+        bodyIR += builder.fmtStore(value: packed, type: tupleSpelling, ptr: boxPtr) + "\n"
+        if elementType.holdsAShare {
+            let hooks = ensureAggregateHooks(for: elementType)
+            bodyIR += " call void @\(hooks.retain)(ptr \(boxPtr))\n"
+        }
+        let newRaw = builder.freshTemp()
+        bodyIR += " \(newRaw) = call ptr @pini_array_set(ptr \(current), i32 \(index), ptr \(boxPtr), i32 \(width), i32 \(elemTag))\n"
+        bodyIR += builder.fmtStore(value: newRaw, type: "%pini_array*", ptr: handleSlot) + "\n"
+        bodyIR += builder.fmtBr(labelName: incLabel) + "\n"
+        bodyIR += "\(incLabel):\n"
+        let nextIndex = builder.freshTemp()
+        bodyIR += " \(nextIndex) = add i32 \(index), 1\n"
+        bodyIR += builder.fmtStore(value: nextIndex, type: "i32", ptr: indexSlot) + "\n"
+        bodyIR += builder.fmtBr(labelName: condLabel) + "\n"
+        bodyIR += "\(endLabel):\n"
+        let result = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: result, type: "%pini_array*", ptr: handleSlot) + "\n"
+        return IRValue(llvmType: "%pini_array*", ssaName: result)
+    }
+
+    /// `Set.toArray()`：按集合遍历序把元素搬进 `Array<T>`；计数元素逐份留。
+    private func emitSetToArray(receiver: IRValue, resultType: IRType) -> IRValue {
+        guard case .array(let elementType) = resultType else {
+            fatalError("IREmitter: Set.toArray result must be an Array (IRLowerer guarantees)")
+        }
+        let (_, width, elemTag) = arrayElementABI(elementType, allowAggregate: true)
+        let raw = receiver.ssaName
+        let count = builder.freshTemp()
+        bodyIR += " \(count) = call i32 @pini_set_len(ptr \(raw))\n"
+        let create = builder.freshTemp()
+        bodyIR += " \(create) = call ptr @pini_array_create(i32 \(count))\n"
+        emitAggregateElementHooks(create, elementType: elementType)
+        let handleSlot = builder.freshTemp()
+        entryAlloca(name: handleSlot, type: "%pini_array*")
+        bodyIR += builder.fmtStore(value: create, type: "%pini_array*", ptr: handleSlot) + "\n"
+        let indexSlot = builder.freshTemp()
+        entryAlloca(name: indexSlot, type: "i32")
+        bodyIR += builder.fmtStore(value: "0", type: "i32", ptr: indexSlot) + "\n"
+        let id = builder.freshLabel()
+        let condLabel = "set.toarray.cond.\(id)"
+        let bodyLabel = "set.toarray.body.\(id)"
+        let incLabel = "set.toarray.inc.\(id)"
+        let endLabel = "set.toarray.end.\(id)"
+        bodyIR += builder.fmtBr(labelName: condLabel) + "\n"
+        bodyIR += "\(condLabel):\n"
+        let index = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: index, type: "i32", ptr: indexSlot) + "\n"
+        let inBounds = builder.freshTemp()
+        bodyIR += " \(inBounds) = icmp slt i32 \(index), \(count)\n"
+        bodyIR += builder.fmtCondBr(cond: inBounds, thenLabelName: bodyLabel, elseLabelName: endLabel) + "\n"
+        bodyIR += "\(bodyLabel):\n"
+        let current = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: current, type: "%pini_array*", ptr: handleSlot) + "\n"
+        let elementBox = builder.freshTemp()
+        bodyIR += " \(elementBox) = call ptr @pini_set_at(ptr \(raw), i32 \(index))\n"
+        if let family = boxFamily(of: elementType) {
+            emitElementRetain(boxPtr: elementBox, elementType: elementType, family: family)
+        } else if case .aggregate = elementType.shareClass, elementType.holdsAShare {
+            let hooks = ensureAggregateHooks(for: elementType)
+            bodyIR += " call void @\(hooks.retain)(ptr \(elementBox))\n"
+        }
+        let newRaw = builder.freshTemp()
+        bodyIR += " \(newRaw) = call ptr @pini_array_set(ptr \(current), i32 \(index), ptr \(elementBox), i32 \(width), i32 \(elemTag))\n"
+        bodyIR += builder.fmtStore(value: newRaw, type: "%pini_array*", ptr: handleSlot) + "\n"
+        bodyIR += builder.fmtBr(labelName: incLabel) + "\n"
+        bodyIR += "\(incLabel):\n"
+        let nextIndex = builder.freshTemp()
+        bodyIR += " \(nextIndex) = add i32 \(index), 1\n"
+        bodyIR += builder.fmtStore(value: nextIndex, type: "i32", ptr: indexSlot) + "\n"
+        bodyIR += builder.fmtBr(labelName: condLabel) + "\n"
         bodyIR += "\(endLabel):\n"
         let result = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: result, type: "%pini_array*", ptr: handleSlot) + "\n"

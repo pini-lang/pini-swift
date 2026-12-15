@@ -29,7 +29,7 @@ suggestion = "materializing it requires itself, so `pini run` will crash; break 
 
 [E7-004]
 message = "type '{typeName}' declares no error code; {code} was assigned automatically"
-suggestion = "that code is not stable across versions; write `码() -> (I32,)` in an extension block to pin it"
+suggestion = "that code is not stable across versions; write `码() -> (I32,)` in an impl block to pin it"
 
 [E7-005]
 message = "error code {code} belongs to both '{first}' and {others}"
@@ -318,7 +318,7 @@ message = "unsupported feature '{feature}'"
 [E6-005]
 message = "type mismatch: expected '{expected}', got '{got}'"
 [E6-006]
-message = "unresolvable extension target '{feature}'"
+message = "unresolvable impl target '{feature}'"
 [E6-007]
 message = "no default instance available for '{feature}'"
 
@@ -376,11 +376,11 @@ message = "package '{name}' has no public name '{detail}'"
 suggestion = "a cross-package reference can only name an export of the target package; check the spelling or export it"
 
 [E4-048]
-message = "extension block `{block}` takes only the target its form admits: `(( ))` structs, `{{ }}` objects, `<< >>` traits"
-suggestion = "use the universal form `[[name]]` for every other target kind"
+message = "impl block `{block}` takes only the target its form admits: `(( ))` structs, `{{ }}` objects, `<< >>` traits"
+suggestion = "use the universal impl block `[[name]]` for every other target kind; trait conformance methods belong in `[[type]]`"
 
 [E4-049]
-message = "extension target '{targetType}' is not a trait: member '{methodName}' has no body"
+message = "impl block target '{targetType}' is not a trait: member '{methodName}' has no body"
 suggestion = "an abstract signature is only valid on a trait target; give the member a body, or point the block at a trait"
 
 

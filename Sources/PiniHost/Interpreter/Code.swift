@@ -140,6 +140,10 @@ enum Instruction {
     case stringTrim(slot: Int, source: Int, fromLeft: Bool)
     /// 字符串数组拼接：元素逐个接分隔符。
     case arrayJoin(slot: Int, receiver: Int, separator: Int)
+    /// 按字素切分字符串成 Char 数组。
+    case stringChars(slot: Int, source: Int)
+    /// 字典/集合物化成数组：字典每项是 (键, 值) 二元组。
+    case containerToArray(slot: Int, receiver: Int, isDict: Bool)
     /// 首字节落在 ASCII [0-9]。
     case asciiDigit(slot: Int, source: Int)
     /// 插值：各段连续落在 base..<base+count，按展示形态拼接。
@@ -1270,6 +1274,24 @@ private final class Emitter {
 
         case .call(let name, let arguments, _):
             if indices[name] == nil, emitArrayMember(name, arguments, into: target) { return }
+            if indices[name] == nil, name == "chars", arguments.count == 1 {
+                let temp = takeTemps(1)
+                emitExpr(arguments[0], target: temp)
+                append(.stringChars(slot: target, source: temp))
+                releaseTemps(to: temp)
+                return
+            }
+            if indices[name] == nil,
+                (name == "Dictionary.toArray" || name == "Set.toArray"), arguments.count == 1
+            {
+                let temp = takeTemps(1)
+                emitExpr(arguments[0], target: temp)
+                append(
+                    .containerToArray(
+                        slot: target, receiver: temp, isDict: name == "Dictionary.toArray"))
+                releaseTemps(to: temp)
+                return
+            }
             // 声明过的外来符号优先于同名内建：声明是显式的，垫片只是省一次动态查找。
             if indices[name] == nil, foreignNames.contains(name) {
                 let base = takeTemps(arguments.count)
