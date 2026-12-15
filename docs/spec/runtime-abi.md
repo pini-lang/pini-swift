@@ -23,7 +23,7 @@
 
 ### 0.3 量具口径
 
-**153 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
+**151 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
 两者相差 2：正文有两处注释提到 `@_cdecl` 却不导出符号。数出来差 1 或 2 时，先分清数的是哪一个。
 器械是 `tools/runtime-abi-check.py`。
 
@@ -34,11 +34,11 @@
 - 集合、并发、LazyRef、FFI 共用同一个运行时段，不另设独立 shim。
 - 新增符号同批登记本件，等式「清单数 = 导出数」是它唯一的自检方式。
 
-## 2. 符号清单（153 个）
+## 2. 符号清单（151 个）
 
 | 族 | 符号 | 数 |
 |---|---|---|
-| 数组 | `pini_array_append` `pini_array_create` `pini_array_destroy` `pini_array_ensure_unique_at` `pini_array_get` `pini_array_len` `pini_array_set` `pini_array_set_element_hooks` `pini_array_slice` `pini_slice_to_array` | 10 |
+| 数组 | `pini_array_append` `pini_array_create` `pini_array_destroy` `pini_array_ensure_unique_at` `pini_array_get` `pini_array_len` `pini_array_set` `pini_array_set_element_hooks` | 8 |
 | 字典 | `pini_dict_contains` `pini_dict_create` `pini_dict_destroy` `pini_dict_ensure_unique_at` `pini_dict_get` `pini_dict_key_at` `pini_dict_len` `pini_dict_set` `pini_dict_val_at` | 9 |
 | 集合 | `pini_set_add` `pini_set_at` `pini_set_create` `pini_set_destroy` `pini_set_len` | 5 |
 | 句柄 / COW | `pini_handle_ensure_unique` `pini_handle_release` `pini_handle_retain` `pini_handle_shares` | 4 |
@@ -64,7 +64,7 @@
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
 | 错误载荷 | `pini_error_code` `pini_error_lookup` `pini_error_message` | 3 |
-| **合计** | | **153** |
+| **合计** | | **151** |
 
 ## 3. 语义约束
 
@@ -175,8 +175,8 @@
 | `pini_exe_dir` | 1 | 自举工具链经外部块调用（hostproc）；不进内建清单，发射器不按内建产出 |
 | `pini_error_code` | 1 | 导出桩已按静态错误类型在边界算码；该符号保留给 C 侧与工具面 |
 
-本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 104 条，本表列出其余 49 条，
-两者合计即第 2 节的 153。互补关系由 `tools/builtin-inventory-check.py` 校验。
+本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 102 条，本表列出其余 49 条，
+两者合计即第 2 节的 151。互补关系由 `tools/builtin-inventory-check.py` 校验。
 
 ## 5. 维护条款
 
