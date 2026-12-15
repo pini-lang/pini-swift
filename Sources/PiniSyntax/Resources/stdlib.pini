@@ -1,6 +1,6 @@
 ; 语言内标准库：前端装配期并入每个模块，不需要 import；用户写同名项时那份生效，本文件对应项不参与本次编译。
 ; 注意  成员形态只收宿主原生尚未提供的；与原生同名的条目会经 body-first 通道压过原生实现，不写在这里。
-; 函数形态收需要元素类型参数的算法，首参是容器；调用点须写显式类型实参。
+; 函数形态保留需要多个类型形参、双容器形参或返回切片的算法；调用点须写显式类型实参。
 
 ; 复杂度记法：n 为接收者字素数，m 为串参数字素数，w 为宽度，t 为次数。
 ; 计时口径取 LLVM 运行时段：len 读缓存头 O(1)；slice 整串解码重扫 O(n)；自赋值拼接按片长摊还。
@@ -206,32 +206,272 @@ truncate|self(_width: I32,) -> (String,):
         return self
     return self.slice(0, _width)
 
-; 容器算法：泛型自由函数，首参是容器，调用点须写显式类型实参（`map<I32>(...)`）。
-; 注意  不提供同名成员：实现块写不出泛型成员，两套入口会让调用点无从选择。
+; 容器算法：Collection 的 19 个成员默认实现与保留的 7 个泛型自由函数。
+; 默认成员写在 `<<Collection<T>>>` 特征实现块，体只经 toArray、len、for-in 与 Array<T>() 操作。
+; 自由函数保留方法级泛型、双容器形参与切片返回三类卡点，调用点仍写显式类型实参。
 
-; 复杂度记法：n、m 为入参长度，k 为结果长度，t 为次数；元素读写与比较按 O(1)、回调按 O(1) 计。
-; 计时口径取 LLVM 运行时段：len 与下标 O(1)；slice 复制结果段 O(k)；自赋值追加倍增摊还 O(1)。
-
-; 映射：元素类型不变——空 `Array<U>` 在当前语言里构造不出，故不做跨类型映射。
-; 复杂度 O(n)：逐元素一次回调与一次摊还 O(1) 追加；回调本身按 O(1) 计。
-map|func<T>(arr: Array<T>, f: (T,) -> (T,),) -> (Array<T>,):
+; 复杂度记法：n = len(self) 或入参数组长度，k 为结果长度，t 为次数；元素读写与比较按 O(1)、回调按 O(1) 计。
+; 成员体先 toArray 物化：Array 共享句柄 O(1)，Slice、字典、集合与字串复制 O(n)；
+; 切片自由函数返回共享视图 O(1)，物化走 toArray O(k)；连续追加按倍增摊还 O(1)。
+<<Collection<T>>>
+; 映射：元素类型不变，空集合得空数组；回调按遍历序逐元素调用一次。
+; 复杂度 O(n)：toArray 物化 O(n)，逐元素一次回调与摊还 O(1) 追加。
+map|self(_f: (T,) -> (T,),) -> (Array<T>,):
+    let items = self.toArray()
     var out = Array<T>()
-    var i = 0
-    while i < len(arr):
-        out = out.append(f(arr[i]))
+    for (x,) in items:
+        out = out.append(_f(x))
+    return out
+
+; 筛选：保持遍历序，谓词为真才保留；空集合得空数组。
+; 复杂度 O(n)：toArray 物化 O(n)，命中时摊还 O(1) 追加。
+filter|self(_keep: (T,) -> (Bool,),) -> (Array<T>,):
+    let items = self.toArray()
+    var out = Array<T>()
+    for (x,) in items:
+        if _keep(x):
+            out = out.append(x)
+    return out
+
+; 遍历：只按序读一遍，返回值是空元组；副作用全在回调里。
+; 复杂度 O(n)：toArray 物化 O(n)，逐元素一次回调。
+forEach|self(_visit: (T,) -> (),) -> ():
+    let items = self.toArray()
+    for (x,) in items:
+        _visit(x)
+    return
+
+; 逆序：产出副本，接收者不动；空集合得空数组。
+; 复杂度 O(n)：toArray 物化 O(n)，逆序逐元素摊还 O(1) 追加。
+reverse|self() -> (Array<T>,):
+    let items = self.toArray()
+    var out = Array<T>()
+    var i = len(items) - 1
+    while i >= 0:
+        out = out.append(items[i])
+        i = i - 1
+    return out
+
+; 整份重复：次数非正得空数组，逐次追加整份；接收者不动。
+; 复杂度 O(t·n)：toArray 物化 O(n)，逐次追加整份共 t·n 次摊还 O(1)。
+repeatElements|self(_times: I32,) -> (Array<T>,):
+    let items = self.toArray()
+    var out = Array<T>()
+    var k = 0
+    while k < _times:
+        for (x,) in items:
+            out = out.append(x)
+        k = k + 1
+    return out
+
+; 轮转：把前 n 个移到末尾，n 按长度取模；空集合得空数组。
+; 复杂度 O(n)：toArray 物化 O(n)，两段各追加一次共 n 次摊还 O(1)。
+rotate|self(_n: I32,) -> (Array<T>,):
+    let items = self.toArray()
+    var count = len(items)
+    if count == 0:
+        return Array<T>()
+    var shift = _n % count
+    if shift < 0:
+        shift = shift + count
+    var out = Array<T>()
+    var i = shift
+    while i < count:
+        out = out.append(items[i])
+        i = i + 1
+    i = 0
+    while i < shift:
+        out = out.append(items[i])
         i = i + 1
     return out
 
-; 筛选：保持原序，谓词为真才保留；空数组得空数组。
-; 复杂度 O(n)：逐元素判谓词，命中时摊还 O(1) 追加；谓词按 O(1) 计。
-filter|func<T>(arr: Array<T>, keep: (T,) -> (Bool,),) -> (Array<T>,):
+; 插位：下标夹紧到两端，在该位之前插入；接收者不动。
+; 复杂度 O(n)：toArray 物化 O(n)，原元素逐个复制并插入一个共 n + 1 次摊还追加。
+insertAt|self(_index: I32, _value: T,) -> (Array<T>,):
+    let items = self.toArray()
+    var count = len(items)
+    var at = _index
+    if at < 0:
+        at = 0
+    if at > count:
+        at = count
     var out = Array<T>()
     var i = 0
-    while i < len(arr):
-        if keep(arr[i]):
-            out = out.append(arr[i])
+    while i < at:
+        out = out.append(items[i])
+        i = i + 1
+    out = out.append(_value)
+    while i < count:
+        out = out.append(items[i])
         i = i + 1
     return out
+
+; 删位：下标越界原样返回；否则跳过该位复制一份，接收者不动。
+; 复杂度 O(n)：toArray 物化 O(n)，越界复制整份，否则复制 n - 1 个元素。
+removeAt|self(_index: I32,) -> (Array<T>,):
+    let items = self.toArray()
+    var count = len(items)
+    if _index < 0:
+        return items
+    if _index >= count:
+        return items
+    var out = Array<T>()
+    var i = 0
+    while i < count:
+        if i != _index:
+            out = out.append(items[i])
+        i = i + 1
+    return out
+
+; 存在判定：谓词首次为真即真；空集合得假。
+; 复杂度 O(n)：toArray 物化 O(n)，最坏扫描全表，命中即停。
+any|self(_pred: (T,) -> (Bool,),) -> (Bool,):
+    let items = self.toArray()
+    var i = 0
+    while i < len(items):
+        if _pred(items[i]):
+            return true
+        i = i + 1
+    return false
+
+; 全称判定：谓词首次为假即假；空集合得真。
+; 复杂度 O(n)：toArray 物化 O(n)，最坏扫描全表，首次假即停。
+all|self(_pred: (T,) -> (Bool,),) -> (Bool,):
+    let items = self.toArray()
+    var i = 0
+    while i < len(items):
+        if _pred(items[i]):
+            i = i + 1
+        else:
+            return false
+    return true
+
+; 条件计数：逐元素读谓词，只累加真值；空集合得零。
+; 复杂度 O(n)：toArray 物化 O(n)，逐元素判谓词并计数。
+countWhere|self(_pred: (T,) -> (Bool,),) -> (I32,):
+    let items = self.toArray()
+    var total = 0
+    var i = 0
+    while i < len(items):
+        if _pred(items[i]):
+            total = total + 1
+        i = i + 1
+    return total
+
+; 首命中下标：谓词为真即返集合下标；缺席答 -1，与 indexOf 同口径。
+; 复杂度 O(n)：toArray 物化 O(n)，最坏扫描全表，命中即返。
+findIndex|self(_pred: (T,) -> (Bool,),) -> (I32,):
+    let items = self.toArray()
+    var i = 0
+    while i < len(items):
+        if _pred(items[i]):
+            return i
+        i = i + 1
+    return -1
+
+; 成员判定：按 T 的相等逐元素比对；空集合得假。
+; 复杂度 O(n)：toArray 物化 O(n)，逐元素相等比较，命中即停。
+containsElement|self(_target: T,) -> (Bool,):
+    let items = self.toArray()
+    var i = 0
+    while i < len(items):
+        if items[i] == _target:
+            return true
+        i = i + 1
+    return false
+
+; 成员下标：首次相等即返集合下标；缺席答 -1，与 indexOf 同口径。
+; 复杂度 O(n)：toArray 物化 O(n)，逐元素相等比较，命中即返。
+indexOfElement|self(_target: T,) -> (I32,):
+    let items = self.toArray()
+    var i = 0
+    while i < len(items):
+        if items[i] == _target:
+            return i
+        i = i + 1
+    return -1
+
+; 去重：只保留首次出现的元素，维持遍历序；接收者不动。
+; 复杂度 O(n²)：toArray 物化 O(n)，每个元素对已收表全扫一遍且不提前停。
+unique|self() -> (Array<T>,):
+    let items = self.toArray()
+    var out = Array<T>()
+    var i = 0
+    while i < len(items):
+        var seen = false
+        var j = 0
+        while j < len(out):
+            if out[j] == items[i]:
+                seen = true
+            j = j + 1
+        if seen:
+            i = i + 1
+        else:
+            out = out.append(items[i])
+            i = i + 1
+    return out
+
+; 最小元素：按 T 的小于比对；空集合取首元素，落到越界断言。
+; 复杂度 O(n)：toArray 物化 O(n)，一次线性扫描比较相邻候选。
+minElement|self() -> (T,):
+    let items = self.toArray()
+    var best = items[0]
+    var i = 1
+    while i < len(items):
+        if items[i] < best:
+            best = items[i]
+        i = i + 1
+    return best
+
+; 最大元素：按 T 的大于比对；空集合取首元素，落到越界断言。
+; 复杂度 O(n)：toArray 物化 O(n)，一次线性扫描比较相邻候选。
+maxElement|self() -> (T,):
+    let items = self.toArray()
+    var best = items[0]
+    var i = 1
+    while i < len(items):
+        if best < items[i]:
+            best = items[i]
+        i = i + 1
+    return best
+
+; 升序排序：稳定插入，相等元素保持原序；产出副本，接收者不动。
+; 复杂度 O(n²)：toArray 物化 O(n)，每轮线性找插位并重建整份副本共 O(n²)。
+sorted|self() -> (Array<T>,):
+    let items = self.toArray()
+    var out = Array<T>()
+    var i = 0
+    while i < len(items):
+        var pos = len(out)
+        var j = 0
+        while j < len(out):
+            if items[i] < out[j]:
+                if j < pos:
+                    pos = j
+            j = j + 1
+        var built = Array<T>()
+        var k = 0
+        while k < len(out):
+            if k == pos:
+                built = built.append(items[i])
+            built = built.append(out[k])
+            k = k + 1
+        if pos == len(out):
+            built = built.append(items[i])
+        out = built
+        i = i + 1
+    return out
+
+; 有序判定：相邻元素不降即有序；空集合与单元素得真。
+; 复杂度 O(n)：toArray 物化 O(n)，相邻比较一遍，首次逆序即返假。
+isSorted|self() -> (Bool,):
+    let items = self.toArray()
+    var i = 1
+    while i < len(items):
+        if items[i] < items[i - 1]:
+            return false
+        i = i + 1
+    return true
 
 ; 归约：初值类型即结果类型，逐元素折叠；空数组答初值。
 ; 复杂度 O(n)：逐元素一次 combine 回调；回调本身按 O(1) 计。
@@ -243,25 +483,6 @@ reduce|func<T, R>(arr: Array<T>, initial: R, combine: (R, T,) -> (R,),) -> (R,):
         i = i + 1
     return acc
 
-; 遍历：只按序读一遍，返回值是空元组；副作用全在回调里。
-; 复杂度 O(n)：逐元素一次 visit 回调；回调本身按 O(1) 计。
-forEach|func<T>(arr: Array<T>, visit: (T,) -> (),) -> ():
-    var i = 0
-    while i < len(arr):
-        visit(arr[i])
-        i = i + 1
-    return
-
-; 逆序：产出副本，接收者不动；空数组得空数组。
-; 复杂度 O(n)：n 次摊还 O(1) 追加，产出副本。
-reverse|func<T>(arr: Array<T>,) -> (Array<T>,):
-    var out = Array<T>()
-    var i = len(arr) - 1
-    while i >= 0:
-        out = out.append(arr[i])
-        i = i - 1
-    return out
-
 ; 拼接：先左后右，两份都保留；副本语义与 `slice` 一致，接收者不动。
 ; 复杂度 O(n + m)：起步共享 a，首轮写入前后至多一次 O(n) 存储分离，其余摊还 O(1)。
 concat|func<T>(a: Array<T>, b: Array<T>,) -> (Array<T>,):
@@ -272,242 +493,33 @@ concat|func<T>(a: Array<T>, b: Array<T>,) -> (Array<T>,):
         i = i + 1
     return out
 
-; 取前 n 个：边界语义与 `slice(0, n)` 相同，负索引从尾部计，越界夹紧。
-; 复杂度 O(k)：直接委托 slice，k 为夹紧后的结果长度。
-take|func<T>(arr: Array<T>, n: I32,) -> (Array<T>,):
-    return arr.slice(0, n).toArray()
+; 取前 n 个：边界语义与 `slice(0, n)` 相同，负索引从尾部计，越界夹紧；返回共享视图。
+; 复杂度 O(1)：只建视图盒共享底层存储，不复制元素；物化走 toArray O(k)。
+take|func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
+    return arr.slice(0, n)
 
-; 跳过前 n 个：边界语义与 `slice(n, len(arr))` 相同，负索引从尾部计。
-; 复杂度 O(k)：直接委托 slice，k 为夹紧后的结果长度（len(arr) 减起点）。
-drop|func<T>(arr: Array<T>, n: I32,) -> (Array<T>,):
-    return arr.slice(n, len(arr)).toArray()
+; 跳过前 n 个：边界语义与 `slice(n, len(arr))` 相同，负索引从尾部计；返回共享视图。
+; 复杂度 O(1)：只建视图盒共享底层存储，不复制元素；物化走 toArray O(k)。
+drop|func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
+    return arr.slice(n, len(arr))
 
-; 存在判定：谓词首次为真即真；空数组得假。
-; 复杂度 O(n)：最坏扫描全表，命中即停；谓词按 O(1) 计。
-any|func<T>(arr: Array<T>, pred: (T,) -> (Bool,),) -> (Bool,):
-    var i = 0
-    while i < len(arr):
-        if pred(arr[i]):
-            return true
-        i = i + 1
-    return false
-
-; 全称判定：谓词首次为假即假；空数组得真。
-; 复杂度 O(n)：最坏扫描全表，首次假即停；谓词按 O(1) 计。
-all|func<T>(arr: Array<T>, pred: (T,) -> (Bool,),) -> (Bool,):
-    var i = 0
-    while i < len(arr):
-        if pred(arr[i]):
-            i = i + 1
-        else:
-            return false
-    return true
-
-; 条件计数：逐元素读谓词，只累加真值；空数组得零。
-; 复杂度 O(n)：逐元素判谓词并计数；谓词按 O(1) 计。
-countWhere|func<T>(arr: Array<T>, pred: (T,) -> (Bool,),) -> (I32,):
-    var total = 0
-    var i = 0
-    while i < len(arr):
-        if pred(arr[i]):
-            total = total + 1
-        i = i + 1
-    return total
-
-; 首命中下标：谓词为真即返数组下标；缺席答 -1，与 indexOf 同口径。
-; 复杂度 O(n)：最坏扫描全表，命中即返；谓词按 O(1) 计。
-findIndex|func<T>(arr: Array<T>, pred: (T,) -> (Bool,),) -> (I32,):
-    var i = 0
-    while i < len(arr):
-        if pred(arr[i]):
-            return i
-        i = i + 1
-    return -1
-
-; 取末 n 个：n 非正得空副本，越界夹紧为整份；接收者不动。
-; 复杂度 O(k)：k 为结果长度；n 非正得空副本 O(1)，n 越界直接返回 O(1)。
-takeLast|func<T>(arr: Array<T>, n: I32,) -> (Array<T>,):
+; 取末 n 个：n 非正得独立空切片，越界夹紧为整份视图；接收者不动。
+; 复杂度 O(1)：只建视图盒；空切片独立不拖住源数组，物化走 toArray O(k)。
+takeLast|func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
     if n <= 0:
-        return Array<T>()
+        return arr.slice(0, 0)
     if n >= len(arr):
-        return arr
-    return arr.slice(len(arr) - n, len(arr)).toArray()
+        return arr.slice(0, len(arr))
+    return arr.slice(len(arr) - n, len(arr))
 
-; 弃末 n 个：n 非正得整份，越界得空副本；接收者不动。
-; 复杂度 O(k)：k 为结果长度；n 非正直接返回 O(1)，n 越界得空副本 O(1)。
-dropLast|func<T>(arr: Array<T>, n: I32,) -> (Array<T>,):
+; 弃末 n 个：n 非正得整份视图，越界得独立空切片；接收者不动。
+; 复杂度 O(1)：只建视图盒；空切片独立不拖住源数组，物化走 toArray O(k)。
+dropLast|func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
     if n <= 0:
-        return arr
+        return arr.slice(0, len(arr))
     if n >= len(arr):
-        return Array<T>()
-    return arr.slice(0, len(arr) - n).toArray()
-
-; 整份重复：次数非正得空副本，逐次追加整份；接收者不动。
-; 复杂度 O(t·n)：逐次追加整份共 t·n 次，单次摊还 O(1)。
-repeatElements|func<T>(arr: Array<T>, times: I32,) -> (Array<T>,):
-    var out = Array<T>()
-    var k = 0
-    var i = 0
-    while k < times:
-        i = 0
-        while i < len(arr):
-            out = out.append(arr[i])
-            i = i + 1
-        k = k + 1
-    return out
-
-; 轮转：把前 n 个移到末尾，n 按长度取模；空数组得空副本。
-; 复杂度 O(n)：两段各追加一次，共 n 次摊还 O(1) 追加。
-rotate|func<T>(arr: Array<T>, n: I32,) -> (Array<T>,):
-    var count = len(arr)
-    if count == 0:
-        return Array<T>()
-    var shift = n % count
-    if shift < 0:
-        shift = shift + count
-    var out = Array<T>()
-    var i = shift
-    while i < count:
-        out = out.append(arr[i])
-        i = i + 1
-    i = 0
-    while i < shift:
-        out = out.append(arr[i])
-        i = i + 1
-    return out
-
-; 插位：下标夹紧到两端，在该位之前插入；接收者不动。
-; 复杂度 O(n)：原元素逐个复制并插入一个，共 n + 1 次摊还 O(1) 追加。
-insertAt|func<T>(arr: Array<T>, index: I32, value: T,) -> (Array<T>,):
-    var count = len(arr)
-    var at = index
-    if at < 0:
-        at = 0
-    if at > count:
-        at = count
-    var out = Array<T>()
-    var i = 0
-    while i < at:
-        out = out.append(arr[i])
-        i = i + 1
-    out = out.append(value)
-    while i < count:
-        out = out.append(arr[i])
-        i = i + 1
-    return out
-
-; 删位：下标越界原样返回；否则跳过该位复制一份，接收者不动。
-; 复杂度 O(n)：越界原样返回 O(1)；否则复制 n - 1 个元素，n 次摊还追加。
-removeAt|func<T>(arr: Array<T>, index: I32,) -> (Array<T>,):
-    var count = len(arr)
-    if index < 0:
-        return arr
-    if index >= count:
-        return arr
-    var out = Array<T>()
-    var i = 0
-    while i < count:
-        if i != index:
-            out = out.append(arr[i])
-        i = i + 1
-    return out
-
-; 成员判定：按 T 的相等逐元素比对；空数组得假。
-; 复杂度 O(n)：逐元素相等比较，命中即停；元素比较按 O(1) 计。
-contains|func<T>(arr: Array<T>, target: T,) -> (Bool,):
-    var i = 0
-    while i < len(arr):
-        if arr[i] == target:
-            return true
-        i = i + 1
-    return false
-
-; 成员下标：首次相等即返下标；缺席答 -1，与 indexOf 同口径。
-; 复杂度 O(n)：逐元素相等比较，命中即返；元素比较按 O(1) 计。
-indexOfElement|func<T>(arr: Array<T>, target: T,) -> (I32,):
-    var i = 0
-    while i < len(arr):
-        if arr[i] == target:
-            return i
-        i = i + 1
-    return -1
-
-; 去重：只保留首次出现的元素，维持原序；接收者不动。
-; 复杂度 O(n²)：每个元素对已收表全扫一遍且不提前停，共约 n²/2 次比较。
-unique|func<T>(arr: Array<T>,) -> (Array<T>,):
-    var out = Array<T>()
-    var i = 0
-    while i < len(arr):
-        var seen = false
-        var j = 0
-        while j < len(out):
-            if out[j] == arr[i]:
-                seen = true
-            j = j + 1
-        if seen:
-            i = i + 1
-        else:
-            out = out.append(arr[i])
-            i = i + 1
-    return out
-
-; 最小元素：按 T 的小于比对；空数组取首元素，落到越界断言。
-; 复杂度 O(n)：一次线性扫描比较相邻候选；空数组落到首元素越界陷阱。
-minElement|func<T>(arr: Array<T>,) -> (T,):
-    var best = arr[0]
-    var i = 1
-    while i < len(arr):
-        if arr[i] < best:
-            best = arr[i]
-        i = i + 1
-    return best
-
-; 最大元素：按 T 的大于比对；空数组取首元素，落到越界断言。
-; 复杂度 O(n)：一次线性扫描比较相邻候选；空数组落到首元素越界陷阱。
-maxElement|func<T>(arr: Array<T>,) -> (T,):
-    var best = arr[0]
-    var i = 1
-    while i < len(arr):
-        if best < arr[i]:
-            best = arr[i]
-        i = i + 1
-    return best
-
-; 升序排序：稳定插入，相等元素保持原序；产出副本，接收者不动。
-; 复杂度 O(n²)：每轮线性找插位并重建整份副本，比较与复制合计 O(n²)。
-sorted|func<T>(arr: Array<T>,) -> (Array<T>,):
-    var out = Array<T>()
-    var i = 0
-    while i < len(arr):
-        var pos = len(out)
-        var j = 0
-        while j < len(out):
-            if arr[i] < out[j]:
-                if j < pos:
-                    pos = j
-            j = j + 1
-        var built = Array<T>()
-        var k = 0
-        while k < len(out):
-            if k == pos:
-                built = built.append(arr[i])
-            built = built.append(out[k])
-            k = k + 1
-        if pos == len(out):
-            built = built.append(arr[i])
-        out = built
-        i = i + 1
-    return out
-
-; 有序判定：相邻元素不降即有序；空数组与单元素得真。
-; 复杂度 O(n)：相邻比较一遍，首次逆序即返假。
-isSorted|func<T>(arr: Array<T>,) -> (Bool,):
-    var i = 1
-    while i < len(arr):
-        if arr[i] < arr[i - 1]:
-            return false
-        i = i + 1
-    return true
+        return arr.slice(0, 0)
+    return arr.slice(0, len(arr) - n)
 
 ; 逐位相等：长度不同即假；元素按 T 的相等比对。
 ; 复杂度 O(n)：长度先比 O(1)，逐元素相等比较最坏 n 次。
