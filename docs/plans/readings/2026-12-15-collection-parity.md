@@ -55,7 +55,8 @@
 | 宿主解释通道 | `pini test` 跑 `collection-parity` 语料 | 9 个测试全过，0 失败 |
 | 宿主 LLVM 通道 | `pini run-llvm examples/collection-parity.pini` | 与 `run` 输出逐字节相同（10 行标记 + 析构打印） |
 | 自举 LLVM 通道 | `tools/test.sh` 跑 `collection-parity` 语料 | 9 个测试全过，0 失败 |
-| 宿主/自举语料对照 | `tools/conformance.py` 67 例 | 67 通过，0 失败 |
+| 自举 eval 通道 | `pini test collection-parity --backend eval` | 9 个测试全过，0 失败 |
+| 宿主/自举语料对照 | `tools/conformance.py` 70 例 | 70 通过，0 失败 |
 
 注意 `Dictionary` 的默认算法依赖元组元素的 `==` 与 `<`：`sorted` / `minElement` / `maxElement` / `unique` /
 `containsElement` / `indexOfElement` 在 `(K, V)` 上逐分量比较，标签不参与，大小按字典序。

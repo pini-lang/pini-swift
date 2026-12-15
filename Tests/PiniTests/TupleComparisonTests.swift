@@ -63,4 +63,30 @@ struct TupleComparisonTests: Sendable {
         let errors = TypeChecker().checkCollecting(module: module, foreignConstantFailures: [:])
         #expect(errors.contains(where: { $0.diagnosticCode == "E4-001" }))
     }
+
+    @Test("比较两侧类型不符按完整拼写报错")
+    func comparisonMismatchNamesBothTypes() throws {
+        let cases: [(source: String, expected: String, got: String)] = [
+            ("print(1 == \"x\")", "I32", "String"),
+            ("print([1] == \"x\")", "Array<I32>", "String"),
+            ("print([1] == [true])", "Array<I32>", "Array<Bool>"),
+        ]
+        for item in cases {
+            let lexer = Lexer(
+                source: "main|func() -> ():\n    \(item.source)\n    return\n",
+                fileName: "inline.pini")
+            let parsed = Parser(tokens: try lexer.tokenize(), fileName: "inline.pini")
+                .parseModuleCollectingErrors()
+            guard parsed.errors.isEmpty else { throw parsed.errors[0] }
+            let module = try FrontEnd.passes(module: parsed.module)
+            try SemanticAnalyzer().analyze(module: module)
+            let errors = TypeChecker().checkCollecting(module: module, foreignConstantFailures: [:])
+            let mismatch = errors.compactMap { error -> (String, String)? in
+                if case .mismatch(let expected, let got, _) = error { return (expected, got) }
+                return nil
+            }.first
+            #expect(mismatch?.0 == item.expected)
+            #expect(mismatch?.1 == item.got)
+        }
+    }
 }

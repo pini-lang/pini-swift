@@ -200,13 +200,3 @@ Slice 面：
 **新 ABI 符号与种子顺序**：`pini_array_slice`、`pini_slice_to_array` 落地即改符号清单与族计数，`runtime-abi-check.py`、`builtin-inventory-check.py` 的等式必须同批绿；自举发射器使用新符号前宿主运行时段须先合入推远端并升种子，否则旧种子运行时段缺符号，自举侧只能本地以 `PINI_SEED_ROOT` 指宿主检出联调。
 
 **标准库副本无同步门禁**：宿主 `Resources/stdlib.pini` 是三份标准库的手工拼接（两处接缝补空行），标准库迁移后必须按 `core.pini`、`algorithms.pini`、`error.pini` 顺序重拼并核行数与内容；漏同步会让宿主与自举的集合成员与复杂度注释分叉。
-
-## 遗留缺口（双端照对批次记录，未修）
-
-五批落地后照对中记录在案、尚未处理的缺口；均非本计划验收阻塞项（对应通道与用例已按实际能力标记或规避）。
-
-- 自举 `stdlib-probe`：`[[Array]]` 通用实现块里 `second` 方法体把 `self[1]` 推断为模板元素 `T` 返回 `I32` 报 E4-001；干净 `main` 同样复现，属基线遗留。宿主解释通道放行；`tests/parity/runtime-disposition.tsv` 记为 `补齐`。
-- 自举 `--backend=eval` 不支持 `weak` 引用：含 `weak` 的表达式报「表达式类型未定」，`collection-parity` 语料仅经自举 LLVM 通道通过。
-- 自举不支持自定义 `<特征>`+`<<特征>>` 默认方法的降载：降载报缺「成员被调 默认值 尚未降载」；内置 `<<Collection<T>>>` 默认成员路径可用，语料已移除该用例。
-- 自举 `check` 对部分非法比较（如 `1 == "x"`、`(1, 2) == (1, "x")`）不报类型错误；属既有上界，本批仅接入实现块遵循诊断（E4-007/E4-008）。
-- 宿主 `checkBinaryOperandTypes` 对 `1 == "x"` 一类简单字面量因 `typeName(from:)` 返回空串存在误报。
