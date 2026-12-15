@@ -1063,7 +1063,8 @@ final class Dispatch {
         case .forInStep(let iter, let cursor, let patterns, let kind, let done):
             let value = slots.read(base + iter)
             let items = tables.items(of: value) ?? []
-            let total = kind == .dict ? items.count / 2 : items.count
+            let flat = tables.containerLength(of: value) ?? 0
+            let total = kind == .dict ? flat / 2 : flat
             guard case .int(let position) = slots.read(base + cursor), position < total else {
                 frames[frames.count - 1].pc = done
                 break
@@ -1238,18 +1239,17 @@ final class Dispatch {
         return min(max(folded, 0), total)
     }
 
-    /// 切片：数组取新容器（元素各接一份），字符串按字素取子串；`hi <= lo` 得空结果。
+    /// 切片：数组与切片得共享视图（O(1)），字符串按字素取子串；`hi <= lo` 得独立空视图。
     private func sliceValue(of container: Value, from start: Value, to end: Value) throws -> Value {
-        if case .collection(let box) = container {
-            let items = tables.items(of: container) ?? []
-            let lo = sliceBound(start, total: items.count, fallback: 0)
-            let hi = sliceBound(end, total: items.count, fallback: items.count)
-            guard hi > lo else {
-                return tables.makeContainer(kind: tables.containerKind(box), items: [])
+        if case .collection = container {
+            let total = tables.containerLength(of: container) ?? 0
+            let lo = sliceBound(start, total: total, fallback: 0)
+            let hi = sliceBound(end, total: total, fallback: total)
+            guard let view = tables.makeSliceView(of: container, lo: lo, hi: hi) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "切片：接收者必须是数组或字符串", location: IRExecutor.noLocation)
             }
-            var picked = Array(items[lo..<hi])
-            for index in picked.indices { picked[index] = tables.adopt(.retain, on: picked[index]) }
-            return tables.makeContainer(kind: tables.containerKind(box), items: picked)
+            return view
         }
         if case .string(let text) = container {
             let characters = Array(text)
@@ -1415,7 +1415,7 @@ final class Dispatch {
             location: IRExecutor.noLocation)
     }
 
-    /// 下标写：共享的容器先分裂再改，槽改指新盒；旧元素归还，新元素按 `adopt` 接份额。
+    /// 下标写：视图、共享存储与别名盒先分离（按活跃区间换独立存储），再改目标槽。
     private func writeElement(
         at index: Value, intoSlot address: Int, fromCell: Bool, value: Value
     ) throws {
@@ -1435,17 +1435,14 @@ final class Dispatch {
             }
         }
         var items = current
-        if tables.strongCount(container) > 1 {
-            let forked = tables.makeContainer(kind: tables.containerKind(box), items: [])
-            for item in items { _ = tables.adopt(.retain, on: item) }
-            tables.replaceItems(of: forked, with: items)
-            tables.release(container)
+        let detached = tables.detachContainer(container)
+        if detached != container {
             if fromCell {
-                storeIntoCell(forked, at: address)
+                storeIntoCell(detached, at: address)
             } else {
-                slots.write(address, forked)
+                slots.write(address, detached)
             }
-            container = forked
+            container = detached
         }
         if case .collection(let box) = container, tables.containerKind(box) == ValueTables.kindDict {
             if let at = Dispatch.pairIndex(in: items, key: index) {
@@ -1493,7 +1490,7 @@ final class Dispatch {
     private func count(of value: Value) throws -> Int {
         switch value {
         case .collection(let box):
-            let total = tables.items(of: .collection(box))?.count ?? 0
+            let total = tables.containerLength(of: value) ?? 0
             return tables.containerKind(box) == ValueTables.kindDict ? total / 2 : total
         case .tuple(_, let elements): return elements.count
         case .string(let text): return GraphemeCursor.count(of: text)

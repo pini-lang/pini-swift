@@ -215,7 +215,7 @@ truncate|self(_width: I32,) -> (String,):
 ; 映射：元素类型不变——空 `Array<U>` 在当前语言里构造不出，故不做跨类型映射。
 ; 复杂度 O(n)：逐元素一次回调与一次摊还 O(1) 追加；回调本身按 O(1) 计。
 map|func<T>(arr: Array<T>, f: (T,) -> (T,),) -> (Array<T>,):
-    var out = arr.slice(0, 0)
+    var out = Array<T>()
     var i = 0
     while i < len(arr):
         out = out.append(f(arr[i]))
@@ -225,7 +225,7 @@ map|func<T>(arr: Array<T>, f: (T,) -> (T,),) -> (Array<T>,):
 ; 筛选：保持原序，谓词为真才保留；空数组得空数组。
 ; 复杂度 O(n)：逐元素判谓词，命中时摊还 O(1) 追加；谓词按 O(1) 计。
 filter|func<T>(arr: Array<T>, keep: (T,) -> (Bool,),) -> (Array<T>,):
-    var out = arr.slice(0, 0)
+    var out = Array<T>()
     var i = 0
     while i < len(arr):
         if keep(arr[i]):
@@ -255,7 +255,7 @@ forEach|func<T>(arr: Array<T>, visit: (T,) -> (),) -> ():
 ; 逆序：产出副本，接收者不动；空数组得空数组。
 ; 复杂度 O(n)：n 次摊还 O(1) 追加，产出副本。
 reverse|func<T>(arr: Array<T>,) -> (Array<T>,):
-    var out = arr.slice(0, 0)
+    var out = Array<T>()
     var i = len(arr) - 1
     while i >= 0:
         out = out.append(arr[i])
@@ -275,12 +275,12 @@ concat|func<T>(a: Array<T>, b: Array<T>,) -> (Array<T>,):
 ; 取前 n 个：边界语义与 `slice(0, n)` 相同，负索引从尾部计，越界夹紧。
 ; 复杂度 O(k)：直接委托 slice，k 为夹紧后的结果长度。
 take|func<T>(arr: Array<T>, n: I32,) -> (Array<T>,):
-    return arr.slice(0, n)
+    return arr.slice(0, n).toArray()
 
 ; 跳过前 n 个：边界语义与 `slice(n, len(arr))` 相同，负索引从尾部计。
 ; 复杂度 O(k)：直接委托 slice，k 为夹紧后的结果长度（len(arr) 减起点）。
 drop|func<T>(arr: Array<T>, n: I32,) -> (Array<T>,):
-    return arr.slice(n, len(arr))
+    return arr.slice(n, len(arr)).toArray()
 
 ; 存在判定：谓词首次为真即真；空数组得假。
 ; 复杂度 O(n)：最坏扫描全表，命中即停；谓词按 O(1) 计。
@@ -328,10 +328,10 @@ findIndex|func<T>(arr: Array<T>, pred: (T,) -> (Bool,),) -> (I32,):
 ; 复杂度 O(k)：k 为结果长度；n 非正得空副本 O(1)，n 越界直接返回 O(1)。
 takeLast|func<T>(arr: Array<T>, n: I32,) -> (Array<T>,):
     if n <= 0:
-        return arr.slice(0, 0)
+        return Array<T>()
     if n >= len(arr):
         return arr
-    return arr.slice(len(arr) - n, len(arr))
+    return arr.slice(len(arr) - n, len(arr)).toArray()
 
 ; 弃末 n 个：n 非正得整份，越界得空副本；接收者不动。
 ; 复杂度 O(k)：k 为结果长度；n 非正直接返回 O(1)，n 越界得空副本 O(1)。
@@ -339,13 +339,13 @@ dropLast|func<T>(arr: Array<T>, n: I32,) -> (Array<T>,):
     if n <= 0:
         return arr
     if n >= len(arr):
-        return arr.slice(0, 0)
-    return arr.slice(0, len(arr) - n)
+        return Array<T>()
+    return arr.slice(0, len(arr) - n).toArray()
 
 ; 整份重复：次数非正得空副本，逐次追加整份；接收者不动。
 ; 复杂度 O(t·n)：逐次追加整份共 t·n 次，单次摊还 O(1)。
 repeatElements|func<T>(arr: Array<T>, times: I32,) -> (Array<T>,):
-    var out = arr.slice(0, 0)
+    var out = Array<T>()
     var k = 0
     var i = 0
     while k < times:
@@ -361,11 +361,11 @@ repeatElements|func<T>(arr: Array<T>, times: I32,) -> (Array<T>,):
 rotate|func<T>(arr: Array<T>, n: I32,) -> (Array<T>,):
     var count = len(arr)
     if count == 0:
-        return arr.slice(0, 0)
+        return Array<T>()
     var shift = n % count
     if shift < 0:
         shift = shift + count
-    var out = arr.slice(0, 0)
+    var out = Array<T>()
     var i = shift
     while i < count:
         out = out.append(arr[i])
@@ -385,7 +385,7 @@ insertAt|func<T>(arr: Array<T>, index: I32, value: T,) -> (Array<T>,):
         at = 0
     if at > count:
         at = count
-    var out = arr.slice(0, 0)
+    var out = Array<T>()
     var i = 0
     while i < at:
         out = out.append(arr[i])
@@ -404,7 +404,7 @@ removeAt|func<T>(arr: Array<T>, index: I32,) -> (Array<T>,):
         return arr
     if index >= count:
         return arr
-    var out = arr.slice(0, 0)
+    var out = Array<T>()
     var i = 0
     while i < count:
         if i != index:
@@ -435,7 +435,7 @@ indexOfElement|func<T>(arr: Array<T>, target: T,) -> (I32,):
 ; 去重：只保留首次出现的元素，维持原序；接收者不动。
 ; 复杂度 O(n²)：每个元素对已收表全扫一遍且不提前停，共约 n²/2 次比较。
 unique|func<T>(arr: Array<T>,) -> (Array<T>,):
-    var out = arr.slice(0, 0)
+    var out = Array<T>()
     var i = 0
     while i < len(arr):
         var seen = false
@@ -476,7 +476,7 @@ maxElement|func<T>(arr: Array<T>,) -> (T,):
 ; 升序排序：稳定插入，相等元素保持原序；产出副本，接收者不动。
 ; 复杂度 O(n²)：每轮线性找插位并重建整份副本，比较与复制合计 O(n²)。
 sorted|func<T>(arr: Array<T>,) -> (Array<T>,):
-    var out = arr.slice(0, 0)
+    var out = Array<T>()
     var i = 0
     while i < len(arr):
         var pos = len(out)
@@ -486,7 +486,7 @@ sorted|func<T>(arr: Array<T>,) -> (Array<T>,):
                 if j < pos:
                     pos = j
             j = j + 1
-        var built = out.slice(0, 0)
+        var built = Array<T>()
         var k = 0
         while k < len(out):
             if k == pos:

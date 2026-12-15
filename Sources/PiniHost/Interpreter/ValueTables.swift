@@ -12,12 +12,20 @@ struct RecordEntry {
     var hasDeinit: Bool
 }
 
-/// 容器盒的条目：种类码（一数组、二字典、三集合）、份额计数与元素表。
-/// 字典的元素表按「键、值」成对平铺，与数组、集合共用一张表。
+/// 共享条目表：数组与切片视图共用的一块条目数组；`holders` 数引用它的盒数。
+struct ContainerStorage {
+    var items: [Value]
+    var holders: Int
+}
+
+/// 容器盒的条目：种类码（一数组、二字典、三集合）、存储下标、偏移、长度与份额。
+/// 字典的元素表按「键、值」成对平铺；切片视图共享存储、以 `[offset, offset + length)` 取活跃区间。
 struct ContainerEntry {
     let kind: Int
+    var storage: Int
+    var offset: Int
+    var length: Int
     var count: Int
-    var items: [Value]
 }
 
 /// 闭包条目：函数下标、捕获的捕获盒列表与份额计数。
@@ -61,6 +69,7 @@ final class ValueTables {
 
     private(set) var records: [RecordEntry] = []
     private(set) var containers: [ContainerEntry] = []
+    private(set) var storages: [ContainerStorage] = []
     private(set) var closures: [ClosureEntry] = []
     private(set) var cells: [CellEntry] = []
     private(set) var weaks: [WeakEntry] = []
@@ -95,7 +104,33 @@ final class ValueTables {
     func makeContainer(kind: Int, items: [Value]) -> Value {
         lock.lock()
         defer { lock.unlock() }
-        containers.append(ContainerEntry(kind: kind, count: 1, items: items))
+        storages.append(ContainerStorage(items: items, holders: 1))
+        containers.append(
+            ContainerEntry(
+                kind: kind, storage: storages.count - 1, offset: 0, length: items.count, count: 1))
+        return .collection(containers.count - 1)
+    }
+
+    /// 切片视图：`hi <= lo` 得独立空盒（不引用源存储）；否则共享存储并记录相对区间。
+    func makeSliceView(of container: Value, lo: Int, hi: Int) -> Value? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard case .collection(let index) = container, containers.indices.contains(index) else {
+            return nil
+        }
+        let box = containers[index]
+        guard hi > lo else {
+            storages.append(ContainerStorage(items: [], holders: 1))
+            containers.append(
+                ContainerEntry(
+                    kind: box.kind, storage: storages.count - 1, offset: 0, length: 0, count: 1))
+            return .collection(containers.count - 1)
+        }
+        storages[box.storage].holders += 1
+        containers.append(
+            ContainerEntry(
+                kind: box.kind, storage: box.storage, offset: box.offset + lo,
+                length: hi - lo, count: 1))
         return .collection(containers.count - 1)
     }
 
@@ -246,11 +281,69 @@ final class ValueTables {
         return records[index].typeName
     }
 
+    /// 活跃区间的条目副本：切片只取自身窗口，字典与数组为整表。
     func items(of value: Value) -> [Value]? {
         lock.lock()
         defer { lock.unlock() }
         guard case .collection(let index) = value, containers.indices.contains(index) else { return nil }
-        return containers[index].items
+        let box = containers[index]
+        guard storages.indices.contains(box.storage) else { return [] }
+        return Array(storages[box.storage].items[box.offset..<(box.offset + box.length)])
+    }
+
+    /// 盒的活跃长度（字典为键值平铺长度）—— 取长只读这一处，不走条目副本。
+    func containerLength(of value: Value) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard case .collection(let index) = value, containers.indices.contains(index) else { return nil }
+        return containers[index].length
+    }
+
+    /// 写入或追加前把盒分离成独立存储：变量槽别名另开新盒，视图或共享存储换一块独立存储。
+    /// 返回的盒取代原槽里的值；旧存储归零时按整表归还元素。
+    func detachContainer(_ value: Value) -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        guard case .collection(let index) = value, containers.indices.contains(index) else { return value }
+        let box = containers[index]
+        guard storages.indices.contains(box.storage) else { return value }
+        let storage = storages[box.storage]
+        if box.count > 1 {
+            var copied: [Value] = []
+            copied.reserveCapacity(box.length)
+            for i in 0..<box.length {
+                let item = storage.items[box.offset + i]
+                retain(item)
+                copied.append(item)
+            }
+            storages.append(ContainerStorage(items: copied, holders: 1))
+            containers.append(
+                ContainerEntry(
+                    kind: box.kind, storage: storages.count - 1, offset: 0, length: box.length,
+                    count: 1))
+            containers[index].count -= 1
+            return .collection(containers.count - 1)
+        }
+        if box.offset == 0, box.length == storage.items.count, storage.holders == 1 {
+            return value
+        }
+        var copied: [Value] = []
+        copied.reserveCapacity(box.length)
+        for i in 0..<box.length {
+            let item = storage.items[box.offset + i]
+            retain(item)
+            copied.append(item)
+        }
+        storages.append(ContainerStorage(items: copied, holders: 1))
+        containers[index].storage = storages.count - 1
+        containers[index].offset = 0
+        storages[box.storage].holders -= 1
+        if storages[box.storage].holders == 0 {
+            let released = storages[box.storage].items
+            storages[box.storage].items.removeAll()
+            for item in released { release(item) }
+        }
+        return value
     }
 
     /// 容器盒的引用计数：不是容器或下标失效答 0。
@@ -261,14 +354,20 @@ final class ValueTables {
         return containers[index].count
     }
 
-    /// 就地追加：盒独占且是列表时把元素接到末尾，答真；否则答假，调用方走复制。
+    /// 就地追加：盒独占、存储独占且是整段列表时把元素接到末尾，答真；否则走复制分离。
     func containerAppendInPlace(_ value: Value, element: Value) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard case .collection(let index) = value, containers.indices.contains(index),
-            containers[index].count == 1, containers[index].kind == ValueTables.kindList
+        guard case .collection(let index) = value, containers.indices.contains(index) else {
+            return false
+        }
+        let box = containers[index]
+        guard box.count == 1, box.kind == ValueTables.kindList, box.offset == 0,
+            storages.indices.contains(box.storage), storages[box.storage].holders == 1,
+            box.length == storages[box.storage].items.count
         else { return false }
-        containers[index].items.append(element)
+        storages[box.storage].items.append(element)
+        containers[index].length = storages[box.storage].items.count
         return true
     }
 
@@ -279,11 +378,16 @@ final class ValueTables {
         return containers[index].kind
     }
 
+    /// 写回整表：调用方须先 `detachContainer` 取得独占且整段的盒。
     func replaceItems(of value: Value, with items: [Value]) {
         lock.lock()
         defer { lock.unlock() }
         guard case .collection(let index) = value, containers.indices.contains(index) else { return }
-        containers[index].items = items
+        let storage = containers[index].storage
+        guard storages.indices.contains(storage) else { return }
+        storages[storage].items = items
+        containers[index].offset = 0
+        containers[index].length = items.count
     }
 
     func cellValue(_ index: Int) -> Value? {
@@ -409,8 +513,12 @@ final class ValueTables {
         guard containers.indices.contains(index), containers[index].count > 0 else { return }
         containers[index].count -= 1
         guard containers[index].count == 0 else { return }
-        let items = containers[index].items
-        containers[index].items.removeAll()
+        let storage = containers[index].storage
+        guard storages.indices.contains(storage) else { return }
+        storages[storage].holders -= 1
+        guard storages[storage].holders <= 0 else { return }
+        let items = storages[storage].items
+        storages[storage].items.removeAll()
         for item in items { release(item) }
     }
 

@@ -297,10 +297,11 @@ public enum BuiltinRegistry {
             returns: [t("String")], definesRuntimeValue: false),
     ]
 
-    /// 内建类型遵循表：四类内置集合遵循编译器内置的 `Collection<T>` 特征。
+    /// 内建类型遵循表：五类内置集合遵循编译器内置的 `Collection<T>` 特征。
     public static let conformances: [String: [String]] = [
         "String": ["Collection"],
         "Array": ["Collection"],
+        "Slice": ["Collection"],
         "Dictionary": ["Collection"],
         "Set": ["Collection"],
     ]
@@ -414,7 +415,7 @@ public enum BuiltinRegistry {
             params: [t("T")], returns: [TypeAnnotation.generic(name: "Array", params: [t("T")], location: builtinLocation)], inTrait: true),
         MemberDecl(
             typeName: "Array", name: "slice", paramNames: ["start", "end"],
-            params: [t("Any"), t("Any")], returns: [TypeAnnotation.generic(name: "Array", params: [t("T")], location: builtinLocation)], inTrait: true),
+            params: [t("Any"), t("Any")], returns: [TypeAnnotation.generic(name: "Slice", params: [t("T")], location: builtinLocation)], inTrait: true),
         MemberDecl(
             typeName: "Array", name: "last", paramNames: [],
             params: [], returns: [t("T")], inTrait: false),
@@ -461,6 +462,40 @@ public enum BuiltinRegistry {
         MemberDecl(
             typeName: "Set", name: "toArray", paramNames: [],
             params: [], returns: [TypeAnnotation.generic(name: "Array", params: [t("T")], location: builtinLocation)], inTrait: true),
+        // Slice 的 Collection 公共面与自身成员面：值语义句柄，append/pop 结果仍是 Slice<T>。
+        MemberDecl(
+            typeName: "Slice", name: "isEmpty", paramNames: [],
+            params: [], returns: [t("Bool")], inTrait: true),
+        MemberDecl(
+            typeName: "Slice", name: "toArray", paramNames: [],
+            params: [], returns: [TypeAnnotation.generic(name: "Array", params: [t("T")], location: builtinLocation)], inTrait: true),
+        MemberDecl(
+            typeName: "Slice", name: "join", paramNames: ["sep"],
+            params: [t("String")], returns: [t("String")], inTrait: false),
+        MemberDecl(
+            typeName: "Slice", name: "slice", paramNames: ["start", "end"],
+            params: [t("Any"), t("Any")], returns: [TypeAnnotation.generic(name: "Slice", params: [t("T")], location: builtinLocation)], inTrait: false),
+        MemberDecl(
+            typeName: "Slice", name: "last", paramNames: [],
+            params: [], returns: [t("T")], inTrait: false),
+        MemberDecl(
+            typeName: "Slice", name: "append", paramNames: ["value"],
+            params: [t("T")], returns: [TypeAnnotation.generic(name: "Slice", params: [t("T")], location: builtinLocation)], inTrait: false),
+        MemberDecl(
+            typeName: "Slice", name: "pop", paramNames: [],
+            params: [],
+            returns: [
+                .tuple(
+                    labels: [nil, nil],
+                    elements: [TypeAnnotation.generic(name: "Slice", params: [t("T")], location: builtinLocation), t("T")],
+                    location: builtinLocation)
+            ], inTrait: false),
+        MemberDecl(
+            typeName: "Slice", name: "get", paramNames: ["index"],
+            params: [t("I32")], returns: [TypeAnnotation.generic(name: "Optional", params: [t("T")], location: builtinLocation)], inTrait: false),
+        MemberDecl(
+            typeName: "Slice", name: "getUnchecked", paramNames: ["index"],
+            params: [t("I32")], returns: [t("T")], inTrait: false),
         // 同步原语：锁只有 `withLock` 一个入口，实参是同步函数值（`() -> ()`），故持锁期内无法让出。
         // 原子各带读、写、加、比较交换；布尔没有 `add` —— 加在布尔上没有意义。
         MemberDecl(
@@ -509,6 +544,7 @@ public enum BuiltinRegistry {
     /// 否则回填落空，签名会把占位名当普通类型名带进调用点。
     public static let containerPlaceholders: [String: [String]] = [
         "Array": ["T"],
+        "Slice": ["T"],
         "Dictionary": ["K", "V"],
         "Set": ["T"],
     ]

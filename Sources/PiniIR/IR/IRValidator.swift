@@ -255,7 +255,7 @@ private struct Walker {
     ) {
         guard let containerType = effectiveType(of: container) else { return }
         switch containerType {
-        case .array(let element):
+        case .array(let element), .slice(let element):
             if !element.isAssignable(to: elementType), !elementType.isAssignable(to: element) {
                 report(
                     .typeMismatch,
@@ -267,7 +267,7 @@ private struct Walker {
         default:
             report(
                 .nodeShape,
-                "下标位的容器是 \(containerType.display)，既不是 Array 也不是 Dict",
+                "下标位的容器是 \(containerType.display)，既不是 Array、Slice 也不是 Dict",
                 at: location)
         }
     }
@@ -587,6 +587,7 @@ private struct Walker {
         let matches: Bool
         switch kind {
         case .array: matches = type.isArray
+        case .slice: matches = type.isSlice
         case .set: if case .set = type { matches = true } else { matches = false }
         case .dict: if case .dict = type { matches = true } else { matches = false }
         }
@@ -699,7 +700,7 @@ private struct Walker {
         case .subscriptGet(let container, let index, let type):
             if let containerType = effectiveType(of: container) {
                 switch containerType {
-                case .array(let element):
+                case .array(let element), .slice(let element):
                     if !element.isAssignable(to: type), !type.isAssignable(to: element) {
                         report(
                             .typeMismatch,
@@ -737,7 +738,7 @@ private struct Walker {
         case .optionalGet(let container, let index, let type):
             if let containerType = effectiveType(of: container) {
                 switch containerType {
-                case .array(let element):
+                case .array(let element), .slice(let element):
                     if type.optionalWrapped.map({ !element.isAssignable(to: $0) }) ?? true {
                         report(
                             .nodeShape,
@@ -774,8 +775,8 @@ private struct Walker {
         case .sliceCall(let container, let start, let end, let type):
             if let containerType = effectiveType(of: container) {
                 switch containerType {
-                case .array(let element):
-                    if !type.isAssignable(to: .array(element: element)) {
+                case .array(let element), .slice(let element):
+                    if !type.isAssignable(to: .slice(element: element)) {
                         report(
                             .typeMismatch,
                             "切片的 type 是 \(type.display)，容器的元素类型是 \(element.display)",
@@ -784,7 +785,7 @@ private struct Walker {
                 case .string, .char:
                     if type != .string { report(.typeMismatch, "字符串切片的 type 是 \(type.display)", at: location) }
                 default:
-                    report(.nodeShape, "切片的对象是 \(containerType.display)，既不是 Array 也不是 String", at: location)
+                    report(.nodeShape, "切片的对象是 \(containerType.display)，既不是 Array、Slice 也不是 String", at: location)
                 }
             }
             walk(container, at: location)
@@ -1305,6 +1306,7 @@ extension IRType {
         case .result(let ok, let error): return "Result<\(ok.display), \(error.display)>"
         case .future(let ok): return "Future<\(ok.display)>"
         case .array(let element): return "Array<\(element.display)>"
+        case .slice(let element): return "Slice<\(element.display)>"
         case .optional(let wrapped): return "Optional<\(wrapped.display)>"
         case .nominal(let name, _): return name
         case .enumeration(let name): return name

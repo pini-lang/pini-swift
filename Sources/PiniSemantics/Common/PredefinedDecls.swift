@@ -83,14 +83,19 @@ package enum PredefinedDecls {
                                             target: .member(object: selfExpr, name: queueField),
                                             value: .call(
                                                 callee: .member(
-                                                    object: queueRead, name: "slice", location: loc),
-                                                arguments: [
-                                                    CallArgument(expression: .integerLiteral(value: 1, location: loc)),
-                                                    CallArgument(expression: .call(
-                                                        callee: .identifier(name: "len", location: loc),
-                                                        arguments: [CallArgument(expression: queueRead)],
-                                                        location: loc)),
-                                                ],
+                                                    object: .call(
+                                                        callee: .member(
+                                                            object: queueRead, name: "slice", location: loc),
+                                                        arguments: [
+                                                            CallArgument(expression: .integerLiteral(value: 1, location: loc)),
+                                                            CallArgument(expression: .call(
+                                                                callee: .identifier(name: "len", location: loc),
+                                                                arguments: [CallArgument(expression: queueRead)],
+                                                                location: loc)),
+                                                        ],
+                                                        location: loc),
+                                                    name: "toArray", location: loc),
+                                                arguments: [],
                                                 location: loc),
                                             location: loc),
                                         .returnStatement(

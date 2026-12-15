@@ -455,7 +455,7 @@ public final class TypeInference {
             // 仅当容器类型可静态解析时给出精确元素类型；否则回退 nil（未知），不报错。
             guard let containerType = infer(expression: container, scopedParams: scopedParams) else { return nil }
             switch containerType {
-            case .generic(let name, let params, _) where name == "Array":
+            case .generic(let name, let params, _) where name == "Array" || name == "Slice":
                 return params.first ?? .simple(name: "Any", location: loc)
             case .generic(let name, let params, _) where name == "Dictionary":
                 return params.last ?? .simple(name: "Any", location: loc)

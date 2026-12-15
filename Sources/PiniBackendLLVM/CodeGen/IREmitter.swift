@@ -375,6 +375,8 @@ public final class IREmitter {
         header += Builtins.declaration(for: "pini_array_get")
         header += Builtins.declaration(for: "pini_array_set")
         header += Builtins.declaration(for: "pini_array_append")
+        header += Builtins.declaration(for: "pini_array_slice")
+        header += Builtins.declaration(for: "pini_slice_to_array")
         header += Builtins.declaration(for: "pini_array_set_element_hooks")
         header += Builtins.declaration(for: "pini_handle_retain")
         header += Builtins.declaration(for: "pini_handle_ensure_unique")
@@ -1493,7 +1495,7 @@ public final class IREmitter {
     ///  注意  `LazyRef` 归在计数族，但其销毁符号尚未登记 —— 契约第 4 节记的缺口，不是它不用释放。
     private static func collectionDestroySymbol(for type: IRType) -> String? {
         switch type.shareClass {
-        case .retained(.array): return "pini_array_destroy"
+        case .retained(.array), .retained(.slice): return "pini_array_destroy"
         case .retained(.dict): return "pini_dict_destroy"
         case .retained(.set): return "pini_set_destroy"
         case .retained(.lazyRef): return "pini_lazyref_destroy"
@@ -2417,7 +2419,7 @@ public final class IREmitter {
         let raw = iterableValue.ssaName
         let lenFn: String
         switch kind {
-        case .array: lenFn = "pini_array_len"
+        case .array, .slice: lenFn = "pini_array_len"
         case .set: lenFn = "pini_set_len"
         case .dict: lenFn = "pini_dict_len"
         }
@@ -2453,7 +2455,7 @@ public final class IREmitter {
             let elementType = elementTypes[position]
             let accessor: String
             switch kind {
-            case .array: accessor = "pini_array_get"
+            case .array, .slice: accessor = "pini_array_get"
             case .set: accessor = "pini_set_at"
             case .dict: accessor = position == 0 ? "pini_dict_key_at" : "pini_dict_val_at"
             }
@@ -2643,9 +2645,14 @@ public final class IREmitter {
             // `append` 以具名调用到达发射器而非专门节点，解释器则由运行时段应答。
             // 这里接到数组族的符号上，元素 ABI 表与 `pini_array_set` 共用。
             if function == "Array.append" {
-                guard args.count == 2, case .array(let elementType)? = returnType else {
+                let elementType: IRType
+                if case .array(let element)? = returnType {
+                    elementType = element
+                } else if case .slice(let element)? = returnType {
+                    elementType = element
+                } else {
                     fatalError(
-                        "IREmitter: the builtin array append needs a receiver plus one element and an array result (IRLowerer guarantees)"
+                        "IREmitter: the builtin array append needs a receiver plus one element and an array/slice result (IRLowerer guarantees)"
                     )
                 }
                 return emitArrayAppend(
@@ -2678,6 +2685,12 @@ public final class IREmitter {
             if function == "Set.toArray", args.count == 1, let resultType = returnType {
                 defer { releaseOperand(arguments[0], args[0]) }
                 return emitSetToArray(receiver: args[0], resultType: resultType)
+            }
+            if function == "Slice.toArray", args.count == 1, let resultType = returnType {
+                defer { releaseOperand(arguments[0], args[0]) }
+                let copied = builder.freshTemp()
+                bodyIR += " \(copied) = call ptr @pini_slice_to_array(ptr \(args[0].ssaName))\n"
+                return IRValue(llvmType: resultType.llvmTag, ssaName: copied)
             }
 
             // `joinWithin(future, ms)` 是三槽 join 的带时限形态：超时归约为取消在运行时做，
@@ -3112,10 +3125,12 @@ public final class IREmitter {
         case .arrayJoin(let receiver, let separator):
             let receiverValue = emitExpr(receiver)
             let separatorValue = emitExpr(separator)
-            guard case .array(let elementType) = irType(of: receiver) else {
+            guard let elementType = irType(of: receiver).arrayElementType
+                ?? irType(of: receiver).sliceElementType
+            else {
                 refuse(
                     node: "arrayJoin", family: .strings,
-                    reason: "join 的接收者不是数组，元素类型无从确定")
+                    reason: "join 的接收者不是数组或切片，元素类型无从确定")
                 return emitStringConstant("")
             }
             let joined = emitArrayJoin(
@@ -3555,7 +3570,7 @@ public final class IREmitter {
         case .i8, .u8, .i32, .i64, .u64, .f64, .boolean, .string, .char, .pointer,
             .nominal:
             return false
-        case .result, .future, .array, .optional, .enumeration, .dict,
+        case .result, .future, .array, .slice, .optional, .enumeration, .dict,
             .lazyRef, .weakRef, .unownedRef, .set, .tuple, .function, .cFunction, .stringHandle,
             .mutex, .atomicI32, .atomicI64, .atomicBool:
             return true
@@ -4531,25 +4546,13 @@ public final class IREmitter {
         return "zeroinitializer"
     }
 
-    /// `container.slice(start, end)`：缺省边界取默认值（start → 0，end → len），
-    /// 负的整型边界按尾部计数；两端都夹到 [0, len]，hi < lo 给空。
-    /// 数组造新句柄（元素按计数保留），串把字节复制进新缓冲。
+    /// `container.slice(start, end)`：边界语义（负界尾计数、两端夹紧、空区间独立）全在运行时段。
+    /// 数组与切片接收者走单条 `pini_array_slice` 共享视图；字符串走 `pini_string_slice` 按字素复制。
     private func emitSliceCall(container: IRExpr, start: IRExpr, end: IRExpr, type: IRType) -> IRValue {
+        let containerType = irType(of: container)
         let containerValue = emitExpr(container)
 
-        switch type {
-        case .array(let elementType):
-            let raw = containerValue.ssaName
-            let count = builder.freshTemp()
-            bodyIR += " \(count) = call i32 @pini_array_len(ptr \(raw))\n"
-            let lo = resolveSliceBound(start, count: count, defaultValue: "0")
-            let hi = resolveSliceBound(end, count: count, defaultValue: count)
-            return emitArraySliceBody(raw: raw, elementType: elementType, lo: lo, hi: hi)
-
-        case .string:
-            // 契约 §2.9 第 23 条：String 切片按字素簇，语义与分配一起交给运行时段，与 `IRExecutor.sliceValue`
-            // 的 `.string` 分支同源。按字节切会在非 ASCII 上落进多字节序列内部，自举 `splitLines` 由此切错行。
-            //  注意  开界传标志位而不传哨兵：`s[-1...]` 合法，拿 `-1` 当「开」会与真实下标撞车；开界也不求值。
+        if containerType == .string {
             let startOpen = sliceBoundIsOpen(start)
             let endOpen = sliceBoundIsOpen(end)
             let startOperand = startOpen ? "0" : emitExpr(start).ssaName
@@ -4560,80 +4563,27 @@ public final class IREmitter {
                 " \(sliced) = call ptr @pini_string_slice(ptr \(containerValue.ssaName), "
                 + "i32 \(startOpen ? "0" : "1"), i32 \(startOperand), "
                 + "i32 \(endOpen ? "0" : "1"), i32 \(endOperand))\n"
+            releaseOperand(container, containerValue)
             return IRValue(llvmType: "i8*", ssaName: sliced)
-
-        default:
-            fatalError("IREmitter: slice on non-array/string type '\(type)' (IRLowerer gates)")
         }
-    }
 
-    /// 把源数组的 `[lo, hi)` 复制进一个新句柄；两界已解析、已夹紧，`hi <= lo` 得空数组。
-    /// 计数元素逐份留：源数组仍握着它那一份，新数组不能白拿 —— 少留即悬垂。
-    private func emitArraySliceBody(
-        raw: String, elementType: IRType, lo: String, hi: String
-    ) -> IRValue {
-        let (_, width, elemTag) = arrayElementABI(elementType, allowAggregate: true)
-        let length = builder.freshTemp()
-        bodyIR += " \(length) = sub i32 \(hi), \(lo)\n"
-
-        let create = builder.freshTemp()
-        bodyIR += " \(create) = call ptr @pini_array_create(i32 \(length))\n"
-        emitAggregateElementHooks(create, elementType: elementType)
-        let handleSlot = builder.freshTemp()
-        entryAlloca(name: handleSlot, type: "%pini_array*")
-        let createHandle = create
-        bodyIR += builder.fmtStore(value: createHandle, type: "%pini_array*", ptr: handleSlot) + "\n"
-
-        let kSlot = builder.freshTemp()
-        entryAlloca(name: kSlot, type: "i32")
-        bodyIR += builder.fmtStore(value: "0", type: "i32", ptr: kSlot) + "\n"
-        let id = builder.freshLabel()
-        let condLabel = "slice.cond.\(id)"
-        let bodyLabel = "slice.body.\(id)"
-        let incLabel = "slice.inc.\(id)"
-        let endLabel = "slice.end.\(id)"
-        bodyIR += builder.fmtBr(labelName: condLabel) + "\n"
-        bodyIR += "\(condLabel):\n"
-        let k = builder.freshTemp()
-        bodyIR += builder.fmtLoad(name: k, type: "i32", ptr: kSlot) + "\n"
-        let inBounds = builder.freshTemp()
-        bodyIR += " \(inBounds) = icmp slt i32 \(k), \(length)\n"
-        bodyIR += builder.fmtCondBr(cond: inBounds, thenLabelName: bodyLabel, elseLabelName: endLabel) + "\n"
-
-        bodyIR += "\(bodyLabel):\n"
-        let current = builder.freshTemp()
-        bodyIR += builder.fmtLoad(name: current, type: "%pini_array*", ptr: handleSlot) + "\n"
-        let currentRaw = current
-        let srcIndex = builder.freshTemp()
-        bodyIR += " \(srcIndex) = add i32 \(lo), \(k)\n"
-        let boxPtr = builder.freshTemp()
-        bodyIR += " \(boxPtr) = call ptr @pini_array_get(ptr \(raw), i32 \(srcIndex))\n"
-        if let family = boxFamily(of: elementType) {
-            // 元素按箱共享：源数组仍握着那一份，新数组必须自带一份，否则两个持有者只付一次。
-            emitElementRetain(boxPtr: boxPtr, elementType: elementType, family: family)
-        } else if case .aggregate = elementType.shareClass, elementType.holdsAShare {
-            // 聚合按字节复制：成员份额不在字节里，得逐成员再留一份。
-            let hooks = ensureAggregateHooks(for: elementType)
-            bodyIR += " call void @\(hooks.retain)(ptr \(boxPtr))\n"
+        guard containerType.isArray || containerType.isSlice else {
+            fatalError("IREmitter: slice on non-array/slice/string type '\(containerType)' (IRLowerer gates)")
         }
-        let newRaw = builder.freshTemp()
-        bodyIR += " \(newRaw) = call ptr @pini_array_set(ptr \(currentRaw), i32 \(k), ptr \(boxPtr), i32 \(width), i32 \(elemTag))\n"
-        let newHandle = newRaw
-        bodyIR += builder.fmtStore(value: newHandle, type: "%pini_array*", ptr: handleSlot) + "\n"
-        bodyIR += builder.fmtBr(labelName: incLabel) + "\n"
-
-        bodyIR += "\(incLabel):\n"
-        let kValue = builder.freshTemp()
-        bodyIR += builder.fmtLoad(name: kValue, type: "i32", ptr: kSlot) + "\n"
-        let kNext = builder.freshTemp()
-        bodyIR += " \(kNext) = add i32 \(kValue), 1\n"
-        bodyIR += builder.fmtStore(value: kNext, type: "i32", ptr: kSlot) + "\n"
-        bodyIR += builder.fmtBr(labelName: condLabel) + "\n"
-
-        bodyIR += "\(endLabel):\n"
-        let result = builder.freshTemp()
-        bodyIR += builder.fmtLoad(name: result, type: "%pini_array*", ptr: handleSlot) + "\n"
-        return IRValue(llvmType: "%pini_array*", ssaName: result)
+        let startOpen = sliceBoundIsOpen(start)
+        let endOpen = sliceBoundIsOpen(end)
+        let startOperand = startOpen ? "0" : emitExpr(start).ssaName
+        let endOperand = endOpen ? "0" : emitExpr(end).ssaName
+        let sliced = builder.freshTemp()
+        bodyIR +=
+            " \(sliced) = call ptr @pini_array_slice(ptr \(containerValue.ssaName), "
+            + "i32 \(startOpen ? "0" : "1"), i32 \(startOperand), "
+            + "i32 \(endOpen ? "0" : "1"), i32 \(endOperand))\n"
+        if case .slice(let element) = type {
+            emitAggregateElementHooks(sliced, elementType: element)
+        }
+        releaseOperand(container, containerValue)
+        return IRValue(llvmType: "%pini_array*", ssaName: sliced)
     }
 
     /// `Dictionary.toArray()`：按条目序建立 `Array<(K, V)>`，键值各取一份份额装进元组聚合。
@@ -4824,8 +4774,13 @@ public final class IREmitter {
         bodyIR += builder.fmtLoad(name: value, type: elementType.llvmSpelling, ptr: boxPtr) + "\n"
         let keptLast = retainCounted(
             IRValue(llvmType: elementType.llvmTag, ssaName: value), type: elementType)
-        let withoutLast = emitArraySliceBody(
-            raw: raw, elementType: elementType, lo: "0", hi: lastIndex)
+        let view = builder.freshTemp()
+        bodyIR +=
+            " \(view) = call ptr @pini_array_slice(ptr \(raw), i32 1, i32 0, i32 1, i32 \(lastIndex))\n"
+        let withoutLastRaw = builder.freshTemp()
+        bodyIR += " \(withoutLastRaw) = call ptr @pini_slice_to_array(ptr \(view))\n"
+        bodyIR += " call void @pini_array_destroy(ptr \(view))\n"
+        let withoutLast = IRValue(llvmType: "%pini_array*", ssaName: withoutLastRaw)
         let aggregate = resultType.llvmSpelling
         let head = builder.freshTemp()
         bodyIR += " \(head) = insertvalue \(aggregate) undef, ptr \(withoutLast.ssaName), 0\n"
@@ -4852,32 +4807,6 @@ public final class IREmitter {
         if case .optionalConstruct(let isSome, _, _) = bound, !isSome { return true }
         return false
     }
-
-    /// 单个 Array 切片边界：`none` 取默认值（start → "0"，end → 运行时计数）；整型为负时
-    /// 按尾部计数，再夹进 [0, count] —— 全程用 select 链，不分支。
-    ///  注意  String 切片不走这里：其边界与夹取都在运行时（`pini_string_slice`）。
-    private func resolveSliceBound(_ bound: IRExpr, count: String, defaultValue: String) -> String {
-        if case .optionalConstruct(let isSome, _, _) = bound, !isSome {
-            return defaultValue
-        }
-        let raw = emitExpr(bound)
-        let isNegative = builder.freshTemp()
-        bodyIR += " \(isNegative) = icmp slt i32 \(raw.ssaName), 0\n"
-        let adjusted = builder.freshTemp()
-        bodyIR += " \(adjusted) = add i32 \(count), \(raw.ssaName)\n"
-        let tailCounted = builder.freshTemp()
-        bodyIR += " \(tailCounted) = select i1 \(isNegative), i32 \(adjusted), i32 \(raw.ssaName)\n"
-        let belowZero = builder.freshTemp()
-        bodyIR += " \(belowZero) = icmp slt i32 \(tailCounted), 0\n"
-        let floored = builder.freshTemp()
-        bodyIR += " \(floored) = select i1 \(belowZero), i32 0, i32 \(tailCounted)\n"
-        let aboveCount = builder.freshTemp()
-        bodyIR += " \(aboveCount) = icmp sgt i32 \(floored), \(count)\n"
-        let clamped = builder.freshTemp()
-        bodyIR += " \(clamped) = select i1 \(aboveCount), i32 \(count), i32 \(floored)\n"
-        return clamped
-    }
-
 
     /// `arr.get(i)`：宽容读取 —— 负下标按尾部计数、越界检查、
     /// 命中给 some(载荷)、否则 none。数组经运行时句柄读，串的字素数
@@ -5043,7 +4972,7 @@ public final class IREmitter {
         case .string: return ("i8*", "8", 3)
         // `Char` 按值装箱（tag 7）：指针形态持一份带头串，容器销毁时按它归还。
         case .char: return ("i64", "8", 7)
-        case .array: return ("%pini_array*", "8", 4)
+        case .array, .slice: return ("%pini_array*", "8", 4)
         case .dict: return ("%pini_dict*", "8", 4)
         case .set: return ("%pini_set*", "8", 4)
         // 聚合按字节内联（tag 8）：宽度是这个结构体的 ABI 尺寸，成员动作交给合成钩子。
@@ -5311,7 +5240,7 @@ public final class IREmitter {
         case .retained(.string): return .string
         // `Char` 的指针形态虽也是带头串，但值宽与释放符号都不同 ⇒ 不走箱族，由 `releaseCounted` 直接分派。
         case .retained(.char): return nil
-        case .retained(.array), .retained(.dict), .retained(.set): return .container
+        case .retained(.array), .retained(.slice), .retained(.dict), .retained(.set): return .container
         case .retained(.object), .retained(.enumeration), .valueBox: return .nominal
         // `LazyRef` 的句柄与他族同一个 `_PiniBox` 计数头 ⇒ 保留走通用入口，释放走自己的符号。
         case .retained(.lazyRef): return .container
@@ -5962,7 +5891,7 @@ public final class IREmitter {
     /// 字面片段取自 `emitStringConstant`（模块级去重常量）。
     private func emitValuePrint(value: IRValue, type: IRType) {
         switch type {
-        case .array(let elementType):
+        case .array(let elementType), .slice(let elementType):
             let open = emitStringConstant("[")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(open.ssaName))\n"
             let raw = value.ssaName
@@ -6945,7 +6874,7 @@ public final class IREmitter {
     /// 跨线程借用必须自己留一份。字符串是裸 C 串、标量是值，都不在此列。
     private func isOwningContainer(_ type: IRType) -> Bool {
         switch type.shareClass {
-        case .retained(.array), .retained(.dict), .retained(.set): return true
+        case .retained(.array), .retained(.slice), .retained(.dict), .retained(.set): return true
         case .valueBox, .inert, .aggregate, .retained: return false
         }
     }
@@ -7314,7 +7243,7 @@ public final class IREmitter {
             return value
         case .char:
             return charToCString(value)
-        case .array(let elementType):
+        case .array(let elementType), .slice(let elementType):
             let bufSlot = builder.freshTemp()
             entryAlloca(name: bufSlot, type: "i8*")
             bodyIR += builder.fmtStore(value: "null", type: "i8*", ptr: bufSlot) + "\n"

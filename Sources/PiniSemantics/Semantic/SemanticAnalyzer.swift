@@ -1102,7 +1102,7 @@ public final class SemanticAnalyzer {
     /// 内建类型构造名：这些名字没有源码声明，`名<...>(...)` 是类型构造而不是函数调用。
     /// 判据只用于泛型构造的名字面；名字表与自举侧的类型面同集。
     private static let builtinConstructorNames: Set<String> = [
-        "Array", "Dictionary", "Set", "Optional", "Result", "Future", "WeakRef",
+        "Array", "Slice", "Dictionary", "Set", "Optional", "Result", "Future", "WeakRef",
         "LazyRef", "UnownedRef", "StringHandle",
         "Mutex", "AtomicI32", "AtomicI64", "AtomicBool",
         "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "F32", "F64",

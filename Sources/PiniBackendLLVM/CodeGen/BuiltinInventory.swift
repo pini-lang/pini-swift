@@ -81,6 +81,16 @@ public enum Builtins {
             signature: .init(result: "void", parameters: ["ptr", "ptr", "ptr"]),
             family: .array, lowerings: ["arrayLiteral", "sliceCall"]
         ),
+        BuiltinSpec(
+            symbol: "pini_array_slice",
+            signature: .init(result: "ptr", parameters: ["ptr", "i32", "i32", "i32", "i32"]),
+            family: .array, lowerings: ["sliceCall"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_slice_to_array",
+            signature: .init(result: "ptr", parameters: ["ptr"]),
+            family: .array, lowerings: ["call"]
+        ),
 
         // MARK: 字典族
         BuiltinSpec(
