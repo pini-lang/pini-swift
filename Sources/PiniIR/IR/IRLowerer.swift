@@ -1920,6 +1920,11 @@ public enum IRLowerer {
                     return nil
                 }
                 return .array(element: element)
+            case "Slice" where params.count == 1:
+                guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else {
+                    return nil
+                }
+                return .slice(element: element)
             case "Optional" where params.count == 1:
                 guard let wrapped = resolveAnnotationType(params[0], userTypes: userTypes) else {
                     return nil
@@ -2894,6 +2899,9 @@ public enum IRLowerer {
         case .array(let element):
             kind = .array
             elementTypes = [element]
+        case .slice(let element):
+            kind = .slice
+            elementTypes = [element]
         case .set(let element):
             kind = .set
             elementTypes = [element]
@@ -3439,7 +3447,7 @@ public enum IRLowerer {
             let loweredContainer = try lowerExpr(container, expected: nil, into: &context)
             let elementType: IRType
             switch loweredContainer.type {
-            case .array(let element): elementType = element
+            case .array(let element), .slice(let element): elementType = element
             case .dict(_, let value): elementType = value
             // `String` 的下标元素是 `Char` —— 这是窄化的三个构造点之一（`s[i]` / `chars` / `chr`），
             // 必须与运行时读策略 `SubscriptStrategies` 返回的 `.char` 同型，
@@ -3456,7 +3464,7 @@ public enum IRLowerer {
             var requireI32Index = false
             switch loweredContainer.type {
             case .dict(let keyType, _): indexExpectation = keyType
-            case .array: indexExpectation = .i32; requireI32Index = true
+            case .array, .slice: indexExpectation = .i32; requireI32Index = true
             case .string: indexExpectation = .i32; requireI32Index = true
             default: indexExpectation = nil
             }
@@ -3787,7 +3795,7 @@ public enum IRLowerer {
         case .genericConstruct(let typeName, let typeArgs, let arguments, let location):
             // 空容器构造：`Array<T>()`、`Set<T>()`、`Dictionary<K, V>()` 零条目，等价于同类型的空字面量。
             // 放在模板分派之前：内建容器名优先，用户自建同名模板压不住它。
-            if typeName == "Array" || typeName == "Set" || typeName == "Dictionary" {
+            if typeName == "Array" || typeName == "Slice" || typeName == "Set" || typeName == "Dictionary" {
                 guard arguments.isEmpty else {
                     throw unsupported("\(typeName)() takes no arguments", at: location)
                 }
@@ -3809,6 +3817,17 @@ public enum IRLowerer {
                 if typeName == "Set" {
                     let type = IRType.set(element: element)
                     return LoweredExpr(node: .setLiteral(elements: [], type: type), type: type)
+                }
+                if typeName == "Slice" {
+                    // 空切片降载等价于空数组取空段，不新增构造符号。
+                    let sliceType = IRType.slice(element: element)
+                    let emptyArray = IRExpr.arrayLiteral(elements: [], type: .array(element: element))
+                    let noneBound = IRExpr.optionalConstruct(
+                        isSome: false, payload: nil, type: .optional(wrapped: .i32))
+                    return LoweredExpr(
+                        node: .sliceCall(
+                            container: emptyArray, start: noneBound, end: noneBound, type: sliceType),
+                        type: sliceType)
                 }
                 let type = IRType.array(element: element)
                 return LoweredExpr(node: .arrayLiteral(elements: [], type: type), type: type)
@@ -4390,7 +4409,7 @@ public enum IRLowerer {
                     throw unsupported("len expects exactly one argument", at: location)
                 }
                 switch loweredArgs[0].type {
-                case .array, .dict, .set, .string:
+                case .array, .slice, .dict, .set, .string:
                     return LoweredExpr(node: .lenCall(argument: loweredArgs[0].node), type: .i32)
                 case .nominal(let typeName, _):
                     guard let info = context.nominalTypes[typeName],
@@ -5426,6 +5445,7 @@ public enum IRLowerer {
         switch name {
         case "String": return .string
         case "Array": return .array(element: .i32)
+        case "Slice": return .slice(element: .i32)
         default: return nil
         }
     }
@@ -5435,6 +5455,7 @@ public enum IRLowerer {
         switch type {
         case .string: return "String"
         case .array: return "Array"
+        case .slice: return "Slice"
         default: return nil
         }
     }
@@ -5576,6 +5597,14 @@ public enum IRLowerer {
             if case .array = objectType, memberName == "toArray" {
                 return loweredObject
             }
+            if case .slice(let element) = objectType, memberName == "toArray" {
+                let resultType = IRType.array(element: element)
+                return LoweredExpr(
+                    node: .call(
+                        function: "Slice.toArray", arguments: [loweredObject.node],
+                        returnType: resultType),
+                    type: resultType)
+            }
             if case .string = objectType, memberName == "toArray" {
                 let resultType = IRType.array(element: .char)
                 return LoweredExpr(
@@ -5625,6 +5654,16 @@ public enum IRLowerer {
         // 数组成员方法 `join`：节点把每个元素字符串化并插入分隔符，
         // 解释器的 `join` 分支对数组里装什么都这么干 —— 故元素类型不必是字符串。
         if case .array = objectType, memberName == "join" {
+            guard arguments.count == 1 else {
+                throw unsupported("join expects exactly one argument", at: location)
+            }
+            let loweredSep = try lowerExpr(arguments[0].expression, expected: .string, into: &context)
+            return LoweredExpr(
+                node: .arrayJoin(receiver: loweredObject.node, separator: loweredSep.node),
+                type: .string
+            )
+        }
+        if case .slice = objectType, memberName == "join" {
             guard arguments.count == 1 else {
                 throw unsupported("join expects exactly one argument", at: location)
             }
@@ -5737,7 +5776,7 @@ public enum IRLowerer {
             let indexExpectation: IRType?
             var requireI32Index = false
             switch objectType {
-            case .array(let element): wrapped = element; indexExpectation = .i32; requireI32Index = true
+            case .array(let element), .slice(let element): wrapped = element; indexExpectation = .i32; requireI32Index = true
             // `String` 的 `.get(i)` 取的是**元素**，与 `s[i]` 同物 ⇒ 元素类型同为 `Char`。
             // 留成 `.string` 会让这个通道的**声明类型**与它实际取到的**值**不符（读策略返回 `.char`）。
             case .string: wrapped = .char; indexExpectation = .i32; requireI32Index = true
@@ -5771,7 +5810,7 @@ public enum IRLowerer {
             let indexExpectation: IRType?
             var requireI32Index = false
             switch objectType {
-            case .array(let element): elementType = element; indexExpectation = .i32; requireI32Index = true
+            case .array(let element), .slice(let element): elementType = element; indexExpectation = .i32; requireI32Index = true
             case .dict(let key, let value): elementType = value; indexExpectation = key
             case .string: elementType = .char; indexExpectation = .i32; requireI32Index = true
             default:
@@ -5796,8 +5835,8 @@ public enum IRLowerer {
             guard arguments.count == 2 else {
                 throw unsupported("slice expects exactly two arguments", at: location)
             }
-            guard objectType.isArray || objectType == .string else {
-                throw unsupported(".slice on type '\(objectType)' outside this grid (Array/String)", at: location)
+            guard objectType.isArray || objectType.isSlice || objectType == .string else {
+                throw unsupported(".slice on type '\(objectType)' outside this grid (Array/Slice/String)", at: location)
             }
             var loweredBounds: [IRExpr] = []
             for argument in arguments {
@@ -5816,22 +5855,40 @@ public enum IRLowerer {
                 }
                 loweredBounds.append(lowered.node)
             }
+            let resultType: IRType
+            if case .string = objectType {
+                resultType = .string
+            } else if let element = objectType.arrayElementType ?? objectType.sliceElementType {
+                resultType = .slice(element: element)
+            } else {
+                throw unsupported(".slice on type '\(objectType)' has no element type", at: location)
+            }
             return LoweredExpr(
                 node: .sliceCall(
                     container: loweredObject.node, start: loweredBounds[0], end: loweredBounds[1],
-                    type: objectType
+                    type: resultType
                 ),
-                type: objectType
+                type: resultType
             )
         }
 
         // Array 成员面的其余部分：append / pop / last，降载成执行器按名应答的 `call`，不新造节点。
         // 静态类型跟着元素走：last 产出元素，pop 产出 (arrayWithoutLast, last) 对。
         // 空接收者在运行期得到 null —— 没有类型名能描述它。
-        if case .array(let element) = objectType,
+        let sequenceElement: IRType?
+        if case .array(let element) = objectType {
+            sequenceElement = element
+        } else if case .slice(let element) = objectType {
+            sequenceElement = element
+        } else {
+            sequenceElement = nil
+        }
+        if let element = sequenceElement,
             memberName == "append" || memberName == "last" || memberName == "pop"
         {
             let callName = "Array.\(memberName)"
+            let containerResult: IRType =
+                objectType.isSlice ? .slice(element: element) : .array(element: element)
             switch memberName {
             case "append":
                 guard arguments.count == 1 else {
@@ -5841,13 +5898,12 @@ public enum IRLowerer {
                     arguments[0].expression, expected: element, into: &context
                 )
                 try requireAssignable(loweredValue.type, to: element, at: location)
-                let appended = IRType.array(element: element)
                 return LoweredExpr(
                     node: .call(
                         function: callName,
                         arguments: [loweredObject.node, loweredValue.node],
-                        returnType: appended),
-                    type: appended
+                        returnType: containerResult),
+                    type: containerResult
                 )
             case "last":
                 guard arguments.isEmpty else {
@@ -5866,7 +5922,7 @@ public enum IRLowerer {
                 let pair = IRType.tuple(
                     labels: [nil, nil],
                     fieldTypes: [
-                        .array(element: element),
+                        containerResult,
                         element,
                     ])
                 return LoweredExpr(
@@ -5893,7 +5949,7 @@ public enum IRLowerer {
         // 内置集合的 Collection 默认成员回退：isEmpty 等带体签名按具体接收者特化后调用。
         let builtinTraitNames: [String]
         switch objectType {
-        case .array, .string, .dict, .set: builtinTraitNames = ["Collection"]
+        case .array, .slice, .string, .dict, .set: builtinTraitNames = ["Collection"]
         default: builtinTraitNames = []
         }
         for traitName in builtinTraitNames {
@@ -6302,7 +6358,7 @@ public enum IRLowerer {
         let loweredContainer = try lowerExpr(container, expected: nil, into: &context)
         let elementType: IRType
         switch loweredContainer.type {
-        case .array(let element): elementType = element
+        case .array(let element), .slice(let element): elementType = element
         case .dict(_, let value): elementType = value
         default:
             throw unsupported(
@@ -6314,7 +6370,7 @@ public enum IRLowerer {
         var requireI32Index = false
         switch loweredContainer.type {
         case .dict(let keyType, _): indexExpectation = keyType
-        case .array: indexExpectation = .i32; requireI32Index = true
+        case .array, .slice: indexExpectation = .i32; requireI32Index = true
         default: indexExpectation = .i32; requireI32Index = true
         }
         let loweredIndex = try lowerExpr(index, expected: indexExpectation, into: &context)
@@ -6436,6 +6492,7 @@ public enum IRLowerer {
         switch type {
         case .nominal(let name, _): return name
         case .array(let element): return "Array_" + traitDefaultReceiverKey(element)
+        case .slice(let element): return "Slice_" + traitDefaultReceiverKey(element)
         case .set(let element): return "Set_" + traitDefaultReceiverKey(element)
         case .dict(let key, let value):
             return "Dictionary_" + traitDefaultReceiverKey(key) + "_" + traitDefaultReceiverKey(value)
@@ -6465,7 +6522,7 @@ public enum IRLowerer {
         let paramName = trait.genericParams[0].name
         let loc = SourceLocation(line: 0, column: 0, fileName: "<trait>")
         switch receiverType {
-        case .array(let element):
+        case .array(let element), .slice(let element):
             if let annotation = element.typeAnnotation { return [paramName: annotation] }
         case .set(let element):
             if let annotation = element.typeAnnotation { return [paramName: annotation] }
@@ -6811,9 +6868,13 @@ extension IRType {
                 }
                 return
             }
-            // `Array<T>`：泛型嵌套，元素递归解析。
+            // `Array<T>` / `Slice<T>`：泛型嵌套，元素递归解析。
             if name == "Array", params.count == 1, let element = IRType(from: params[0]) {
                 self = .array(element: element)
+                return
+            }
+            if name == "Slice", params.count == 1, let element = IRType(from: params[0]) {
+                self = .slice(element: element)
                 return
             }
             // `Optional<T>`：也覆盖 `?T` 糖 —— 解析器把 `?T` 映射成同一个 Optional 泛型标注。

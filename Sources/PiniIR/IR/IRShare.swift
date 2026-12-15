@@ -22,6 +22,8 @@ public enum IRShareKind: Equatable, Sendable {
     case char
     /// `Array<T>`：不透明句柄，写入前唯一化。
     case array
+    /// `Slice<T>`：与数组同族的共享视图句柄，销毁走同一入口。
+    case slice
     /// `Dictionary<K, V>`：键值有序的不透明句柄。
     case dict
     /// `Set<T>`：有序去重的不透明句柄。
@@ -46,6 +48,7 @@ extension IRType {
         /// `Char` 是值：内联形态没有堆，指针形态持有一条带头串的份额 ⇒ 与 `String` 同规计数。
         case .char: return .retained(.char)
         case .array: return .retained(.array)
+        case .slice: return .retained(.slice)
         case .dict: return .retained(.dict)
         case .set: return .retained(.set)
         case .lazyRef: return .retained(.lazyRef)

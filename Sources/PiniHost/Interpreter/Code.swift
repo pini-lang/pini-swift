@@ -1282,7 +1282,8 @@ private final class Emitter {
                 return
             }
             if indices[name] == nil,
-                (name == "Dictionary.toArray" || name == "Set.toArray"), arguments.count == 1
+                (name == "Dictionary.toArray" || name == "Set.toArray" || name == "Slice.toArray"),
+                arguments.count == 1
             {
                 let temp = takeTemps(1)
                 emitExpr(arguments[0], target: temp)

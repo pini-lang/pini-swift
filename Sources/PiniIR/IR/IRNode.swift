@@ -34,6 +34,9 @@ public indirect enum IRType: Equatable, Hashable {
     /// `Array<T>`：数组本身是不透明运行时句柄（`%pini_array*`，并发后端抽象）；
     /// 元素经 `pini_array_*` 的 C ABI 装箱。嵌套数组按元素类型递归。
     case array(element: IRType)
+    /// `Slice<T>`：数组连续存储上的共享视图，句柄与 `array` 同族（`%pini_array*` 与句柄标签 4）。
+    /// 携带偏移与长度，写入按活跃区间写时分离；元素经同一数组 C ABI 装箱。
+    case slice(element: IRType)
     /// `Optional<T>`：标签聚合 `{ i64, T }`，标签 0 = some、1 = none。
     /// 解释器把 Optional 建模为带 `some` / `none` 用例的枚举；`none` 就是语言层的 nil（用户裁定）。
     case optional(wrapped: IRType)
@@ -107,6 +110,9 @@ public indirect enum IRType: Equatable, Hashable {
         case .array(let element):
             guard let payload = element.typeAnnotation else { return nil }
             return .generic(name: "Array", params: [payload], location: at)
+        case .slice(let element):
+            guard let payload = element.typeAnnotation else { return nil }
+            return .generic(name: "Slice", params: [payload], location: at)
         case .lazyRef(let element):
             guard let payload = element.typeAnnotation else { return nil }
             return .generic(name: "LazyRef", params: [payload], location: at)
@@ -172,7 +178,7 @@ public indirect enum IRType: Equatable, Hashable {
         /// 同步原语同属不透明句柄：锁的表示、原子格的宽度都由运行时段说定，不经 IR 传递。
         case .mutex, .atomicI32, .atomicI64, .atomicBool:
             return "ptr"
-        case .array:
+        case .array, .slice:
             return "ptr"
         case .optional(let wrapped):
             return "{ i64, \(wrapped.llvmSpelling) }"
@@ -209,7 +215,7 @@ public indirect enum IRType: Equatable, Hashable {
     public var llvmTag: String {
         switch self {
         case .string: return "i8*"
-        case .array: return "%pini_array*"
+        case .array, .slice: return "%pini_array*"
         case .nominal(let name, let isObject):
             return isObject ? "%object.\(IRName.mangle(name))*" : "%struct.\(IRName.mangle(name))*"
         case .enumeration(let name):
@@ -242,6 +248,8 @@ public indirect enum IRType: Equatable, Hashable {
             return "Future<\(ok.describe())>"
         case .array(let element):
             return "Array<\(element.describe())>"
+        case .slice(let element):
+            return "Slice<\(element.describe())>"
         case .optional(let wrapped):
             return "Optional<\(wrapped.describe())>"
         case .nominal(let name, _):
@@ -342,6 +350,18 @@ public indirect enum IRType: Equatable, Hashable {
         return false
     }
 
+    /// 本类型是否为 Slice（不限元素）。
+    public var isSlice: Bool {
+        if case .slice = self { return true }
+        return false
+    }
+
+    /// 若本类型是 Slice，返回元素类型。
+    public var sliceElementType: IRType? {
+        if case .slice(let element) = self { return element }
+        return nil
+    }
+
     /// 本类型是否属于「字符串面」：`String` 与 `Char`。
     /// 二者共用表示，故凡按「字符串」处理的通道（拼接、拼接式比较、常量池）都按本判定收；
     /// 逐处列 `.string` 漏一处，就会让 `Char` 落到某个 `default:` 上静默走错路。
@@ -361,7 +381,7 @@ public indirect enum IRType: Equatable, Hashable {
     public var isNumeric: Bool {
         switch self {
         case .i8, .u8, .i32, .i64, .u64, .f64: return true
-        case .boolean, .string, .char, .result, .future, .array, .optional, .nominal, .enumeration, .dict, .set, .tuple, .function, .cFunction, .lazyRef, .weakRef, .unownedRef, .pointer, .stringHandle, .mutex, .atomicI32, .atomicI64, .atomicBool:
+        case .boolean, .string, .char, .result, .future, .array, .slice, .optional, .nominal, .enumeration, .dict, .set, .tuple, .function, .cFunction, .lazyRef, .weakRef, .unownedRef, .pointer, .stringHandle, .mutex, .atomicI32, .atomicI64, .atomicBool:
             return false
         }
     }
@@ -490,8 +510,8 @@ public indirect enum IRExpr: Equatable {
     /// `Optional` 构造：`isSome=false` 即 `none` 字面量（切片糖的开放边界以 `Optional.none` 抵达），
     /// `isSome=true` 携带被包裹的载荷。与 `resultConstruct` 同形。
     case optionalConstruct(isSome: Bool, payload: IRExpr?, type: IRType)
-    /// `container.slice(start, end)` —— 切片糖的脱糖结果。`type` 是 `.array(element:)` 或 `.string`；
-    /// 开放边界以 `optionalConstruct(isSome: false, ...)` 抵达。语义取已沉淀的标准库切片：
+    /// `container.slice(start, end)` —— 切片糖的脱糖结果。`type` 是结果类型：数组与切片接收者得
+    /// `.slice(element:)`，字符串得 `.string`；开放边界以 `optionalConstruct(isSome: false, ...)` 抵达。
     /// 尾部计数负界、夹到 [0, len]、hi < lo 得空结果。
     case sliceCall(container: IRExpr, start: IRExpr, end: IRExpr, type: IRType)
     /// 名义构造 `名()`。字段取声明默认值（无默认则取零）；构造实参不在切片面内。
@@ -805,7 +825,7 @@ public enum IRMatchLiteral: Equatable {
 /// for-in 的可迭代族：容器种类决定用哪个运行时访问器读第 i 个元素 ——
 /// 单字段模式用 `pini_array_get` / `pini_set_at`，两字段 `(k, v)` 用 `pini_dict_key_at` / `pini_dict_val_at`。
 public enum IRForIterableKind: Equatable {
-    case array, set, dict
+    case array, slice, set, dict
 }
 
 /// 语句表 + 每条语句的源码位置：`positions` 与 `statements` 平行，未带位置时为空（测试里手搭的 IR），

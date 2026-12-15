@@ -27,7 +27,7 @@ public final class TypeChecker {
 
     /// 已登记成员方法的内建类型（见 `registerBuiltinTypes`）。在这两类值上调用未登记的成员
     /// 必须报 unknownMember，不能静默放行。
-    private static let builtinTypesWithMembers: Set<String> = ["String", "Array", "Dictionary", "Set"]
+    private static let builtinTypesWithMembers: Set<String> = ["String", "Array", "Slice", "Dictionary", "Set"]
 
     /// 引用类型（object）的名字：其 `let` 仅约束引用本身、对象内容仍可变，故成员赋值不可变性
     /// 拦截须豁免这些类型名，值类型（struct）才须拦截。类型层把 struct/object 都注册为 `defineStruct`，

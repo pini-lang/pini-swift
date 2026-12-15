@@ -1,0 +1,40 @@
+; 切片视图：slice 返回 Slice<T> 共享视图，写时分离，toArray 物化，切片可再切与遍历。
+; 运行：pini run examples/slice-view.pini 与 pini run-llvm examples/slice-view.pini 输出一致。
+总数|func<T, C: Collection<T>>(c: C,) -> (I32,):
+    return len(c)
+
+main|func() -> ():
+    var a = [10, 20, 30, 40, 50]
+    let s: Slice<I32> = a.slice(1, 4)
+    print(s)
+    print(len(s))
+    print(s[0])
+    print(s[-1])
+    print(s.slice(1, 2))
+    print(s.toArray())
+    var t = a.slice(2, 4)
+    print(t)
+    t[0] = 99
+    print(a)
+    print(t)
+    a[0] = 7
+    print(a)
+    print(t)
+    var u = t.append(5)
+    print(u)
+    print(len(u))
+    print(t)
+    let pair = u.pop()
+    print(pair.0)
+    print(pair.1)
+    print(s.isEmpty())
+    print(总数<I32, Slice<I32>>(c = s))
+    let e = a.slice(2, 2)
+    print(e)
+    print(len(e))
+    let empty = Slice<I32>()
+    print(empty)
+    print(len(empty))
+    for (x,) in s:
+        print(x)
+    return

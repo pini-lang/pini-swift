@@ -440,7 +440,7 @@ public final class TypeEnvironment {
             if trait.genericParams.count == 1 {
                 if typeName == "String" {
                     traitArgs = [.simple(name: "Char", location: loc)]
-                } else if (typeName == "Array" || typeName == "Set"),
+                } else if (typeName == "Array" || typeName == "Set" || typeName == "Slice"),
                     let args = typeArgs, args.count == 1
                 {
                     traitArgs = [args[0]]
