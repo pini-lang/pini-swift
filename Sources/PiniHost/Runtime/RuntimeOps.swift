@@ -36,7 +36,90 @@ public enum RuntimeOps {
         a.utf8.elementsEqual(b.utf8)
     }
 
+    /// 文本面：Char 与 String 共用 UTF-8 字节序列的判据。
+    private static func textFace(_ value: Value) -> String? {
+        switch value {
+        case .string(let text): return text
+        case .char(let text): return text
+        default: return nil
+        }
+    }
+
+    /// 字节序：按 UTF-8 字节无符号比较；相等答 0，左短答负，否则答正。
+    private static func byteOrdering(_ a: String, _ b: String) -> Int {
+        let left = Array(a.utf8), right = Array(b.utf8)
+        let shared = min(left.count, right.count)
+        for index in 0..<shared {
+            if left[index] != right[index] { return left[index] < right[index] ? -1 : 1 }
+        }
+        if left.count == right.count { return 0 }
+        return left.count < right.count ? -1 : 1
+    }
+
+    private static func comparisonBool(_ value: Value) throws -> Bool {
+        guard case .bool(let flag) = value else {
+            throw RuntimeError.typeMismatch(
+                expected: "Bool", got: "\(value)",
+                location: SourceLocation(line: 0, column: 0, fileName: ""))
+        }
+        return flag
+    }
+
+    /// 元组比较：逐分量递归；相等要求逐分量全等，大小按首个不等分量定，空元组全等。
+    private static func tupleBinary(_ l: Value, _ op: BinaryOperator, _ r: Value) throws -> Value? {
+        guard case .tuple(_, let left) = l else { return nil }
+        guard case .tuple(_, let right) = r else { return nil }
+        let isEquality = op == .equal || op == .notEqual
+        let isOrdering = op == .lessThan || op == .lessThanOrEqual
+            || op == .greaterThan || op == .greaterThanOrEqual
+        guard isEquality || isOrdering else { return nil }
+        guard left.count == right.count else {
+            throw RuntimeError.typeMismatch(
+                expected: "同长度元组", got: "\(left.count) 与 \(right.count)",
+                location: SourceLocation(line: 0, column: 0, fileName: ""))
+        }
+        if isEquality {
+            var same = true
+            for index in left.indices {
+                if !(try comparisonBool(binaryValue(left[index], .equal, right[index]))) {
+                    same = false
+                    break
+                }
+            }
+            return .bool(op == .equal ? same : !same)
+        }
+        var less = false
+        var greater = false
+        var allEqual = true
+        for index in left.indices {
+            let same = try comparisonBool(binaryValue(left[index], .equal, right[index]))
+            if same { continue }
+            allEqual = false
+            less = try comparisonBool(binaryValue(left[index], .lessThan, right[index]))
+            greater = try comparisonBool(binaryValue(left[index], .greaterThan, right[index]))
+            break
+        }
+        switch op {
+        case .lessThan: return .bool(less)
+        case .lessThanOrEqual: return .bool(less || allEqual)
+        case .greaterThan: return .bool(greater)
+        case .greaterThanOrEqual: return .bool(greater || allEqual)
+        default: return .bool(false)
+        }
+    }
+
     static func binaryValue(_ l: Value, _ op: BinaryOperator, _ r: Value) throws -> Value {
+        if let tupleResult = try tupleBinary(l, op, r) { return tupleResult }
+        if let leftText = textFace(l), let rightText = textFace(r) {
+            let ordering = byteOrdering(leftText, rightText)
+            switch op {
+            case .lessThan: return .bool(ordering < 0)
+            case .lessThanOrEqual: return .bool(ordering <= 0)
+            case .greaterThan: return .bool(ordering > 0)
+            case .greaterThanOrEqual: return .bool(ordering >= 0)
+            default: break
+            }
+        }
         switch (l, r, op) {
         case (.int(let a), .int(let b), .plus): return .int(a + b)
         case (.int(let a), .int(let b), .minus): return .int(a - b)

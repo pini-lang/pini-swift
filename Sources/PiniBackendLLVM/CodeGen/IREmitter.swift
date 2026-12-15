@@ -5503,31 +5503,12 @@ public final class IREmitter {
         if op.isComparison {
             let lhsType = irType(of: lhs)
             let rhsType = irType(of: rhs)
-            // `Char` 是八字节内联值：它参与的比较不能落到 `icmp` / `strcmp` 的通用路径上，
-            // 内联字比的是内容、指针形态比的是地址，只有运行时那条说得清。
-            if lhsType == .char || rhsType == .char {
-                let comparison = emitCharComparison(
-                    op: op, lhsValue: lhsValue, rhsValue: rhsValue,
-                    lhsType: lhsType, rhsType: rhsType)
-                releaseOperand(lhs, lhsValue)
-                releaseOperand(rhs, rhsValue)
-                return comparison
-            }
-            if case .enumeration(let enumName) = lhsType {
-                let comparison = emitEnumComparison(
-                    op: op, lhsValue: lhsValue, rhsValue: rhsValue, enumName: enumName)
-                releaseOperand(lhs, lhsValue)
-                releaseOperand(rhs, rhsValue)
-                return comparison
-            }
-            let predicate = comparePredicate(
-                op: op, operandType: lhsValue.llvmType, operandIRType: lhsType, temp: temp,
-                lhs: lhsValue, rhs: rhsValue)
-            bodyIR += " \(temp) = \(predicate)\n"
+            let comparison = emitComparisonValue(
+                op: op, lhsValue: lhsValue, rhsValue: rhsValue, lhsType: lhsType, rhsType: rhsType)
             // 比较只读操作数：本层新造的那份（拼接结果、调用返回）用完即还，借用值不在账上。
             releaseOperand(lhs, lhsValue)
             releaseOperand(rhs, rhsValue)
-            return IRValue(llvmType: "i1", ssaName: temp)
+            return comparison
         }
 
         // min/max 内建：I32 的 select 形态。
@@ -5582,6 +5563,104 @@ public final class IREmitter {
         }
         bodyIR += " \(temp) = \(instruction) \(builder.printed(lhsValue.llvmType)) \(lhsValue.ssaName), \(rhsName)\n"
         return IRValue(llvmType: type.llvmTag, ssaName: temp)
+    }
+
+    /// 比较值：元组逐分量递归，Char 走字符通道，枚举按用例与载荷比，其余交 comparePredicate。
+    private func emitComparisonValue(
+        op: IRBinaryOp, lhsValue: IRValue, rhsValue: IRValue, lhsType: IRType, rhsType: IRType
+    ) -> IRValue {
+        if case .tuple(_, let fields) = lhsType, case .tuple(_, _) = rhsType {
+            return emitTupleComparison(
+                op: op, lhsValue: lhsValue, rhsValue: rhsValue, fieldTypes: fields)
+        }
+        if lhsType == .char || rhsType == .char {
+            return emitCharComparison(
+                op: op, lhsValue: lhsValue, rhsValue: rhsValue, lhsType: lhsType, rhsType: rhsType)
+        }
+        if case .enumeration(let enumName) = lhsType {
+            return emitEnumComparison(
+                op: op, lhsValue: lhsValue, rhsValue: rhsValue, enumName: enumName)
+        }
+        let temp = builder.freshTemp()
+        let predicate = comparePredicate(
+            op: op, operandType: lhsValue.llvmType, operandIRType: lhsType, temp: temp,
+            lhs: lhsValue, rhs: rhsValue)
+        bodyIR += " \(temp) = \(predicate)\n"
+        return IRValue(llvmType: "i1", ssaName: temp)
+    }
+
+    /// 元组比较：相等逐分量与，大小按首个不等分量定；空元组全等，标签不参与。
+    private func emitTupleComparison(
+        op: IRBinaryOp, lhsValue: IRValue, rhsValue: IRValue, fieldTypes: [IRType]
+    ) -> IRValue {
+        func extract(_ base: IRValue, _ index: Int, _ type: IRType) -> IRValue {
+            let temp = builder.freshTemp()
+            bodyIR += " \(temp) = extractvalue \(base.llvmType) \(base.ssaName), \(index)\n"
+            return IRValue(llvmType: type.llvmTag, ssaName: temp)
+        }
+        let isEquality = op == .equal || op == .notEqual
+        let needLess = op == .lessThan || op == .lessThanOrEqual
+        let orderOp: IRBinaryOp = needLess ? .lessThan : .greaterThan
+        var equalityTerms: [String] = []
+        var orderTerms: [String] = []
+        for (index, fieldType) in fieldTypes.enumerated() {
+            let left = extract(lhsValue, index, fieldType)
+            let right = extract(rhsValue, index, fieldType)
+            let equal = emitComparisonValue(
+                op: .equal, lhsValue: left, rhsValue: right, lhsType: fieldType, rhsType: fieldType)
+            equalityTerms.append(equal.ssaName)
+            if !isEquality {
+                let ordered = emitComparisonValue(
+                    op: orderOp, lhsValue: left, rhsValue: right,
+                    lhsType: fieldType, rhsType: fieldType)
+                orderTerms.append(ordered.ssaName)
+            }
+        }
+        if isEquality {
+            var allEqual = "true"
+            for term in equalityTerms {
+                let next = builder.freshTemp()
+                bodyIR += " \(next) = and i1 \(allEqual), \(term)\n"
+                allEqual = next
+            }
+            if op == .notEqual {
+                let inverted = builder.freshTemp()
+                bodyIR += " \(inverted) = xor i1 \(allEqual), true\n"
+                return IRValue(llvmType: "i1", ssaName: inverted)
+            }
+            return IRValue(llvmType: "i1", ssaName: materializedBool(allEqual))
+        }
+        var decided = "false"
+        var allEqual = "true"
+        if !equalityTerms.isEmpty {
+            for index in stride(from: equalityTerms.count - 1, through: 0, by: -1) {
+                let next = builder.freshTemp()
+                bodyIR +=
+                    " \(next) = select i1 \(equalityTerms[index]), i1 \(decided), i1 \(orderTerms[index])\n"
+                decided = next
+                let merged = builder.freshTemp()
+                bodyIR += " \(merged) = and i1 \(allEqual), \(equalityTerms[index])\n"
+                allEqual = merged
+            }
+        }
+        let result = builder.freshTemp()
+        switch op {
+        case .lessThan, .greaterThan:
+            bodyIR += " \(result) = and i1 \(decided), true\n"
+        case .lessThanOrEqual, .greaterThanOrEqual:
+            bodyIR += " \(result) = or i1 \(decided), \(allEqual)\n"
+        default:
+            bodyIR += " \(result) = xor i1 \(decided), false\n"
+        }
+        return IRValue(llvmType: "i1", ssaName: result)
+    }
+
+    /// 常量布尔的 SSA 落点：指令操作数可用 `true`/`false`，返回值名字不能停在常量上。
+    private func materializedBool(_ name: String) -> String {
+        if name != "true" && name != "false" { return name }
+        let temp = builder.freshTemp()
+        bodyIR += " \(temp) = and i1 \(name), true\n"
+        return temp
     }
 
     /// `Char` 参与的比较：两侧都是 `Char` 走整字比较，一侧是 `String` 走「长度加字节」。
