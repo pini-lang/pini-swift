@@ -1,6 +1,6 @@
 # 自举 LSP 在 Neovim 流畅使用调研与后续计划（2026-12-16）
 
-判据一句话：让 `pini-lsp` 在 Neovim 0.12 中打开工作区即可用（语法诊断即时、语法高亮/折叠/缩进本地化），并把自举仓自身规模下的语义首屏从分钟级压到可交互的秒级、单文件编辑后的语义刷新压到亚秒级，冷启动有缓存可复用、后台索引不阻塞编辑。
+判据一句话：让 `pini-lsp` 在 Neovim 0.13 中打开工作区即可用（语法诊断即时、语法高亮/折叠/缩进本地化），并把自举仓自身规模下的语义首屏从分钟级压到可交互的秒级、单文件编辑后的语义刷新压到亚秒级，冷启动有缓存可复用、后台索引不阻塞编辑。
 
 本件为调研与计划稿，不改实现代码；确认后按批次落实现。
 
@@ -28,17 +28,17 @@
 
 ## 二、调研结论
 
-### 1. Neovim 0.12 侧可借力点
+### 1. Neovim 0.13 侧可借力点
 
-以下按本机 Neovim 0.12.6 运行时源码核对：
+以下按本机 Neovim 0.13.0 运行时源码核对：
 
 - 内置 LSP 默认开启增量同步（`flags.allow_incremental_sync` 缺省为真）与 150ms `didChange` 防抖（`flags.debounce_text_changes` 缺省 150ms）。两者都是客户端配置项，服务端不能替客户端调大防抖；服务端自身的 250ms 建快照去抖是另一层，需单独调整。
 - 语义高亮的实际请求行为：服务器声明 `range` 且尚无全量结果时，内置高亮器会先发一次 `textDocument/semanticTokens/range`（可视区外扩），但同一入口同时会发 `textDocument/semanticTokens/full`（声明 delta 时改发 `/full/delta`）；每次 `didOpen`/`didChange` 后都会再发一次 full 或 delta，只有拿到全量结果后继续滚动才只发 range。服务端当前 `semanticTokensProvider` 声明 `full` 与 `range`、不声明 delta，故打开与每次变更后内置客户端发的是 `full`。因此「让客户端优先只发 `/range`」对内置客户端不成立。若以 tree-sitter 高亮为主，需在 `LspAttach` 清空 `server_capabilities.semanticTokensProvider`，或用 `vim.lsp.semantic_tokens.enable(false)` 关闭；服务端保留语义高亮时，应维持现在的语法层直出，不触碰语义快照。
-- 拉取式诊断：客户端支持 `textDocument/diagnostic` 时，0.12 在挂载后自动启用按文档拉取，`didOpen`/`didChange` 后只对可见缓冲区发 `textDocument/diagnostic` 并带 `previousResultId`；`workspace/diagnostic` 只在服务器发 `workspace/diagnostic/refresh` 或显式调用命令时发起，不随编辑自动全仓拉取。服务器当前已声明拉取能力并实现结果编号，但 `diagnosticProvider` 未声明 `workDoneProgress`，拉取处理内部会同步重建快照，接入 0.12 后该阻塞路径会被自动触发。
-- tree-sitter：核心提供 `vim.treesitter.start()` 高亮与 `vim.treesitter.foldexpr()` 折叠；`indentexpr` 与 `locals.scm` 的落地由 nvim-treesitter main 分支提供，main 要求 Neovim 0.12+、tree-sitter-cli 0.26.1+，不支持懒加载。增量选区与文本对象来自 nvim-treesitter-textobjects，属可选增强。本机 Neovim 为 0.12.6，满足要求；本机 tree-sitter-cli 为 0.24.7，低于 main 分支要求，走插件安装路线前需升级 CLI；自行随仓库编 `parser/pini.so` 则只须与本机 libtree-sitter ABI 对齐。
-- 配置形态：0.12 可用 `vim.lsp.config("pini-lsp", {...})` 加 `vim.lsp.enable("pini-lsp")`，`root_markers = { "pini.toml" }`；`.pini` 需 ftdetect 注册文件类型。
-- 文件监视：0.12 的内置客户端仅在 macOS/Windows 声明 `workspace.didChangeWatchedFiles.dynamicRegistration`（Linux 不声明），登记后以 100ms 队列合并事件；macOS/Windows 无需额外 autocmd 补发，只有 Linux 才需要 Neovim 插件仓兜底。仓内目前没有编辑器插件，兜底脚本落在新建的 Neovim 插件仓（见「接入与分发」）。
-- 进度：0.12 消费 `$/progress` 并提供 `LspProgress` 事件与状态栏接入；当前服务器没有发出任何进度创建请求或进度通知。
+- 拉取式诊断：客户端支持 `textDocument/diagnostic` 时，0.13 在挂载后自动启用按文档拉取，`didOpen`/`didChange` 后只对可见缓冲区发 `textDocument/diagnostic` 并带 `previousResultId`；`workspace/diagnostic` 只在服务器发 `workspace/diagnostic/refresh` 或显式调用命令时发起，不随编辑自动全仓拉取。服务器当前已声明拉取能力并实现结果编号，但 `diagnosticProvider` 未声明 `workDoneProgress`，拉取处理内部会同步重建快照，接入 0.13 后该阻塞路径会被自动触发。
+- tree-sitter：核心提供 `vim.treesitter.start()` 高亮与 `vim.treesitter.foldexpr()` 折叠；`indentexpr` 与 `locals.scm` 的落地由 nvim-treesitter main 分支提供，main 要求 Neovim 0.12+、tree-sitter-cli 0.26.1+，不支持懒加载。增量选区与文本对象来自 nvim-treesitter-textobjects，属可选增强。本机 Neovim 为 0.13.0，满足要求；本机 tree-sitter-cli 为 0.27.3，满足要求。自行随仓库编 `parser/pini.so` 则只须与本机 libtree-sitter ABI 对齐。
+- 配置形态：0.12+ 可用 `vim.lsp.config("pini-lsp", {...})` 加 `vim.lsp.enable("pini-lsp")`，`root_markers = { "pini.toml" }`；`.pini` 需 ftdetect 注册文件类型。
+- 文件监视：0.12+ 的内置客户端仅在 macOS/Windows 声明 `workspace.didChangeWatchedFiles.dynamicRegistration`（Linux 不声明），登记后以 100ms 队列合并事件；macOS/Windows 无需额外 autocmd 补发，只有 Linux 才需要 Neovim 插件仓兜底。仓内目前没有编辑器插件，兜底脚本落在新建的 Neovim 插件仓（见「接入与分发」）。
+- 进度：0.12+ 消费 `$/progress` 并提供 `LspProgress` 事件与状态栏接入；当前服务器没有发出任何进度创建请求或进度通知。
 
 ### 2. 主流语言服务器的缓存与增量实践
 
@@ -99,15 +99,15 @@
 
 #### tree-sitter 与编辑器接入
 
-- 仓内目前没有 `editors/` 与 tree-sitter 语法目录，已有 `tools/lsp-smoke.sh`（标准流）与 `tools/lsp-nvim-smoke.sh` 及配套 Lua；语法仓与 Neovim 插件仓均为独立仓新建，不在本仓建目录，且按 0.12 行为只需在 Linux 提供文件监视兜底。
+- 仓内目前没有 `editors/` 与 tree-sitter 语法目录，已有 `tools/lsp-smoke.sh`（标准流）与 `tools/lsp-nvim-smoke.sh` 及配套 Lua；语法仓与 Neovim 插件仓均为独立仓新建，不在本仓建目录，且按 0.12+ 行为只需在 Linux 提供文件监视兜底。
 - 语法契约以 `packages/syntax` 为准：词法布局在 `packages/syntax/src/_internal/scan.pini`，声明分派在 `packages/syntax/src/api/parser.pini`；行首消歧、三种块维度、括号携带与缩进栈规则细节列入「tree-sitter 语法与 Neovim 接入」。
 - 语料资产与口径：`tests/conformance/cases/*/case.toml` 带 `category` 与 `kind`，但全量 70 例中 `category = legal` 且 `kind = pass` 只有 13 例，其他类别 `kind = pass` 5 例；`category = diagnostics` 的 25 例混有词法/语法诊断与非语法诊断（E3/E4 等）；非语法诊断与部分 `illegal` 样例语法本身合法，不能整类当预期 ERROR 语料。合法语料应以 13 例 legal/pass、`pini-swift/examples` 的 70 个顶层示例与自举仓自身 316 个 `.pini`（88,718 行，覆盖全部声明形态）为主；预期 ERROR 只取确实报词法/语法错误的样例（按码或逐例确认），非语法诊断类不作语法判据。`fixtures/lsp` 现有 5 个 `.pini` 夹具可并入冒烟。
-- 环境满足：本机 Neovim 0.12.6 已安装；tree-sitter-cli 0.24.7 需升级到 0.26.1+ 才满足 nvim-treesitter main 安装路线，并用于生成最新 ABI 的入库生成物。
+- 环境满足：本机 Neovim 0.13.0 已安装；tree-sitter-cli 0.27.3 已安装，满足 nvim-treesitter main 安装路线，并用于生成最新 ABI 的入库生成物。
 
 ## 三、目标架构
 
 ```text
-Neovim 0.12
+Neovim 0.13
 ├─ 内置 LSP 客户端 ── stdio ── pini-lsp
 │   ├─ 单文件高频能力改由 tree-sitter 本地完成：高亮、折叠、缩进、选区
 │   ├─ 语义能力仍走 LSP：悬停、跳转、引用、符号、重命名、补全、签名、代码操作
@@ -151,9 +151,9 @@ pini-lsp
 
 ### 4. Neovim 协议侧取舍
 
-- 语义高亮：服务端已有 `semanticTokens/full` 与 `/range`，且都只读语法快照、不触发语义层，可直接保留。接入 Neovim 0.12 时须知道内置客户端在打开与每次变更仍会请求 full（服务端未声明 delta），无法配置成只请求 range；tree-sitter 高亮为主时，默认在编辑器侧清空该能力或关闭内置语义高亮，需要时再按缓冲区开启，避免每屏每编辑一把多余请求。
+- 语义高亮：服务端已有 `semanticTokens/full` 与 `/range`，且都只读语法快照、不触发语义层，可直接保留。接入 Neovim 0.12+ 时须知道内置客户端在打开与每次变更仍会请求 full（服务端未声明 delta），无法配置成只请求 range；tree-sitter 高亮为主时，默认在编辑器侧清空该能力或关闭内置语义高亮，需要时再按缓冲区开启，避免每屏每编辑一把多余请求。
 - 诊断：语法诊断即时推送；Neovim 会自动按可见文档拉取 `textDocument/diagnostic`，拉取处理器在快照未就绪时不得再进全量重建，只回语法层结果并标记编号；工作区诊断仍只在显式触发或服务器发 `workspace/diagnostic/refresh` 后按需拉取，按包回报部分结果。
-- 文件监视：Neovim 0.12 在 macOS/Windows 已动态登记 `workspace/didChangeWatchedFiles`，服务端现有动态登记路径可复用；Linux 不登记，由新建的 Neovim 插件仓用 autocmd 补发事件，服务端两种入口共用同一标脏路径。
+- 文件监视：Neovim 0.12+ 在 macOS/Windows 已动态登记 `workspace/didChangeWatchedFiles`，服务端现有动态登记路径可复用；Linux 不登记，由新建的 Neovim 插件仓用 autocmd 补发事件，服务端两种入口共用同一标脏路径。
 - 进度：索引与重建期间用 workDoneProgress 显示原生进度，Neovim 侧走 `LspProgress` 事件，而不是让编辑器看起来卡死。
 
 ## 五、tree-sitter 语法与 Neovim 接入
@@ -184,11 +184,11 @@ pini-lsp
 ### 2. 接入与分发
 
 - 采用「语法仓独立 + Neovim 插件仓独立」，两者均为新建独立仓，不在 `pini-bootstrap` 建目录：
-  - 语法仓 `tree-sitter-pini`：`grammar.js`、`tree-sitter.json`（scope 与 `file-types = ["pini"]`）、`package.json`（固定 `tree-sitter-cli` 0.26.1+）、`src/scanner.c`、生成物入库（`src/parser.c`、`src/grammar.json`、`src/node-types.json`、`src/tree_sitter/*.h`）、`queries/` reference 查询、`test/corpus/` 与 CI；`.gitattributes` 把生成物标 `linguist-generated`。bindings 首版不生成，需要时按 `tree-sitter init` 的绑定模板后补。
+  - 语法仓 `tree-sitter-pini`：`grammar.js`、`tree-sitter.json`（scope 与 `file-types = ["pini"]`）、`package.json`（固定 `tree-sitter-cli` 0.27.3）、`src/scanner.c`、生成物入库（`src/parser.c`、`src/grammar.json`、`src/node-types.json`、`src/tree_sitter/*.h`）、`queries/` reference 查询、`test/corpus/` 与 CI；`.gitattributes` 把生成物标 `linguist-generated`。bindings 首版不生成，需要时按 `tree-sitter init` 的绑定模板后补。
   - Neovim 插件仓：`ftdetect/pini.lua`（`vim.filetype.add` 识别 `.pini`）、`ftplugin/pini.lua`（开 treesitter 高亮/折叠/缩进与语义高亮关闭开关）、`lsp/pini_lsp.lua`（返回配置 table，Neovim 0.11+ 按 runtimepath 的 `lsp/<name>.lua` 发现，`vim.lsp.enable('pini_lsp')` 启用）、`queries/pini/*.scm`、`lua/pini/`（Linux 文件监视兜底、切换语义高亮等）。
   - 生成物策略按语法仓主流：生成物与 `grammar.js` 同提交，固定 CLI 版本与生成平台（容器），跨机器重编号只告警；CI 跑 corpus 测试与固定 rev 语料无 ERROR 检查，不把 `generate` 差异作合并硬门禁。
-  - 分发：parser 可本地编译为 `parser/pini.so`，或按 nvim-treesitter main（Neovim 0.12+、tree-sitter-cli 0.26.1+、不支持懒加载）的收录方式提交后 `:TSInstall pini`；`lsp/pini_lsp.lua` 可后续提交 nvim-lspconfig；本机 CLI 0.24.7 需先升级才能生成最新 ABI 的生成物。
-- 不给 Neovim 打补丁、不依赖私有插件；只用 Neovim 0.12 内置 treesitter/LSP API，第三方补全与 picker 可选。
+  - 分发：parser 可本地编译为 `parser/pini.so`，或按 nvim-treesitter main（Neovim 0.12+、tree-sitter-cli 0.26.1+、不支持懒加载）的收录方式提交后 `:TSInstall pini`；`lsp/pini_lsp.lua` 可后续提交 nvim-lspconfig；本机 CLI 0.27.3 已满足。
+- 不给 Neovim 打补丁、不依赖私有插件；只用 Neovim 0.12+ 内置 treesitter/LSP API，第三方补全与 picker 可选。
 - 性能约束：单文件解析应在毫秒级，折叠/缩进查询不跨全文件重扫；超大文件保持 Neovim 原生机制可禁用高亮；扫描器序列化严格守住缓冲上限，避免越界崩溃。
 
 ## 六、分批实施
@@ -234,10 +234,10 @@ pini-lsp
 | 缓存失效键设计不全 | 诊断与 `pini check` 漂移 | 键覆盖编译器身份（现有 `piniVersion()` 为常量版本号，按源码摘要取版本须先落生成期注入或强制升版本机制）、包源摘要、依赖接口摘要、配置、格式版本；校验失败即重算；同一语料双通道比对 |
 | tree-sitter 语法与编译器解析器漂移 | 编辑器高亮/折叠与真实语法不一致 | 合法语料按 legal/pass、70 个顶层示例与自举仓 316 个源文件做无 ERROR 门禁（语法仓 CI 固定 rev 拉取两仓语料）；非语法诊断样例不作预期 ERROR 判据；语法与解析器跨仓同轮配对更新；树只作展示层，缩进合法性仍以编译器为准 |
 | tree-sitter 缩进扫描器边界错误与序列化越界 | 错误恢复时整树或折叠错位，深缩进加未闭合字符串可能越界崩溃 | 参考 tree-sitter-python 扫描器与测试并逐条对齐 `packages/syntax/src/_internal/scan.pini`；状态含缩进宽度栈与块携带括号栈；缩进栈增量编码并守 1024 字节缓冲上限；覆盖注释、空行、括号内换行、块携带括号、不匹配反缩进、未闭合字符串、深缩进用例 |
-| 语法仓生成物过期或跨机器重编号 | 消费端拿到旧 `parser.c`，或 generate 比对出现大量噪声差异 | 生成物与 `grammar.js` 同提交；固定 `tree-sitter-cli` 0.26.1+ 与生成平台（容器）；generate 差异比对只在固定容器跑且重编号只告警 |
+| 语法仓生成物过期或跨机器重编号 | 消费端拿到旧 `parser.c`，或 generate 比对出现大量噪声差异 | 生成物与 `grammar.js` 同提交；固定 `tree-sitter-cli` 0.27.3 与生成平台（容器）；generate 差异比对只在固定容器跑且重编号只告警 |
 | 缓存占盘与旧快照内存 | 磁盘膨胀或内存回升 | 缓存按版本目录与大小上限清理；重建入口先清旧字段并读数监控峰值与常驻 |
 | 目标读数超出当前架构能力 | 30 s 冷索引、1 s 语义诊断、500 MB 常驻未达成，被误当硬失败 | 按「目标读数与核查结论」分级：画像与快赢、编辑器接入批次只定语法诊断、无 LSP 可编辑、热请求不回退等可达判据；其余在画像与语义层接口后校准 |
-| 依赖 Neovim 新版本特性与工具链版本 | 旧客户端体验退化；CLI 过旧装不上语法 | 只依赖 0.12 正式特性；对 0.11 给降级配置（无 range 语义高亮时回退 full 或关闭）；文档写明 tree-sitter-cli 0.26.1+ 要求，自编解析器不受限 |
+| 依赖 Neovim 新版本特性与工具链版本 | 旧客户端体验退化；CLI 过旧装不上语法 | 只依赖 0.12+ 正式特性；对 0.11 给降级配置（无 range 语义高亮时回退 full 或关闭）；文档写明固定 tree-sitter-cli 0.27.3（nvim-treesitter main 要求 0.26.1+），自编解析器不受限 |
 
 ## 九、已确认决策
 
@@ -245,7 +245,7 @@ pini-lsp
 - 磁盘缓存目录：默认工作区 `.build/lsp-cache/`（随构建目录忽略），保留配置项切换目录与关闭。
 - 缓存原子写：新增重命名内建并跨仓升级种子；先落宿主运行时段与 ABI 契约并合并取哈希，再升 `seed/pin.toml` 且自举侧接内建；磁盘缓存写入用同目录临时文件加改名替换。
 - 语法仓落位：按主流独立成 `tree-sitter-pini` 仓（grammar、扫描器、生成物、corpus、reference 查询），不在 `pini-bootstrap` 建语法目录；与编译器解析器改动跨仓同轮配对。
-- 生成物策略：按语法仓主流，`src/parser.c`、`src/grammar.json`、`src/node-types.json`、`src/tree_sitter/*.h` 与手写 `src/scanner.c` 入库，`.gitattributes` 标 `linguist-generated`；生成物由固定平台与固定 `tree-sitter-cli` 0.26.1+ 产出。
+- 生成物策略：按语法仓主流，`src/parser.c`、`src/grammar.json`、`src/node-types.json`、`src/tree_sitter/*.h` 与手写 `src/scanner.c` 入库，`.gitattributes` 标 `linguist-generated`；生成物由固定平台与固定 `tree-sitter-cli` 0.27.3 产出。
 - Neovim 插件仓形态：按 Neovim 生态主流，Neovim 适配独立成插件仓（ftdetect、ftplugin、`lsp/pini_lsp.lua`、`queries/pini/`、`lua/pini/`），不放进 `pini-bootstrap`；另备 nvim-treesitter 与 nvim-lspconfig 的收录材料。
 - 称呼约定：本计划内可枚举项统一用主题词，不用代号。缓存分层称文件缓存、包缓存、工作区索引；实施主题称画像与快赢、编辑器接入、语义层接口、内存缓存、磁盘缓存、后台索引、验收读数；后台路线称单元步进、子进程索引；子进程实现路线称非阻塞 ABI、完成标记协议；语法与编辑器落位称语法仓（`tree-sitter-pini`）与 Neovim 插件仓。
 
