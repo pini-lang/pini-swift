@@ -267,3 +267,19 @@
 - 复测自举仓画像：冷索引墙钟 **57.39 s**（基线 55.2 s，仅 +2.2 s 提前发布开销；此前并发双跑 59.0 s、串行两阶段 66.9 s），峰值/常驻 RSS **1947.8 MB**（基线 1883 MB，+65 MB；此前 2673 / 2252 MB），符号数 **20375** 与基线一致；阶段：装载 149、词法语法 9240、注册 2543、类型解析 1086、成员环境 635、填表 14501、泛型实例 5152、体检查 8498、诊断 400、出现表索引 9541。LSP 包 46/46 通过。
 - 修过一处循环缺陷：`publishEarlyClosure` 诊断累加循环中把自增写在同一行，分号把自增注释掉导致无限追加；已改为独立行（46/46 与画像复测通过）。
 - 余下：闭包早期快照未算工作区级边界/跨包诊断与 `globalDiagnostics`（open 包常见无错时可接受，后续补齐）；多打开文档按各自包闭包；按需请求触发闭包外单包补齐；与包段落盘/内存预算联动。
+
+## 按需包段诊断补齐与多文档闭包（2026-12-18）
+
+### 改动
+
+- `parallel.pini`：`publishEarlyClosure` 诊断为闭包文件补齐工作区级两面：`checkWorkspaceImports` 与 `checkWorkspaceCrossRefs` 结果经 `packageScopedDiagnostics` 按闭包单元路径过滤后并入诊断与 `globalDiagnostics`，`globalDiagKey` 取闭包子集段表的 `workspaceGlobalDiagKey`；符号、类型、遵循、边界、跨包顺序与整快照通道一致。
+- `OnDemandPlan` 由单 `targetPackage` 扩为 `targetPackages` 数组；`onDemandPackagesForInput` 逐个打开文档定位成员包（最长前缀）并按文档序去重，保留 `onDemandPackageForInput` 作为首包兼容入口；`bgIndexWorker` 以全部打开文档的目标包调用 `onDemandPlanBegin`；`closureNamesOf` 按多目标取 requires 并集，齐备后合并发布多文档闭包快照。
+- 测试：`background_test`「按需包段闭包先行」改为同时打开 app 与 lib 文档，断言去重包名并集、闭包与整快照诊断及全局诊断逐条一致、全局诊断键一致；`parallel_test` 新增「闭包提前发布诊断补齐」：单目标闭包不含无关包、跨包非公开诊断（E3-012）进全局诊断、多目标并集含三包且全局诊断键与整快照一致。
+
+### 门禁
+
+- `tools/build.sh` 重建通过；LSP 包测试 47/47 通过；注释门禁通过。
+
+### 余下
+
+- 闭包子集快照的 `globalDiagKey` 按子集段表计算，与整快照全局键不同属预期（整快照到达即替换）；按需请求触发闭包外单包补齐与包段落盘/内存预算联动待后续主题。
