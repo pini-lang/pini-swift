@@ -1,6 +1,6 @@
 import Foundation
 // 字符串引用计数走裸内存上的原子格（`Atomic<Int32>` 的布局与 `Int32` 同宽），
-// 故不再需要保护登记表的锁；`Synchronization` 在 Apple 平台与 Linux 工具链上都有。
+// 读写无需额外锁；`Synchronization` 在 Apple 平台与 Linux 工具链上都有。
 import Synchronization
 // 陷阱帧：任务体里任一处陷阱长跳回任务体出口的落点，只能落在 C 帧里。
 import PiniRuntimeC
@@ -88,33 +88,19 @@ private class _PiniBox {
     func cowCopy() -> _PiniBox { fatalError("_PiniBox.cowCopy 未实现") }
 }
 
-/// 活动句柄统一登记表（数组/字典/集合共用）：平衡 `pini_*_create` 的 `passRetained`。
-/// 按对象身份索引，增删都是常数时间；表长等于活跃句柄数，若用列表则每次释放要线性扫描而退化成平方。
-/// 建句柄与释放句柄都可能落在任一任务线程，故表的增删由 `_liveHandlesLock` 守护；释放动作在锁外做。
-nonisolated(unsafe) private var _liveHandles: [ObjectIdentifier: Unmanaged<_PiniBox>] = [:]
-private let _liveHandlesLock = NSLock()
-
-/// 登记新建 box，返回其不透明句柄。
+/// 新建 box 的句柄：`passRetained` 交出一份持有，句柄份额归零时归还。
+/// 创建与销毁只动本 box 自己的原子计数，不共享任何全局状态。
 private func _piniRegister(_ box: _PiniBox) -> UnsafeMutableRawPointer {
-    let u = Unmanaged.passRetained(box)
-    _liveHandlesLock.lock()
-    _liveHandles[ObjectIdentifier(box)] = u
-    _liveHandlesLock.unlock()
-    return u.toOpaque()
+    return Unmanaged.passRetained(box).toOpaque()
 }
 
-/// 递减句柄的 share count；归零则先摘出登记表、再 release（release 触发 `deinit`，会递归回到本函数）。
-/// 先摘出使递归修改落在数组访问之外，不触发独占性冲突。
-/// 计数走原子，减一与判零是同一次操作；不查在册：同一句柄释放两次，第二次读的是已回收的盒。
+/// 递减句柄的 share count；归零则释放那份持有（release 触发 `deinit`，会递归回到本函数）。
+/// 计数走原子，减一与判零是同一次操作；同一句柄释放两次，第二次读的是已回收的盒。
 private func _piniReleaseShare(_ h: UnsafeMutableRawPointer?) {
     guard let h else { return }
     let box = Unmanaged<_PiniBox>.fromOpaque(h).takeUnretainedValue()
     guard _piniShareAdd(box.sharesCell, -1) <= 0 else { return }
-    // 摘出在锁内、释放在锁外：release 触发的 deinit 会递归回到这里，持锁递归必自锁。
-    _liveHandlesLock.lock()
-    let removed = _liveHandles.removeValue(forKey: ObjectIdentifier(box))
-    _liveHandlesLock.unlock()
-    removed?.release()
+    Unmanaged<_PiniBox>.fromOpaque(h).release()
 }
 
 /// 元素 box 内容若为可计数引用（嵌套句柄或字符串），递增其计数；供 `cowCopy` 用：字节复制会让两个
@@ -662,7 +648,7 @@ public func pini_slice_to_array(_ arr: UnsafeMutableRawPointer?) -> UnsafeMutabl
 
 /// LazyRef 的引用语义承载：闭包 code/env + 元素类型 + once 锁 + 缓存 box，惰性物化恰一次、地址稳定。
 /// 闭包调用走 codegen 的类型特化 wrapper（统一 `ptr` 返回，规避 I32/F64/指针的返回寄存器差异），
-/// 运行时取回后 memcpy 到堆缓存。不参与 COW 分裂、复制共享同一 box，生命周期由 `pini_runtime_cleanup` 兜底。
+/// 运行时取回后 memcpy 到堆缓存。不参与 COW 分裂、复制共享同一 box，进程内不归还、随进程退出回收。
 private final class _PiniLazyRefBox: _PiniBox {
     let wrapper: UnsafeMutableRawPointer?
     let code: UnsafeMutableRawPointer?
@@ -729,9 +715,8 @@ public func pini_lazyref_value(_ h: UnsafeMutableRawPointer?) -> UnsafeMutableRa
     return box.cached!
 }
 
-/// 释放 LazyRef 的一份 share（归零才回收；进程退出 `pini_runtime_cleanup` 亦兜底）。
-///  注意  发射器目前**不产出**本调用点：LazyRef 句柄只在进程退出时由退出钩子统一回收，
-/// 循环里反复创建会累积到退出。
+/// 释放 LazyRef 的一份 share（归零才回收）。
+///  注意  发射器目前**不产出**本调用点：LazyRef 句柄不归还，循环里反复创建会累积到退出。
 @_cdecl("pini_lazyref_destroy")
 public func pini_lazyref_destroy(_ h: UnsafeMutableRawPointer?) {
     _piniReleaseShare(h)
@@ -869,53 +854,17 @@ public func pini_given_get(
     return buf
 }
 
-/// 任务侧的活动区间：任务体与调度循环都会执行发射层代码，退出清理必须等它们离场。
-/// 计数不区分线程来源；等不到静止就整批跳过（进程随即回收内存，泄漏无害）。
-nonisolated(unsafe) private var _piniTaskSideBusy = 0
-private let _piniTaskSideCond = NSCondition()
 nonisolated(unsafe) private var _piniRuntimeCleaned = false
 
-private func _piniTaskSideEnter() {
-    _piniTaskSideCond.lock()
-    _piniTaskSideBusy += 1
-    _piniTaskSideCond.unlock()
-}
-
-private func _piniTaskSideLeave() {
-    _piniTaskSideCond.lock()
-    _piniTaskSideBusy -= 1
-    _piniTaskSideCond.broadcast()
-    _piniTaskSideCond.unlock()
-}
-
-/// 等任务侧离场；返回是否真的静止。超时即放弃等待 —— 死等会让「有未决任务的程序」退不出。
-private func _piniWaitTaskSideQuiescent(milliseconds: Int) -> Bool {
-    _piniTaskSideCond.lock()
-    let deadline = Date().addingTimeInterval(Double(milliseconds) / 1000)
-    while _piniTaskSideBusy > 0 {
-        if !_piniTaskSideCond.wait(until: deadline) { break }
-    }
-    let quiet = _piniTaskSideBusy == 0
-    _piniTaskSideCond.unlock()
-    return quiet
-}
-
-/// 进程收尾时清空活动句柄表（数组 / 字典 / 集合）。只清表、不逐个释放：表里同时有容器与它的
-/// 元素，退出期无从定序（元素账在外层 deinit 里），逐个释放会让外层二次访问已回收的元素。
-/// 幂等：程序入口与退出钩子都会调，先到的那次生效。内存随进程结束由系统回收。
+/// 进程收尾入口：保留导出以稳住 ABI；容器句柄在份额归零当场回收，退出期内存由系统回收。
+/// 幂等：程序入口与退出钩子都会调，先到的那次生效。
 @_cdecl("pini_runtime_cleanup")
 public func pini_runtime_cleanup() {
     if _piniRuntimeCleaned { return }
-    guard _piniWaitTaskSideQuiescent(milliseconds: 500) else { return }
     _piniRuntimeCleaned = true
-    _liveHandlesLock.lock()
-    _liveHandles.removeAll()
-    _liveHandlesLock.unlock()
 }
 
-/// 进程退出钩子：先打让出观测汇总，再统一回收活动句柄。
-/// 汇总走既有的退出路径、 行不通  不新起退出路径；顺序放在回收之前：回收会碰句柄表，而汇总只读一个计数器，
-/// 先打完更不容易被回收路径上的意外打断。
+/// 进程退出钩子：打让出观测汇总后走收尾入口。
 private func _piniAtExitCleanup() {
     _piniReportYields()
     pini_runtime_cleanup()
@@ -925,7 +874,7 @@ private let _piniAtExitToken = atexit(_piniAtExitCleanup)
 
 /// 保证进程退出钩子真的被登记。
 /// Swift 全局 `let` 惰性初始化：`atexit(_piniAtExitCleanup)` 仅在该声明被求值时发生，没有读者就永不生效。
-/// 由首个真实并发入口（`pini_task_spawn`）触发 ⇒ 不用任务的程序不受「活动句柄兜底回收」保护。
+/// 由首个真实并发入口（`pini_task_spawn`）触发 ⇒ 不用任务的程序不挂退出汇总钩子。
 private func _piniEnsureProcessExitHook() {
     _ = _piniAtExitToken
 }
@@ -3005,8 +2954,8 @@ public func pini_string_split(
 // override、`checkCancellation`）。`status`：0 = `out` 已写；1 = 未取得 `Result`（取消/超时）；空句柄/越界一律 panic。
 
 /// 任务盒 —— 解释器后端 `FutureValue` 在 C ABI 面的对应物。
-/// 继承 `_PiniBox` 是刻意复用：`_piniRegister` / `_piniReleaseShare` / `pini_runtime_cleanup` 那套「活动句柄登记 +
-/// 退出兜底回收」对任务句柄同样成立，故不新造第二套生命周期。 注意  不参与 COW，谁也不该对它发 ensure_unique。
+/// 继承 `_PiniBox` 是刻意复用：`_piniRegister` / `_piniReleaseShare` 那套份额计数与释放
+/// 对任务句柄同样成立，故不另造第二套生命周期。 注意  不参与 COW，谁也不该对它发 ensure_unique。
 private final class _PiniTaskBox: _PiniBox {
     /// 阻塞 join 的等待 / 唤醒。
     /// 与 `FutureValue.wait()` 同构，但用 `NSCondition` 而非 `DispatchGroup`：后者为每个等待者引入一次队列
@@ -3400,11 +3349,9 @@ private func _piniSpawnTaskThread(_ h: UnsafeMutableRawPointer) {
 ///  注意  让出时不决出 `future` —— 那是续跑方的责任；本层只让这件事可观测（`box.suspended`）并计数。
 private func _piniTaskRunBody(_ h: UnsafeMutableRawPointer) {
     guard let box = _piniTaskBox(h), let wrapper = box.wrapper else { return }
-    _piniTaskSideEnter()
     let restore = _piniTaskEnter(h)
     defer {
         restore()
-        _piniTaskSideLeave()
     }
     box.cond.lock()
     //  行不通  这道闸从 L0 的「体已跑过就返回」放开为「**让出态允许续跑**」。
@@ -3997,7 +3944,6 @@ private func _piniTaskPick() -> _PiniReadyTake {
 
 /// 驱动循环：**问策略要一个 ⇒ 推进它一次**，直到策略说没有下一个。
 private func _piniTaskDrain() {
-    _piniTaskSideEnter()
     _piniReadyLock.lock()
     _piniReadyScheduled = false
     _piniReadyDraining = true
@@ -4047,7 +3993,6 @@ private func _piniTaskDrain() {
     if again {
         DispatchQueue.global().async { _piniTaskDrain() }
     }
-    _piniTaskSideLeave()
 }
 
 /// 策略层坏了 —— 响亮说， 行不通  不静默降级成「没有下一个」。
