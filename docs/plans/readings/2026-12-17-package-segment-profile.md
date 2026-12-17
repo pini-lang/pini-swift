@@ -283,3 +283,25 @@
 ### 余下
 
 - 闭包子集快照的 `globalDiagKey` 按子集段表计算，与整快照全局键不同属预期（整快照到达即替换）；按需请求触发闭包外单包补齐与包段落盘/内存预算联动待后续主题。
+
+## 翻译腿（2026-12-18）
+
+### 落地结构
+
+- `packages/driver/src/api/build_leg.pini`：工作区 `pini build` 翻译通道。目标模块按包要求闭包裁剪（标准库、闭包内单元与闭包体实际引用的合成函数；其他包可执行入口不入本目标），逐 target 调 `backend_llvm.emitModule` 写 `.build/<profile>/packages/<包>/<target>.ll`；可执行目标用 `linkArgs` 链到 `.build/<profile>/bin/<名>`；接口快照 `interface.txt` 按宿主公开名口径（含给定块与公开枚举用例）生成；同步写 `interfaces.host.toml`（版本 2）与 `build-state.toml`（版本 2，身份为自举构建身份）。
+- 复用判定：源码摘要按宿主同口径（`src/` 相对路径排序加清单摘要）；依赖串取计划内直接依赖的接口摘要；构建身份含版本、发射形态、profile 与标准库开关。全干净时先走免装配快速路径只打未变；混合脏集按包判脏并沿 requires 传播，脏包重发、干净包打未变；接口与台账内容未变不重写。
+- `main.pini` 的 `runBuild`：工作区无翻译步且无旧计划时不落 `plan.toml`（与宿主同口径），调用 `translateWorkspaceBuild`；含翻译步或包目录入口仍走原计划面并保留 `build-ok`。
+- `tools/test-gate.sh` 增翻译腿断言：夹具首次 build 出逐包 `.ll`、接口快照与两份版本 2 台账，二次 build 全部未变不重发。
+
+### 读数与对照
+
+- 干净工作区副本（自举仓，`pini build . --no-stdlib`）：墙钟 **154.83 s**（宿主同命令 77.03 s，约 2.01×，未达 1.25×）；产出 21 份逐目标 `.ll`（路径集与宿主 21 份一致）、21 份 `interface.txt` 与宿主逐字节一致、`interfaces.host.toml` 与宿主逐字节一致、`build-state.toml` 字段与宿主同形（仅 `identity` 为自举身份）、`bin/pini` 与 `bin/pini-lsp` 成功链接并可运行（`version` 均答 `Pini 0.56.0`）。`.ll` 文本由自举后端发射，与宿主 IR 文本不同属预期，对照口径取路径集、接口/台账内容与可执行行为。
+- 全干净二次构建 **1.41 s**（逐目标报未变、未重写产物）；改 `support` 内部注释后依赖传播把全闭包包判脏，重建 **149.97 s**（保守重发，留待按包缓存/并行）。
+- 夹具 `interfaces-cache`：首次 0.41 s 出 `support.ll`、`app.ll`、接口与台账；接口文本与 `interfaces.host.toml` 与宿主 `pini build --no-stdlib` 逐字节相同；二次构建全部未变。
+- 门禁：`tools/build.sh` 重建通过；`pini check packages/driver` 通过；注释门禁通过；`pini fmt --check` 规范形通过。
+
+### 余下
+
+- 含翻译步/宏的工作区（`build.pini` / `generated`）仍只落计划并保留 `build-ok`，C 头翻译与宏求值未接入自举 build。
+- 翻译腿墙钟 2.01× 高于 1.25×：逐目标顺序发射闭包重复函数，留待自举包缓存主题做并行发射与按包复用收缩。
+- 可执行目标链接沿用 `linkArgs`，未附加 `[ffi].libs`；包目录入口仍走旧计划面（宿主为检查路径）。
