@@ -2246,14 +2246,14 @@ func runBuildPath(_ path: String, printPlan: Bool = false, withStdlib: Bool = tr
 }
 
 /// 整图校验先于逐 target 发射；任何上游失败都阻止下游产物，避免留下半张构建图。
-private struct BuiltPackageSummary {
+private struct BuiltPackageSummary: Sendable {
     let name: String
     let source: String
     let interfaceText: String
     let messages: [String]
 }
 
-private final class PackageBuildResults {
+private final class PackageBuildResults: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: Result<BuiltPackageSummary, Error>] = [:]
     func set(_ name: String, _ value: Result<BuiltPackageSummary, Error>) {
@@ -2268,7 +2268,7 @@ private final class PackageBuildResults {
     }
 }
 
-private final class TargetBuildResults {
+private final class TargetBuildResults: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [Int: Result<(String, String, [LexerWarning]), Error>] = [:]
     func set(_ index: Int, _ value: Result<(String, String, [LexerWarning]), Error>) {
@@ -2284,6 +2284,130 @@ private final class TargetBuildResults {
 }
 
 private let workspaceBuildLogLock = NSLock()
+
+private func workspacePackageClean(
+    _ package: WorkspacePackagePlan, source: String, deps: String,
+    previousEntry: WorkspaceBuildCacheEntry?, identity: String
+) -> Bool {
+    guard let recorded = previousEntry, recorded.identity == identity,
+        recorded.source == source, recorded.deps == deps,
+        !recorded.interfaceHash.isEmpty
+    else { return false }
+    for target in package.targets where target.isBuiltByDefault {
+        if !FileManager.default.fileExists(atPath: target.irPath) { return false }
+        if let executablePath = target.executablePath,
+            !FileManager.default.fileExists(atPath: executablePath)
+        {
+            return false
+        }
+    }
+    guard let interfacePath = package.targets.first(where: { $0.isBuiltByDefault })?.interfacePath,
+        let data = try? Data(contentsOf: URL(fileURLWithPath: interfacePath))
+    else { return false }
+    return WorkspaceBuildDigest.dataDigest(data) == recorded.interfaceHash
+}
+
+private func buildWorkspacePackage(
+    package: WorkspacePackagePlan, source: String, deps: String,
+    previousEntry: WorkspaceBuildCacheEntry?, identity: String,
+    withStdlib: Bool, claims: FrontEnd.StdlibClaims?
+) -> Result<BuiltPackageSummary, Error> {
+    let name = package.name
+    if workspacePackageClean(
+        package, source: source, deps: deps, previousEntry: previousEntry, identity: identity),
+        let interfacePath = package.targets.first(where: { $0.isBuiltByDefault })?.interfacePath,
+        let data = try? Data(contentsOf: URL(fileURLWithPath: interfacePath)),
+        let text = String(data: data, encoding: .utf8)
+    {
+        var messages: [String] = []
+        for target in package.targets where target.isBuiltByDefault {
+            messages.append("未变 \(target.irPath)")
+        }
+        return .success(
+            BuiltPackageSummary(name: name, source: source, interfaceText: text, messages: messages))
+    }
+    let buildTargets = package.targets.filter(\.isBuiltByDefault)
+    do {
+        var interfaceText: String = ""
+        var messages: [String] = []
+        var warnings: [LexerWarning] = []
+        if buildTargets.count > 1 {
+            let targetResults = TargetBuildResults()
+            let group = DispatchGroup()
+            let queue = DispatchQueue(label: "pini.package.targets", attributes: .concurrent)
+            for (index, target) in buildTargets.enumerated() {
+                group.enter()
+                queue.async {
+                    let outcome = Result<(String, String, [LexerWarning]), Error> {
+                        let loaded = try WorkspaceBuilder.load(
+                            package: package, target: target, withStdlib: withStdlib, claims: claims)
+                        let policy: EntryPolicy =
+                            target.kind == .executable ? .required : .notRequired
+                        let module = try lowerPackage(
+                            package: loaded.package, moduleRoot: package.rootPath, policy: policy)
+                        let emitter = IREmitter()
+                        emitter.setProgramBase(absoluteProgramBase(package.rootPath))
+                        let ir = try emitter.emit(module: module)
+                        try writeWorkspaceArtifact(ir, at: target.irPath)
+                        var msgs: [String] = []
+                        if let executablePath = target.executablePath {
+                            try linkWorkspaceExecutable(
+                                irPath: target.irPath, outputPath: executablePath,
+                                ffiConfig: package.manifest.ffi)
+                            msgs.append("已生成 \(executablePath)")
+                        }
+                        msgs.append("已生成 \(target.irPath)")
+                        return (loaded.publicInterface, msgs.joined(separator: "\n"),
+                            loaded.package.warnings)
+                    }
+                    targetResults.set(index, outcome)
+                    group.leave()
+                }
+            }
+            group.wait()
+            var interfaceFlag = false
+            for index in 0..<buildTargets.count {
+                guard let outcome = targetResults.get(index) else { continue }
+                let value = try outcome.get()
+                if !interfaceFlag {
+                    interfaceFlag = true
+                    interfaceText = value.0
+                    warnings = value.2
+                    try writeWorkspaceArtifact(value.0, at: buildTargets[index].interfacePath)
+                }
+                if !value.1.isEmpty { messages.append(value.1) }
+            }
+        } else if let target = buildTargets.first {
+            let loaded = try WorkspaceBuilder.load(
+                package: package, target: target, withStdlib: withStdlib, claims: claims)
+            let policy: EntryPolicy = target.kind == .executable ? .required : .notRequired
+            let module = try lowerPackage(
+                package: loaded.package, moduleRoot: package.rootPath, policy: policy)
+            let emitter = IREmitter()
+            emitter.setProgramBase(absoluteProgramBase(package.rootPath))
+            let ir = try emitter.emit(module: module)
+            try writeWorkspaceArtifact(ir, at: target.irPath)
+            try writeWorkspaceArtifact(loaded.publicInterface, at: target.interfacePath)
+            interfaceText = loaded.publicInterface
+            warnings = loaded.package.warnings
+            if let executablePath = target.executablePath {
+                try linkWorkspaceExecutable(
+                    irPath: target.irPath, outputPath: executablePath,
+                    ffiConfig: package.manifest.ffi)
+                messages.append("已生成 \(executablePath)")
+            }
+            messages.append("已生成 \(target.irPath)")
+        }
+        workspaceBuildLogLock.lock()
+        emitLexerWarnings(warnings)
+        workspaceBuildLogLock.unlock()
+        return .success(
+            BuiltPackageSummary(
+                name: name, source: source, interfaceText: interfaceText, messages: messages))
+    } catch {
+        return .failure(error)
+    }
+}
 
 private func buildWorkspace(_ plan: WorkspaceBuildPlan, withStdlib: Bool) throws {
     let root = plan.rootPath
@@ -2322,144 +2446,40 @@ private func buildWorkspace(_ plan: WorkspaceBuildPlan, withStdlib: Bool) throws
     let claims = withStdlib ? try WorkspaceBuilder.claims(for: plan) : nil
     let results = PackageBuildResults()
     var interfaceHashes: [String: String] = [:]
-    func depsSignature(_ name: String) -> String {
-        let rows = (directDeps[name] ?? []).map { "\($0):\(interfaceHashes[$0] ?? "")" }
-        return rows.joined(separator: ",")
-    }
-    func isClean(_ package: WorkspacePackagePlan, deps: String) -> Bool {
-        let name = package.name
-        guard let recorded = previousByName[name], recorded.identity == identity,
-            recorded.source == sourceMap[name] ?? "", recorded.deps == deps,
-            !recorded.interfaceHash.isEmpty
-        else { return false }
-        for target in package.targets where target.isBuiltByDefault {
-            if !FileManager.default.fileExists(atPath: target.irPath) { return false }
-            if let executablePath = target.executablePath,
-                !FileManager.default.fileExists(atPath: executablePath)
-            {
-                return false
-            }
-        }
-        guard let interfacePath = package.targets.first(where: { $0.isBuiltByDefault })?.interfacePath,
-            let data = try? Data(contentsOf: URL(fileURLWithPath: interfacePath))
-        else { return false }
-        return WorkspaceBuildDigest.dataDigest(data) == recorded.interfaceHash
-    }
-    func buildOne(_ package: WorkspacePackagePlan, deps: String) -> Result<BuiltPackageSummary, Error> {
-        let name = package.name
-        let source = sourceMap[name] ?? ""
-        if isClean(package, deps: deps),
-            let interfacePath = package.targets.first(where: { $0.isBuiltByDefault })?.interfacePath,
-            let data = try? Data(contentsOf: URL(fileURLWithPath: interfacePath)),
-            let text = String(data: data, encoding: .utf8)
-        {
-            var messages: [String] = []
-            for target in package.targets where target.isBuiltByDefault {
-                messages.append("未变 \(target.irPath)")
-            }
-            return .success(
-                BuiltPackageSummary(name: name, source: source, interfaceText: text, messages: messages))
-        }
-        let buildTargets = package.targets.filter(\.isBuiltByDefault)
-        do {
-            var interfaceText: String = ""
-            var messages: [String] = []
-            var warnings: [LexerWarning] = []
-            if buildTargets.count > 1 {
-                let targetResults = TargetBuildResults()
-                let group = DispatchGroup()
-                let queue = DispatchQueue(label: "pini.package.targets", attributes: .concurrent)
-                for (index, target) in buildTargets.enumerated() {
-                    group.enter()
-                    queue.async {
-                        let outcome = Result<(String, String, [LexerWarning]), Error> {
-                            let loaded = try WorkspaceBuilder.load(
-                                package: package, target: target, withStdlib: withStdlib, claims: claims)
-                            let policy: EntryPolicy =
-                                target.kind == .executable ? .required : .notRequired
-                            let module = try lowerPackage(
-                                package: loaded.package, moduleRoot: package.rootPath, policy: policy)
-                            let emitter = IREmitter()
-                            emitter.setProgramBase(absoluteProgramBase(package.rootPath))
-                            let ir = try emitter.emit(module: module)
-                            try writeWorkspaceArtifact(ir, at: target.irPath)
-                            var msgs: [String] = []
-                            if let executablePath = target.executablePath {
-                                try linkWorkspaceExecutable(
-                                    irPath: target.irPath, outputPath: executablePath,
-                                    ffiConfig: package.manifest.ffi)
-                                msgs.append("已生成 \(executablePath)")
-                            }
-                            msgs.append("已生成 \(target.irPath)")
-                            return (loaded.publicInterface, msgs.joined(separator: "\n"),
-                                loaded.package.warnings)
-                        }
-                        targetResults.set(index, outcome)
-                        group.leave()
-                    }
-                }
-                group.wait()
-                var interfaceFlag = false
-                for index in 0..<buildTargets.count {
-                    guard let outcome = targetResults.get(index) else { continue }
-                    let value = try outcome.get()
-                    if !interfaceFlag {
-                        interfaceFlag = true
-                        interfaceText = value.0
-                        warnings = value.2
-                        try writeWorkspaceArtifact(value.0, at: buildTargets[index].interfacePath)
-                    }
-                    if !value.1.isEmpty { messages.append(value.1) }
-                }
-            } else if let target = buildTargets.first {
-                let loaded = try WorkspaceBuilder.load(
-                    package: package, target: target, withStdlib: withStdlib, claims: claims)
-                let policy: EntryPolicy = target.kind == .executable ? .required : .notRequired
-                let module = try lowerPackage(
-                    package: loaded.package, moduleRoot: package.rootPath, policy: policy)
-                let emitter = IREmitter()
-                emitter.setProgramBase(absoluteProgramBase(package.rootPath))
-                let ir = try emitter.emit(module: module)
-                try writeWorkspaceArtifact(ir, at: target.irPath)
-                try writeWorkspaceArtifact(loaded.publicInterface, at: target.interfacePath)
-                interfaceText = loaded.publicInterface
-                warnings = loaded.package.warnings
-                if let executablePath = target.executablePath {
-                    try linkWorkspaceExecutable(
-                        irPath: target.irPath, outputPath: executablePath,
-                        ffiConfig: package.manifest.ffi)
-                    messages.append("已生成 \(executablePath)")
-                }
-                messages.append("已生成 \(target.irPath)")
-            }
-            workspaceBuildLogLock.lock()
-            emitLexerWarnings(warnings)
-            workspaceBuildLogLock.unlock()
-            return .success(
-                BuiltPackageSummary(
-                    name: name, source: source,
-                    interfaceText: interfaceText, messages: messages))
-        } catch {
-            return .failure(error)
-        }
-    }
     var interfaceTexts: [String: String] = [:]
     var sourceDigests: [String: String] = [:]
     var newEntries: [WorkspaceBuildCacheEntry] = []
     for wave in waves {
         if wave.isEmpty { continue }
         var depsByName: [String: String] = [:]
-        for package in wave { depsByName[package.name] = depsSignature(package.name) }
+        for package in wave {
+            let rows = (directDeps[package.name] ?? []).map {
+                "\($0):\(interfaceHashes[$0] ?? "")"
+            }
+            depsByName[package.name] = rows.joined(separator: ",")
+        }
         if wave.count == 1 {
-            results.set(wave[0].name, buildOne(wave[0], deps: depsByName[wave[0].name] ?? ""))
+            let package = wave[0]
+            results.set(
+                package.name,
+                buildWorkspacePackage(
+                    package: package, source: sourceMap[package.name] ?? "",
+                    deps: depsByName[package.name] ?? "",
+                    previousEntry: previousByName[package.name], identity: identity,
+                    withStdlib: withStdlib, claims: claims))
         } else {
             let group = DispatchGroup()
             let queue = DispatchQueue(label: "pini.workspace.build", attributes: .concurrent)
             for package in wave {
+                let source = sourceMap[package.name] ?? ""
                 let deps = depsByName[package.name] ?? ""
+                let previousEntry = previousByName[package.name]
                 group.enter()
                 queue.async {
-                    let outcome = buildOne(package, deps: deps)
+                    let outcome = buildWorkspacePackage(
+                        package: package, source: source, deps: deps,
+                        previousEntry: previousEntry, identity: identity,
+                        withStdlib: withStdlib, claims: claims)
                     results.set(package.name, outcome)
                     group.leave()
                 }
