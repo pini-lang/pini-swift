@@ -200,3 +200,18 @@
 ### 门禁
 
 - `tools/build.sh` 重建通过；语义包 468/468、LSP 包 44/44、一致性语料 70/70、宿主 `swift test` 181/181 通过。
+
+## 测试裁剪（2026-12-18）
+
+### 落地结构
+
+- `packages/package/src/api/plan.pini`：`closurePlanMany(workspace, entryNames)` 取多入口依赖并集闭包，任一入口不在成员表答空计划；`closurePlan` 为单入口特例。闭包内非入口依赖包去掉测试目标（`withoutTestTargets`），只保留入口包的测试目标，避免装载、检查与发射依赖包的测试源码。
+- `packages/driver/src/api/check.pini`：`loadEntryTargetedMany` 按多目标取闭包装载，空表/非工作区/闭包不可用回落整树；`loadEntryTargeted` 为单目标包装。
+- `packages/driver/src/api/assemble.pini`：`frontHalfClosureMany`、`assembleWorkspaceClosureMany` 对应多目标闭包装配与降载。
+- `packages/driver/src/api/test.pini`：`--filter` 且无锚点/无 `--target` 且在工作区时，`packagesMatchingFilter` 扫描各包源码（只解析含 `|test` 的源文件，遇装载失败或语法/词法诊断即回落整树），按测试声明名含筛选片段得到候选包；闭包按候选包取并集，目标表改取 `lowered.plan`，使选区、分组与报告与整树口径一致；`--target`/`--package` 多包同样走并集闭包。
+- 测试：`packages/package/tests/workspace_test.pini` 增「多入口闭包与依赖测试裁剪」：单入口与 `closurePlan` 等价、入口包保留测试目标、依赖包 `semantics` 无测试目标、多入口并集含第二入口、未知入口答空计划；package 包 63/63 通过。
+
+### 读数与余下
+
+- 自举 `pini test . --filter 包段并行`（lsp 测试 3 例）：改动前方案读数单筛选首轮 80.74 s；裁剪候选包（保留依赖测试目标）后 46.4 s、workspace.ll 28.7 MB；依赖包去测试目标后 **33.8 s**、workspace.ll 20.7 MB，3/3 通过。拆分耗时：`pini test` 前端+降载+发射 31.2 s（其中 `--backend eval` 前端+降载约 27.4 s、LLVM 文本发射约 4 s），clang 编译链接仅 1.2 s。
+- 未达 10 s：主耗在闭包内语义装配与降载（27 s），需包级检查/降载缓存与更小闭包；`--filter` 无命中或坏文件时仍回落整树以保持原报错；全仓增量测试 ≤60 s 与命中缓存直接运行留待自举包缓存主题。
