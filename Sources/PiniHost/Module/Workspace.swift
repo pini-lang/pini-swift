@@ -2,7 +2,7 @@ import Foundation
 import PiniSemantics
 import PiniSyntax
 
-public struct WorkspaceTargetPlan: Equatable {
+public struct WorkspaceTargetPlan: Equatable, Sendable {
     public let name: String
     public let kind: ModuleTargetKind
     public let entry: String
@@ -14,14 +14,14 @@ public struct WorkspaceTargetPlan: Equatable {
     public var isBuiltByDefault: Bool { kind != .test }
 }
 
-public struct WorkspacePackagePlan: Equatable {
+public struct WorkspacePackagePlan: Equatable, @unchecked Sendable {
     public let name: String
     public let rootPath: String
     public let manifest: ModuleManifest
     public let targets: [WorkspaceTargetPlan]
 }
 
-public struct WorkspaceBuildPlan: Equatable {
+public struct WorkspaceBuildPlan: Equatable, @unchecked Sendable {
     public let rootPath: String
     public let profile: String
     public let packages: [WorkspacePackagePlan]
