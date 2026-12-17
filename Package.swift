@@ -88,7 +88,8 @@ let package = Package(
         .target(
             name: "PiniRuntime",
             dependencies: ["PiniRuntimeC"],
-            path: "Sources/PiniRuntime"
+            path: "Sources/PiniRuntime",
+            swiftSettings: [.unsafeFlags(["-Ounchecked"], .when(configuration: .release))]
         ),
         .executableTarget(
             name: "PiniCLI",

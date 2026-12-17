@@ -148,7 +148,9 @@ private func _piniReleaseIfHandle(_ elemBox: UnsafeRawPointer, _ tag: Int32) {
 
 /// 分配并 memcpy 一个元素 box（运行时拥有，稳定指针）。
 private func _piniAllocBox(_ src: UnsafeRawPointer, _ bytes: Int) -> UnsafeMutableRawPointer {
-    let buf = UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: MemoryLayout<Int>.alignment)
+    guard let buf = pini_fast_alloc(UInt64(bytes)) else {
+        pini_panic("Pini runtime error: element box allocation failed")
+    }
     buf.copyMemory(from: src, byteCount: bytes)
     return buf
 }
@@ -267,7 +269,7 @@ private final class _PiniArrayStorage {
         for i in elements.indices {
             guard let b = elements[i] else { continue }
             releaseElement(b, tag: tags[i])
-            b.deallocate()
+            pini_fast_free(b)
         }
     }
 }
@@ -547,7 +549,7 @@ public func pini_array_set_unsafe(
     let slotIndex = box.offset + idx
     if let old = box.storage.elements[slotIndex] {
         box.storage.releaseElement(old, tag: box.storage.tags[slotIndex])
-        old.deallocate()
+        pini_fast_free(old)
     }
     box.storage.elements[slotIndex] = _piniAllocBox(src, n)
     box.storage.tags[slotIndex] = elemTag
@@ -577,7 +579,7 @@ public func pini_array_append_unsafe(
         storage.grow(to: count + 1)
         if let old = storage.elements[count] {
             storage.releaseElement(old, tag: storage.tags[count])
-            old.deallocate()
+            pini_fast_free(old)
         }
         storage.elements[count] = _piniAllocBox(src, width)
         storage.tags[count] = elemTag
@@ -1042,8 +1044,8 @@ private final class _PiniDictBox: _PiniBox {
         for e in entries {
             _piniReleaseIfHandle(e.key, e.keyTag)
             _piniReleaseIfHandle(e.val, e.valTag)
-            e.key.deallocate()
-            e.val.deallocate()
+            pini_fast_free(e.key)
+            pini_fast_free(e.val)
         }
     }
 }
@@ -1088,7 +1090,7 @@ public func pini_dict_set_unsafe(
         // 键已存在：新键不落槽，调用方为它带来的那一份在这里归还。
         _piniReleaseIfHandle(key, keyTag)
         _piniReleaseIfHandle(box.entries[idx].val, box.entries[idx].valTag)
-        box.entries[idx].val.deallocate()
+        pini_fast_free(box.entries[idx].val)
         box.entries[idx].val = newVal
         box.entries[idx].valTag = valTag
         box.entries[idx].valBytes = vn
@@ -1174,7 +1176,7 @@ private final class _PiniSetBox: _PiniBox {
     deinit {
         for e in elems {
             _piniReleaseIfHandle(e.ptr, e.tag)
-            e.ptr.deallocate()
+            pini_fast_free(e.ptr)
         }
     }
 }
@@ -1393,8 +1395,9 @@ public func pini_str_table_min_cap() -> Int32 { Int32(_piniStrTableMinCap) }
 private func _piniStrAlloc(_ capacity: Int) -> UnsafeMutableRawPointer {
     let cap = max(capacity, 0)
     let extra = cap >= _piniStrTableMinCap ? _piniStrSlotReserve : 0
-    let base = UnsafeMutableRawPointer.allocate(
-        byteCount: _piniStrHeaderBytes + cap + 1 + extra, alignment: 8)
+    guard let base = pini_fast_alloc(UInt64(_piniStrHeaderBytes + cap + 1 + extra)) else {
+        pini_panic("Pini runtime error: string allocation failed")
+    }
     base.storeBytes(of: Int32(1), toByteOffset: 0, as: Int32.self)
     base.storeBytes(of: Int32(0), toByteOffset: 4, as: Int32.self)
     base.storeBytes(of: Int32(cap), toByteOffset: 8, as: Int32.self)
@@ -1674,7 +1677,7 @@ private func _piniStrReleaseRaw(_ p: UnsafeRawPointer) {
     guard _piniStrAtomicLoad(rc) > 0 else { return }
     guard _piniAtomicAdd32(rc, -1) == 0 else { return }
     _piniStrDropTable(p)
-    _piniStrHead(p).deallocate()
+    pini_fast_free(_piniStrHead(p))
 }
 
 /// 拼接后的字素数：两半都已知且边界不可能并簇时直接相加，否则置 -1 交给惰性计算。
@@ -2277,13 +2280,18 @@ public func pini_chars(_ s: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer {
 @_cdecl("pini_temp_utf8_bytes")
 public func pini_temp_utf8_bytes(_ s: UnsafePointer<CChar>?) -> UnsafeMutableRawPointer {
     guard let s else { return pini_array_create(0) }
-    let bytes = Array(_piniStrSwiftString(s).utf8)
-    var handle = pini_array_create(Int32(bytes.count))
-    for (index, byte) in bytes.enumerated() {
-        var value = byte
-        handle = pini_array_set_unsafe(handle, Int32(index), &value, 1, 0) ?? handle
+    let length = Int(_piniStrLen(s).pointee)
+    let box = _PiniArrayBox(count: length)
+    let storage = box.storage
+    var i = 0
+    while i < length {
+        let boxed = _piniAllocBox(s + i, 1)
+        storage.elements[i] = boxed
+        storage.tags[i] = 0
+        storage.widths[i] = 1
+        i += 1
     }
-    return handle
+    return _piniRegister(box)
 }
 
 /// `tempByteToInt(U8) -> I32` —— 零扩展取 0..255；临时数值桥的一半。
@@ -2693,8 +2701,8 @@ public func pini_substring(
     _ s: UnsafePointer<CChar>?, _ start: Int32, _ end: Int32
 ) -> UnsafeMutablePointer<CChar>? {
     guard let s else { return _piniStrDup("") }
-    let text = String(cString: s)
-    let n = text.count
+    let byteLength = Int(_piniStrLen(s).pointee)
+    let n = Int(pini_string_count(s))
     var lo = Int(start)
     var hi = Int(end)
     if lo < 0 { lo = n + lo }
@@ -2704,6 +2712,10 @@ public func pini_substring(
     if hi < 0 { hi = 0 }
     if hi > n { hi = n }
     guard hi > lo else { return _piniStrDup("") }
+    if n == byteLength {
+        return _piniStrFromBytes(s + lo, hi - lo)
+    }
+    let text = _piniStrSwiftString(s)
     var a = text.startIndex
     var k = 0
     while k < lo {
@@ -2847,8 +2859,8 @@ public func pini_string_slice(
     _ hasEnd: Int32, _ end: Int32
 ) -> UnsafeMutablePointer<CChar>? {
     guard let s else { return _piniStrDup("") }
-    let text = _piniStrSwiftString(s)
-    let count = text.count
+    let byteLength = Int(_piniStrLen(s).pointee)
+    let count = Int(pini_string_count(s))
     var lo = hasStart != 0 ? Int(start) : 0
     var hi = hasEnd != 0 ? Int(end) : count
     if lo < 0 { lo = count + lo }
@@ -2856,6 +2868,10 @@ public func pini_string_slice(
     lo = Swift.max(0, Swift.min(lo, count))
     hi = Swift.max(0, Swift.min(hi, count))
     guard hi > lo else { return _piniStrDup("") }
+    if count == byteLength {
+        return _piniStrFromBytes(s + lo, hi - lo)
+    }
+    let text = _piniStrSwiftString(s)
     var a = text.startIndex
     var k = 0
     while k < lo {
