@@ -394,6 +394,10 @@ public enum Builtins {
             family: .io, lowerings: ["call"]
         ),
         BuiltinSpec(
+            symbol: "pini_rename_file", signature: .init(result: "void", parameters: ["ptr", "ptr"]),
+            family: .io, lowerings: ["call"]
+        ),
+        BuiltinSpec(
             symbol: "pini_exists", signature: .init(result: "i32", parameters: ["ptr"]),
             family: .io, lowerings: ["call"]
         ),

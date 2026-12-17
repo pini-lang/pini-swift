@@ -955,6 +955,20 @@ final class Dispatch {
                 builtin = atomicBuiltin
             } else if let taskBuiltin = RuntimeOps.concurrencyBuiltins[name] {
                 builtin = taskBuiltin
+            } else if name == "renameFile" {
+                builtin = { [programBase] args in
+                    guard args.count == 2, case .string(let source) = args[0],
+                        case .string(let target) = args[1]
+                    else {
+                        throw RuntimeError.typeMismatch(
+                            expected: "renameFile(String, String)", got: "\(args.count) 个实参",
+                            location: IRExecutor.noLocation)
+                    }
+                    try RuntimeOps.renameFile(
+                        source, newPath: target, programBase: programBase,
+                        location: IRExecutor.noLocation)
+                    return .null
+                }
             } else if name == "fromCString" {
                 builtin = { args in try RuntimeOps.stringFromCString(args[0]) }
             } else if name == "moduleRoot" {

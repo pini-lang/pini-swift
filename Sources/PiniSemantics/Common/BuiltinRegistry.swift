@@ -216,6 +216,11 @@ public enum BuiltinRegistry {
         BuiltinDecl(
             name: "ensureDir", group: .io, paramNames: ["path"],
             params: [t("String")], returns: []),
+        // 重命名/替换：同一文件系统内原子改名，目标已存在则由改名替换；失败即陷阱，不返回布尔。
+        // 磁盘缓存先写同目录临时文件再改名，崩溃时旧文件保持完整。
+        BuiltinDecl(
+            name: "renameFile", group: .io, paramNames: ["path", "newPath"],
+            params: [t("String"), t("String")], returns: []),
         // 可接住的 IO：三个 `try*` 与陷阱版并存，不是替代——失败形态由调用点写的名字决定，不是运行时开关。
         // 载荷：读是文件内容，写与追加是空元组（写成功不产生值，不编造字节数——它恒为入参的 UTF-8 长度）。
         // 与 `ok`/`err` 同族：走专属降载，不登记解释器函数值。

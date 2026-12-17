@@ -736,6 +736,7 @@ public final class IREmitter {
             tail += Builtins.declaration(for: "pini_exists")
             tail += Builtins.declaration(for: "pini_is_dir")
             tail += Builtins.declaration(for: "pini_ensure_dir")
+            tail += Builtins.declaration(for: "pini_rename_file")
         }
         if usesModuleRootShim {
             tail += Builtins.declaration(for: "pini_module_root")
@@ -2775,6 +2776,13 @@ public final class IREmitter {
             if function == "ensureDir" {
                 usesProcessShims = true
                 bodyIR += " call void @pini_ensure_dir(\(argList))\n"
+                releaseCallArguments(args)
+                return IRValue(llvmType: "void", ssaName: "")
+            }
+            // 重命名/替换：同目录临时文件写完后原子改名；同样 `call void` 收场。
+            if function == "renameFile" {
+                usesProcessShims = true
+                bodyIR += " call void @pini_rename_file(\(argList))\n"
                 releaseCallArguments(args)
                 return IRValue(llvmType: "void", ssaName: "")
             }

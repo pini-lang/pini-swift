@@ -2508,6 +2508,32 @@ public func pini_write_file(_ path: UnsafePointer<CChar>?, _ content: UnsafePoin
     }
 }
 
+/// `renameFile(path, newPath)` —— 同一文件系统内原子改名：目标已存在则被替换，可跨目录；失败即陷阱。
+/// 临时文件与目标放同目录是调用方责任 —— 跨卷改名在 POSIX 下会以 EXDEV 失败而回来。
+@_cdecl("pini_rename_file")
+public func pini_rename_file(_ path: UnsafePointer<CChar>?, _ newPath: UnsafePointer<CChar>?) {
+    guard let path else {
+        pini_panic("Pini runtime error: renameFile: 路径为空")
+        return
+    }
+    guard let newPath else {
+        pini_panic("Pini runtime error: renameFile: 新路径为空")
+        return
+    }
+    let source = _piniResolveIOPath(String(cString: path))
+    let target = _piniResolveIOPath(String(cString: newPath))
+    let result: Int32
+    #if canImport(Darwin)
+    result = Darwin.rename(source, target)
+    #else
+    result = Glibc.rename(source, target)
+    #endif
+    if result != 0 {
+        pini_panic(
+            "Pini runtime error: IO 错误: 无法重命名文件 \(source) -> \(target): \(String(cString: strerror(errno)))")
+    }
+}
+
 /// `appendFile(path, content)` —— 追加到目标末尾；目标不存在则创建（POSIX `"a"`）。
 /// 与 `pini_write_file` 共用同一段打开/写入形状（解释器侧的 `.fileAppend` 臂逐句同构），否则第一次改动
 /// 就会分叉。 行不通  本函数不截断，`pini_write_file` 也永不追加。
