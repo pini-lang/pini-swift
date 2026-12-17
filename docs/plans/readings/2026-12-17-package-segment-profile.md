@@ -162,3 +162,33 @@
 - 语义层全局合并成员环境、类型池与表达式类型仍是装配、检查与 LSP 查询的兼容视图，包段尚未成为唯一驻留载体；全局合并视图退役、包段按需装配与淘汰归入后续主题。
 - 泛型实例表（`generics.instances`）仍由全局持有，未随包段拆出；分片成员环境由 `makeMemberEnv` 生成，语义包闭包内分片池条目合计 1864 对全局 1608（约 +16%）。
 - 分片结构带来的常驻增量需在内存预算主题按包段计账后回收；编辑后增量刷新沿用未脏包分片，不重切。
+
+## 包段并行（2026-12-17 / 18）
+
+### 落地结构
+
+- `packages/semantics/src/api/merge.pini`：`mergeIndependentAssemblies` 把逐包独立装配态并成全局 `AssemblyState`：按包序把本地类型池驻留去重进全局池并给出本地到全局的 `poolMaps`，符号表按包序拼表并重建 topIndex，绑定/成员/表达式类型按单元与池映射译回全局坐标，解析错误与类型环检测按全局重算，泛型实例与调用表按偏移重挂，逐包 `fillMs`/`genericMs` 回填后合计；结果挂载分片与稳定符号索引。
+- `packages/semantics/src/api/assembly.pini`：`assembleIndependent` 回填包段 `fillMs` 与 `genericMs`（画像按包归因需要），耗时字段落到 `state.segments[0]`。
+- `lsp/src/_internal/semantic/parallel.pini`：`packageDependencyWaves` 按直接依赖逐轮分层，`parallelBuildWorkspace` 逐波派发、每波最多 8 任务并发，任务只收数组与标量参数（包名/根路径/标准库摘要/依赖名、单元路径表、单元文本表、依赖接口、路径包索引、是否跑体检查），任务内按路径与文本重新装载本包单元后调 `assembleIndependent`，再跑逐单元体检查与出现扫描；结果按包序合并、局部单元与池坐标经 `unitMap`/`poolMap` 译回全局，诊断与出现切片按包序回写；任一任务失败或取消置 `fallback`/`cancelled` 交回串行通道。
+- `lsp/src/_internal/semantic/workspace.pini`：冷启动多包（`len(updated.packages) > 1 && len(prevAssembly.segments) == 0`）走 `parallelBuildWorkspace`，成功则直接用其装配态、诊断、逐包出现与诊断切片及诊断计数；回退或单包仍走整工作区 `assemblePackages` 通道。
+- `lsp/tests/parallel_test.pini`：三例对拍——语义夹具（串行 vs 并行的诊断行、稳定符号键、逐单元表达式类型指纹、逐单元出现切片逐条一致）、合成跨包实参类型错例、语法错短路（不做体检查）；LSP 全量测试 44/44 通过。
+- `packages/semantics/src/api/expr_infer.pini`：`functionValueType` 对接口声明条目补函数类型分支（依赖包函数名当值取类型），消除并行通道表达式类型指纹差异。
+
+### 并发阻塞根因与修复
+
+- 现象：多任务并发 `assembleIndependent` 随机段错误或在 `resolveUnit` 处陷阱，串行同源单线程稳定；纯算术/本地数组探针可并行。
+- 栈溢出：`=>` 任务线程由 Foundation `Thread` 创建，默认栈 512 KiB；`深递归(20000, 0)` 主线程通过、任务线程在同样深度 Bus error；`_piniSpawnTaskThread` 设 `thread.stackSize = 8 << 20`（与主线程对齐）后任务探针通过。
+- 共享键缓存：`packages/semantics/src/_internal/naming.pini` 的 `[KeyCache|given] entries` 是进程一份的可变表，原注释已写明「并发编译要先给这张表加锁」；并行各包在 `resolveNamed`/`keyOfText` 同时读写 `texts/keys/buckets`，数组写时复制不提供互斥，导致桶/文本表被并发改写（段错误或陷阱）。改为 `KeyTable` 持运行时段互斥锁句柄（语义包内 `[sync|foreign]` 声明 `pini_mutex_new/lock/unlock`），查找与登记在锁内，规范化算键在锁外，命中即解锁返回；热词不跨任务争锁。`withLock` 闭包写法在产物构建期报 `E6-004 method 'withLock' calls are later grids`，改用外部互斥锁。
+- 任务栈修复后重复跑 3 轮探针稳定通过；清理临时探针文件。
+
+### 冷索引读数（自举仓，`tools/lsp-profile.py --rebuilds 1`）
+
+- 规模 341 单元、20231 符号；墙钟 54556.8 ms（服务端报告 53340 ms），较分片结构串行读数 73.86 s 约 1.35×；峰值/常驻 RSS 2291.1 MB（串行分片读数 1365.8 MB，抬升约 925 MB）。
+- 阶段（毫秒）：装载 156、词法语法 8992、旁路记号 0、注册 2503、类型解析 1043、成员环境 619、填表 14277、泛型实例 5007、体检查 8412、诊断 396、出现表索引 9452、释放 0。逐包前六：`semantics` 注册 1431/解析 246/填表 3164/泛型 1087/体检查 1779/出现 1718；`backend_llvm` 83/77/2516/748/1633/2808；`lsp` 196/188/2141/800/1199/785；`syntax` 214/25/792/278/644/657；`ir` 187/93/1358/476/925/1184；`driver` 114/267/1726/849/852/596。
+- 按包常驻归因合计 88.43 MB（分片 69.25 + 出现 18.01 量级）；编辑重建 0.9 s 通道未受影响。
+- 口径缺口：任务内按路径文本重装载单元会再走一遍词法语法，未计入画像「词法语法」阶段但计入墙钟；并行重装载 AST 与合并时新旧两份装配态并存推高峰值 RSS，留待免重解析与内存预算主题处理。
+- 余下：冷索引 54.4 s 未达 ≤30 s（词法语法仍全局 9.0 s、并行包段重解析与合并/回写约 17 s、填表/泛型/体检查/出现表仍受大包单线程制约）；内存峰值高于目标；后续按需包段、包段落盘、内存预算与大包内单元级并行承接。
+
+### 门禁
+
+- `tools/build.sh` 重建通过；语义包 468/468、LSP 包 44/44、一致性语料 70/70、宿主 `swift test` 181/181 通过。

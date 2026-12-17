@@ -3341,6 +3341,9 @@ private func _piniSpawnTaskThread(_ h: UnsafeMutableRawPointer) {
         guard let raw = UnsafeMutableRawPointer(bitPattern: bits) else { return }
         _piniTaskRunBody(raw)
     }
+    //  重要  任务体可能跑深递归（如编译器类型解析），Foundation 线程默认栈偏小会在深层调用处溢出；
+    // 栈尺寸与主线程对齐（8 MiB），任务线程与主线程可承载的递归深度一致。
+    thread.stackSize = 8 << 20
     thread.start()
 }
 
