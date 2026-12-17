@@ -107,7 +107,7 @@
 
 ## 文档与适配说明
 
-- `pini-bootstrap/lsp/README.md`：补配置键表（`autoIndex`、`profile`、`cache`、`cacheDir`、`inlayHints`、`snippetSupport`、`diagnosticMode`）、进程内后台索引、`$/progress`、`$/cancelRequest`、过期舍弃、补全与只读语义回退、磁盘索引缓存布局/原子切换/校验自愈/查询范围、验证脚本表（新增自举冒烟、验收读数脚本与验收门禁）。
-- `pini.nvim/README.md`：更新显式索引交互为进程内后台任务说明（主循环继续读输入、进度与取消、过期舍弃、只读回退），补「适配说明」节（默认配置、进度与取消、磁盘缓存覆盖范围与关闭方式、降级行为、上游配置副本同步要求）；`lua/pini/progress.lua` 注释同步为进度已落地口径。
-- `pini.nvim/upstream/nvim-lspconfig/pini_lsp.lua`：与 `lsp/pini_lsp.lua` 逐字同步，补回 `cache` 与 `cacheDir` 缺省字段。
+- `pini-bootstrap` 仓的 LSP README：补配置键表（`autoIndex`、`profile`、`cache`、`cacheDir`、`inlayHints`、`snippetSupport`、`diagnosticMode`）、进程内后台索引、`$/progress`、`$/cancelRequest`、过期舍弃、补全与只读语义回退、磁盘索引缓存布局/原子切换/校验自愈/查询范围、验证脚本表（新增自举冒烟、验收读数脚本与验收门禁）。
+- `pini.nvim` 仓的 README：更新显式索引交互为进程内后台任务说明（主循环继续读输入、进度与取消、过期舍弃、只读回退），补「适配说明」节（默认配置、进度与取消、磁盘缓存覆盖范围与关闭方式、降级行为、上游配置副本同步要求）；`lua/pini/progress.lua` 注释同步为进度已落地口径。
+- `pini.nvim` 仓的上游 nvim-lspconfig 配置副本：与 `lsp/pini_lsp.lua` 逐字同步，补回 `cache` 与 `cacheDir` 缺省字段。
 - 计划文档与本读数件同批更新；未达读数（冷索引 30 s、常驻 500 MB、单筛选测试首轮 10 s、全仓增量测试 60 s、非等价编辑后补全含探针口径、跨包并行与全局结构分片）继续作为残余项跟踪，不记为已达成。
