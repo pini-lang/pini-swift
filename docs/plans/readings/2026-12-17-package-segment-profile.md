@@ -229,3 +229,9 @@
 
 - `python3 tools/lsp-acceptance.py --workspace . --bin .build/release/bin/pini-lsp --check` 复跑通过（九项硬判据全过）：编辑后语义诊断 554.2–576.3 ms（上限 1000），编辑到语义补全 586.2–608.3 ms，热悬停 0.8 ms、热定义 0.6 ms、热补全 10.4 ms、热工作区符号 30.7 ms、打开到语法诊断 13.5 ms、二次启动首查询 120.3 ms。首跑握手 307.7 ms 超判据、复跑通过，属机器负载抖动，留档观察。
 - 余下：成员面先行只在编辑串行路径发布，冷构建并行通道仍在整段完成后一次发布（`parallelBuildWorkspace` 内未拆分成员面与诊断/出现）；按面版本决定查询回退口径（诊断/出现面未追上的窗口内导航是否沿用旧切片）尚未加门；发布槽跨任务共享引用类型依赖进程级给定实例，需在注释与测试里继续守住「主循环先物化、任务线程只写槽」的次序。
+
+## 自举发射缓存（2026-12-18）
+
+- `packages/driver/src/api/test.pini`：`pini test` 的 LLVM 通道增发射缓存。身份 `emitCacheIdentity` 取编译器版本 + `.build/release/sources.sha256` 构建摘要戳 + 后端/锚点/筛选/跳过/目标/标准库选项；键 `emitCacheKey` 取身份、闭包计划文本摘要、`module_loader.collectWorkspace` 列出的闭包源文件内容摘要与标准库源摘要。缓存落 `.build/<profile>/emit-cache/<键>.ll`，先写临时文件再 `renameFile` 替换；命中直接返回缓存文本。缺构建戳（产物搬走或未构建）、`--list`、`--backend eval`、以及计划含构建生成步（`steps` 非空，生成模块不在源码扫描面）均不启用缓存。
+- 读数（自举仓，`pini test . --filter 包段并行`）：首次未命中 32.28 s，命中 2.59 s（约 12.5×），两次发射文本 SHA-256 相同（`b8ddf895…`）；加 clang 编译链接 1.2 s 后命中整链约 3.8 s。
+- 余下：缓存粒度取闭包源摘要而非按包内容寻址，闭包内任一源改动仍整体失效；`check .` 的 3.5 s 与 `test-llvm` 比值目标未动；并行检查/发射未做。
