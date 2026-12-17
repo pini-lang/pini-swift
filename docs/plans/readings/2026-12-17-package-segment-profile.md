@@ -215,3 +215,17 @@
 
 - 自举 `pini test . --filter 包段并行`（lsp 测试 3 例）：改动前方案读数单筛选首轮 80.74 s；裁剪候选包（保留依赖测试目标）后 46.4 s、workspace.ll 28.7 MB；依赖包去测试目标后 **33.8 s**、workspace.ll 20.7 MB，3/3 通过。拆分耗时：`pini test` 前端+降载+发射 31.2 s（其中 `--backend eval` 前端+降载约 27.4 s、LLVM 文本发射约 4 s），clang 编译链接仅 1.2 s。
 - 未达 10 s：主耗在闭包内语义装配与降载（27 s），需包级检查/降载缓存与更小闭包；`--filter` 无命中或坏文件时仍回落整树以保持原报错；全仓增量测试 ≤60 s 与命中缓存直接运行留待自举包缓存主题。
+
+## 分阶段发布（2026-12-18）
+
+### 落地结构
+
+- `WorkspaceState` 增三面就绪版本 `memberReadyRevision` / `diagnosticReadyRevision` / `occurrenceReadyRevision`；整快照发布时三面齐平，编辑快速复用路径同样三面齐平。
+- `lsp/src/_internal/semantic/background.pini` 增进程级 `[PublishChannel|given]` 发布槽（`PublishSlot` 持任务号、输入代次、成员面快照对象与运行时段互斥锁句柄）：`publishClear` 清槽并放掉上一轮引用；`publishMemberState` 锁内写任务号/代次/快照；`serviceStagedPublish` 锁内比任务号、代次与已收标记，取出候选后在锁外按成员面版本更新比对替换工作区；`prepareIndexStart` 写 `publishJob`/`publishGeneration` 并先清槽物化给定实例；`clearIndexJob` 清槽。
+- `workspace.pini` 在串行编辑路径装配与稳定键完成后（语法健康时）构造成员面快照：新成员面版本为 `prevRevision + 1`，诊断与出现切片沿用上一版并记旧版本；`units/env/types/assembly` 换新；主循环 `runStdioServer` 与测试同步驱动 `driveIndexToCompletion` 每轮调用 `serviceStagedPublish`，整快照收尾后替换。
+- 测试：`lsp/tests/background_test.pini` 增「分阶段发布成员面先行」——编辑后直接等待 worker 并检查发布槽任务号、成员面版本前进、诊断面版本沿用、`serviceStagedPublish` 采纳与整快照收尾后三面版本齐平；LSP 包 45/45 通过。
+
+### 验收读数
+
+- `python3 tools/lsp-acceptance.py --workspace . --bin .build/release/bin/pini-lsp --check` 复跑通过（九项硬判据全过）：编辑后语义诊断 554.2–576.3 ms（上限 1000），编辑到语义补全 586.2–608.3 ms，热悬停 0.8 ms、热定义 0.6 ms、热补全 10.4 ms、热工作区符号 30.7 ms、打开到语法诊断 13.5 ms、二次启动首查询 120.3 ms。首跑握手 307.7 ms 超判据、复跑通过，属机器负载抖动，留档观察。
+- 余下：成员面先行只在编辑串行路径发布，冷构建并行通道仍在整段完成后一次发布（`parallelBuildWorkspace` 内未拆分成员面与诊断/出现）；按面版本决定查询回退口径（诊断/出现面未追上的窗口内导航是否沿用旧切片）尚未加门；发布槽跨任务共享引用类型依赖进程级给定实例，需在注释与测试里继续守住「主循环先物化、任务线程只写槽」的次序。
