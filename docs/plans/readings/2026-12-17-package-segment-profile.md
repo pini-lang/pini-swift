@@ -326,3 +326,22 @@
 
 - 自举检查与测试仍未对齐宿主的包级 **并行** 检查/发射：`pini check` 冷启动与 `pini test` 闭包装配仍整工作区串行，单筛选首轮 33.8 s（目标 ≤10 s）与全仓增量 ≤60 s 未推进；需按包独立装配/接口序列化（与包段落盘联动）后铺开任务并行。
 - `pini build` 未同步刷新自举自己的 `interfaces.toml`/`interface.api.txt`（只写宿主形态台账），因此 build 之后首次 `pini check` 仍需一次 `pini interfaces` 才能进入报告缓存快路径；后续并入包段落盘主题统一写。
+
+## 包段落盘与内存计账（2026-12-18）
+
+### 包段落盘（部分落地）
+
+- 磁盘缓存格式升到 2（`diskcache.pini`）：清单增包段记录 `p`（包名、环境键、装配键、源摘要、接口摘要、单元数、诊断条数与摘要行数），代数目录增逐包文件 `s-<包序>.sum`（摘要头、依赖摘要、表面行、成员 `owner/form/offset/类型指纹`、绑定指纹与单元路径）与 `d-<包序>.diag`（头行包名与条数 + 诊断回放编码）。
+- 启动校验：包内单元全有效、摘要头名字/源摘要/接口摘要/行数相符、诊断头包名/条数相符才采信该包记录；单包文件损坏只废弃该包诊断记录，索引缓存其余能力照常可用，下次重建重写。
+- 缓存诊断响应：`cacheDiagnosticsArrayJson` 按文档单元从包段诊断切片取条目，编码口径与快照通道一致；未就绪时经 `workspaceDiagnosticsArrayJson` 与 `documentDiagnosticResponse` 回落缓存。测试「磁盘二次启动诊断切片」：错误夹具二次启动未重建的 `textDocument/diagnostic` 条目与整快照逐字一致，损坏诊断文件后不返回旧诊断且相关包记录失效；LSP 48/48 通过。
+- 未达：类型与成员只落指纹摘要，未反序列化为 `PackageSegment`/`PackageShard`；启动仍不从缓存包段直接装配工作区快照，悬停/补全/类型类查询仍需整轮重建（「未改包段免重算」未成立）；旧格式缓存按版本号自愈清理。
+
+### 内存预算（计账部分落地）
+
+- 画像增真实进程常驻读数：`measureProcessRssKb` 以 `getpid` 取本进程再调 `/bin/ps -o rss= -p` 读 RSS（KB，取不到答 -1）；`WorkspaceProfile` 增 `processRssKb`/`budgetBytes`/`overBudget` 并在 `profileJson` 输出；`LspServer.memoryBudgetMb` 默认 500，配置项 `memoryBudgetMb` 可覆盖，构建输入随快照传入。
+- 测试「分片结构包字节归因」增断言：真实 RSS > 0、默认预算 500 MB、超预算标记与 RSS/预算比较一致；LSP 48/48 通过。
+- 未达：常驻 ≤500 MB 目标未实现；包段常驻估算合计仍约 88 MB 而真实 RSS 为 GB 量级，全局合并视图未退役、包段未按最近使用淘汰，预算目前只计量不回收。
+
+### 门禁
+
+- `tools/build.sh` 重建通过；LSP 包测试 48/48 通过；注释与格式门禁通过。
