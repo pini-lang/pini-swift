@@ -23,7 +23,7 @@
 
 ### 0.3 量具口径
 
-**157 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
+**158 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
 两者相差 2：正文有两处注释提到 `@_cdecl` 却不导出符号。数出来差 1 或 2 时，先分清数的是哪一个。
 器械是 `tools/runtime-abi-check.py`。
 
@@ -34,7 +34,7 @@
 - 集合、并发、LazyRef、FFI 共用同一个运行时段，不另设独立 shim。
 - 新增符号同批登记本件，等式「清单数 = 导出数」是它唯一的自检方式。
 
-## 2. 符号清单（157 个）
+## 2. 符号清单（158 个）
 
 | 族 | 符号 | 数 |
 |---|---|---|
@@ -52,7 +52,7 @@
 | 字符串面 | `pini_str_alloc` `pini_str_append_cstr` `pini_str_concat` `pini_str_dup` `pini_str_from_cstr` `pini_str_header_bytes` `pini_str_refcount` `pini_str_table_min_cap` `pini_str_release` `pini_str_retain` `pini_string_char_at` `pini_string_contains` `pini_string_count` `pini_string_index_of` `pini_string_lower` `pini_string_slice` `pini_string_split` `pini_string_trim_left` `pini_string_trim_right` `pini_string_upper` `pini_substring` | 21 |
 | 字符串句柄 | `pini_str_handle_bytes` `pini_str_handle_len` `pini_str_handle_new` `pini_str_handle_release` `pini_str_handle_retain` | 5 |
 | 闭包 / 结构体胶水 | `pini_nominal_alloc` `pini_nominal_release` `pini_nominal_retain` `pini_slot_alloc` | 4 |
-| IO / 宿主查询 | `pini_append_file` `pini_argv` `pini_ensure_dir` `pini_exe_dir` `pini_exists` `pini_is_dir` `pini_list_dir` `pini_module_root` `pini_read_file` `pini_set_program_base` `pini_try_append_file` `pini_try_read_file` `pini_try_write_file` `pini_write_file` | 14 |
+| IO / 宿主查询 | `pini_append_file` `pini_argv` `pini_ensure_dir` `pini_exe_dir` `pini_exists` `pini_is_dir` `pini_list_dir` `pini_module_root` `pini_read_file` `pini_rename_file` `pini_set_program_base` `pini_try_append_file` `pini_try_read_file` `pini_try_write_file` `pini_write_file` | 15 |
 | 行输入 | `pini_stdin_read_line` | 1 |
 | 标准流 | `pini_stdin_read_line_wait` `pini_stdin_read_bytes_wait` `pini_stdin_eof` `pini_stdout_write` | 4 |
 | 进程 | `pini_process_release` `pini_process_spawn` `pini_process_stderr` `pini_process_stdout` `pini_process_wait` | 5 |
@@ -65,7 +65,7 @@
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
 | 错误载荷 | `pini_error_code` `pini_error_lookup` `pini_error_message` | 3 |
-| **合计** | | **157** |
+| **合计** | | **158** |
 
 ## 3. 语义约束
 
@@ -128,7 +128,15 @@
   调用方没有「可以继续」的分支可走。
 - 路径按 3.5 的基准解析，与 IO 族其余成员同规。
 
-### 3.9 进程
+### 3.9 重命名
+
+- `pini_rename_file(path, newPath)` 走 POSIX 改名：同一文件系统内原子替换，目标已存在即被替换，
+  跨目录可改名但跨卷以 `EXDEV` 失败。
+- 失败即 `pini_panic`，不返回布尔；路径两条都按 3.5 的基准解析，与 IO 族其余成员同规。
+- 原子写的分工在调用方：先把完整内容写到目标同目录的临时文件，再以本符号改名覆盖目标；
+  改名成功后旧文件内容不再可见，故读取方要么见旧完整文件，要么见新完整文件。
+
+### 3.10 进程
 
 - `spawn` 的入参是**每行一个参数的文本**，首行为可执行。含 `/` 按路径直起；否则经
   `/usr/bin/env` 走 PATH —— 裸名与 shell 同口径，故 POSIX 前提写在此处，不留给调用方猜。
@@ -139,7 +147,7 @@
 - 两路输出是**句柄内视图**，NUL 结尾、不以长度定界；句柄释放后失效。调用方要留住须自己复制。
 - 起不来（可执行不存在、权限不足）即 `pini_panic`，不返错误码：调用方没有「进程没起来但继续」的分支。
 
-### 3.10 行输入
+### 3.11 行输入
 
 - 一次调用读一行，**行终止符保留**：空行答 `"\n"`、EOF 答 `""`，两者因此可区分。
 - `limit` 是字节上限，由编译器传 `IOLimits.maxLineBytes`；切点落在多字节字符中间时按宽容解码
@@ -147,18 +155,18 @@
 - 返回计数串（+1），调用方按 `pini_str_release` 归还；不预读、不改标准流状态。
 - 拼写只有这一条：发射器不引 `stdin` 与 `__stdinp`，平台差异由 Swift 的 `readLine` 承担。
 
-### 3.10.1 标准流
+### 3.11.1 标准流
 
 - 读取入口按行或按量从标准输入取字节，保留在运行时段缓冲；`timeoutMs` 非负为等待上限，负值一直等。
 - 取回的指针指向运行时段内稳定缓冲，活到下一次标准流读取调用；调用方须立即复制，空指针表示未取满。
 - `pini_stdin_eof` 只在输入结束且缓冲已取空时答一；`pini_stdout_write` 写整串字节并刷出，成功答零。
 
-### 3.11 工具链位置
+### 3.12 工具链位置
 
 - `pini_exe_dir` 返回可执行文件所在目录，供工具链定位随行的标准库与运行时库；与程序基准无关。
 - 返回值是**借用**指针、活到进程结束，调用方不释放；取不到答空串。
 
-### 3.12 切片
+### 3.13 切片
 
 - `pini_array_slice(handle, hasStart, start, hasEnd, end) -> handle` 从数组句柄创建切片视图：共享底层存储并记录活跃区间；`hasStart=false` / `hasEnd=false` 表示开放边界，负界按尾部计数、两端夹紧，空区间得独立空视图且不引用源存储。
 - 视图不复制元素、不 retain 单个元素箱；写入路径（`get` / `set` / `append` / `ensure_unique_at` 等）先按活跃区间分离再修改。

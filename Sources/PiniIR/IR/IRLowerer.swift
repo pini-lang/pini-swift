@@ -4216,6 +4216,23 @@ public enum IRLowerer {
                     type: .i32
                 )
             }
+            // 重命名/替换：无返回值，落 `call void`；两路径都按 `String` 校验。
+            if functionName == "renameFile" {
+                guard loweredArgs.count == 2 else {
+                    throw unsupported("renameFile expects (path, newPath)", at: location)
+                }
+                guard loweredArgs[0].type == .string, loweredArgs[1].type == .string else {
+                    throw unsupported("renameFile expects String path and newPath", at: location)
+                }
+                return LoweredExpr(
+                    node: .call(
+                        function: functionName,
+                        arguments: loweredArgs.map { $0.node },
+                        returnType: .i32
+                    ),
+                    type: .i32
+                )
+            }
             // 字符类内建。形状与其他内建相同 —— 降载成按名由执行器应答的 `call` ——
             // 而名单就是那张表本身，故不会出现这里降载了、那里无人应答的名字。
             if BuiltinSurface.character.contains(functionName) {

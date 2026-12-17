@@ -621,6 +621,27 @@ public enum RuntimeOps {
         }
     }
 
+    /// `renameFile(path, newPath)`：同盘原子改名，目标已存在由改名替换；失败即陷阱。
+    /// 两路径各按同一套基准解析，与 `writeFile` 同规。
+    static func renameFile(
+        _ path: String, newPath: String, programBase: String?, location: SourceLocation
+    ) throws {
+        let source = resolveIOPath(path, programBase: programBase)
+        let target = resolveIOPath(newPath, programBase: programBase)
+        let result: Int32
+        #if canImport(Darwin)
+        result = Darwin.rename(source, target)
+        #else
+        result = Glibc.rename(source, target)
+        #endif
+        if result != 0 {
+            throw RuntimeError.invalidOperation(
+                reason:
+                    "IO 错误: 无法重命名文件 \(source) -> \(target): \(String(cString: strerror(errno)))",
+                location: location)
+        }
+    }
+
     /// `readFile(path)`：整份读成文本；读不到即陷阱。
     /// 发射通道的陷阱文案是通用句（路径不进常量），这里带路径 —— 判据只看退出码与是否报错，不比逐字。
     static func readFile(

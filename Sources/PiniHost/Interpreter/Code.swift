@@ -1315,6 +1315,17 @@ private final class Emitter {
                 releaseTemps(to: base)
                 return
             }
+            // 重命名：与 writeFile 同为陷阱式自由函数，执行器按注入的程序基准解析两条路径。
+            if indices[name] == nil, name == "renameFile" {
+                let base = takeTemps(arguments.count)
+                for (offset, argument) in arguments.enumerated() {
+                    emitExpr(argument, target: base + offset)
+                }
+                append(
+                    .builtinCall(slot: target, name: name, base: base, count: arguments.count))
+                releaseTemps(to: base)
+                return
+            }
             // 模块根：执行器按注入的程序基准应答，取用点没有对应函数体，故在此按名放行。
             if indices[name] == nil, name == "moduleRoot", arguments.isEmpty {
                 append(.builtinCall(slot: target, name: name, base: 0, count: 0))
