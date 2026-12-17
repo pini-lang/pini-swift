@@ -134,3 +134,31 @@
 - 同包泛型示例检查恢复通过：`examples/generic.pini` 与 `examples/generic-func.pini` 均 `workspace-ok`（此前整链检查报「返回类型不符（期望 T，实得 I32）」）。
 - 门禁：`tools/build.sh` 重建通过；全量自举测试 `--skip 自解析` 1158 通过、0 失败；一致性语料 70/70。
 - 未覆盖面：泛型枚举载荷与变体、泛型方法体实例发射不在单包通道；跨包约束只覆盖 Collection。
+
+## 分片结构（2026-12-17）
+
+### 落地结构
+
+- 语义层新增 `packages/semantics/src/api/shard.pini`：`PackageShard`（包名、路径、依赖、单元路径与摘要、符号表、类型表与类型池、成员环境、表达式类型、常驻字节估算）；`StableSymbolIndex`（全局符号下标的稳定键、所属包与包内符号下标，导入侧另列）与 `buildStableSymbolIndex`、`stableIndexOfKey`、`shardIndexByName`；`shardOfSegment` 按包段切出分片（类型闭包物化到本地池，绑定/成员/表达式类型随单元与类型下标重映射到包内局部坐标，`makeMemberEnv` 建本地成员环境）；`attachShardsTo` 按脏包名单重切分片并重建稳定符号键索引。
+- 装配接入：`PackageSegment` 增 `shard` 字段；`AssemblyState` 增 `stableIndex`；`assemblePackages`、`assembleBodyEdit`、`assembleIndependent` 在装配完成后挂载分片与稳定符号键索引，复用段沿用既有分片、重算段重切；LSP 装配快照新增 `SegmentSnap` 与 `ShardSnap`（分片成员环境经单元快照跨任务传值）。
+- LSP 出现表由包段持有：包出现切片（`packageOccurrences`，每包若干 `UnitOccurrenceSlice`）是唯一出现表；删除快照上的扁平全局局部表、出现表与 `localUnitFrom`/`localUnitCount` 及对应构建输入字段；重建只产出包切片并把扫描缓冲清空；局部查询走 `unitLocalEntries`、出现定位走 `unitOccurrenceSliceOf`，按目标取出现、按偏移取出现、局部悬停与重命名/引用/补全均改走切片；磁盘缓存的桶文件按需从包切片临时摊平。`buildWorkspaceStableIds` 改用语义层 `StableSymbolIndex`，长度不符时按全局符号表兜底。
+- 按包段常驻字节：语义层导出符号表、绑定、成员、类型池、表达式类型、单元与成员环境索引的估算函数；LSP 画像 `PackageTiming` 增 `shardBytes`、`occurrenceBytes`、`diagnosticBytes`、`residentBytes`，`WorkspaceProfile` 增 `totalResidentBytes`，`profileJson` 输出逐包与合计；`tools/lsp-profile.py` 采集 `total_resident_bytes`。
+
+### 测试与门禁
+
+- 语义层新增 `shard_test.pini` 3 例：分片切出与整装配一致（绑定、成员、表达式类型逐条指纹对拍，分片成员环境只装本包单元）、稳定符号键索引归属一致（全局符号与导入经索引落到所属包与包内下标）、分片字节按包归因（逐包为正、未脏包沿用、脏包重切字节不变、索引不变）。
+- LSP 新增 `shard_structure_test.pini` 1 例：夹具工作区重建后扫描缓冲为空、包出现切片非空、画像每包分片/出现字节为正且分片字节等于包段分片常驻估算、归因合计与画像总计一致。
+- 诊断对拍口径保持：单包诊断与整工作区诊断对拍用例（正例、错误口径、跨包泛型）继续在 LSP 全量测试中逐条一致。
+- 门禁：`tools/build.sh` 重建通过（再跑源码未变跳过）；语义包 468/468、LSP 包 41/41、一致性语料 70/70、全量自举测试 `--skip 自解析` 1162/1162、`tools/test-gate.sh` 通过。
+
+### 自举仓画像读数（`tools/lsp-profile.py --rebuilds 1`，338 单元、20085 符号）
+
+- 总墙钟 73.86 s（报告耗时 72.43 s）：装载 183 ms、词法语法 9457 ms、注册 3155 ms、类型解析 3019 ms、成员环境 626 ms、填表 19898 ms、泛型实例 8225 ms、体检查 12832 ms、诊断 405 ms、出现表索引 13434 ms；冷索引起始 RSS 19.7 MB，峰值/常驻 1365.8 MB（原读数 1136.0 MB，增加约 230 MB，来自每包分片副本与快照段表，留待全局合并视图退役与包段淘汰回收）。
+- 按包常驻字节归因（估算）：合计 87.26 MB = 分片 69.25 MB + 出现表 18.01 MB + 诊断切片 0.004 MB；前七包：`semantics` 25.35 MB（分片 19.94 + 出现 5.42）、`backend_llvm` 10.46、`lsp` 9.26、`syntax` 8.66、`ir` 8.30、`backend_eval` 7.73、`driver` 7.27；其余 13 包合计约 10.2 MB。
+- 口径说明：字节为逻辑归属估算（语义一侧按 UTF-8 字节计，出现与诊断按字符数近似），不含全局合并成员环境/类型池、快照副本与进程开销；单元与其语法树当前仍由全局单元表与包分片共享。
+
+### 余下
+
+- 语义层全局合并成员环境、类型池与表达式类型仍是装配、检查与 LSP 查询的兼容视图，包段尚未成为唯一驻留载体；全局合并视图退役、包段按需装配与淘汰归入后续主题。
+- 泛型实例表（`generics.instances`）仍由全局持有，未随包段拆出；分片成员环境由 `makeMemberEnv` 生成，语义包闭包内分片池条目合计 1864 对全局 1608（约 +16%）。
+- 分片结构带来的常驻增量需在内存预算主题按包段计账后回收；编辑后增量刷新沿用未脏包分片，不重切。
