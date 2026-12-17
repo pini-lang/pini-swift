@@ -305,3 +305,24 @@
 - 含翻译步/宏的工作区（`build.pini` / `generated`）仍只落计划并保留 `build-ok`，C 头翻译与宏求值未接入自举 build。
 - 翻译腿墙钟 2.01× 高于 1.25×：逐目标顺序发射闭包重复函数，留待自举包缓存主题做并行发射与按包复用收缩。
 - 可执行目标链接沿用 `linkArgs`，未附加 `[ffi].libs`；包目录入口仍走旧计划面（宿主为检查路径）。
+
+## 自举包缓存与检查报告缓存（2026-12-18）
+
+### 落地结构
+
+- 全工作区检查报告缓存（`check_replay.pini`/`check.pini`）：`checkReportKey` 合成构建身份、`.build/release/sources.sha256` 编译器摘要戳、计划文本摘要、标准库源摘要与逐包状态键；`checkWorkspace` 在非严格、包工作区、`pini.toml` 存在且逐包输入键非空时先读 `.build/<profile>/check-report.cache`，键命中直接返回报告（含渲染文本、TSV 与诊断编码），免装载解析与全局面重算；全量检查结束且台账未漂移时写回该缓存。缓存按长度前缀存字段，损坏即回落全量。
+- 自举构建身份补编译器摘要戳（`build_leg.pini` 的 `buildStateIdentity` 纳入 `sources.sha256`），源码变了旧 `build-state.toml` 不被误复用。
+- 修自举自检口径屏障：`lsp` 与 `driver` 内 `checkWorkspaceImports`/`checkWorkspaceCrossRefs` 的 `_ws =` 标签实参与 `renameFile(path =, newPath =)` 标签名不被自举形参标签规则接受，改回位置实参后自举 `pini check . --no-stdlib` 对当前仓通过（`workspace-ok 20 true`）。
+- `tools/test-gate.sh` 增检查报告缓存落盘与命中通过断言。
+
+### 读数
+
+- 自举仓干净副本（20 包，`--no-stdlib`）：`pini interfaces .` 首次 32.98 s（写 20 份接口快照与台账）；`pini check .` 冷首跑 **59.3 s**（写逐包 `check.diag` 与 `check-report.cache`），同源二次 **1.32 s**（约 45×，低于宿主 3.494 s 的 0.38×）；改 `support` 内部注释后首跑仍 **59.2 s**（台账未更新状态键变脏），此后再跑同源命中报告缓存 **1.5 s**（探针复测）；接口未刷新且公共面变化时按原口径报 E3-021，不写报告缓存。
+- 自举 `pini check .` 冷首跑仍约 17× 宿主（59.3 s 对 3.494 s），原因是全量 `buildEnv`/全局各面检查与体检查仍在单进程串行；目标比值未达，留待包段自足检查通道与并行铺开。
+- 夹具 `interfaces-cache`：`interfaces` → `check` → 二次 `check` 均 `workspace-ok`，报告缓存落盘且命中；`build` 翻译腿首次出双 `.ll`、二次报未变。
+- 门禁：`tools/build.sh` 重建通过；`tools/test.sh . --target driver` 59/59 通过；注释门禁与格式门禁通过。
+
+### 余下
+
+- 自举检查与测试仍未对齐宿主的包级 **并行** 检查/发射：`pini check` 冷启动与 `pini test` 闭包装配仍整工作区串行，单筛选首轮 33.8 s（目标 ≤10 s）与全仓增量 ≤60 s 未推进；需按包独立装配/接口序列化（与包段落盘联动）后铺开任务并行。
+- `pini build` 未同步刷新自举自己的 `interfaces.toml`/`interface.api.txt`（只写宿主形态台账），因此 build 之后首次 `pini check` 仍需一次 `pini interfaces` 才能进入报告缓存快路径；后续并入包段落盘主题统一写。
