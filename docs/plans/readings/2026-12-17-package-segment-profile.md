@@ -112,3 +112,25 @@
 - 并行下单任务相对串行放慢由约 45% 降到 11–13%（2504 → 2843、2590 → 2893）；相对理想下界 `max(2504, 2590) ≈ 2.6 s` 达 90–94%。
 - 分配微探针：串行 5009 → 4077 ms（单线程快约 19%）；并行 4815 → 4722 ms（两任务各 4717 / 4722），仍无并行收益（对去锁后串行 0.86×）。小对象建销路径还有系统分配器/内存带宽层面的争用，与语义装配路径不同；铺开多任务前再评估。
 - 验证：宿主 `swift test` 181/181；自举全量测试 `--skip 自解析` 1155 通过、0 失败；一致性语料 70/70；`tools/test-gate.sh` 自检通过；本地种子重建自举编译器并重链运行时库。`seed/pin.toml` 的种子 rev 在分支合并发布时更新。
+
+## 跨包泛型（2026-12-17）
+
+### 接口模板描述
+
+- `InterfaceDecl` 增 `owner`（成员所属类型名）、`genericNames`（形参名表）、`constraintNames` 与 `constraintArgs`（按形参序的约束名与约束形参下标，覆盖 Collection 约束）。
+- 顶层泛型函数的签名在包级解析被跳过（无绑定）；`packageInterfaceOf` 用局部不透明绑定解析模板返回与形参类型并纳入闭包，非泛型声明仍取既有绑定。
+
+### 单包泛型路径
+
+- 泛型函数调用：`bindGenericCall` 对接口条目不读模板 AST，按接口形参名表与实参建 `GenericInstance`（unit 负一、声明记接口条目下标），返回与形参类型经 `substituteType` 替换后写回调用点类型。
+- 泛型类型：`preinternTypeInstances` 设接口回退驻留 `盒<I32>`；`assembleIndependent` 在设接口声明后、填表前做预驻留与 `attachTypeInstances`；`attachTypeInstances` 对接口模板按接口成员条目生成替换表（键为 unit 负一与接口条目下标），字段取替换类型、方法取替换后的函数签名；`declTypeOf`、`methodType`、`declParams`、`returnTypeOf` 优先读覆盖表。
+- 泛型检查：`checkGenericNode` 对接口条目做元数、类型实参非类型与 Collection 约束检查；`checkGenericTypeArgs` 对接口符号补「类型实参不是类型」判定。
+- 基础修复（同包同样受益）：`attachNominalIndex` 只收不带实参的名义条目，`nominalTypeId` 不再在模板与实例同名时返回实例条目，模板方法体 `self` 保持模板类型；`instanceEnv` 合并全局形参绑定与实例实参绑定，实例环境重推整单元时其它泛型函数的形参仍可解；`resolveUserGeneric` 对具名泛型函数静默返回、留待实例化写回类型，不再往池里报未声明或驻留占位名义类型；填表声明标注、增量标注补齐、`typeEnvOf` 的类型环境补齐泛型绑定。
+
+### 测试与读数
+
+- 语义层「跨包泛型单包全链一致」：依赖包泛型结构（字段与方法）、泛型函数与 Collection 约束，应用包实例化后单包与整工作区诊断逐条一致且零条，绑定与成员指纹一致，逐节点表达式类型指纹一致。
+- LSP「跨包泛型单包诊断对拍」：正例 app 与整体零诊断；「跨包泛型错误口径对拍」：约束不满足、类型实参个数不符、类型实参不是类型三处两通道诊断逐条一致。
+- 同包泛型示例检查恢复通过：`examples/generic.pini` 与 `examples/generic-func.pini` 均 `workspace-ok`（此前整链检查报「返回类型不符（期望 T，实得 I32）」）。
+- 门禁：`tools/build.sh` 重建通过；全量自举测试 `--skip 自解析` 1158 通过、0 失败；一致性语料 70/70。
+- 未覆盖面：泛型枚举载荷与变体、泛型方法体实例发射不在单包通道；跨包约束只覆盖 Collection。
