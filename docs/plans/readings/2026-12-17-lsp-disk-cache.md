@@ -6,7 +6,7 @@
 
 ## 跨仓文件原语
 
-- 宿主运行时段新增 `pini_rename_file(path, newPath)`（`rename(2)`，目标存在即替换、失败陷阱），同批接入 `BuiltinRegistry`、IR 降载、解释器、LLVM 发射与 `BuiltinInventory`，`runtime-abi.md` 清单 157→158、新增 §3.9 重命名；`pini-reference.md` 12.8 节补 `renameFile` 行。Swift 两通道用例 2/2 通过（替换与源缺失陷阱）。
+- 宿主运行时段新增 `pini_rename_file(path, newPath)`（`rename(2)`，目标存在即替换、失败陷阱），同批接入 `BuiltinRegistry`、IR 降载、解释器、LLVM 发射与 `BuiltinInventory`，`docs/spec/runtime-abi.md` 清单 157→158、新增 §3.9 重命名；`docs/spec/pini-reference.md` 12.8 节补 `renameFile` 行。Swift 两通道用例 2/2 通过（替换与源缺失陷阱）。
 - 自举侧同批接入 `packages/runtime-api` 声明、语义内建表、LLVM `pairCall` 形状发射与声明、`backend-eval` 解释码；`renameFile` 可用于同目录临时文件加改名替换。安装脚本把 `.build/release/sources.sha256` 随产物装到 `<prefix>/lib/pini/sources.sha256`。
 
 ## 缓存形态
