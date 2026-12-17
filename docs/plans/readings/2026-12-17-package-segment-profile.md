@@ -235,3 +235,18 @@
 - `packages/driver/src/api/test.pini`：`pini test` 的 LLVM 通道增发射缓存。身份 `emitCacheIdentity` 取编译器版本 + `.build/release/sources.sha256` 构建摘要戳 + 后端/锚点/筛选/跳过/目标/标准库选项；键 `emitCacheKey` 取身份、闭包计划文本摘要、`module_loader.collectWorkspace` 列出的闭包源文件内容摘要与标准库源摘要。缓存落 `.build/<profile>/emit-cache/<键>.ll`，先写临时文件再 `renameFile` 替换；命中直接返回缓存文本。缺构建戳（产物搬走或未构建）、`--list`、`--backend eval`、以及计划含构建生成步（`steps` 非空，生成模块不在源码扫描面）均不启用缓存。
 - 读数（自举仓，`pini test . --filter 包段并行`）：首次未命中 32.28 s，命中 2.59 s（约 12.5×），两次发射文本 SHA-256 相同（`b8ddf895…`）；加 clang 编译链接 1.2 s 后命中整链约 3.8 s。
 - 余下：缓存粒度取闭包源摘要而非按包内容寻址，闭包内任一源改动仍整体失效；`check .` 的 3.5 s 与 `test-llvm` 比值目标未动；并行检查/发射未做。
+
+## 按需包段（2026-12-18）
+
+### 落地结构
+
+- `lsp/src/_internal/semantic/background.pini`：`onDemandPackageForInput` 按首个打开文档绝对路径匹配 `package.planEntry` 成员包根最长前缀，非多包工作区/无文档/无匹配答空；`onDemandInputOf` 构造最小闭包输入（仅保留首个打开文档、不带上一版快照与进度路径、复制发布任务号/代次并置 `publishOnComplete`）；`onDemandClosureWorker` 走 `closurePlanMany` 单包闭包（依赖包去测试目标）构建完整快照，完成后 `publishMemberState` 写入发布槽；`publishOnComplete` 仅闭包快照发布时生效，普通全量构建不写槽。
+- `workspace.pini`：`WorkspaceBuildInput` 增 `publishOnComplete`/`onDemandPackage`，冷启动单根且带目标包时把计划收窄为 `closurePlanMany` 闭包，装配/诊断/出现/稳定键按闭包口径产出，结束时发布。
+- `lsp/src/api/server.pini` 与 `background.pini` 同步驱动：同时派生按需闭包任务与全量后台任务；主循环轮询 `serviceStagedPublish`，闭包就绪即替换工作区供查询，全量 `finishIndexSuccess` 再替换；收尾前等待闭包任务，退出/取消路径取消两者。
+- 测试：`lsp/tests/background_test.pini` 增「按需包段闭包先行」：打开 `app` 文档定位到 app 包、闭包输入只带首个文档与目标包、闭包快照仅含 app/lib 两段并写入发布槽；LSP 包 **46/46** 通过。
+
+### 读数与代价
+
+- 自举仓画像（`tools/lsp-profile.py --rebuilds 1`）：冷索引墙钟 58.996 s、峰值/常驻 RSS **2673.3 MB**；对比未开按需闭包时 55.2 s / 1883.4 MB——按需闭包任务与全量构建并发，重复解析与装配闭包包段、两份快照并存，墙钟 +3.8 s、峰值 +790 MB。
+- 收益：打开文档所在包的闭包在冷索引完成前即可发布成员/诊断/出现快照，查询不再等全量；当前实现为先并发双跑，待改为全量构建复用闭包包段结果以消除重复与内存放大。
+- 余下：多打开文档分别按包取闭包与合并发布；按需请求（悬停/补全落在闭包外文件）触发单包补齐并去重；与包段落盘、内存预算联动。
