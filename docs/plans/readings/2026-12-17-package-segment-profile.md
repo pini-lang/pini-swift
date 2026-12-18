@@ -451,3 +451,25 @@
 - LSP「未改包段免重算」未打通：本轮只落了编译器检查的按包推断缓存（类型表+池新增条目的文本反序列化）；LSP 启动仍不从磁盘恢复 `PackageSegment`/`PackageShard`，悬停/补全/类型查询仍需整轮装配。下一步需把分片（符号表、类型表与池、成员环境、表达式类型、泛型实例）序列化进磁盘缓存格式 3，并在并行启动时对未改包直接恢复分片、只对脏包跑 `assembleIndependentBare`。
 - 按包推断缓存重映射把整包 331k 槽逐条改写约 2.2 s，可改为按次直接保留切片或按块批量重映射压到毫秒级。
 - 语义签名覆盖整工作区的池与符号/成员表，任一包接口变化会使全部包缓存失效；后续可细化为逐包接口摘要链。
+
+## 包段落盘恢复、按包推断缓存提速与接口摘要链（2026-12-18）
+
+### 落地结构
+
+- 包段序列化（`packages/semantics/src/api/segment_store.pini`）：`encodePackageState`/`decodePackageState` 与 `encodePackageShard`/`decodePackageShard` 版本 1/2 文本编解码，覆盖 `PackageSegment`（摘要、符号表、绑定、成员、解析错误）、`MemberEnv`（符号表、类型表与类型池、接口声明、泛型绑定）、`ExprTypes`、`GenericFill`（实例、调用点、实例环境绑定与实例类型行）与 `PackageShard`（表、类型表、表达式类型、环境绑定）；派生索引（符号/声明/名义索引、池桶表、顶层桶）解码后按当前单元重建。`lookupTypeShape` 按形查池，`packageDeclSurfaceLines`/`packageDeclSurfaceHash` 提供声明面行表与双模滚动快键；`packageDeclSurfaceDigest` 改行表拼接保持原字节输出。
+- 启动恢复（`lsp/src/_internal/semantic/segment_restore.pini` + `parallel.pini`/`workspace.pini`/`diskcache.pini`/`merge.pini`）：磁盘缓存升格式 3，逐包写 `p-<序>.sem`/`p-<序>.shd`/`p-<序>.aux`（辅助载荷含逐单元诊断回放与出现/局部切片）；`parallelBuildWorkspaceWithCache` 按依赖波次先对未改包算装配键（编译器戳 + 标准库摘要 + 本包源摘要 + 直接依赖接口摘要链）并恢复状态、分片、诊断与出现切片，仅脏包派发 `assembleIndependentBare` 与体/出现扫描；合并时已带有效分片的包沿用分片，重算包名单与复用包名单如实标记；任一载荷缺失/键不符/单元摘要不符/反序列化失败回落该包现场装配，`payloadFreshCount` 触发重写；恢复包段耗时清零不回声旧画像。`cacheShouldSave` 对新编载荷保存，旧代同键载荷可沿用。
+- 按包推断缓存（`packages/driver/src/api/check_fill_cache.pini`）：格式升版本 3，条目组按包内任务合并并裁到可达条目（`fcCompactGroup`），`fcEncode`/`fcDecode` 组内条目只写一份；`fcMergeSource` 组内映射恒等时整组类型行直接沿用，非恒等时 `fcRemapRow` 一次扫描、首次写触发整行复制原地改号，基池与局部编号分域映射；`check.pini` 画像行增 `chain/read/merge` 字段（`ExprFill`/`InferredEnv` 增 `cacheChainMs`/`cacheReadMs`/`cacheMergeMs`）。
+- 接口摘要链：`fcChainDigests` 逐包算声明面快键并沿 `requires` 链逐轮合成 `FcChainDigest`，`fcDepsOf` 取直接依赖链摘要入 `fcPackageKey`（含标准库摘要与本包单元摘要，不再哈希全工作区池/符号/成员表）；缓存文件存 `FcBaseType` 基池描述（引用到的旧基池下标及其分量），加载时 `fcResolveBaseMap` 在当前基池按形重定位并产出基池映射，`fcMapRowId`/`fcRemapRow` 把旧基池与旧局部编号译到当前池；任一描述查不到即判该包未命中回落现场推断。
+- 测试：`packages/semantics/tests/segment_store_test.pini` 三例（独立装配态往返与恢复后合并对拍、分片往返、坏输入判废）；`lsp/tests/segment_restore_test.pini` 三例（载荷恢复与冷建状态/五类响应逐字对拍、改体只重算该包与改库接口连带依赖方、损坏载荷自愈与缓存关闭不恢复）；`lsp/tests/cache_test.pini` 会话前清夹具 `.build/lsp-cache` 避免跨轮载荷恢复影响用例；`tools/lsp-profile.py` 记录 `restored_packages`。
+
+### 读数
+
+- 自举仓（`tools/lsp-profile.py`，单轮重建）：冷索引墙钟 73.58 s、`restored_packages=0`、units 350、symbols 21348；同工作区二次进程 26.85 s、`restored_packages=20`（体检查与出现表扫描未执行）、units 350、symbols 21348、峰值 RSS 1598.2 MB；缓存代目录载荷合计 81 MB（`sem` 29.8 MB / `shd` 3.9 MB / `aux` 14.7 MB，行数 361.7k / 29.4k / 324.2k）。
+- 自举检查按包推断缓存（`PINI_CHECK_PROFILE=1 pini check . --no-stdlib`，228 单元全命中，删报告缓存）：`fill` 2602 ms → 483 ms，其中 `chain 173`、`read 172`、`merge 142`；`fill` 缓存目录 4.0 MB → 1.1 MB，条目行 176985 → 3493（组压缩），表达式类型槽 345619。冷/热两次输出逐行一致。
+- 逐包失效对照：改 `lsp/src/_internal/features/folding.pini` 一行注释（lsp 包 34 单元）→ `hit 194 miss 34`（仅该包失效）；回改后再跑仍 `hit 194 miss 34`。给 unicode 包加一个公开函数 → `hit 16 miss 212`（unicode 及其传递依赖方失效，不依赖它的 16 单元仍命中）。
+- 门禁：`tools/build.sh` 重建通过；`tools/test.sh . --target semantics` 471/471、`--target driver` 59/59、`--target lsp` 53/53；`python3 tools/conformance.py` 70/70；`bash tools/test-gate.sh` 通过；格式门禁、注释门禁与 host-profile 检查通过。
+
+### 余下
+
+- LSP 二次进程 26.85 s 仍主要花在装载（约 11.6 s 词法语法/单元缓存解码）与载荷反序列化、合并、全局诊断上；载荷文本 81 MB（`sem` 30 MB、`aux` 15 MB），`decodeSegmentAux` 逐行拆分与逐字段转整数、全局合并池物化是下一批压缩点；常驻 RSS 约 1.6 GB 未达 ≤500 MB，预算仍未回收。
+- `packageDeclSurfaceHash` 为双模滚动快键，只用于缓存失效；链摘要覆盖声明面原文与依赖链，未覆盖跨包传递类型定义变化的额外解析闭包（依赖包自身声明面变化已由链传递）；自举检查冷首跑仍未重测，`buildEnv`/`fillExprTypes` 串行段保持原读数。
