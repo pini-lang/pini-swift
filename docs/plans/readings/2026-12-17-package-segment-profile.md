@@ -408,3 +408,25 @@
 
 - 装载 8.9 s 仍含磁盘单元缓存序列化/反序列化开销（对比关闭磁盘缓存装载 5.95 s，但缓存命中是 gate 判据，不能直接关闭；后续可考虑精简载荷格式或按规模取舍）。
 - `fillExprTypes` 仍约 13–15 s 串行：逐单元表达式推导与声明标注定型按全局池顺序累积，尚未按包/分片拆开并行；按包缓存跳过推断也未落地。
+
+## 自举推断按单元并行与轻量单元缓存解码（2026-12-18）
+
+### 落地结构
+
+- 检查分段画像开关：环境变量 `PINI_CHECK_PROFILE` 非空时把各段耗时写入 `.build/<profile>/check-profile.txt`（load/env/pre/infer/check/drift/tail、fill 的 walk/fallback/decl、每单元表达式数与耗时、类型池前后长度、缓存读写字数与装载解析耗时），只作读数，不参与判定。`fillwalk/fallback` 只记串行回落通道，并行通道读数为零。
+- 单元级并行表达式推断（`driver/src/api/check_fill_parallel.pini` + `check.pini` `inferWorkspaceDeep`）：按单元表达式节点数降序轮转分到任务（默认 4 任务，`PINI_FILL_JOBS` 可覆盖，`PINI_SERIAL_FILL` 强制回落串行）；每任务由 `CheckEnvSnap` 重装单元与成员环境，建只给自己单元槽铺未写标记的稀疏类型表，从同一初始池独立 `inferUnitExprs`；任务返回新增池条目与逐单元类型表，主线程按任务序把新增条目以内容重驻留回全局池并重映射 kids/ret/类型表下标，再串行跑 `fillDeclaredTypes`；任务数不匹配或任一失败回落原串行 `fillExprTypes`。`InferUnit`/`ExprFill` 增 walk/fallback/decl 计时字段。
+- 轻量单元缓存解码（`syntax/unit_cache.pini` `decodeUnitPayloadSemantic` + `module_loader`）：`UnitCache` 增 `astOnly`，`loadWorkspaceGroupedSemantic` 供检查入口使用；解码跳过 `k`（记号）与 `c`（注释）两类行并跳过对应容量校核，保留语法树五池、展开段 `g`、词法与诊断记录（测试通道降载需要展开段）。“装载 8.9 s 中解码占大头”的假设被校正：冷首跑无缓存命中，装载由解析与编码写盘组成（读 0.05 s、写 1.27 s）；轻量解码只在缓存命中但报告缓存未命中的第二轮生效（该轮装载 5.50 s，解码读 2.30 s）。
+- 采样与微基准结论：推断阶段单线程热点约半数落在运行时分配与引用计数（malloc/free/retain/release、`pini_array_*`、`pini_nominal_alloc/release`），其次是结构复制与 `compareKeys`/`cachedKey`/`findTraitDefault`；嵌套字段写与结构数组字段读微基准均为同量级，非写路径平方复制。
+
+### 读数
+
+- 自举仓干净工作区副本（20 包，`--no-stdlib`，`pini check .`）冷首跑 **32.35 s**（原 42.22 s；同机同二进制串行回落 42.26 s，提升约 23%），peak RSS 1296 MB，`workspace-ok 20 true`。分段：装载 8.49 s（解析+编码写盘 8.44，其中写缓存 1.27）、`buildEnv` 4.51 s、诊断前置 2.21 s、`inferWorkspaceDeep` 7.48 s（`fillExprTypes` 7.46，泛型 0.02，标注定型 0.01）、体+表达式检查 4.35 s、接口漂移 2.29 s、尾部 0.10 s。
+- 并行推断任务数对照（同二进制、冷副本）：串行回落 fill 15.32 s / 总 42.51 s；1 任务 13.46 s / 38.73 s；4 任务 7.46–8.12 s / 32.06–34.10 s；6 任务 9.42 s / 35.70 s（用户 71.4 s、系统 17.7 s）；8 任务 10.25 s / 36.88 s（用户 74.3 s、系统 30.1 s）。任务数超过 4 后用户与系统时间骤增、墙钟反升，取默认 4。
+- 缓存命中免报告缓存一轮：28.77 s，装载 5.50 s（`cached 225`，解码读 2.30 s、写 0）。
+- 门禁：`tools/build.sh` 重建通过；`tools/test.sh . --target driver` 59/59 通过；`tools/test-gate.sh` 通过（须先清 `fixtures/test-basic/.build` 残留）；注释门禁与格式门禁通过。
+
+### 余下
+
+- 串行 `fillExprTypes` 本身未精简：单线程热点是值语义结构复制与运行时分配，按单元并行只能到约 2×（4 任务），更高并行度受分配器争用限制；再压需运行时侧减分配或改数据结构/传参形态。
+- 轻量解码不改善冷首跑：冷首跑装载 8.49 s 里解析为主、编码写盘 1.27 s；要压只能精简编码（如跳过检查不用的表写盘需另立缓存键）或优化解析。
+- 包段自足、按包推断缓存仍未落地：本轮的单单元独立池+合并机制是按包缓存复用的前置，但还需补全 `PackageInterface` 枚举用例物化、包段反序列化与按包键失效。
