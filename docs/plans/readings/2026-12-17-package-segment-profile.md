@@ -430,3 +430,24 @@
 - 串行 `fillExprTypes` 本身未精简：单线程热点是值语义结构复制与运行时分配，按单元并行只能到约 2×（4 任务），更高并行度受分配器争用限制；再压需运行时侧减分配或改数据结构/传参形态。
 - 轻量解码不改善冷首跑：冷首跑装载 8.49 s 里解析为主、编码写盘 1.27 s；要压只能精简编码（如跳过检查不用的表写盘需另立缓存键）或优化解析。
 - 包段自足、按包推断缓存仍未落地：本轮的单单元独立池+合并机制是按包缓存复用的前置，但还需补全 `PackageInterface` 枚举用例物化、包段反序列化与按包键失效。
+
+## 包接口枚举用例物化与按包推断缓存（2026-12-18）
+
+### 落地结构
+
+- 枚举用例物化（`semantics/package_interface.pini`）：`packageInterfaceOf` 为变体条目填 `InterfaceDecl.params`（载荷形参名与闭包局部类型下标）；载荷类型已在 `seg.members` 根集内，闭包与 `translateInterfaceDecls` 重映射照旧覆盖。
+- 依赖枚举消费面补接口分支：`pattern.pini` 增 `interfaceVariantRow`，`enumVariantNames`/`findVariant`/`variantSlotCount`/`variantParamTypes` 在无本包枚举 AST 时改读 `env.interfaceDecls` 的变体行；`member.pini` `variantType` 按接口条目载荷形参拼构造签名；`expr_infer.pini` `caseOwnerFor` 的期望枚举归属判定认 `ref.unit < 0` 的接口变体行。
+- 测试 `lsp/tests/single_package_test.pini` 增「跨包枚举用例单包诊断对拍」（依赖枚举构造与全臂匹配，两通道零诊断）与「跨包枚举缺臂单包诊断对拍」（依赖枚举缺失 `点` 臂，两通道均报 E3-007 且逐条一致）。
+- 按包推断缓存（`driver/src/api/check_fill_cache.pini` + `check_fill_parallel.pini` `fpFillCore`/`runFillActivePacks`）：键为编译器戳、池与语义签名（池条目类别/名/分量/返回、符号拼写/属主/类别/可见性、成员属主/形态/类型下标；不含偏移与文件，body 改写不失效他包）、包名与包内单元路径摘要；缓存按包存逐单元表达式类型表与所属任务的池新增条目（局部编号自基池尾起，基池长度亦入校验）。干净包命中即读盘复用，其余单元走子集并行推断（4 任务），新增条目按内容重驻留全局池并重映射下标，随后串行 `fillDeclaredTypes`；有池错误时整轮不写缓存。
+- `ExprFill`/`InferredEnv` 增缓存命中/未命中单元计数与 `fillcache hit ... miss ...` 画像行。
+
+### 读数
+
+- 自举仓干净副本冷首跑（20 包 `--no-stdlib`）：33.29 s，`fillcache hit 0 miss 226`，写 20 份 `fill-cache/*.fill`；删报告缓存但保留单元与推断缓存：**23.99 s**，`fillcache hit 226 miss 0`，`fill` 9.99 s → **2.27 s**（含逐条重映射与标注定型）；单包源码追加一空行后（删报告缓存）：24.55 s，`hit 206 miss 20`（只重算 driver 包 20 单元），均 `workspace-ok 20 true`。
+- 门禁：`tools/build.sh` 重建通过；`tools/test.sh . --target driver` 59/59、`--target lsp` 50/50（含新增 2 条跨包枚举对拍）；`tools/test-gate.sh` 通过（清夹具 `.build` 后）；注释与格式门禁通过。
+
+### 余下
+
+- LSP「未改包段免重算」未打通：本轮只落了编译器检查的按包推断缓存（类型表+池新增条目的文本反序列化）；LSP 启动仍不从磁盘恢复 `PackageSegment`/`PackageShard`，悬停/补全/类型查询仍需整轮装配。下一步需把分片（符号表、类型表与池、成员环境、表达式类型、泛型实例）序列化进磁盘缓存格式 3，并在并行启动时对未改包直接恢复分片、只对脏包跑 `assembleIndependentBare`。
+- 按包推断缓存重映射把整包 331k 槽逐条改写约 2.2 s，可改为按次直接保留切片或按块批量重映射压到毫秒级。
+- 语义签名覆盖整工作区的池与符号/成员表，任一包接口变化会使全部包缓存失效；后续可细化为逐包接口摘要链。
