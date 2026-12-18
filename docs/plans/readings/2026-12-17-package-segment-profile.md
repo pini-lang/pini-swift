@@ -390,3 +390,21 @@
 - 冷检查主耗时仍为串行前端：装载 8.9 s（解析/单元缓存解码与主线程组装）、`buildEnv` 4.5 s、`inferWorkspaceDeep` 18.7 s；体/表达式并行仅覆盖其中约 9.2 s，整体提升约 5%。
 - 按包缓存跳过推断未成立：增量检查仍整工作区跑 `inferWorkspaceDeep`；报告缓存只服务全干净快路径（同源二次 1.37 s）。
 - 值快照并行对内存与系统时间有额外开销（快照构造 + 每任务重装语法树对象，系统时间约 5.7 s），后续若按包自足检查落地可免重复重装。
+
+## 自举检查泛型阶段快路径（2026-12-18）
+
+### 落地结构
+
+- `semantics/src/api/generic.pini` 的 `instantiateGenerics` 增两道无操作短路：① `hasInstances`（无泛型调用实例且无泛型类型实例）时跳过 `repinGenerics` 整轮重推；② 新增 `hasTraitDefaultBodies`（扫顶层特征声明、特征实现块 `<<...>>` 与 `Collection` 方法块是否有带体方法）为假时跳过逐单元 `scanDefaultCalls` 的逐调用默认方法查找。
+- 依据：自举仓 `--no-stdlib` 冷检查分段画像中 `fillExprTypes` 14.7 s、`instantiateGenerics` 5.5 s，后者内部 `scanGenericCalls` 15 ms、`attachTypeInstances` 0 ms、`repinGenerics` 2.97 s、`scanDefaultCalls` 2.51 s，且泛型实例与类型实例数均为 0；两道短路只跳过对结果无影响的整轮扫描。
+
+### 读数
+
+- 自举仓干净工作区副本（20 包，`--no-stdlib`）`pini check .` 冷首跑 **42.22 s**（上轮 43.37 s，原 45.65 s；用户 55.68 s，系统 7.07 s），`workspace-ok 20 true`。
+- 分段画像（关短路前）：装载 8.85 s、`buildEnv` 4.5 s、`fillExprTypes` 14.7 s、`instantiateGenerics` 5.5 s、体+表达式并行检查 4.4 s、接口漂移 2.2 s；泛型实例 0 说明该仓无用户泛型调用实例。
+- 门禁：`tools/build.sh` 重建通过；`tools/test.sh . --target semantics` 468/468、`--target driver` 59/59 通过；`tools/test-gate.sh` 通过；注释门禁与格式门禁通过。
+
+### 余下
+
+- 装载 8.9 s 仍含磁盘单元缓存序列化/反序列化开销（对比关闭磁盘缓存装载 5.95 s，但缓存命中是 gate 判据，不能直接关闭；后续可考虑精简载荷格式或按规模取舍）。
+- `fillExprTypes` 仍约 13–15 s 串行：逐单元表达式推导与声明标注定型按全局池顺序累积，尚未按包/分片拆开并行；按包缓存跳过推断也未落地。
