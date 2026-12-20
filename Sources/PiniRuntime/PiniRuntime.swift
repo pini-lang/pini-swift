@@ -1027,7 +1027,7 @@ public func pini_memory_relieve() -> Int64 {
     #if canImport(Darwin)
     return Int64(malloc_zone_pressure_relief(nil, 0))
     #elseif canImport(Glibc)
-    return Int64(malloc_trim(0))
+    return Int64(pini_alloc_relieve())
     #else
     return 0
     #endif
