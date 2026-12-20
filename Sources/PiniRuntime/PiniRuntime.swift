@@ -652,11 +652,12 @@ public func pini_array_get(_ arr: UnsafeMutableRawPointer?, _ i: Int32) -> Unsaf
     guard idx >= 0, idx < box.count else {
         pini_panic("Pini runtime error: array index \(idx) out of bounds (size \(box.count))")
     }
+    let storage = box.storage
     let slotIndex = box.offset + idx
-    guard box.storage.isInitialized(slotIndex) else {
+    guard storage.isInitialized(slotIndex) else {
         pini_panic("Pini runtime error: array element \(idx) is uninitialized")
     }
-    return box.storage.slotPointer(slotIndex)
+    return storage.slotPointer(slotIndex)
 }
 
 /// 写下标 `i`：两层分裂后把 `src` 的 `elemBytes` 字节 memcpy 进目标槽、先释放该槽旧值，返回须写回的句柄。
@@ -682,11 +683,12 @@ public func pini_array_set_unsafe(
     let n = Int(elemBytes)
     guard n > 0 else { return target }
     let slotIndex = box.offset + idx
-    box.storage.ensureLayout(width: n, elemTag: elemTag)
-    box.storage.releaseSlot(slotIndex)
-    let dst = box.storage.slotPointer(slotIndex)
+    let storage = box.storage
+    storage.ensureLayout(width: n, elemTag: elemTag)
+    storage.releaseSlot(slotIndex)
+    let dst = storage.slotPointer(slotIndex)
     memcpy(dst, src, n)
-    box.storage.markInitialized(slotIndex)
+    storage.markInitialized(slotIndex)
     return target
 }
 

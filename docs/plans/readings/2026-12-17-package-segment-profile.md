@@ -473,3 +473,39 @@
 
 - LSP 二次进程 26.85 s 仍主要花在装载（约 11.6 s 词法语法/单元缓存解码）与载荷反序列化、合并、全局诊断上；载荷文本 81 MB（`sem` 30 MB、`aux` 15 MB），`decodeSegmentAux` 逐行拆分与逐字段转整数、全局合并池物化是下一批压缩点；常驻 RSS 约 1.6 GB 未达 ≤500 MB，预算仍未回收。
 - `packageDeclSurfaceHash` 为双模滚动快键，只用于缓存失效；链摘要覆盖声明面原文与依赖链，未覆盖跨包传递类型定义变化的额外解析闭包（依赖包自身声明面变化已由链传递）；自举检查冷首跑仍未重测，`buildEnv`/`fillExprTypes` 串行段保持原读数。
+
+## 包段并行收口与按需请求补齐（2026-12-20）
+
+### 落地结构
+
+- 包段并行深化（`pini-bootstrap`）：
+  - 包内多单元并行检查：`lsp/src/_internal/semantic/parallel.pini` 增 `UnitCheckChannel`（32 槽 + 占槽锁）与 `UnitChunkOut`，`collectUnitChecks` 按单元数切 2/4 块并发跑 `checkOneUnitBodies` 与 `occScanOneUnit`，每槽持有独立 `WorkspaceState` 局部缓冲、共享只读字段，发布后清槽防保留上一包快照；`ensureUnitCheckSlots` 在建前物化槽表。
+  - 键缓存与字节热点：`packages/semantics/src/_internal/naming.pini` 键缓存分八片（各自锁与桶），桶号由长度与首/中/尾字符混合（`keySlotOf`），修复同长名字扎堆同一桶导致的长桶线性扫；`decodeRange` 改分片拼接。`packages` 与 `lsp` 源码 104 处 `tempByteToInt(x)` 机械换为 `x as I32`（内联 `zext`）；`index.pini` `compareKeys` 与 `symbol.pini` `sameKey` 先按 U8 位型判不等再转 I32。
+  - 符号与检查热路径：`table.pini` 增 `memberBuckets` 成员桶索引（`rebuildTopIndex` 一次建满、`insertTopIndex` 增量挂桶、`memberIndex` 走桶、空索引退回线性），`fileTopIndex`/`importIndex`/`memberIndex` 去整条 `Symbol` 复制；`summary.pini` `bindingTypeOf` 改按（单元、声明）排序后二分（`sortBindings` 在 `packageSurfaceBundle` 一次排好），`summarySortedTexts` 预转 UTF-8 字节后归并排序；`occurrences.pini` `findLocalEntryInRows` 按字段直读并用整数条件先筛、命中才比名字，`occMarkPattern` 改经 `{OccMarks}` 引用对象就地置位；`expr_check.pini` 主循环用 `calleeMark` 查表替代 `containsId` 线性扫；`support/src/api/text.pini` `escapeFieldText`/`unescapeFieldText` 增无特殊字符直返快径。
+  - 装载与缓存保存：`packages/module-loader/src/api/load.pini` 增 `loadWorkspacePackagesParallel`（`astOnly` 多包走 8 块任务并发装卸，任务内单向磁盘缓存+解析，主线按包序拼回结果并按原序回填内存槽，内存槽键 `package.sha256Hex` 在任务内并行算好）；`lsp/src/_internal/semantic/segment_restore.pini` `srInstallStagedPayload` 由读回再写改同卷 `renameFile` 改名搬入；`diskcache.pini` `.sum` 只落头行（读取面仅校验行数与头字段），`symLines` 直接读符号字段并一次 `lookupDecl` 算种类与名区间（`cacheLspKindOf`），少两份整结构体复制。
+  - 运行时微调（`pini-swift` `Sources/PiniRuntime/PiniRuntime.swift`）：`pini_array_get`/`pini_array_set` 单次取出 `box.storage` 绑定到局部，减少每次读写的 ARC 保留/释放；ABI 与槽布局不变。
+- 按需包段收口（`pini-bootstrap`）：
+  - `parallel.pini` `OnDemandPlan` 加锁加版本：`onDemandPlanBegin`/`onDemandPlanClear` 锁内改，新增 `onDemandPlanAddTarget`（锁内去重追加、重开未发布、版本加一）、`onDemandPendingTargets`（活动且未发布时拷贝目标）、`onDemandPlanVersion`/`onDemandMarkPublished`（版本未变才置已发布，防发布途中扩目标丢更新）；波次循环按待发目标计算闭包并发布。
+  - `background.pini` 抽 `onDemandPackageOfPath` 单路径归包，增 `workspaceHasPackage` 与 `onDemandRequestForUri`：已索引单元走 `workspace.units` 快路直接返回；索引在途且计划活动则把闭包外新包加入目标；未在索引且 `autoIndex` 开着置 `indexStartRequested`；关闭自动索引或快照已含该包不触发。
+  - `dispatch.pini` 增 `semanticReadMethod` 与请求前钩子：hover/definition/declaration/typeDefinition/implementation/references/prepareRename/rename/completion/signatureHelp/inlayHint/codeLens/diagnostic 带 id 请求先调 `onDemandRequestForUri`。
+  - 联动：按需补齐仍走 `buildWorkspaceSnapshot` → `parallelBuildWorkspaceWithCache`（格式 3 载荷恢复、闭包波次提前发布），恢复包参与提前发布；`finishIndexSuccess` 照旧清 `segmentPayloads`/`payloadStageDir` 并调 `bgRelieveMemory`。
+  - 测试：`lsp/tests/background_test.pini` 增「按需请求触发闭包外补齐」（在途扩目标与去重、快照含包不触发、自动索引开关两路）。
+
+### 读数（`tools/lsp-profile.py`，自举仓 20 包 350 单元 21533 符号）
+
+- 冷索引两轮：墙钟 29.17 s / 29.25 s（报告 27.71 s / 27.82 s），峰值 523.7 / 521.5 MB，结束 490.4 / 488.1 MB；阶段（取一轮）词法语法 6.4 s、填表 11.1 s、体检查 5.4 s、出现表索引 3.9 s、合并 1.4 s、载荷编码 1.9 s（本轮起点 47.37 s，削减约 18.2 s，达到 ≤30 s）。
+- 热启动（恢复 20/20 包）：墙钟 11.20 s（报告 11.10 s），峰值 397.1 MB，结束 364.2 MB；单元/符号数与冷建一致。
+- 四轮编辑（`--rebuilds 4`）：首轮恢复 20/20 包 11.08 s，随后编辑重建 112.0 / 86.0 / 83.4 ms，结束 RSS 365.4 → 365.7 → 366.0 → 366.4 MB（+1.0 MB）。
+- 回归口径：冷/热输出逐行一致检查经 LSP 并行/恢复/缓存用例覆盖；冷索引峰值 521.5–523.7 MB 单列记录（高于上一轮 502.8 MB，来自并发检查线程与装载任务的分配峰值），结束 RSS 仍 ≤500 MB。
+
+### 门禁与测试
+
+- 自举仓 `tools/test.sh .`：1180/1180 通过（含 semantics、driver 59、lsp 54、module_loader 等；新增 1 例按需补齐）。
+- `python3 tools/conformance.py`：70/70；`bash tools/test-gate.sh`：测试自检通过；`tools/fmt-gate.py`、`hooks/comment-lint.sh`、`host-profile-check.py` 通过（fixture `fixtures/test-basic/.build` 清理后复跑）。
+- 宿主 `swift test`：181/181 通过；运行时 ABI 符号数不变。
+
+### 余下
+
+- 填表（11.1 s 汇总）、体检查（5.4 s）、出现表索引（3.9 s）仍是主耗时；单包内 `fillExprTypes` 依赖共享类型池未拆，合并（1.4 s）与载荷编码（1.9 s 汇总）仍串行在关键路径上。
+- 冷峰值 RSS 521–524 MB（结束 488–490 MB）；并发单元检查与装载线程的分配峰值未回收，可后续评估线程复用或更细的空闲页回收。
+- 按需请求当前只把目标加入在途计划/置起索引请求，当包构建完成按波次重发闭包快照；若目标包所在波次已过且无后续波次，将在下一轮波次检查时发布，后续可补「波次完成即检查待发目标」的即时发布。
