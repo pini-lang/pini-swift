@@ -122,10 +122,7 @@ public enum Desugar {
                 EnumCase(
                     name: c.name,
                     associatedParams: c.associatedParams.map { ap in
-                        AssociatedParam(
-                            name: ap.name,
-                            type: ap.type,
-                            defaultValue: ap.defaultValue.map(desugar))
+                        AssociatedParam(type: ap.type)
                     },
                     location: c.location)
             },

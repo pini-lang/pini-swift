@@ -186,7 +186,6 @@ public struct DiagnosticPublisher {
         case .inaccessibleSymbol(_, _, _, let loc): return loc
         case .inaccessibleField(_, _, let loc): return loc
         case .sharedReferenceAcrossTasks(_, _, _, let loc): return loc
-        case .enumCaseArgumentLabel(_, _, let loc): return loc
         case .givenBlockTypeInValuePosition(_, let loc): return loc
         case .exportCInvalid(_, let loc): return loc
         case .errorCodeInvalid(_, let loc): return loc

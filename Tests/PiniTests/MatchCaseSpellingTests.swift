@@ -58,6 +58,54 @@ struct MatchCaseSpellingTests: Sendable {
         #expect(理由.contains("裸名"))
     }
 
+    @Test func 显式case与省略写法等价() {
+        let 源码 = """
+            [形状]
+            圆(F64,)
+            方|case(F64,)
+            点|case
+
+            """
+        let 一次 = 格式化(源码)
+        #expect(一次.contains("圆(F64,)"))
+        #expect(一次.contains("方(F64,)"))
+        #expect(一次.contains("点"))
+        #expect(!一次.contains("|case"))
+        #expect(格式化(一次) == 一次)
+    }
+
+    @Test func 具名载荷被拒() {
+        let 源码 = """
+            [形状]
+            圆(半径: F64,)
+
+            """
+        let 扫描 = FrontEnd.syntaxOnly(source: 源码, fileName: "t.pini")
+        guard case .parseFailed(_, let 诊断) = 扫描.outcome else {
+            Issue.record("具名载荷应当解析失败")
+            return
+        }
+        guard case .invalidStatement(let 理由, _) = 诊断.first else {
+            Issue.record("首条诊断应为无效语句，实际 \(String(describing: 诊断.first))")
+            return
+        }
+        #expect(理由.contains("载荷名"))
+    }
+
+    @Test func given是关键字() {
+        let 源码 = """
+            甲|func() -> ():
+                let given = 1
+                return
+
+            """
+        let 扫描 = FrontEnd.syntaxOnly(source: 源码, fileName: "t.pini")
+        guard case .parseFailed = 扫描.outcome else {
+            Issue.record("given 不应可作变量名")
+            return
+        }
+    }
+
     @Test func 关键字nil形态保真() {
         let 源码 = """
             甲|func(x: Optional<I32>,) -> (I32,):

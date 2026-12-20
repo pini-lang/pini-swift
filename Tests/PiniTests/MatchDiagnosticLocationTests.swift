@@ -96,7 +96,7 @@ struct MatchDiagnosticLocationTests: Sendable {
     func 绑定重名位置() throws {
         let 源码 = """
             [矩形]
-            方(宽: F64, 高: F64,)
+            方(F64, F64,)
 
             f|func(x: 矩形,) -> (I32,):
                 match x:

@@ -310,9 +310,9 @@ public enum Keyword: String, CaseIterable {
     //（自举 lexer 关键字表本就含 kw_test）；`名称|test` 修饰符位经 parseIdentifier
     // 白名单接出为修饰符串 "test"（Interpreter.runTests 收集路径不变）。
     case `test` = "test"
-    /// `using` **入**关键字表 —— 它占**参数位前缀**（`using 名: 类型`）。
-    /// 与 `given` 分工不同：后者只出现在 `|` 右侧的修饰符位、走既有标识符白名单，故**不入**表。
+    /// `using` 是参数位前缀（`using 名: 类型`）；`given` 是 `[名称|given]` 块修饰符。
     case `using` = "using"
+    case `given` = "given"
     /// `unroll` 是语句位关键字：`unroll (名, …) in <表>:` 由展开器在类型检查前消掉。
     /// 入表后它不能再作裸标识符；反引号转义照常可用。
     case `unroll` = "unroll"

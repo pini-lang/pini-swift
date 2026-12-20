@@ -67,15 +67,11 @@ public struct IRFunction: Equatable {
 public struct IREnumCase: Equatable {
     public let name: String
     public let tag: Int
-    /// 关联形参名（`nil` 表示按位置声明），与 `payloadTypes` 一一对应。
-    /// 带标签的构造实参靠它解析。
-    public let paramNames: [String?]
     public let payloadTypes: [IRType]
 
-    public init(name: String, tag: Int, paramNames: [String?], payloadTypes: [IRType]) {
+    public init(name: String, tag: Int, payloadTypes: [IRType]) {
         self.name = name
         self.tag = tag
-        self.paramNames = paramNames
         self.payloadTypes = payloadTypes
     }
 }

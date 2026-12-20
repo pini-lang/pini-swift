@@ -54,7 +54,7 @@
 | `lazyref.pini` | `LazyRef` 懒加载引用（首访初始化一次 / 复制共享缓存 / `.value` 双后端一致，G40） | `init / 42 / 42 / 42` | Provisional |
 | `struct.pini` | 结构块值类型（字段+方法） | `3.0 / 4.0 / 5.0` | Stable |
 | `enum.pini` | 枚举 enum（关联值 + `match`） | `12.56636 / 12.0` | Stable |
-| `enum-named.pini` | 具名枚举关联值（声明 / 标签实参构造 / `match` 解构：位置 · 具名 · `_` 占位） | `x / y / 3 / plus` | Stable |
+| `enum-named.pini` | 枚举载荷只写类型（调用点标签实参与 `match` 具名绑定按位置对位：位置 · 标签 · `_` 占位） | `x / y / 3 / plus` | Stable |
 | `generic.pini` | 泛型类型 `盒<T>` | `7 / 泛型值` | Stable |
 | `generic-func.pini` | 泛型函数 | `100 / 泛型函数` | Stable |
 | `trait.pini` | 特征 `trait`（默认实现） | `旺财` | Stable |

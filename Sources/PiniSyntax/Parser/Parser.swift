@@ -587,8 +587,14 @@ public class Parser {
         let loc = currentLocation
         advance()  // 跳过 [
 
-        // 解析名称
-        let name = try parseIdentifier(missing: ParserError.missingEnumName)
+        // 解析名称：`[given|import]` 的文件名块可用关键字 given 作块名。
+        let name: String
+        if case .keyword(.given, _) = currentToken {
+            name = "given"
+            advance()
+        } else {
+            name = try parseIdentifier(missing: ParserError.missingEnumName)
+        }
 
         // 解析可选泛型形参 <T, E>（枚举/对象/引用均可带）
         var genericParams: [GenericParam] = []
@@ -607,10 +613,8 @@ public class Parser {
                 isObject = true
             } else if checkKeyword(.enum) {
                 advance()
-            } else if case .identifier("given", _) = currentToken {
-                // `[名称|given]`。`given` 不入关键字表——它只出现在 `|` 右侧的修饰符位，
-                // 与 `|foreign` / `|import` / `|export` 同走标识符白名单路径。
-                // 判据：全仓语料零处把 `given` 用作标识符，且这些修饰符都不是关键字。
+            } else if checkKeyword(.given) {
+                // `[名称|given]`：给定块声明。
                 advance()
                 isGiven = true
             } else if checkKeyword(.foreign) {
@@ -1123,17 +1127,34 @@ public class Parser {
         let loc = currentLocation
 
         let name = try parseIdentifier(missing: ParserError.missingCaseName)
+        // 显式 `名|case` 与省略写法 `名` 等价，推荐省略。
+        if case .pipe(_) = currentToken {
+            advance()
+            guard case .keyword(.case, _) = currentToken else {
+                throw ParserError.invalidStatement(
+                    reason: "枚举用例的 `|` 后须写 `case`：`\(name)|case`",
+                    location: currentLocation
+                )
+            }
+            advance()
+        }
 
         var associatedParams: [AssociatedParam] = []
         if case .leftParen(_) = currentToken {
             advance()
+            if check(.rightParen(loc)) {
+                throw ParserError.invalidStatement(
+                    reason: "无载荷用例不带空括号：写 `\(name)` 或 `\(name)|case`",
+                    location: currentLocation
+                )
+            }
             while !check(.rightParen(loc)) && !isEOF() {
-                // 具名形参 `IDENT ':' 类型` 合法；默认值 / 裸字面量 / 表达式默认值仍拒绝，与是否具名无关。
-                var assocName: String? = nil
-                if case .identifier(let possibleName, _) = currentToken, peekIsColon() {
-                    assocName = possibleName
-                    advance()
-                    advance()
+                // 载荷只写类型；`名: 类型` 与默认值、裸字面量、表达式默认值一律拒绝。
+                if case .identifier(let badName, let al) = currentToken, peekIsColon() {
+                    throw ParserError.invalidStatement(
+                        reason: "枚举用例载荷只写类型，不写载荷名（`\(badName): 类型` 请改为只写类型）",
+                        location: al
+                    )
                 }
                 if case .identifier(let badName, let al) = currentToken, peekIsAssign() {
                     throw ParserError.invalidStatement(
@@ -1158,8 +1179,7 @@ public class Parser {
                     )
                 }
                 let type = try parseTypeAnnotation()
-                associatedParams.append(AssociatedParam(name: assocName, type: type, defaultValue: nil))
-                assocName = nil
+                associatedParams.append(AssociatedParam(type: type))
                 if case .comma(_) = currentToken {
                     advance()
                 } else {

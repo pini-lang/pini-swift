@@ -546,11 +546,7 @@ func describeEnumDecl(_ enumDecl: EnumDecl, indent: String = "") -> String {
         result += "\(indent) case \(c.name)"
         if !c.associatedParams.isEmpty {
             let paramStrs = c.associatedParams.map { ap in
-                if let name = ap.name {
-                    return "\(name): \(describeTypeAnnotation(ap.type))"
-                } else {
-                    return describeTypeAnnotation(ap.type)
-                }
+                describeTypeAnnotation(ap.type)
             }
             result += "(" + paramStrs.joined(separator: ", ") + ")"
         }

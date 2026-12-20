@@ -30,8 +30,6 @@ public enum TypeError: Error, Equatable {
     /// `ObjectReference` 并发改写字段，属内存不安全（实测 SIGABRT），非仅计数不准。
     /// `typeName` 为递归找到的引用类型，`paramName` 为并发函数形参名，`functionName` 为被调并发进程。
     case sharedReferenceAcrossTasks(typeName: String, paramName: String, functionName: String, location: SourceLocation)
-    /// 3.15：枚举用例构造为位置式，不允许具名实参（如 `圆(半径: 5.0)`）。
-    case enumCaseArgumentLabel(label: String, caseName: String, location: SourceLocation)
     /// 给定块的类型名出现在值位（`取(配置)` / `配置.方法()`）：类型名不是值，默认实例只能经
     /// `using` 形参取得；此诊断在静态层拒绝，避免落到 IRGen 报出误导性的「未声明变量 '配置'」。
     /// 同一通路本就不可行，故这不是新增约束，只是把报错提前并把做法写进文案。
