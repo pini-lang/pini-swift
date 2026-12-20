@@ -72,7 +72,7 @@ public enum ConstantFolder {
         return FuncDecl(
             name: f.name, modifiers: f.modifiers, genericParams: f.genericParams,
             params: f.params, returnTypes: f.returnTypes, returnLabels: f.returnLabels,
-            isAsync: f.isAsync, body: body, location: f.location)
+            isAsync: f.isAsync, returnAnnotated: f.returnAnnotated, body: body, location: f.location)
     }
 
     // MARK: - 语句

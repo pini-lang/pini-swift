@@ -857,7 +857,8 @@ public class Parser {
         while !isEOF() {
             if case .dedent(_) = currentToken { advance(); break }
             let isTraitImpl = (kind == .traitImpl)
-            if case .identifier = currentToken, isBareFunctionDeclStart() {
+            let allowsEmptyBody = isTraitImpl || kind == .universalImpl
+            if case .identifier = currentToken, isBareFunctionDeclStart(allowEmptyBody: allowsEmptyBody) {
                 // `名|func(...)` 是顶层自由函数：实现块到此闭合，特征实现块也不例外。
                 if isFreeFunctionDeclStart() { break }
                 if !isTraitImpl && !isSelfMethodStart() {
@@ -865,7 +866,6 @@ public class Parser {
                     break
                 }
                 // 成员体可缺省：特征实现块按特征体文法收抽象签名，通用实现块交语义期按目标类别裁
-                let allowsEmptyBody = isTraitImpl || kind == .universalImpl
                 let funcDecl = try parseBareFuncDecl(position: .typeBodyMethod, allowEmptyBody: allowsEmptyBody)
                 // 专形实现块与通用实现块都只收 `|self`/`|own` 成员；特征实现块保持 trait-body 宽松
                 if !isTraitImpl {
@@ -1257,7 +1257,7 @@ public class Parser {
 
     /// 解析「参数元组 + 返回类型标注」（`-> (返回,)` / `=> (返回,)`）。
     /// 裸声明函数（parseBareFuncDecl）与匿名函数（parseFuncLiteral）共用。
-    private func parseFunctionSignature(loc: SourceLocation, position: UsingParamPosition) throws -> (params: [Parameter], returnTypes: [TypeAnnotation], returnLabels: [String?], isAsync: Bool) {
+    private func parseFunctionSignature(loc: SourceLocation, position: UsingParamPosition) throws -> (params: [Parameter], returnTypes: [TypeAnnotation], returnLabels: [String?], isAsync: Bool, returnAnnotated: Bool) {
         // 参数元组
         _ = try expect(.leftParen(loc))
         var params: [Parameter] = []
@@ -1272,10 +1272,8 @@ public class Parser {
         }
         _ = try expect(.rightParen(loc))
 
-        // 返回类型：签名必写 `-> (返回,)` 或 `=> (返回,)`，两者皆缺即缺少返回类型。
-        if !isReturnArrowStart() {
-            throw ParserError.missingReturnType(location: currentLocation)
-        }
+        // 返回类型：`-> (返回,)` / `=> (返回,)`；空返回函数可省略整段，等价于 `-> ()`。
+        let returnAnnotated = isReturnArrowStart()
         var returnTypes: [TypeAnnotation] = []
         var returnLabels: [String?] = []
         var isAsync = false
@@ -1325,7 +1323,7 @@ public class Parser {
             }
             _ = try expect(.rightParen(loc))
         }
-        return (params, returnTypes, returnLabels, isAsync)
+        return (params, returnTypes, returnLabels, isAsync, returnAnnotated)
     }
 
     /// capture 上下文：nil = 不在匿名函数体解析中；非 nil = 当前块嵌套深度
@@ -1340,7 +1338,8 @@ public class Parser {
         advance()  // 跳过 func
 
         // 匿名函数**允许** `using` 形参：省略式与物化在参数位同样生效。
-        let (params, returnTypes, returnLabels, isAsync) = try parseFunctionSignature(loc: loc, position: .anonymousFunction)
+        let (params, returnTypes, returnLabels, isAsync, returnAnnotated) = try parseFunctionSignature(
+            loc: loc, position: .anonymousFunction)
 
         // 匿名函数是「引导子块关键字」，带 `:` 尾缀
         _ = try expect(.colon(loc))
@@ -1372,6 +1371,7 @@ public class Parser {
             returnTypes: returnTypes,
             returnLabels: returnLabels,
             isAsync: isAsync,
+            returnAnnotated: returnAnnotated,
             body: body,
             location: loc,
             captured: captured
@@ -1421,10 +1421,8 @@ public class Parser {
         }
         _ = try expect(.rightParen(loc))
 
-        // 返回类型：签名必写 `-> (返回,)` 或 `=> (返回,)`，两者皆缺即缺少返回类型。
-        if !isReturnArrowStart() {
-            throw ParserError.missingReturnType(location: currentLocation)
-        }
+        // 返回类型：`-> (返回,)` / `=> (返回,)`；空返回函数可省略整段，等价于 `-> ()`。
+        let returnAnnotated = isReturnArrowStart()
         var returnTypes: [TypeAnnotation] = []
         var isAsync = false
         if case .arrow(_) = currentToken {
@@ -1497,6 +1495,7 @@ public class Parser {
             params: params,
             returnTypes: returnTypes,
             isAsync: isAsync,
+            returnAnnotated: returnAnnotated,
             body: body,
             location: loc
         )
@@ -1507,7 +1506,7 @@ public class Parser {
     // 判断标识符开头的是不是裸函数声明
     // 策略：预读 `name[(params)] ->` 或 `name[(params)] =>`，即参数元组后跟返回箭头
     // 用于区分字段声明（`name: Type = value`）与裸函数声明（`name|self(...) -> (...)`）
-    private func isBareFunctionDeclStart() -> Bool {
+    private func isBareFunctionDeclStart(allowEmptyBody: Bool = false) -> Bool {
         guard case .identifier = currentToken else { return false }
 
         var offset = 1  // 跳过标识符
@@ -1542,18 +1541,18 @@ public class Parser {
             offset += 1
         }
         guard parenDepth == 0 else { return false }
-        // ) 之后第一个非换行 token 是 -> 或 => → 是裸函数
-        while offset < tokens.count {
-            let tok = peek(offset: offset)
-            if case .newline(_) = tok {
-                offset += 1
-                continue
-            }
-            if case .arrow(_) = tok { return true }
-            if case .doubleArrow(_) = tok { return true }
+        // `)` 之后是 `->`/`=>`（显式返回）或 `:`（带体函数，返回子句可省略）；
+        // 抽象签名允许无体，行尾即成立。
+        guard offset < tokens.count else { return allowEmptyBody }
+        let tok = peek(offset: offset)
+        switch tok {
+        case .arrow(_), .doubleArrow(_), .colon(_):
+            return true
+        case .newline(_), .dedent(_), .eof(_):
+            return allowEmptyBody
+        default:
             return false
         }
-        return false
     }
 
     /// 顶级函数声明头：`名|func` / `名|unsafe` / `名|test` 后跟 `(...)`。
@@ -1642,10 +1641,8 @@ public class Parser {
         }
         _ = try expect(.rightParen(loc))
 
-        // 返回类型：签名必写 `-> (返回,)` 或 `=> (返回,)`，两者皆缺即缺少返回类型。
-        if !isReturnArrowStart() {
-            throw ParserError.missingReturnType(location: currentLocation)
-        }
+        // 返回类型：`-> (返回,)` / `=> (返回,)`；空返回函数可省略整段，等价于 `-> ()`。
+        let returnAnnotated = isReturnArrowStart()
         var returnTypes: [TypeAnnotation] = []
         var returnLabels: [String?] = []
         var isAsync = false
@@ -1731,6 +1728,7 @@ public class Parser {
             returnTypes: returnTypes,
             returnLabels: returnLabels,
             isAsync: isAsync,
+            returnAnnotated: returnAnnotated,
             body: body,
             location: loc
         )
@@ -1780,13 +1778,13 @@ public class Parser {
 
             if justDedented {
                 if isTopLevelDeclStart() { break }
-                if case .identifier = currentToken, isBareFunctionDeclStart() { break }
+                if case .identifier = currentToken, isBareFunctionDeclStart(allowEmptyBody: true) { break }
             }
 
             if case .leftBrace(_) = currentToken {
                 let sig = try parseFuncDeclInTypeContext()
                 signatures.append(sig)
-            } else if case .identifier = currentToken, isBareFunctionDeclStart() {
+            } else if case .identifier = currentToken, isBareFunctionDeclStart(allowEmptyBody: true) {
                 let sig = try parseBareFuncDecl(position: .traitSignature, allowEmptyBody: true)
                 signatures.append(sig)
             } else if isTopLevelDeclStart() {
@@ -1836,10 +1834,8 @@ public class Parser {
         }
         _ = try expect(.rightParen(loc))
 
-        // 返回类型：签名必写 `-> (返回,)` 或 `=> (返回,)`，两者皆缺即缺少返回类型。
-        if !isReturnArrowStart() {
-            throw ParserError.missingReturnType(location: currentLocation)
-        }
+        // 返回类型：`-> (返回,)` / `=> (返回,)`；空返回函数可省略整段，等价于 `-> ()`。
+        let returnAnnotated = isReturnArrowStart()
         var returnTypes: [TypeAnnotation] = []
         if case .arrow(_) = currentToken {
             advance()
@@ -1876,6 +1872,7 @@ public class Parser {
             genericParams: [],
             params: params,
             returnTypes: returnTypes,
+            returnAnnotated: returnAnnotated,
             body: nil,
             location: loc
         )

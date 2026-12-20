@@ -59,6 +59,7 @@ public enum Desugar {
             returnTypes: f.returnTypes,
             returnLabels: f.returnLabels,
             isAsync: f.isAsync,
+            returnAnnotated: f.returnAnnotated,
             body: f.body.map(desugar),
             location: f.location,
             captured: f.captured)

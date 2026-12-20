@@ -675,7 +675,9 @@ extension Printer {
     /// 函数字面量：单语句体写成同一行，多语句体另起缩进块。
     static func funcLiteral(_ decl: FuncDecl, indent: Indent, fileName: String, hints: PrintHints) -> String {
         var head = "func (" + parameters(decl.params) + ")"
-        head += (decl.isAsync ? " => " : " -> ") + "(" + returnTypes(decl.returnTypes, labels: decl.returnLabels) + ")"
+        if decl.returnAnnotated {
+            head += (decl.isAsync ? " => " : " -> ") + "(" + returnTypes(decl.returnTypes, labels: decl.returnLabels) + ")"
+        }
         guard let body = decl.body else { return head }
         if body.statements.count == 1,
             let inline = inlineStatement(
@@ -792,7 +794,9 @@ extension Printer {
         for modifier in node.modifiers { text += "|\(modifier)" }
         text += genericParams(node.genericParams)
         text += "(" + parameters(node.params) + ")"
-        text += (node.isAsync ? " => " : " -> ") + "(" + returnTypes(node.returnTypes, labels: node.returnLabels) + ")"
+        if node.returnAnnotated {
+            text += (node.isAsync ? " => " : " -> ") + "(" + returnTypes(node.returnTypes, labels: node.returnLabels) + ")"
+        }
         return text
     }
 

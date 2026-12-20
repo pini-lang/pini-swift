@@ -156,7 +156,6 @@ extension ParserError: DiagnosticProviding {
         case .missingBlockEnd: return "\(DiagnosticDomain.parser.rawValue)-010"
         case .invalidModifier: return "\(DiagnosticDomain.parser.rawValue)-011"
         case .missingParameterName: return "\(DiagnosticDomain.parser.rawValue)-012"
-        case .missingReturnType: return "\(DiagnosticDomain.parser.rawValue)-013"
         case .missingFieldName: return "\(DiagnosticDomain.parser.rawValue)-014"
         case .missingCaseName: return "\(DiagnosticDomain.parser.rawValue)-015"
         case .missingMethodName: return "\(DiagnosticDomain.parser.rawValue)-016"
@@ -184,7 +183,7 @@ extension ParserError: DiagnosticProviding {
             .invalidStatement(_, let loc), .invalidType(_, let loc),
             .missingBlockBody(let loc), .missingBlockEnd(let loc),
             .invalidModifier(_, let loc), .missingParameterName(let loc),
-            .missingReturnType(let loc), .missingFieldName(let loc),
+            .missingFieldName(let loc),
             .missingCaseName(let loc), .missingMethodName(let loc),
             .missingTraitName(let loc), .missingStructName(let loc),
             .missingObjectName(let loc), .missingEnumName(let loc),

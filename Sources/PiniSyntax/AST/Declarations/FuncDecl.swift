@@ -11,11 +11,14 @@ public struct FuncDecl: Equatable, ASTNode, Sendable {
     /// 运行时给多返回值补写标签，`.名称` 标签访问才可命中。
     public let returnLabels: [String?]
     public let isAsync: Bool
+    /// 源里是否写了返回子句（`-> (...)` / `=> (...)`）：空返回函数可省略 `-> ()`，
+    /// 打印器按此位保留原写法，不替用户补写或省略。
+    public let returnAnnotated: Bool
     public let body: Block?
     public let location: SourceLocation
     public let captured: [String]
 
-    public init(name: String, modifiers: [String], genericParams: [GenericParam], params: [Parameter], returnTypes: [TypeAnnotation], returnLabels: [String?] = [], isAsync: Bool = false, body: Block?, location: SourceLocation, captured: [String] = []) {
+    public init(name: String, modifiers: [String], genericParams: [GenericParam], params: [Parameter], returnTypes: [TypeAnnotation], returnLabels: [String?] = [], isAsync: Bool = false, returnAnnotated: Bool = true, body: Block?, location: SourceLocation, captured: [String] = []) {
         self.name = name
         self.modifiers = modifiers
         self.genericParams = genericParams
@@ -23,6 +26,7 @@ public struct FuncDecl: Equatable, ASTNode, Sendable {
         self.returnTypes = returnTypes
         self.returnLabels = returnLabels
         self.isAsync = isAsync
+        self.returnAnnotated = returnAnnotated
         self.body = body
         self.location = location
         self.captured = captured
