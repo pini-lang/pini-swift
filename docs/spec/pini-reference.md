@@ -4315,7 +4315,7 @@ IR 经 `call @pini_*` 调用运行时 shim。
 | 默认实例 | `pini_given_*` | 类型默认实例的惰性物化 |
 | 指针 | `pini_ptr_*` | 指针原语 —— LLVM FFI 的预留面，当前零调用点；语言层 `load` / `store` 不经此处 |
 | 展示 / 陷阱 | `pini_cstr` · `pini_double_to_string` · `pini_panic` | 值展示与运行时陷阱 |
-| 运行时 | `pini_runtime_cleanup` | 进程退出清扫活动句柄 |
+| 运行时 | `pini_runtime_cleanup` | 进程退出收尾入口（幂等占位；句柄随份额归零回收） |
 | 字符 | `pini_chars` · `pini_chr` · `pini_ord` · `pini_is_*` · `pini_temp_utf8_bytes` · `pini_temp_byte_to_int` · `pini_temp_int_to_byte` | 字符切分、码位、谓词与临时字节桥 |
 | 字符串面 | `pini_str_*` · `pini_string_*` · `pini_substring` | 原生字符串的分配、计数与切片 |
 | 闭包 / 结构体胶水 | `pini_nominal_*` · `pini_slot_alloc` | 具名类型与槽位分配 |

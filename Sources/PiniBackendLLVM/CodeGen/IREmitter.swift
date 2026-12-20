@@ -2142,6 +2142,7 @@ public final class IREmitter {
         let raw = containerValue.ssaName
         let newRaw = builder.freshTemp()
         bodyIR += " \(newRaw) = call ptr @pini_array_set(ptr \(raw), i32 \(indexValue.ssaName), ptr \(boxPtr), i32 \(width), i32 \(elemTag))\n"
+        emitAggregateElementHooks(newRaw, elementType: elementType)
         if case .load(let name, let slotType) = container, slotType.llvmTag == "%pini_array*" {
             guard let slot = lookupSlot(name) else {
                 fatalError("IREmitter: subscript store to undeclared container '\(name)' (IRLowerer guarantees declarations)")
@@ -4752,6 +4753,7 @@ public final class IREmitter {
         let raw = receiver.ssaName
         let appended = builder.freshTemp()
         bodyIR += " \(appended) = call ptr @pini_array_append(ptr \(raw), ptr \(boxPtr), i32 \(width), i32 \(elemTag))\n"
+        emitAggregateElementHooks(appended, elementType: elementType)
         let typed = appended
         return IRValue(llvmType: "%pini_array*", ssaName: typed)
     }
@@ -5280,6 +5282,10 @@ public final class IREmitter {
             fatalError("IREmitter: arrayLiteral type is not an array (IRLowerer guarantees)")
         }
         let (elemSpelling, width, elemTag) = arrayElementABI(elementType, allowAggregate: true)
+        if elements.isEmpty {
+            // 空数组统一用空句柄：长度零、释放与保留皆无操作，免去逐节点默认字段各建一箱。
+            return IRValue(llvmType: "%pini_array*", ssaName: "null")
+        }
         let createTemp = builder.freshTemp()
         bodyIR += " \(createTemp) = call ptr @pini_array_create(i32 \(elements.count))\n"
         emitAggregateElementHooks(createTemp, elementType: elementType)
