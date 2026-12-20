@@ -1,24 +1,41 @@
-# 自举 LSP 在 Neovim 流畅使用调研与后续计划（2026-12-16）
+# 自举 LSP 在 Neovim 流畅使用调研与后续计划（2026-12-16，2026-12-20 修订）
 
 判据一句话：让 `pini-lsp` 在 Neovim 0.13 中打开工作区即可用（语法诊断即时、语法高亮/折叠/缩进本地化），并把自举仓自身规模下的语义首屏从分钟级压到可交互的秒级、单文件编辑后的语义刷新压到亚秒级，冷启动有缓存可复用、后台索引不阻塞编辑。
 
-本件为实施计划；已落地内容作为现况基线，未收批次的实施要点与验收见「分批实施」。
+本件为实施计划与收口记录。2026-12-20 本次「LSP 流畅使用 + 用时与内存优化」收口停止：已收主题与终态读数见「现况基线」「分批实施」「目标读数」，未达成与残余项见「收口状态与残余」，逐轮过程与详细读数在 `readings/`。
 
-## 一、现状与瓶颈
+## 一、现况基线与收口状态
 
-以下为当前自举仓与编辑器侧现况，详细读数见 `readings/` 下对应读数件。
+### 1. 已落地基线
 
-- 协议层与单文件展示层已就绪：握手约 6–11 ms，打开到语法诊断约 26–34 ms；语法仓 `tree-sitter-pini` 的合法语料无 ERROR 门禁覆盖 413 个文件，Neovim 插件仓 `pini.nvim` 已提供文件类型、高亮/折叠/缩进查询、语义高亮开关与 Linux 文件监视兜底。
-- 语义快照不再自动重建：打开、编辑、保存、关闭与文件监视事件只标脏并推语法诊断；全量索引是显式任务，未就绪或脏期间语义请求在 1 ms 内降级为空结果，自举仓打开不再冻结。
-- 开发循环与交互时延仍有缺口：自举构建每次重发约 21 份包级 `.ll`、单次约 2m05–2m22；`tools/test.sh` 只筛单个测试也走整仓检查、发射与链接，单次约 2m14–3m05；LSP 内存缓存后编辑重建约 23.5 s、冷索引约 126 s，编辑后到显式索引完成前语义请求降级为空，补全拿不到改动后的语义结果。增量编译与并行、补全分层时延为后续硬约束。
-- 后台索引已收口（读数见 `readings/2026-12-17-lsp-background-index.md`）：`pini.rebuildIndex` 与 `autoIndex` 到期改派进程内后台任务，主循环持续轮询输入，命令响应延迟到任务完成后发出（字段同旧回执，插件与画像工具协议不改）；跨任务输入走值快照（单元语法树拆五池、成员环境/泛型实例/装配状态逐层快照）；`$/progress` 进度按 workDoneProgress 创建与 begin/report/end 发送；`$/cancelRequest` 在装载、装配、体检查与出现表包级检查点取消；在途编辑按脏计数代次丢弃过期结果；`workspace/diagnostic` 支持 `partialResultToken` 流式部分结果；脏期间只读语义请求读上一份已发布快照；补全在未就绪时回退文档记号与关键字。自举仓冷索引 125.1 s（期间悬停 0.27 ms、语义高亮 7.5 ms、进度按阶段推进），AST 等价编辑重建 0.439 s；峰值 RSS 约 1.11 GB。修复了自举后端任务派发实参份额记账导致测试二进制堆损坏的问题。
-- 磁盘缓存已收口本批（读数见 `readings/2026-12-17-lsp-disk-cache.md`）：重命名内建 `renameFile` 跨宿主运行时段、ABI 契约与自举编译器落地；LSP 索引缓存默认落工作区 `.build/lsp-cache/`，版本由格式号与编译器源码摘要合成，清单经代数目录加原子改名切换，启动逐单元比对文本剔除改动单元，二次启动未重建即回工作区符号/定义/引用（首查询 159.5 ms、后续 4–5 ms，目标 <2 s 达成；与整快照响应逐字一致）；损坏清单/截断文件弃用并在重建后自愈；小改增量沿用旧代不重写缓存，冷索引约 119.85 s、函数体编辑重建 0.94 s。插件 `lsp/pini_lsp.lua` 默认暴露 `cache`/`cacheDir`。
-- 验收读数已收口（读数见 `readings/2026-12-17-lsp-acceptance.md`）：`tools/lsp-acceptance.py --check` 经真实标准流在自举仓（330 单元、19721 符号）测成对读数并开火九项硬判据，`tools/lsp-acceptance-gate.sh` 连跑读数、夹具 Neovim 全链路与自举仓代表文件全链路（44 项）全过（4m32s）；`tools/test-gate.sh` 在有 nvim 时接入夹具全链路回归；Neovim 冒烟扩到自举仓 `server.pini`/`assembly.pini`/`bodies.pini`/`text.pini` 并以新进程验磁盘缓存命中。读数：握手 4.6 ms、打开语法诊断 32.1 ms、索引前降级 0.2 ms、冷索引 123.7 s（报告 122.1 s，峰值/常驻 RSS 1136.0 MB，写盘 27.01 MB/917 文件）、冷索引期间悬停 12.97 ms 与语义记号 20.66 ms、热请求 16.05/15.30/37.50 ms 与工作区符号 50.20 ms、非等价体编辑重建 927.6 ms（报告 907 ms，语义诊断 927.7 ms）、编辑后补全 37.5 ms（从编辑起算含探针 1028.8 ms）、二次启动首查询 159.3 ms 与定义 4.9 ms/引用 3.9 ms、编辑后常驻 1146.4 MB；宿主单文件增量构建 13.38 s、无改动 1.00 s、`build.sh` 跳过 0.19 s；单筛选测试首轮 80.74 s、重复 5.84 s。未达留档：冷索引 ≤30 s、常驻 ≤500 MB、单筛选首轮 ≤10 s、全仓增量测试 ≤60 s、编辑后补全含探针口径略超 1 s、跨包并行与全局结构分片。插件仓同步上游配置副本与后台索引/缓存适配说明，冒烟加配置一致性检查。
-- 自举编译用时优化已收口（读数见 `readings/2026-12-17-selfhost-time-opt.md`）：宿主运行时加线程本地 slab 分配器、临时 UTF-8 装填直写、ASCII 切片字节快路与 release 运行时段 `-Ounchecked`；自举编译器重写 SHA-256、去 `split("")` 逐字符数组、作用域索引二分与按单元区间扫描、形近名滚动哈希桶、名义类型索引二分，并补二元字面量期望传播；取种脚本换提交清显式模块缓存并对齐宿主产物时间戳。双工具链同任务实测：构建产物级 77.0 s 对 79.0 s（1.026×）达成；`check .` 3.494 s 对 68.064 s（19.5×，较本轮前 112–126 s 下降约 40–46%）未达；`test-llvm packages/support` 0.656 s 对 113.918 s（173.6×）未达；LSP 工作区索引宿主无同能力，自举冷索引沿用验收读数 123.7 s。容器 full 档 212 s 全绿、工作区测试 1146/1146 通过，宿主 `swift test` 181/181 通过。
-- 增量构建与并行已收口（读数见 `readings/2026-12-17-lsp-incremental-build.md` 与 `readings/2026-12-17-lsp-incremental-build-remaining.md`）：LSP 文件装载按路径失效名单复用未改单元、未受失效路径影响的包不再扫目录，AST 等价改写整份复用语义快照（0.276 s）；声明面摘要未变时整包解析切片、符号表、类型池与成员环境沿用，只重算改动单元的体、泛型、出现与诊断切片，非等价函数体改写 0.88 s（原 16.5 s），符号偏移按旧声明索引刷新；出现表与诊断改为单元切片，全局诊断按接口键缓存；补全脏期间用上一快照语义并在未就绪时回退文档记号与关键字。宿主 `pini-swift` 构建加包级缓存（源码摘要、直接依赖接口摘要与宿主身份）与包间/包内 target 并行：首次全量并行 76.8 s、换宿主全量 69.8 s、单文件改动增量 11.4 s、无改动 0.95 s；测试脚本单包闭包装配加测试二进制缓存（`--target lsp` 1m19s、重复运行 3.3 s），`tools/build.sh` 源码未变时跳过（0.1 s）。冷索引降至 108.6 s，峰值 RSS 约 1.11 GB。未达：单筛选测试首轮 68.6 s（目标 ≤10 s）、全仓增量测试 ≤60 s、LSP 跨包并行与全局成员环境分片；留待「磁盘缓存」承接语义缓存。
-- 内存缓存已收口：语义刷新改走分段装配与包级缓存，未改包复用包段、出现表切片与诊断切片；磁盘单元缓存扩展记号与旁路注释并复用合成标准库单元，进程内按内容键保留已装载单元；`PackageSummary` 增加声明级失效键，出现目标改用稳定符号键，出现表扫描按单元局部范围与一次性声明位标记收窄。自举仓读数见 `readings/2026-12-16-lsp-memory-cache.md`：冷索引约 126.0 s、编辑后重建约 23.5 s；峰值 RSS 约 1.07 GB / 1.18 GB，常驻 RSS 约 1.07 GB / 1.18 GB；编辑轮语义装配只重算改动包，出现表索引由约 248 s 降到 1.6 s，冷索引出现表索引由约 245 s 降到 17.5 s。
-- 语义层接口已收口：`packages/semantics` 具备包级导出摘要（`PackageSummary`，含源摘要、标准库摘要、依赖接口摘要、规范声明面与声明级失效键）、分段装配入口（`assemblePackages`/`assembleFresh`，按源摘要与依赖接口摘要复用包段、按受污链重算改动包及传递依赖方）与稳定符号键、类型池结构指纹/闭包/跨快照映射；函数体与局部变量不进接口摘要，检查口径不变。driver 用例覆盖同语料新旧通道诊断逐条一致、误差样例一致、单包体改写只重算本包、签名改动连带依赖方与带标准库泛型算法的真实夹具一致；LSP 用例覆盖增量通道与整工作区新通道诊断一致。
-- 编辑器接入已收口：插件仓具备 `:checkhealth pini`、语料级 headless Neovim 冒烟（413 个合法文件，耗时 1.6–2.8 s、预算 120 s）、索引交互防重入/超时/失败提示、`LspProgress` 状态栏钩子、Linux 原生容器监视验证与 `upstream/` 收录材料；插件 CI 以最新环境 Neovim 0.13.0 为基线；上游收录受语法仓 upstream workflows 补齐与 `nvim-lspconfig` 准入条件约束。
+- 协议与展示层：握手 4.6–6.5 ms，打开到语法诊断 13.5–32.1 ms；语法仓 `tree-sitter-pini` 与插件仓 `pini.nvim` 覆盖 413 个合法语料文件无 ERROR（冒烟 1.6–2.8 s，预算 120 s）；服务端具备语义高亮、拉取诊断与动态文件监视能力。
+- 快照与后台索引：打开、编辑、保存、关闭与文件监视只标脏并推语法诊断；全量索引由 `pini.rebuildIndex` 或 `autoIndex` 显式触发，进程内后台任务执行，主循环持续轮询，`$/progress` 进度、`$/cancelRequest` 检查点取消、输入代次丢弃过期结果；脏期间只读语义请求读上一快照，未就绪快速降级（0.2 ms）。
+- 语义层与包段：`packages/semantics` 具备导出接口摘要 `PackageInterface` 与 `PackageSummary`、单包独立装配 `assembleIndependent`、分片 `PackageShard`、稳定符号键索引与子集确定性合并 `mergeIndependentAssemblies`；`segment_store.pini` 编解码独立装配态与分片（派生索引解码重建）；driver、单包通道、LSP 并行/恢复通道与整工作区通道诊断逐条一致。
+- 磁盘缓存（格式 3）：逐包 `p-<序>.sem/.shd/.aux`（装配态、分片、诊断与出现/局部回放）加头行摘要与清单，代数目录加原子改名切换；启动按装配键（编译器戳、标准库摘要、本包源摘要、直接依赖接口摘要链）恢复未改包段与分片、切片，仅脏包现场装配；坏载荷/键不符回落并重写；`renameFile` 内建跨宿主运行时段、ABI 与自举编译器落地。
+- 刷新与构建：LSP 单元并行装载（语义模式 astOnly、共享单元快照）、依赖波次并行装配与 32 槽包内单元并发检查、按需包段（打开文档闭包波次内提前发布，语义读请求触发闭包外补齐，目标计划加锁加版本）、分阶段发布（编辑路径成员面先行）；编辑重建 83–112 ms。
+- 内存：运行时段紧凑数组与空数组字面量免分配、分配器直走系统与 `pini_memory_relieve`（ABI 159 符号）、语义装载瘦身、并行装配合并前瘦身与载荷暂存改名/收尾释放；预算口径以 `/bin/ps` 实测 RSS 为准，`totalResidentBytes` 仅作逻辑相对读数。
+- 自举编译器：全工作区检查报告缓存、按包推断缓存格式 3（条目组可达压缩、恒等映射沿用、接口摘要链逐包失效）、按单元并行表达式推断与体/表达式检查、分份并行发射与接口缓存、`pini test` 闭包发射缓存、测试裁剪（多入口闭包、依赖去测试目标、`--filter` 候选包扫描）；工作区 build 翻译腿与宿主同任务对照。
+- 编辑器接入：插件仓 `pini.nvim` 与语法仓 `tree-sitter-pini` 六个课题收口（安装体检、语料冒烟、索引交互与进度状态栏、Linux 监视兜底、插件 CI、上游收录材料），语法与查询基线见第五节。
+
+### 2. 收口终态读数（自举仓 20 包 350 单元 21533 符号）
+
+| 场景 | 终态读数 |
+| --- | --- |
+| 冷索引（`tools/lsp-profile.py`） | 墙钟 29.17 / 29.25 s（报告 27.71 / 27.82 s）；峰值 523.7 / 521.5 MB；结束 490.4 / 488.1 MB |
+| 热启动（格式 3 恢复 20/20 包） | 11.20 s（报告 11.10 s）；峰值 397.1 MB；结束 364.2 MB |
+| 连续编辑（`--rebuilds 4`） | 112.0 / 86.0 / 83.4 ms；结束 RSS 365.4 → 366.4 MB（+1.0 MB） |
+| 验收读数 | 九项硬判据全过：编辑后语义诊断 554.2–576.3 ms、编辑到语义补全 586.2–608.3 ms、热悬停 0.8 ms / 定义 0.6 ms / 补全 10.4 ms / 工作区符号 30.7 ms、打开到语法诊断 13.5 ms、二次启动首查询 120.3 ms |
+| 逐包失效对照 | 改 lsp 叶子包注释：`hit 194 miss 34`（仅该包）；改 unicode 公开接口：`hit 16 miss 212`（依赖方连带）；`fill` 2602 → 483 ms、缓存 4.0 → 1.1 MB |
+| 自举编译 | `pini build` 84.52 s 对宿主 77.03 s（1.097×）；`pini check . --no-stdlib` 冷首跑 42.22 s（此后按包推断缓存再提速 `fill` 2.60 → 0.48 s，冷首跑未重测）、同源二次 1.37 s；`pini test --filter` 首轮 33.8 s、发射缓存命中 2.59 s |
+| 门禁 | 自举 `tools/test.sh .` 1180/1180；conformance 70/70；test-gate、格式/注释/host-profile 门禁通过；宿主 `swift test` 181/181、运行时 ABI 159 符号；诊断/悬停/定义/引用/工作区符号响应与冷建逐字一致 |
+
+### 3. 残余项（停止时留档，未达成不记已达成）
+
+- 冷索引分段主耗时：填表 11.1 s、体检查 5.4 s、出现表索引 3.9 s；合并 1.4 s 与载荷编码 1.9 s 仍串行在关键路径。
+- 冷索引峰值 RSS 521–524 MB（结束 ≤500 MB 已达标，峰值单列记录）；运行时段名义结构箱、分片内建表副本与出现切片字符串未驻留。
+- 自举 `check .` 冷首跑与宿主（3.494 s）差距约 12×，浮点推断 `fillExprTypes` 单包共享类型池未拆；`test-llvm` 比值 173.6× 未达；含翻译步/宏工作区自举 build 仍只落计划。
+- 单筛选测试首轮 ≤10 s（现 33.8 s）与全仓增量测试 ≤60 s 未达。
+- 分片结构：全局合并成员环境/类型池为兼容视图未退役、泛型实例表未按包段持有；分阶段发布冷并行通道由按需闭包在波次内提前发布，按面版本决定查询回退口径未加门；包段自足未覆盖泛型枚举载荷与泛型方法体；按需目标所在波次已过时发布须等下一轮波次检查。
 
 ## 二、调研结论
 
@@ -27,21 +44,21 @@
 以下按本机 Neovim 0.13.0 运行时源码核对：
 
 - 内置 LSP 默认开启增量同步（`flags.allow_incremental_sync` 缺省为真）与 150ms `didChange` 防抖（`flags.debounce_text_changes` 缺省 150ms）。两者都是客户端配置项，服务端不能替客户端调大防抖；服务端自身的 250ms 建快照去抖是另一层，需单独调整。
-- 语义高亮的实际请求行为：服务器声明 `range` 且尚无全量结果时，内置高亮器会先发一次 `textDocument/semanticTokens/range`（可视区外扩），但同一入口同时会发 `textDocument/semanticTokens/full`（声明 delta 时改发 `/full/delta`）；每次 `didOpen`/`didChange` 后都会再发一次 full 或 delta，只有拿到全量结果后继续滚动才只发 range。服务端当前 `semanticTokensProvider` 声明 `full` 与 `range`、不声明 delta，故打开与每次变更后内置客户端发的是 `full`。因此「让客户端优先只发 `/range`」对内置客户端不成立。若以 tree-sitter 高亮为主，需在 `LspAttach` 清空 `server_capabilities.semanticTokensProvider`，或用 `vim.lsp.semantic_tokens.enable(false)` 关闭；服务端保留语义高亮时，应维持现在的语法层直出，不触碰语义快照。
-- 拉取式诊断：客户端支持 `textDocument/diagnostic` 时，0.13 在挂载后自动启用按文档拉取，`didOpen`/`didChange` 后只对可见缓冲区发 `textDocument/diagnostic` 并带 `previousResultId`；`workspace/diagnostic` 只在服务器发 `workspace/diagnostic/refresh` 或显式调用命令时发起，不随编辑自动全仓拉取。服务器当前已声明拉取能力并实现结果编号，但 `diagnosticProvider` 未声明 `workDoneProgress`，拉取处理内部会同步重建快照，接入 0.13 后该阻塞路径会被自动触发。
-- tree-sitter：核心提供 `vim.treesitter.start()` 高亮与 `vim.treesitter.foldexpr()` 折叠；`indentexpr` 与 `locals.scm` 的落地由 nvim-treesitter main 分支提供，main 要求 Neovim 0.12+、tree-sitter-cli 0.26.1+，不支持懒加载。增量选区与文本对象来自 nvim-treesitter-textobjects，属可选增强。本机 Neovim 为 0.13.0，满足要求；本机 tree-sitter-cli 为 0.27.3，满足要求。自行随仓库编 `parser/pini.so` 则只须与本机 libtree-sitter ABI 对齐。
+- 语义高亮的实际请求行为：服务器声明 `range` 且尚无全量结果时，内置高亮器会先发一次 `textDocument/semanticTokens/range`（可视区外扩），但同一入口同时会发 `textDocument/semanticTokens/full`（声明 delta 时改发 `/full/delta`）；每次 `didOpen`/`didChange` 后都会再发一次 full 或 delta，只有拿到全量结果后继续滚动才只发 range。服务端当前 `semanticTokensProvider` 声明 `full` 与 `range`、不声明 delta，故打开与每次变更后内置客户端发的是 `full`。因此「让客户端优先只发 `/range`」对内置客户端不成立。若以 tree-sitter 高亮为主，需在 `LspAttach` 清空 `server_capabilities.semanticTokensProvider`，或用 `vim.lsp.semantic_tokens.enable(false)` 关闭；服务端保留语义高亮时，应维持语法层直出，不触碰语义快照。
+- 拉取式诊断：客户端支持 `textDocument/diagnostic` 时，0.13 在挂载后自动启用按文档拉取，`didOpen`/`didChange` 后只对可见缓冲区发 `textDocument/diagnostic` 并带 `previousResultId`；`workspace/diagnostic` 只在服务器发 `workspace/diagnostic/refresh` 或显式调用命令时发起，不随编辑自动全仓拉取。服务器已声明拉取能力并实现结果编号。
+- tree-sitter：核心提供 `vim.treesitter.start()` 高亮与 `vim.treesitter.foldexpr()` 折叠；`indentexpr` 与 `locals.scm` 的落地由 nvim-treesitter main 分支提供，main 要求 Neovim 0.12+、tree-sitter-cli 0.26.1+，不支持懒加载。增量选区与文本对象来自 nvim-treesitter-textobjects，属可选增强。本机 Neovim 为 0.13.0、tree-sitter-cli 为 0.27.3，满足要求；自行随仓库编 `parser/pini.so` 只须与本机 libtree-sitter ABI 对齐。
 - 配置形态：0.13 可用 `vim.lsp.config("pini-lsp", {...})` 加 `vim.lsp.enable("pini-lsp")`，`root_markers = { "pini.toml" }`；`.pini` 需 ftdetect 注册文件类型。
-- 文件监视：0.13 的内置客户端仅在 macOS/Windows 声明 `workspace.didChangeWatchedFiles.dynamicRegistration`（Linux 不声明），登记后以 100ms 队列合并事件；macOS/Windows 无需额外 autocmd 补发，只有 Linux 才需要 Neovim 插件仓兜底。仓内目前没有编辑器插件，兜底脚本落在新建的 Neovim 插件仓（见「接入与分发」）。
-- 进度：0.13 消费 `$/progress` 并提供 `LspProgress` 事件与状态栏接入；当前服务器没有发出任何进度创建请求或进度通知。
+- 文件监视：0.13 内置客户端仅在 macOS/Windows 声明 `workspace.didChangeWatchedFiles.dynamicRegistration`（Linux 不声明），登记后以 100ms 队列合并事件；Linux 由 Neovim 插件仓兜底。
+- 进度：0.13 消费 `$/progress` 并提供 `LspProgress` 事件与状态栏接入；服务端已发出 workDoneProgress 进度。
 
 ### 2. 主流语言服务器的缓存与增量实践
 
 | 实现 | 关键做法与公开读数 | 对本项目的含义 |
 | --- | --- | --- |
-| gopls | 独立编译加文件缓存：每包导出数据、声明类型、交叉引用索引、方法集与序列化诊断落盘；导入摘要不变即剪枝，下游不重算；内存占用只与打开包及直接导入成正比（Go 官方博客说明）。x/tools 基准提交读数：常驻内存 432M 降至 50M（-88.5%），热启动 3.84 s 降至 1.33 s（-65.5%）；代价是磁盘索引让引用查询由 9.7 ms 升至 24.3 ms、实现查询由 4.0 ms 升至 60.2 ms，后续用内存解码缓存把引用查询耗时降约 34%。 | 内存与工作区规模脱钩靠的是打散全局指针图、按包保存可序列化摘要；磁盘索引不能直接当热查询数据源，热路径要保留内存解码结果。本仓类型池、符号表、解析表下标都是全局的，照搬前先要有稳定符号身份与映射。 |
-| rust-analyzer | Salsa 查询式增量：输入带修订号，派生查询按依赖记忆化，重算结果与旧值相同则回退（backdating）阻断下游传播；durability 把标准库输入标高持久、工作区输入标低持久，改本地文件时跳过整段标准库查询子图（官方博客读数约 300 ms/次）。 | 包级缓存的失效键就是持久边界：依赖接口摘要不变就不向下游传播；标准库可视为高持久输入，不随工作区编辑失效。 |
-| clangd | 后台索引默认开启：工作线程按编译单元建索引，按文件分片写 `<根>/.cache/clangd/index`（无项目根回退用户缓存目录）；`boostRelated` 优先索引与已打开文件相关的单元；重建按首批单元、每 100 个单元、队列空闲三类时机触发；已打开文件由内存动态索引覆盖；索引进度经 `window/workDoneProgress/create` 与 `$/progress` 上报百分比。 | 先打开文件所在包、再其余包、按包分片落盘、进度可见都有成熟先例；本语言单线程无线程，后台化只能走单元步进或子进程索引两条路线。 |
-| sourcekit-lsp | 传输连接串行保序，不依赖会乱序的并发原语；上层按文档依赖追踪决定请求并发与自动取消；后台索引共享进程级调度器，编辑器触发任务按核数并发、后台索引按核数百分比限流，用文件修改时间记录已索引状态；进度同样走 workDoneProgress。 | 单线程天然保序，可省掉传输层并发设计；依赖追踪在本项目可简化为「快照版本加待办队列，过期结果丢弃」。 |
+| gopls | 独立编译加文件缓存：每包导出数据、声明类型、交叉引用索引、方法集与序列化诊断落盘；导入摘要不变即剪枝，下游不重算；内存占用只与打开包及直接导入成正比。x/tools 基准：常驻内存 432M 降至 50M（-88.5%），热启动 3.84 s 降至 1.33 s（-65.5%）；代价是早期磁盘索引让引用查询由 9.7 ms 升至 24.3 ms、实现查询由 4.0 ms 升至 60.2 ms，后续用内存解码缓存把引用查询耗时降约 34%。 | 内存与工作区规模脱钩靠打散全局指针图、按包保存可序列化摘要；磁盘索引不能直接当热查询数据源，热路径要保留内存解码结果。 |
+| rust-analyzer | Salsa 查询式增量：输入带修订号，派生查询按依赖记忆化，重算结果与旧值相同则回退（backdating）阻断下游传播；durability 把标准库输入标高持久、工作区输入标低持久（官方博客读数约 300 ms/次）。 | 包级缓存的失效键就是持久边界：依赖接口摘要不变就不向下游传播；标准库可视为高持久输入，不随工作区编辑失效。 |
+| clangd | 后台索引默认开启：工作线程按编译单元建索引，按文件分片写 `<根>/.cache/clangd/index`；`boostRelated` 优先索引与已打开文件相关的单元；重建按首批单元、每 100 个单元、队列空闲三类时机触发；进度经 `window/workDoneProgress/create` 与 `$/progress` 上报百分比。 | 先打开文件所在包、再其余包、按包分片落盘、进度可见都有成熟先例。 |
+| sourcekit-lsp | 传输连接串行保序；上层按文档依赖追踪决定请求并发与自动取消；后台索引共享进程级调度器；进度同样走 workDoneProgress。 | 单线程天然保序，可省掉传输层并发设计；依赖追踪可简化为「快照版本加待办队列，过期结果丢弃」。 |
 
 ### 3. tree-sitter 能做什么、不能做什么
 
@@ -59,44 +76,40 @@
 
 #### 协议与调度现状
 
-- 主循环每 25 ms 轮询标准输入（`stdioReadLine(8192, 25)`），无输入时调用 `serviceWorkspaceAt`；脏标记满 250 ms 调一次 `refreshWorkspace` 同步跑完，期间不读输入，`$/cancelRequest` 也读不到（只在消息分派入口检查已取消编号表）。要让取消与进度在索引期间生效，必须把重建拆成可返回主循环的步骤或移出当前进程。
-- `didOpen`/`didChange`/`didSave` 只标脏并推单文件语法快照诊断，当前 25 ms 路径成立；语义类请求（悬停、跳转、补全、格式、拉取诊断、工作区命令）都在入口调用 `ensureWorkspace`，快照脏或未就绪即同步重建。因此「打开即可编辑」只覆盖语法与语法层能力；要让语义请求不冻结，必须在快照未就绪时改为快速降级返回，而不是等待重建。`initialize` 同样标脏，`didClose`、工作区文件夹变更、文件监视与文件操作事件也走同一标脏入口。
-- 语义高亮的 full 与 range 处理只读文档语法快照，不触发工作区重建；不需要把它当语义层负担。
-- 能力表已声明语义高亮（`full` 加 `range`，不声明 delta）与拉取诊断（跨文件依赖与工作区诊断，未声明 `workDoneProgress`）；文件监视不在静态能力表，而是 `initialized` 后按客户端 `workspace.didChangeWatchedFiles.dynamicRegistration` 发出 `client/registerCapability` 动态登记（`**/*.pini` 与清单 `pini.toml`）。没有任何 `$/progress` 或 `window/workDoneProgress/create` 实现，进度属新增。
-- 拉取诊断的两个入口内部都调用 `ensureWorkspace`，Neovim 自动按文档拉取时会同步阻塞；`workspace/diagnostic` 一次返回全部报告，未使用部分结果令牌。LSP 3.17 没有「计算中」报告类型，计划里「返回计算中状态」应改为快速返回语法结果，或用 `$/progress` 加 `partialResultToken` 流式回部分结果。
+- 主循环每 25 ms 轮询标准输入（`stdioReadLine(8192, 25)`），无输入时调用 `serviceWorkspaceAt`。现全量索引已移出主循环同步路径，派生进程内后台任务并在主循环轮询进度、发布槽与输入。
+- `didOpen`/`didChange`/`didSave` 只标脏并推单文件语法快照诊断；语义类请求在快照未就绪或脏期间快速降级或读上一快照，不阻塞主循环。
+- 语义高亮的 full 与 range 处理只读文档语法快照，不触发工作区重建。
+- 能力表声明语义高亮（`full` 加 `range`，不声明 delta）与拉取诊断（跨文件依赖与工作区诊断，支持 `partialResultToken`）；文件监视在 `initialized` 后按客户端 `workspace.didChangeWatchedFiles.dynamicRegistration` 动态登记（`**/*.pini` 与 `pini.toml`）；进度走 `window/workDoneProgress/create` 与 `$/progress`。
 
 #### 快照内存与释放
 
-- `refreshWorkspace` 入口置未就绪后，先经 `module_loader.loadWorkspaceGrouped` 全量重装，再逐单元 `syntax.lexText` 重取记号与旁路注释，随后整套跑注册、类型解析、成员环境、表达式填表、泛型实例、体检查、诊断与出现表重建。旧 `state.units`/`env`/`types`/`diagnostics` 直到函数末尾才被覆盖，重建全程旧结构仍在，峰值同时包含旧新两套与中间临时表。重建开始时先清掉可弃旧字段、每阶段结束立即丢弃中间产物是可行快赢；但这不是引用残留型泄漏，末尾置空收效有限。
-- 已有可复用的磁盘单元缓存：`packages/module-loader` 的 `workspaceUnitCache` 位于 `<根>/.build/<profile>/units`，键为 `sha256(缓存身份 + 归一文)`，经 `syntax.encodeUnitPayload`/`decodeUnitPayload` 存语法树、词法段、展开诊断等，身份含编译器版本与 `unitCacheVersion`，且已在 `loadWorkspaceGrouped` 路径生效（本机 `.build/release/units` 约 55 MB）。这覆盖了计划中文件缓存的解析与语法部分；缺口是 LSP 仍需的记号与旁路注释表、内存 LRU，以及当前刷新无条件重跑一遍 `syntax.lexText` 的重复劳动。
-- 该单元缓存写入直接用 `writeFile`、读取靠格式版本与容量头拒绝截断文件，是「非原子写加校验自愈」的既有先例。
+- 快照刷新先按路径失效名单复用未改单元、未受影响的包不扫目录，再按包段复用与重新装配；重建中途逐阶段丢弃中间表与旧字段以压峰值。本轮经紧凑数组、语义装载瘦身与暂存载荷改名释放，冷结束 RSS 488–490 MB、热 364 MB、四轮编辑 +1.0 MB。
+- 已有磁盘单元缓存：`packages/module-loader` 的 `workspaceUnitCache` 位于 `<根>/.build/<profile>/units`，键为 `sha256(缓存身份 + 归一文)`，存语法树、词法段与展开诊断等；LSP 语义模式（astOnly）只还原语法树与诊断，不还原记号与旁路注释；纯注释改写快速复用比对在记号缺失时现补词法。
 
 #### 包缓存与语义层接缝
 
-- 现有语义入口都是整工作区口径：`registerPackages(Array<PackageUnits>)` 按包注册后并成一张全局符号表；`resolvePackage(units, table)`、`makeMemberEnv(units, table, types)`、`fillExprTypes(env, units)`、`instantiateGenerics(env, units, fill)` 都以全量单元数组为参数，没有接受「依赖包预计算接口」的参数或分段入口。
-- 符号身份 `S<符号表下标>`、局部 `L<单元下标>:<偏移>`、类型池下标都随全量装配变化；跨快照缓存必须先有稳定身份（如包名加限定名）或重建映射，否则引用、重命名、类型指向会错位。
-- 接口文本生成在 `packages/semantics/src/api/interface.pini`（`interfaceText`/`interfaceRecord`，输入为单元与 `MemberEnv`），由 `packages/driver` 写为 `.build/<profile>/interfaces.toml` 与 `packages/<包>/interface.api.txt`，`packages/package` 负责记录格式与读写。文本只有公开声明名、`sig` 函数签名行与名义类型 `layout` 槽/用例行（面向接口漂移与 ABI），没有完整类型表、成员表、实例表，也不能回灌装配，不能直接当作语义层可消费的依赖接口。
-- 结论：包缓存无法只靠 LSP 层包装完成，必须给 `packages/semantics` 增加包级接口注入或分段推进入口，或者把包摘要做成可序列化、可回灌的形态。这是内存缓存与目标读数的前置改造，影响范围超出 `lsp/` 包；语义层改造已确认授权，「语义层接口」批次列在内存缓存之前。
+- 语义入口以包段为单位：`PackageInterface` 为依赖导出面（符号、成员、类型闭包、泛型模板、枚举用例载荷），`assembleIndependent` 单包独立装配，`PackageShard` 持有自有表/类型池/成员环境/表达式类型，全局只留 `StableSymbolIndex` 稳定符号键索引；`segment_store.pini` 负责独立装配态与分片的序列化往返。
+- 符号身份已改为稳定键与「包 + 包内下标」映射，类型池跨快照经形查池（`lookupTypeShape`）与基池描述重定位；出现与诊断按包切片，跨快照按装配键复用。
+- 自举编译器按包推断缓存的失效键为逐包接口摘要链（`packageDeclSurfaceHash` 声明面快键沿 `requires` 链合成），替代全工作区语义签名；缓存存 `FcBaseType` 基池描述，加载时按形重定位。
+- 接口文本 `interfaceText` 仍只作文本台账（面向接口漂移与 ABI），语义层消费的是 `PackageInterface` 与序列化包段。
 
 #### 磁盘缓存与文件原语
 
-- 可复用资产：`package.sha256Hex` 与接口记录（版本号、源码摘要、依赖摘要、原子产物校验思路）在 `package` 包；JSON 读取与写出在 `support` 包；词法语法磁盘缓存见「快照内存与释放」。
-- 原计划写「`support` 已有 SHA-256 与 JSON」不准确：SHA-256 在 `package`，`support` 提供 JSON 读写与字节工具。
-- 缓存身份现状：`package.piniVersion()` 是常量版本号（当前 `0.56.0`），单元缓存身份由 `cacheIdentity`（追加键格式版本）与 `unitCacheVersion` 组成，不含编译器源码摘要；构建树里的 `.build/release/sources.sha256` 只是构建与取种脚本的落后判据，运行时读不到。新磁盘缓存要按编译器源码摘要换版本，须另设生成期注入或在构建/发布流程强制升版本号，否则改了编译器源码而版本号未变会读到旧缓存。
-- 运行时内建目前没有重命名/移动文件：`docs/spec/runtime-abi.md` 的 IO 族只有读写、追加、`try*` 版本、`ensureDir`、存在性查询与目录枚举，`hostproc` 只多 `removeFile`。已确认原子写走新增重命名内建：按字节流内建同型顺序，先在宿主运行时段落地重命名内建与 ABI 契约、合并取哈希，再在自举侧升 `seed/pin.toml` 并接内建；磁盘缓存写入用同目录临时文件加改名替换。既有单元缓存的「按内容键直写加读时校验」只作对照，不作为新缓存路线。
+- 可复用资产：`package.sha256Hex` 与接口记录、`support` 的 JSON 读写与字节工具、`renameFile` 原子改名内建（跨宿主运行时段、ABI 与自举编译器落地）。
+- 缓存身份：磁盘缓存目录 `<工作区根>/.build/lsp-cache/v<格式号>-<身份16>/`，身份为格式号、编译器版本与源码摘要的摘要；源码摘要由构建/安装流程落 `sources.sha256`，运行时从可执行目录邻位读取。
+- 保存时机：冷构建或大比例重算才重写代数，小改增量不重写；载荷先写暂存目录再经同卷改名入代，旧代、过期版本与临时文件在保存后清理。
 
 #### 后台索引、切片与进度
 
-- 刷新链在 Pini 中是若干大函数调用；按阶段切片只能在顶层调用之间让出，无法在 `resolvePackage`、`fillExprTypes`、`workspaceDiagnostics`、出现表扫描单次调用内部响应输入。也就是说，现有 API 下只有装载、收表、部分循环可切，语义核心不可切。
-- 可行路线是单元步进与子进程索引：单元步进把语义层改为按单元推进的状态机（与包缓存接口改造同源）；子进程索引把整份索引放子进程。现状约束：`hostproc` 只有同步 `runProcess`/`runProcesses`（`spawn` 后立即阻塞 `wait`，退出后才从临时文件读回两路输出）；运行时 ABI 进程族 5 个符号（`pini_process_spawn`、`pini_process_wait`、`pini_process_stdout`、`pini_process_stderr`、`pini_process_release`）没有非阻塞轮询、终止或按进程管道，`pini_process_wait` 阻塞到退出，`stdout`/`stderr` 只在 `wait` 结算后可读，`release` 不终止仍在运行的子进程。主循环要边轮询输入边等子进程，只有两条路线，以下用主题词称呼：非阻塞 ABI 指扩 ABI 与 `hostproc` 加非阻塞查询与终止/回收；完成标记协议指子进程把索引产物写入磁盘缓存并写完成标记，主循环按 25ms 轮询检查标记存在后再读缓存，退出时回收子进程并清理孤儿。现有 ABI 下「结果经管道回传」不可行。子进程与主进程共享缓存时须用内容键与版本校验保证一致。在阶段画像拿到前，不应预设「单步数十毫秒」一定切得出来。
-- 进度协议本身只是补 `window/workDoneProgress/create` 请求与 `$/progress` 通知编码；但在单线程模型下只有主循环真正让出或换子进程后才发得出去。
+- 后台路线为进程内后台任务：任务线程执行同一条工作区构建链，任务只收值快照（语法树五池、成员环境/泛型实例/装配状态逐层快照），旧快照只读、新快照完成后发布；取消在阶段与包级检查点生效。
+- 语义核心单次调用内部不可切；并行与切片由包段自足 + 依赖波次并行 + 包内单元 32 槽并发检查承担；子进程索引留作未用备选（若启用按完成标记协议与内容键/版本校验）。
 
 #### tree-sitter 与编辑器接入
 
-- 仓内目前没有 `editors/` 与 tree-sitter 语法目录，已有 `tools/lsp-smoke.sh`（标准流）与 `tools/lsp-nvim-smoke.sh` 及配套 Lua；语法仓与 Neovim 插件仓均为独立仓新建，不在本仓建目录，且按 0.13 行为只需在 Linux 提供文件监视兜底。
-- 语法契约以 `packages/syntax` 为准：词法布局在 `packages/syntax/src/_internal/scan.pini`，声明分派在 `packages/syntax/src/api/parser.pini`；行首消歧、三种块维度、括号携带与缩进栈规则细节列入「tree-sitter 语法与 Neovim 接入」。
-- 语料资产与口径：`tests/conformance/cases/*/case.toml` 带 `category` 与 `kind`，但全量 70 例中 `category = legal` 且 `kind = pass` 只有 13 例，其他类别 `kind = pass` 5 例；`category = diagnostics` 的 25 例混有词法/语法诊断与非语法诊断（E3/E4 等）；非语法诊断与部分 `illegal` 样例语法本身合法，不能整类当预期 ERROR 语料。合法语料应以 13 例 legal/pass、`pini-swift/examples` 的 70 个顶层示例与自举仓自身 317 个 `.pini`（88,994 行，覆盖全部声明形态）为主；预期 ERROR 只取确实报词法/语法错误的样例（按码或逐例确认），非语法诊断类不作语法判据。`fixtures/lsp` 现有 5 个 `.pini` 夹具可并入冒烟。
-- 环境满足：本机 Neovim 0.13.0 已安装；tree-sitter-cli 0.27.3 已安装，满足 nvim-treesitter main 安装路线，并用于生成最新 ABI 的入库生成物。
+- 语法与编辑器资产按三仓分工：语法仓 `tree-sitter-pini`（grammar、外部扫描器、生成物、reference 查询、corpus 与无 ERROR 门禁）、Neovim 插件仓 `pini.nvim`（ftdetect、ftplugin、`lsp/pini_lsp.lua`、`queries/pini/`、`lua/pini/` 与上游收录材料）、自举仓保留协议与 `tools/` 全链路冒烟。
+- 语法契约以 `packages/syntax` 为准：词法布局在 `packages/syntax/src/_internal/scan.pini`，声明分派在 `packages/syntax/src/api/parser.pini`。
+- 语料资产与口径：合法语料以 13 例 `category = legal` 且 `kind = pass` 的 26 个 `.pini`、`pini-swift/examples` 70 个顶层示例与自举仓 317 个 `.pini` 源文件为主，共 413 个；非语法诊断样例（E3/E4 码、`kind = reject` 等）语法可能合法，不作预期 ERROR 判据。
+- 环境满足：Neovim 0.13.0 与 tree-sitter-cli 0.27.3 已安装。
 
 ## 三、目标架构
 
@@ -109,12 +122,12 @@ Neovim 0.13
 └─ 可选增强：blink.cmp 等仅作补全前端，不作为前置依赖
 
 pini-lsp
-├─ 事件循环：25ms 轮询 + 可让出任务切片（顶层阶段；语义核心单次调用内不可切，见可行性核查）
+├─ 事件循环：25ms 轮询 + 进程内后台任务（值快照、进度、取消、代次丢弃）
 ├─ 文档层：增量文本同步（已有）
-├─ 文件缓存：内容摘要 → 词法/语法/旁路注释/单文件诊断（内存 LRU；解析与语法已有磁盘单元缓存）
-├─ 包缓存：包源码摘要 + 依赖接口摘要 → 导出面、符号表、类型/成员摘要、交叉引用分片、诊断分片（依赖语义层接口改造，内存 + 磁盘）
-├─ 工作区索引：符号/引用/实现的紧凑索引（按包分片，按需加载；需稳定符号身份）
-├─ 渐进任务队列：先打开文件所在包，再依赖闭包，再其余成员包；每步带撤销检查与进度上报
+├─ 文件缓存：内容摘要 → 词法/语法/旁路注释/诊断（内存内容键槽 + 磁盘单元缓存，语义模式只还原语法树）
+├─ 包缓存：包源摘要 + 标准库摘要 + 依赖接口摘要链 → 独立装配态、分片、切片（内存 + 格式 3 磁盘）
+├─ 工作区索引：符号/定义/引用按包切片与头行摘要；热查询留内存解码结果
+├─ 按需构建：单遍全量并行构建，依赖波次内提前发布打开文档闭包快照；读请求触发闭包外补齐
 └─ 现有语义分析各层：注册、类型解析、成员环境、泛型实例、体检查、诊断（不另起检查器）
 ```
 
@@ -122,48 +135,46 @@ pini-lsp
 
 ### 1. 调度与生命周期
 
-- 刷新链十二阶段打点（装载、词法语法、旁路记号、注册、类型解析、成员环境、填表、泛型实例、体检查、诊断、出现表索引、释放），画像由 `profile` 配置开关控制并在 `pini.rebuildIndex` 回执返回。
-- `initialize`、打开、编辑、保存、关闭与工作区文件事件只标脏并推单文件语法诊断；全量索引移出空闲去抖与请求同步路径，由 `pini.rebuildIndex` 显式触发（`autoIndex` 缺省 `false`），快照未就绪或脏期间语义请求快速降级返回。
-- 重建入口先清空可弃旧字段并按阶段丢弃中间表引用，降低旧新快照同时驻留的峰值；验收同时记录峰值 RSS 与索引后 RSS。
-- 后台索引已收口：`pini.rebuildIndex` 与自动索引到期只登记请求，主循环派发进程内后台任务并在在途期间继续读输入；进度用 workDoneProgress 创建请求与 `$/progress` begin/report/end 上报；取消请求命中在途编号后由主循环取消任务，工作线程在检查点放弃新快照；输入代次在途变化即舍弃结果、保留旧快照与脏标记；命令响应延迟到任务完成后发出。拉取诊断支持 `partialResultToken` 分批进度帧；只读语义请求在脏期间读上一份已发布快照。
-- 这一层只改调度、请求降级与生命周期，不改检查口径；诊断结果以同一语料逐条一致为判据。
+- 刷新链按装载、词法语法、旁路记号、注册、类型解析、成员环境、填表、泛型实例、体检查、诊断、出现表索引、释放十二阶段打点，画像由 `pini.profile` 控制并从 `pini.rebuildIndex` 回执返回。
+- `initialize`、打开、编辑、保存、关闭与工作区事件只标脏并推单文件语法诊断；全量索引由 `pini.rebuildIndex` 或 `autoIndex`（缺省 `false`）显式触发；快照未就绪或脏期间语义请求快速降级（0.2 ms）或读上一快照。
+- 后台索引：进程内后台任务执行构建链，主循环持续轮询；进度经 workDoneProgress 创建与 `$/progress` begin/report/end 上报；取消请求在装载、装配、体检查、出现表包级检查点生效；输入代次变化舍弃结果、保留旧快照与脏标记；命令响应延迟到任务完成；拉取诊断支持 `partialResultToken`。
+- 分阶段发布：`WorkspaceState` 三面就绪版本（成员/诊断/出现）；进程级发布槽互斥锁串行（主循环先物化、任务线程只写槽、`serviceStagedPublish` 接管）；编辑路径成员面先行，冷并行通道由按需闭包在波次内提前发布闭包快照。
+- 这一层不改检查口径，诊断以同一语料双通道逐条一致为判据。
 
 ### 2. 分层缓存与精确失效
 
-- 文件缓存已落地：键为归一文内容 SHA-256 加缓存身份（编译器自述与格式版本）；`syntax` 单元缓存载荷扩展到记号与旁路注释；`module-loader` 增加进程内单元槽（按内容键最近使用淘汰，容量 1024），工作区装载、合成标准库与打开文档覆盖都先查内存槽；刷新链不再重取记号与注释，旁路记号阶段由单元直接带出，解析仅在未命中新内容时发生。
-- 包缓存已落地（内存）：键为「包源摘要 + 标准库摘要 + 依赖接口摘要 + 格式号」，对应 `PackageSummary` 与包段装配键；函数体或行内注释改动不改接口摘要时，反向依赖包复用，改包只重算本包段、出现表切片与诊断切片；出现与诊断切片按包保存在快照状态，跨快照按装配键复用并按类型池映射回填局部类型下标。声明级失效键随 `PackageSummary` 输出，供后续细粒度失效使用。
-- 包缓存的前置改造已落地：`packages/semantics` 提供包级导出摘要与分段装配入口，并把符号与类型身份改为稳定键与类型池闭包映射；`interfaceText` 仍只作文本台账，不作注入入口。语义层改造未改检查规则；内存缓存已在该接口上落地文件/包缓存与出现表、诊断切片复用。
-- 工作区索引：跨包符号、引用、实现与顶层文档注释按包切片并保留内存态；压缩格式与磁盘分片待磁盘缓存批次，热查询所需分片在内存保留解码结果（避免 gopls 早期磁盘索引让引用与实现查询变慢的回退）。
-- 磁盘缓存已落地：默认落 `<工作区根>/.build/lsp-cache/v<格式号>-<身份16>/`，配置项 `pini.cache` 与 `pini.cacheDir` 控制开关与目录；身份为格式号、编译器版本与源码摘要的摘要，源码摘要由构建/安装流程落 `sources.sha256` 并在运行时从可执行目录邻位读取。清单经同根代数目录写入、临时文件经 `renameFile` 原子改名切换（宿主运行时段与自举编译器同批接入重命名内建），旧代与过期版本目录、`.tmp` 残留批量清理；读取做格式/身份/根键/计数/尾校验并逐单元比对磁盘与缓存文本，改动单元剔除，损坏即弃用并在重建后覆盖。二次启动在整工作区重建前用清单符号表与按需读取的单元/目标桶出现文件服务 `workspace/symbol`、定义与引用；小改增量不重写缓存，改包由下次启动校验剔除、索引补齐。类型环境、诊断切片与完整语义环境未进磁盘缓存。
-- 阶段画像已校准：分段装配与包段摘要承载内存缓存的包粒度复用；磁盘缓存的格式、版本与分片粒度在下一批次按同一装配键设计。
+- 文件缓存：键为归一文内容 SHA-256 加缓存身份（编译器自述与格式版本）；语法单元缓存含语法树、记号、旁路注释与展开诊断；`module-loader` 进程内单元槽按内容键最近使用（容量 1024），工作区装载、合成标准库与打开文档覆盖先查内存槽；语义模式（astOnly）装载跳过记号与注释还原，解析回落路径同样裁剪但缓存仍写全量。
+- 包缓存（内存）：键为包源摘要、标准库摘要、依赖接口摘要与格式号；函数体或行内注释改动不改接口摘要时反向依赖包复用；出现与诊断按包切片、跨快照按装配键复用并按类型池映射回填；`PackageSummary` 带声明级失效键。
+- 包段落盘（格式 3）：逐包 `p-<序>.sem`（独立装配态）、`p-<序>.shd`（分片）、`p-<序>.aux`（诊断与出现/局部回放）加头行 `.sum`；清单经代数目录与原子改名切换，旧代/过期版本/临时文件保存后清理；载荷缺失、键不符、单元摘要不符或反序列化失败回落该包现场装配并由 `payloadFreshCount` 重写；恢复耗时清零不回声旧画像。
+- 按包推断缓存（自举 driver，格式 3）：条目组压缩到可达条目、`fcEncode/Decode` 组内只写一份；恒等映射整组类型行沿用、变更行原地改号；`FcBaseType` 基池描述按形重定位；缓存键为编译器戳加逐包接口摘要链（标准库 + 本包单元 + 直接依赖链），任一描述缺失判未命中回落现场推断。
+- 工作区索引：符号、定义、引用与顶层文档注释按包切片；热查询分片保留内存解码结果，磁盘只服务冷启动与跨会话；格式 3 恢复后悬停、定义、引用、补全与类型语义直接可用。
 
 ### 3. 任务切片、取消与进度
 
-- 目标形态是每次推进都回到主循环检查待处理消息、取消请求与文档版本号，文档已变则丢弃过期结果。受现状约束，顶层可切的是装载、单元循环与诊断循环；语义核心的大调用点要么改为按单元步进，要么整体放子进程。
-- 分阶段优先级：打开文件所在包 → 其直接依赖 → 其余工作区包 → 测试包；每阶段向客户端发 `window/workDoneProgress/create` 与 `workDoneProgress` 的 begin/report/end 通知（经 `$/progress` 下发），并支持 `$/cancelRequest` 在步骤之间立即生效。单线程下取消仍只能在让出点生效，处理器须保证中途不改动已发布快照。
-- 拉取式诊断不设「计算中」报告类型：工作区诊断按包完成即用 `partialResultToken` 回报部分结果，单文档诊断在快照未就绪时先回语法结果或空报告加结果编号；进度用 workDoneProgress 展示，避免请求长时间悬挂。
-- 后台索引路线定案为进程内后台任务（而非子进程索引）：运行时段任务线程执行同一条工作区构建链，任务参数只收值快照（单元语法树拆五池，成员环境/泛型实例/装配状态逐层快照），旧快照只读、新快照完成后由主循环发布；进度经唯一临时文件传递，取消走运行时任务取消位与检查点；在途编辑按脏计数代次舍弃过期结果。子进程索引暂不启用：磁盘缓存尚未落地，跨进程回灌语义快照缺载体，且任务参数类型检查禁止跨任务共享可变引用；后续若需跨进程持久产物，再按完成标记协议评估，子进程产物写缓存时带内容键与版本、主进程加载前校验。
+- 后台路线为进程内后台任务（非子进程索引）：任务只收值快照；取消在阶段与包级检查点生效；装配单次调用内部不可切，包内检查与出现扫描按单元切 2/4 块经 32 槽通道并发；子进程索引留作未用备选。
+- 按需包段：`OnDemandPlan` 带锁与版本（`AddTarget`/`PendingTargets`/`PlanVersion`/`MarkPublished`），波次结果落定后闭包齐备即按子集合并发布（含边界/跨包诊断与 `globalDiagnostics`）；语义读请求经 `semanticReadMethod` 分派钩子触发闭包外补齐，不并发双跑也不串行两阶段。
+- 拉取式诊断按包用 `partialResultToken` 回报部分结果；单文档诊断在未就绪时回语法结果或空报告加编号；进度用 workDoneProgress 展示，避免请求长时间悬挂。
 
 ### 4. Neovim 协议侧取舍
 
-- 语义高亮：服务端保留 `semanticTokens/full` 与 `/range` 语法层直出；Neovim 0.13 按缓冲区能力过滤关闭语义记号；缺省关闭、按缓冲区用 `:PiniSemanticTokens` 开启，不依赖客户端只发 range。
+- 语义高亮：服务端保留 `semanticTokens/full` 与 `/range` 语法层直出；Neovim 0.13 按缓冲区能力过滤关闭语义记号，缺省关闭、按缓冲区 `:PiniSemanticTokens` 开启，不依赖客户端只发 range。
 - 诊断：语法诊断即时推送；拉取式诊断在快照未就绪时只回语法层结果并更新编号；工作区诊断只在显式触发或 `workspace/diagnostic/refresh` 后按需拉取，按包回报部分结果。
-- 文件监视：Neovim 0.13 在 macOS/Windows 动态登记 `workspace/didChangeWatchedFiles`；Linux 由插件仓按根目录递归监视并合并补发事件，服务端两入口共用同一标脏路径，真实 Linux 验证列在「监视兜底」课题。
-- 进度：索引与重建期间用 workDoneProgress 显示原生进度，协议由「后台索引」批次落地；插件侧已由 `lua/pini/progress.lua` 监听 `LspProgress` 并提供状态栏文本，不提前订阅尚未实现的进度。
+- 文件监视：Neovim 0.13 在 macOS/Windows 动态登记 `workspace/didChangeWatchedFiles`；Linux 由插件仓按根目录递归监视并合并补发事件，服务端两入口共用同一标脏路径。
+- 进度：索引与重建期间用 workDoneProgress 显示原生进度；插件侧 `lua/pini/progress.lua` 监听 `LspProgress` 并提供状态栏文本。
 
 ### 5. 增量与补全时延
 
-- 增量刷新已落地声明面复用与单元切片：声明面摘要未变时整包解析切片、符号表、类型池与成员环境沿用，只重算改动单元的体、泛型、出现与诊断切片；未受失效路径影响的包直接沿用上轮单元不扫目录；符号偏移按旧声明索引刷新；解析池恒等映射下未改单元出现切片零拷贝复用；全局诊断按接口键缓存。非等价体改写 0.88 s、AST 等价 0.276 s（硬判据 ≤1 s 已达成）。
-- 跨包并行与全局结构分片未落地：LSP 装配、诊断与出现表仍串行按包执行，成员环境/类型池沿用全局结构；大包类型检查与冷索引仍约 108.6 s，留待结构拆解与磁盘缓存继续压缩。
-- 补全分层返回已落地：缓冲词法与局部标识符、导入别名立即可用（≤100 ms），改动包增量语义就绪后给出成员与类型补全及语义诊断；索引或脏期间不排队等待全量，未就绪部分按已就绪包或语法级结果回退。
-- 验证脚本提速分两段：宿主构建已落包级缓存（源码摘要、直接依赖接口摘要、宿主身份）与包间/包内 target 并行，单文件改动增量 11.4 s、无改动 0.95 s、首次全量并行 76.8 s；`tools/test.sh` 已有闭包装配选择与测试二进制缓存（重复 3.3 s）、`tools/build.sh` 源码未变跳过，但单筛选首轮仍走整闭包装配降载发射 68.6 s（目标 ≤10 s），全仓增量测试未达 ≤60 s，留待按包检查与发射缓存。
+- 编辑路径：AST 等价改写整份复用（0.276 s）；非等价未改声明面的体改写只重算改动单元体、泛型、出现与诊断切片，符号偏移按旧声明索引刷新（0.88–0.93 s，分阶段发布后语义诊断 554–576 ms）；声明面变化按包重算并连带依赖方，未受失效路径影响的包不扫目录；成员面先行分阶段发布，编辑到语义补全 586–608 ms。
+- 补全分层：缓冲词法与局部标识符立即可用，脏期间读上一快照或未就绪回退文档记号与关键字（≤100 ms），不排队等待全量。
+- 冷路径并行：单元并行装载（最多 8 块）、包段依赖波次并行装配与包内单元并发检查、按需闭包波次内提前发布；冷索引 29.17–29.25 s。
+- 自举编译器：检查报告缓存与按包推断缓存（格式 3）、按单元并行表达式推断（4 任务）与体/表达式检查（最多 8 任务）、分份并行发射与接口缓存、`pini test` 闭包发射缓存、测试裁剪多入口闭包与依赖去测试目标。残余与未达见第一节第 3 款。
 
 ## 五、编辑器接入
 
 ### 1. 已落地基线
 
 - 三仓分工保持既定决策：语法仓 `tree-sitter-pini` 负责 grammar、外部扫描器、生成物入库、reference 查询、corpus 与合法语料无 ERROR 门禁；Neovim 插件仓 `pini.nvim` 负责文件类型、ftplugin、`lsp/pini_lsp.lua`、`queries/pini/` 四类查询、语义高亮开关、Linux 文件监视兜底与 `:PiniSemanticTokens`、`:PiniRebuildIndex` 命令；自举仓保留 `pini-lsp` 协议与 `tools/` 下全链路冒烟，不建编辑器目录。
-- 语法与查询维护口径：语法改动与 `packages/syntax` 跨仓同轮配对；生成物与 `grammar.js` 同提交，固定 `tree-sitter-cli` 0.27.3 与生成平台，跨机器重编号只告警；合法语料覆盖 13 例 `category = legal` 且 `kind = pass` 的 26 个 `.pini`、`pini-swift/examples` 70 个顶层示例与自举仓 317 个源文件，共 413 个，任一 ERROR/MISSING 即失败；树只作展示层，缩进合法性仍归编译器。查询单源在插件仓，语法仓 `queries/` 只作 reference；`indents.scm` 与 `locals.scm` 依赖 nvim-treesitter main 提供缩进与局部变量入口，核心高亮与折叠不依赖该插件。
+- 语法与查询维护口径：语法改动与 `packages/syntax` 跨仓同轮配对；生成物与 `grammar.js` 同提交，固定 `tree-sitter-cli` 0.27.3 与生成平台，跨机器重编号只告警；合法语料覆盖 413 个源文件，任一 ERROR/MISSING 即失败；树只作展示层，缩进合法性仍归编译器。查询单源在插件仓，语法仓 `queries/` 只作 reference；`indents.scm` 与 `locals.scm` 依赖 nvim-treesitter main 提供缩进与局部变量入口，核心高亮与折叠不依赖该插件。
 - 服务端与编辑器契约：打开、编辑、保存、关闭只标脏并推语法诊断；全量索引是显式任务，`pini.rebuildIndex` 回执带十二阶段画像并推语义诊断；配置键为 `pini.autoIndex`（缺省 `false`）与 `pini.profile`（缺省 `true`）；未就绪语义请求快速降级；语义记号在 `pini_lsp` 附着缓冲区时默认关闭，按缓冲区开关。
 - 平台与性能约束：只用 Neovim 0.13+ 内置 treesitter / LSP API，不改 Neovim 核心、不依赖私有插件；第三方补全与 picker 可选；解析器序列化守住 1024 字节上限，编辑中的错误恢复不得崩溃。
 
@@ -175,155 +186,119 @@ pini-lsp
 - 语料冒烟：`scripts/corpus_smoke.sh` 与 `tests/corpus_smoke.lua` 在 headless Neovim 不启动 `pini-lsp` 时遍历 413 个合法文件，检查文件类型 `pini`、高亮器挂载、无 ERROR/MISSING，并在代表文件核对折叠层级与高亮捕获；内置坏语法正对照，`scripts/smoke.sh` 内置缺 parser 正对照；本地耗时 1.6–2.8 s，预算 120 s（`PINI_SMOKE_MAX_SECONDS` 可调）。
 - 索引交互：`:PiniRebuildIndex` 具备在途防重入、超时（缺省 600000 ms，可经 `require('pini').setup({ rebuild_timeout_ms = ... })` 配置）、失败提示与超时后回执提示；`lsp/pini_lsp.lua` 的 `cmd`、`filetypes`、`root_markers`、`settings` 由健康检查逐项核对，README 写明 `vim.lsp.config` 与 `after/lsp` 覆盖方式；`lua/pini/progress.lua` 监听 `LspProgress` 并提供 `require('pini').progress_status()` 状态栏文本，未提前订阅 `$/progress`；语义高亮开关走 Neovim 0.13 按缓冲区能力过滤。
 - 监视兜底：Linux 原生容器（arm64，Neovim 0.13）实测 `LspAttach` 自动起监视，覆盖新建/修改/删除、子目录内文件创建、排除目录、多根多客户端路由、停止清理与根目录缺失失败降级；新建后同窗口写入保留创建事件；失败记录进入 `:checkhealth pini` 与 `watch.errors()`。
-- 插件验证：插件仓新增 `.github/workflows/ci.yml`，Ubuntu 上以最新环境 Neovim 0.13.0 与 tree-sitter-cli 0.27.3 运行快速冒烟与语料冒烟，覆盖 Linux 自动监视路径；可选 `nvim-treesitter` main 作业验证 `indentexpr`、`locals.scm` 与 `indents.scm` 接线。
+- 插件验证：插件仓 `.github/workflows/ci.yml` 在 Ubuntu 上以最新环境 Neovim 0.13.0 与 tree-sitter-cli 0.27.3 运行快速冒烟与语料冒烟，覆盖 Linux 自动监视路径；可选 `nvim-treesitter` main 作业验证 `indentexpr`、`locals.scm` 与 `indents.scm` 接线。
 - 上游收录：`upstream/` 提供 `nvim-treesitter` parser 注册片段（固定 revision `9898b37`）、`nvim-lspconfig` 配置副本（与插件 `lsp/pini_lsp.lua` 逐字一致，CI `diff -u` 校验）与文档条目，明确插件查询、上游查询与语法仓 reference 查询的维护边界；实际提交前需补齐语法仓 upstream workflows 与 `ts_query_ls` 校验，并满足 `nvim-lspconfig` 的仓库活跃度准入条件。
 
 ### 3. 语法与查询基线
 
-- 语法源（`grammar.js`）：覆盖 Pini 的顶级声明与块形态、行首消歧、三种块维度、表达式与字面量，细则如下：
+- 语法源（`grammar.js`）：
   - 声明与块头：`(名)` 结构、`{名}` 对象糖、`[名]` 枚举、`[名|object]`、`[名|given]`、`<名>` 特征、`((名))`/`{{名}}`/`[[名]]`/`<<名>>` 四类实现块、`名|func(...)` 与裸 `名(...)` 函数（`|` 后可带 `func`/`test`/`self`/`own`/`foreign`/`unsafe` 修饰，函数名后可带泛型形参表）、`[名|import]`/`[名|export]`/`[名|foreign]` 块、字段 `名: 类型 [= 初值]` 与 `实现: 特征`、方法 `名|self(...)`/`名|own(...)`；返回箭头 `->` 与 `=>`（异步）。
   - 行首消歧：`(` `[` `{` `<` 及双写 `((` `{{` `[[` `<<` 在行首是块声明定界符，非行首退回表达式/类型含义（元组、数组、集合/字典、泛型实参、比较）；语法须区分行首与非行首，不能把同名括号统一成一种节点。
   - 三种块维度：缩进块（INDENT/DEDENT，空行与注释行透明）、顶格块（体行可顶格或缩进，由下一个顶级声明隐式闭合）、括号内记号流（普通括号内 NEWLINE 等同空白、不发射缩进；例外是块携带 `(`：开括号同行紧跟 `func` 时内部照常发射行结构，仅限同行与未反引号转义）。
-  - 词法与表达式：整数（二/八/十/十六进制）、浮点、`"..."` 插值 `\(...)` 按配平扫描（嵌套括号与内嵌字符串，外层字符串遇换行终止）、Unicode 标识符（Unicode 15.1 类表，中文名合法，NFC 由语义层管）、反引号转义标识符 `` `if` ``、37 个英文关键字（`packages/syntax` 另有中文关键字表但宿主未提供选择入口，语法按英文词表）、`;` 行注释与 `#` 文档注释。
+  - 词法与表达式：整数（二/八/十/十六进制）、浮点、`"..."` 插值 `\(...)` 按配平扫描（嵌套括号与内嵌字符串，外层字符串遇换行终止）、Unicode 标识符（Unicode 15.1 类表）、反引号转义标识符 `` `if` ``、37 个英文关键字、`;` 行注释与 `#` 文档注释。
   - 注释：两种注释在词法层都跳过、不产记号，纯注释行不参与缩进与块边界；树语法中由扫描器作为 extra 节点产出，供高亮、折叠与连续 `#` 文档注释显示。
-- 外部扫描器（`src/scanner.c`）：维护缩进宽度栈与块携带括号栈（不只括号深度），产出 `INDENT`/`DEDENT`/`NEWLINE`，逐条对齐 `packages/syntax/src/_internal/scan.pini`：
-  - 状态与序列化：括号栈每项记「是否块携带」（普通 `(`/`[`/`{` 压假，块携带 `(` 压真，`<` `>` 不入栈，不匹配闭括号一律弹栈，到 EOF 未闭合静默）；固定大小 1024 字节缓冲存缩进栈与括号栈，超限走保守退化不越界。
-  - 行首：空行与纯注释行整行跳过，不发 NEWLINE 也不改缩进栈；缩进宽大于栈顶压栈发 INDENT，等于栈顶不发，小于则逐层弹栈发 DEDENT，弹后宽度大于新栈顶也不再压栈（与词法器一致，不照抄 tree-sitter-python 的补压行为）；制表符按 1 计宽，制表符诊断归编译器。
-  - 块携带判定：`(` 后同行跳过空格紧跟 `func`（且不是标识符续字节）为真，其内部布局不抑制；注释由扫描器产出为 extra 节点；未闭合字符串按词法器口径在行尾终止，不崩溃。
-  - 错误恢复按 tree-sitter-python 同型策略处理（含主动补 `DEDENT`），避免编辑中途整树崩坏；覆盖深缩进、未闭合字符串、括号内跨行、块携带括号用例。
+- 外部扫描器（`src/scanner.c`）：维护缩进宽度栈与块携带括号栈，产出 `INDENT`/`DEDENT`/`NEWLINE`，逐条对齐 `packages/syntax/src/_internal/scan.pini`：
+  - 状态与序列化：括号栈每项记「是否块携带」；固定大小 1024 字节缓冲存缩进栈与括号栈，超限走保守退化不越界。
+  - 行首：空行与纯注释行整行跳过；缩进宽大于栈顶压栈发 INDENT，等于不发，小于逐层弹栈发 DEDENT，弹后宽度大于新栈顶也不再压栈；制表符按 1 计宽。
+  - 块携带判定：`(` 后同行跳过空格紧跟 `func`（且不是标识符续字节）为真；未闭合字符串按词法器口径在行尾终止，不崩溃。
+  - 错误恢复按 tree-sitter-python 同型策略处理（含主动补 `DEDENT`），覆盖深缩进、未闭合字符串、括号内跨行、块携带括号用例。
 - 查询分两处：
-  - 语法仓 `queries/`：reference 查询，按官方语法仓惯例平铺 `queries/highlights.scm`（另可带 `tags.scm`），供 tree-sitter CLI 高亮与收录材料使用。
-  - Neovim 插件仓 `queries/pini/`：Neovim 按 runtimepath 的 `queries/pini/` 发现，下列查询放此处，收录后由 nvim-treesitter 的 `runtime/queries/pini/` 按其 capture 规范分发：
-    - `highlights.scm`：关键字、类型名、函数名、字段、枚举项、字符串与插值、数字、`;` 行注释与 `#` 文档注释、运算符与标点，捕获到 Neovim 标准分组（`@keyword`、`@function`、`@type`、`@property`、`@string.interpolation`、`@comment`/`@comment.documentation` 等）。
-    - `folds.scm`：声明块、函数体、控制流块、实现块、枚举块与连续注释。
-    - `indents.scm`：块起止 `@indent.begin` / `@indent.end` / `@indent.dedent`，配合 nvim-treesitter main 提供的 `indentexpr`（核心不提供缩进查询支持，需在插件侧接线）。
-    - `locals.scm`：声明与引用捕获（实验特性，能开则开，失效即退）。
-    - 可选 `textobjects.scm` 与 `injections.scm` 留给后续，不列入首版验收。
-- 漂移判据：语法改动与编译器解析器改动跨仓同轮配对提交（两笔各自引用对方仓名与主题）；语法仓 CI 按固定 rev 拉取 `pini-bootstrap` 与 `pini-swift` 的合法语料跑「无 ERROR 节点」检查，覆盖 `tests/conformance/cases` 的 13 例 `category = legal` 且 `kind = pass`、`pini-swift/examples` 的 70 个顶层示例与自举仓自身 317 个 `.pini` 源文件（自举仓源文件覆盖全部声明形态，为主回归面）。注意  非语法诊断样例（E3/E4 码、`kind = reject` 等）语法可能合法，不作为预期 ERROR 语料；预期 ERROR 只取确实报词法/语法错误的样例，按诊断码或逐例确认后再入检查。高亮查询用 headless Neovim 冒烟覆盖关键字、类型、注释、插值四类捕获。树只作展示层，缩进合法性仍以编译器诊断与测试为准。
+  - 语法仓 `queries/`：reference 查询（`highlights.scm`、可带 `tags.scm`），供 tree-sitter CLI 高亮与收录材料使用。
+  - Neovim 插件仓 `queries/pini/`：`highlights.scm`（关键字、类型名、函数名、字段、枚举项、字符串与插值、数字、两种注释、运算符与标点，捕获到 Neovim 标准分组）、`folds.scm`（声明块、函数体、控制流块、实现块、枚举块与连续注释）、`indents.scm`（`@indent.begin`/`@indent.end`/`@indent.dedent`，配 nvim-treesitter main 的 `indentexpr`）、`locals.scm`（实验特性，能开则开，失效即退）；`textobjects.scm` 与 `injections.scm` 留待后续。
+- 漂移判据：语法改动与编译器解析器改动跨仓同轮配对提交；语法仓 CI 按固定 rev 拉取两仓合法语料做无 ERROR 检查；高亮查询用 headless Neovim 冒烟覆盖关键字、类型、注释、插值四类捕获；树只作展示层，缩进合法性以编译器诊断与测试为准。
 
 ### 4. 接入与分发
 
 - 采用「语法仓独立 + Neovim 插件仓独立」，两仓均不放进 `pini-bootstrap` 目录：
-  - 语法仓 `tree-sitter-pini`：`grammar.js`、`tree-sitter.json`（scope 与 `file-types = ["pini"]`）、`package.json`（固定 `tree-sitter-cli` 0.27.3）、`src/scanner.c`、生成物入库（`src/parser.c`、`src/grammar.json`、`src/node-types.json`、`src/tree_sitter/*.h`）、`queries/` reference 查询、`test/corpus/` 与 CI；`.gitattributes` 把生成物标 `linguist-generated`。bindings 首版不生成，需要时按 `tree-sitter init` 的绑定模板后补。
-  - Neovim 插件仓：`ftdetect/pini.lua`（`vim.filetype.add` 识别 `.pini`）、`ftplugin/pini.lua`（开 treesitter 高亮/折叠/缩进与语义高亮关闭开关）、`lsp/pini_lsp.lua`（返回配置 table，Neovim 按 runtimepath 的 `lsp/<name>.lua` 发现，`vim.lsp.enable('pini_lsp')` 启用）、`queries/pini/*.scm`、`lua/pini/`（Linux 文件监视兜底、切换语义高亮等）。
-  - 生成物策略按语法仓主流：生成物与 `grammar.js` 同提交，固定 CLI 版本与生成平台（容器），跨机器重编号只告警；CI 跑 corpus 测试与固定 rev 语料无 ERROR 检查，不把 `generate` 差异作合并硬门禁。
-  - 分发：parser 可本地编译为 `parser/pini.so`，或按 nvim-treesitter main（Neovim 0.12+、tree-sitter-cli 0.26.1+、不支持懒加载）的收录方式提交后 `:TSInstall pini`；`lsp/pini_lsp.lua` 可后续提交 nvim-lspconfig；本机 CLI 0.27.3 已满足。
+  - 语法仓 `tree-sitter-pini`：`grammar.js`、`tree-sitter.json`、`package.json`（固定 `tree-sitter-cli` 0.27.3）、`src/scanner.c`、生成物入库、`queries/` reference 查询、`test/corpus/` 与 CI；`.gitattributes` 标 `linguist-generated`。
+  - Neovim 插件仓：`ftdetect/pini.lua`、`ftplugin/pini.lua`、`lsp/pini_lsp.lua`、`queries/pini/*.scm`、`lua/pini/`（Linux 监视兜底、语义高亮切换、进度状态栏等）。
+  - 生成物策略：生成物与 `grammar.js` 同提交，固定 CLI 版本与生成平台，跨机器重编号只告警；CI 跑 corpus 测试与固定 rev 语料无 ERROR 检查，不把 `generate` 差异作合并硬门禁。
+  - 分发：parser 可本地编译为 `parser/pini.so`，或按 nvim-treesitter main 收录后 `:TSInstall pini`；`lsp/pini_lsp.lua` 可后续提交 nvim-lspconfig。
 - 不给 Neovim 打补丁、不依赖私有插件；只用 Neovim 0.13+ 内置 treesitter/LSP API，第三方补全与 picker 可选。
-- 性能约束：单文件解析应在毫秒级，折叠/缩进查询不跨全文件重扫；超大文件保持 Neovim 原生机制可禁用高亮；扫描器序列化严格守住缓冲上限，避免越界崩溃。
+- 性能约束：单文件解析毫秒级，折叠/缩进查询不跨全文件重扫；超大文件保持 Neovim 原生机制可禁用高亮；扫描器序列化严格守住缓冲上限。
 
 ## 六、分批实施
 
-| 主题 | 内容 | 验收判据 |
-| --- | --- | --- |
-| 增量构建与并行（剩余，留档跟踪） | 单筛选测试首轮与全仓增量测试的按包检查/发射缓存；LSP 跨包并行装配/诊断/出现表与全局成员环境、类型池分片；常驻内存拆解 | 残余项：单筛选测试首轮 80.74 s（目标 ≤10 s）、全仓增量测试未达 ≤60 s、常驻 1136–1146 MB（目标 ≤500 MB）；已达成项见验收读数件：非等价体编辑 927.6 ms、宿主单文件增量构建 13.38 s |
-| 磁盘缓存（已收口） | `renameFile` 内建跨宿主运行时段/ABI/自举编译器落地；LSP 索引缓存（格式号加编译器源码摘要身份、根键清单、代数目录加原子改名、逐单元文本校验剔除改动单元、符号/定义/引用缓存查询、配置开关与目录、旧代/过期版本/临时文件清理）；安装流程随产物落 `sources.sha256` | 二次启动索引类能力 159.5 ms 首查询、后续 4–5 ms（目标 ≤2 s 达成）；截断清单与残留临时文件弃用重建后自愈；缓存响应与整快照逐字一致；冷索引约 119.85 s、体编辑重建 0.94 s |
-| 验收读数（已收口） | `tools/lsp-acceptance.py` 成对读数脚本与 `--check` 九项硬判据；`tools/lsp-acceptance-gate.sh` 验收门禁；Neovim 冒烟扩到自举仓代表文件与二次缓存命中断言（`tools/lsp-nvim-self-smoke.*`）；`tools/test-gate.sh` 有条件接入 Neovim 夹具全链路；`lsp/README` 配置/后台/缓存/验证说明；插件仓上游配置副本同步与适配说明 | 读数件 `readings/2026-12-17-lsp-acceptance.md` 成对记录并逐项对照（九项硬判据全过，4m32s）；回归门禁接入；未达项（冷索引 30 s、常驻 500 MB、单筛选首轮 10 s、全仓增量 60 s、补全含探针 1.03 s）如实留档 |
-| 自举编译用时优化（已收口，读数留档） | 宿主运行时 slab 分配器、临时 UTF-8 直写与 ASCII 切片字节快路、release 运行时段 `-Ounchecked`；自举编译器 SHA-256、字符串裁剪、形近名桶、作用域/名义类型索引与二元字面量期望传播；取种脚本显式模块缓存清理与产物时间戳对齐 | 读数件 `readings/2026-12-17-selfhost-time-opt.md` 双工具链同任务对照：构建产物级 1.026× 达成（77.0 s / 79.0 s）；`check .` 19.5×（3.494 s / 68.064 s，较 112–126 s 基线下降约 40–46%）、`test-llvm` 单包 173.6×（0.656 s / 113.918 s）未达 1.25×；LSP 工作区索引宿主无同能力；容器 full 档 212 s 全绿、宿主 `swift test` 181/181 |
-| 包段自足（未收） | 语义层以依赖的导出接口摘要为输入做单包独立装配，不再依赖全局成员环境与类型池；先行按包耗时画像与运行时段并行探针已收口（读数见 `readings/2026-12-17-package-segment-profile.md`）；导出接口摘要 `PackageInterface`（符号、成员、声明条目含形参/返回/异步/本型、类型闭包）、单包独立装配入口 `assembleIndependent`、接口签名查询（`declParams`、`returnTypeOf`、`checkMember` 等接 `MemberEnv.interfaceDecls`）与单包全链检查（填表、泛型、体检查、表达式检查）已通，诊断与逐节点类型指纹和整工作区一致；LSP 单包诊断通道 `singlePackageDiagnostics` 已接（符号/类型/遵循/边界/跨包/体与表达式各面按本包过滤，与整工作区通道对拍一致）；两包并行装配原型已做（`lsp` 2.72 s 与 `driver` 2.73 s 串行 5.45 s，并行共享 4.02 s、接口深拷贝 3.94 s，即 1.35–1.38×，指纹与整工作区一致；读数见 `readings/2026-12-17-package-segment-profile.md`），运行时段句柄登记去锁完成后复测 1.76–1.83×；跨包泛型已通（接口模板描述：成员属主、形参名表、Collection 约束、模板签名本地解析；单包泛型函数实例与泛型类型实例替换表，键为 unit 负一与接口条目下标；元数与约束检查接口分支；同包泛型基础修复：名义索引只收无实参条目、实例环境合并全局形参绑定、泛型函数名类型解析留待实例化；读数见 `readings/2026-12-17-package-segment-profile.md`；未覆盖泛型枚举载荷与泛型方法体）；余下泛型边角与包段并行铺开（归入包段并行主题） | 单包独立完成全链检查；诊断与整工作区通道逐条一致 |
-| 分片结构（未收） | 成员环境、类型池、出现表由包段持有，全局只留稳定符号键索引；按包段统计常驻字节；已落：`PackageShard` 由包段持有（自有符号表、类型表与类型池、成员环境、表达式类型与常驻字节估算，装配后按脏包重切、复用段沿用）、`StableSymbolIndex`（全局符号下标对稳定键、所属包与包内下标，存于装配态并供 LSP 稳定键表取用）、`attachShardsTo` 装配后挂载、LSP 包出现切片为唯一出现表（取消扁平全局局部/出现数组与构建输入字段）、画像逐包输出 shardBytes/occurrenceBytes/diagnosticBytes/residentBytes 与 totalResidentBytes（读数见 `readings/2026-12-17-package-segment-profile.md`）；余下语义层全局合并成员环境/类型池/表达式类型仍为兼容视图、泛型实例表未按包段持有 | 诊断与整工作区通道逐条一致；内存可按包段归因；已达成：单包对拍与逐包字节画像测试通过；全局合并视图退役归入按需包段与内存预算 |
-| 包段并行（已收） | 依赖 DAG 逐层并行装配、检查与出现表，按稳定符号键确定性序合并；已落：依赖波次并行、每包独立装配+体检查+出现扫描、确定性合并、失败回退；本轮增设：包内多单元并行检查（32 槽通道、按单元切 2/4 块并发跑体检查与出现扫描、槽内独立 WorkspaceState 缓冲）、键缓存八分片与长度首中尾混合桶、byte→I32 内联转换替换 104 处临时内置调用、出现扫描局部查找字段直读与 OccMarks 就地置位、符号表成员桶索引与绑定排序后二分、表面行排序预转字节、字段转义/反转义无特殊字符快径、拼写解码改分片拼接、表达式检查 calleeMark 查表、单元并行装载（最多 8 块）与内存槽键并行计算、缓存保存摘要只留头行与暂存载荷改名搬运、符号行直读元数据、运行时段数组读写单次取存储（pini-swift 运行时段微调）；读数见 `readings/2026-12-17-package-segment-profile.md` 末节 | 并行与串行诊断逐条一致（LSP 并行三例 + 语料）；冷索引墙钟 47.37 s（本轮起点）→ 29.17–29.25 s（报告 27.71–27.82 s，20 包 350 单元 21533 符号），达到 ≤30 s；峰值 521.5–523.7 MB、结束 488.1–490.4 MB（峰值单列记录，结束 ≤500 MB）；热启动 11.20 s（峰值 397.1 / 结束 364.2 MB，恢复 20/20 包），四轮编辑重建 83.4–112.0 ms、RSS 365.4→366.4 MB；全量 1180/1180、conformance 70/70、test-gate 与格式/注释门禁通过 |
-| 分阶段发布（未收） | 快照按成员面、诊断面、出现面分级就绪并带版本号；补全在成员面即服务，体检查与出现表随后补齐；已落：`WorkspaceState` 增 `memberReadyRevision`/`diagnosticReadyRevision`/`occurrenceReadyRevision`，整快照三面齐平；`background.pini` 增进程级 `PublishSlot`（互斥锁串行）：编辑构建在装配与稳定键完成后若语法健康即先发布成员面快照（新成员面版本、诊断与出现切片沿用上一版），主循环轮询 `serviceStagedPublish` 在任务号与输入代次匹配且成员版本更新时替换工作区，收尾清槽；`background_test` 增「分阶段发布成员面先行」覆盖版本与发布次序；LSP 包 45/45 通过；验收脚本复跑九项硬判据全过：编辑后语义诊断 554.2–576.3 ms、编辑到语义补全 586.2–608.3 ms | 编辑后补全含探针 ≤1 s；编辑后语义诊断 ≤1 s 硬判据不破；成员面先行已开（编辑路径），余下：并行冷构建内同样分阶段、按面版本决定查询回退口径、首跑握手抖动留档 |
-| 按需包段（已收） | 冷索引先做打开文件所在包及依赖闭包，其余成员包按需或渐进补齐；已落：打开文档归包并集、闭包波次内提前发布、闭包快照诊断与全局面补齐、多文档闭包与整快照对拍；本轮收口：按需计划加锁加版本（onDemandPlanAddTarget / onDemandPendingTargets / onDemandPlanVersion / onDemandMarkPublished，扩目标重开未发布并防并发发布丢目标），单路径归包 onDemandPackageOfPath 与 workspaceHasPackage；语义读请求分派钩子 semanticReadMethod → onDemandRequestForUri：已索引单元走快路直接返回、索引在途把闭包外新包加入按需目标并于下一波闭包齐备时重发含新包的快照、未在索引且自动索引开着置起索引请求、关闭自动索引时不触发；与包段落盘/内存预算共用同一条并行构建与格式 3 恢复通道（恢复包参与闭包提前发布、暂存载荷改名入代、收尾清载荷与暂存并归还空闲页）；新增用例「按需请求触发闭包外补齐」 | 打开即用语义能力不依赖全量工作区快照；响应与整快照逐字一致；按需请求触发闭包外单包补齐、版本化发布与索引请求联动成立（LSP 54/54）；包段恢复、缓存复用与内存预算联动经 restore/cache/background 用例与回读验证；读数见 `readings/2026-12-17-package-segment-profile.md` 末节 |
-| 包段落盘（已收） | 磁盘缓存从符号、定义、引用扩展到包段状态、分片、诊断与出现切片，启动校验后直接装配未改包段；已落：格式 3 逐包 `p-<序>.sem/.shd/.aux` 由 `semantics/segment_store.pini` 编解码独立装配态与 `PackageShard`（符号表、类型表与类型池、成员环境、接口声明、表达式类型、泛型实例，派生索引解码重建），`lsp/segment_restore.pini` 写头键校验与诊断/出现切片编解码，`parallelBuildWorkspaceWithCache` 按依赖波次恢复未改包（分片沿用、诊断与出现切片沿用、体/出现扫描不跑）仅对脏包跑 `assembleIndependentBare`，合并按 `reused`/`recomputed` 标记，坏载荷/键不符回落该包现场装配并由 `payloadFreshCount` 重写；`cache_test` 夹具清 `.build/lsp-cache` 隔离用例；读数见 `readings/2026-12-17-package-segment-profile.md` | 未改包免重算成立：自举仓冷索引 73.58 s → 二次进程 26.85 s（`restoredPackages=20`）；恢复快照与冷建诊断、悬停、定义、引用、工作区符号响应与状态摘要逐字一致，损坏载荷自愈与改包只重算本包、接口变更连带依赖方通过；余下：二次启动仍约 27 s（装载 11.6 s + 81 MB 载荷解码/合并/全局诊断），RSS 约 1.6 GB 仍未达 ≤500 MB |
-| 内存预算（已收） | 包段常驻计账与常驻 ≤500 MB 目标；已落：画像真实进程 RSS（`getpid` + `/bin/ps`）与预算/超预算字段、`memoryBudgetMb` 默认 500 MB；本轮根因先行：`pini-swift` 数组连续缓冲 + 位图初始化、空数组字面量免分配、分配器退块与 `pini_memory_relieve`、ABI 符号 159；`pini-bootstrap` 语义装载 astOnly、并行任务共享单元快照、合并前/任务内装配瘦身、载荷暂存落盘与收尾释放，读数见 `readings/2026-12-20-rss-compact-arrays.md` | 自举仓冷索引 2090.5→369.8 MB（峰值 502.8 MB）、47.4 s；热启动 1559.3→376.4 MB、17.2 s；四轮编辑结束 RSS 376.0→377.2 MB；响应对拍、全量 1179 测试、conformance 70/70、test-gate 与宿主 181 测试通过；余下：冷峰值略超 500 MB、名义结构箱与分片内建副本未动 |
-| 自举包缓存（未收） | 自举编译器对齐宿主的包级缓存（源码摘要、依赖接口摘要、编译器身份）与包间/包内并行检查发射；已落：全工作区检查报告缓存（`check-report.cache`，键含编译器摘要戳/计划/标准库/逐包状态键，同源二次检查 1.32 s）、构建身份纳入 `sources.sha256`、自举标签实参屏障修正使 `pini check .` 通过；读数见 `readings/2026-12-17-package-segment-profile.md`；已落：`pini test` 的 LLVM 测试模块发射缓存（`.build/<profile>/emit-cache/<键>.ll`，原子写）：身份取构建摘要戳 `.build/release/sources.sha256` + 选项，键取闭包计划文本 + 闭包源文件与标准库源内容摘要，带构建生成步的计划不缓存，命中直接回发射文本；本轮再落：`instantiateGenerics` 无泛型/类型实例时跳过 `repinGenerics`，无特征默认体时跳过 `scanDefaultCalls` 逐调用查找，冷 `check . --no-stdlib` 43.37→42.22 s（`fillExprTypes` 14.7 s、装载 8.9 s 仍串行）；读数见 `readings/2026-12-17-package-segment-profile.md` | `check .` 与 `test-llvm` 与宿主比值由 19.5×/173.6× 向 ≤1.25× 推进；本仓单筛选 `pini test` 首次 32.28 s、缓存命中 2.59 s（输出逐字节一致），本轮已落：build 同步写自举 `interfaces.toml`/`interface.api.txt`（`interfaceRecordWithShapes` 复用形态表），check 的 `packageInterfaces` 与 `pini interfaces` 复用单份形态表（`pini interfaces` 32.98→14.7 s）；读数：自举仓 `pini check . --no-stdlib` 冷首跑 59.3→45.65 s、同源二次 1.37 s；build 后 `interfaces --graph` 20 包全 clean，首次 check 即落报告缓存；本轮已落：检查的逐单元体检查与表达式检查改按单元快照值传递、最多八任务并行（`check_parallel.pini`，`CheckUnitSnap`/`CheckEnvSnap` 拆 AST 为值数组、任务内重装语法树，失败回落串行）；自举仓冷 `check . --no-stdlib` 45.65→43.37 s（体+表达式检查段 9.2→4.4 s，仍约 12× 宿主）；读数见 `readings/2026-12-17-package-segment-profile.md`；余下：装载 8.9 s、`buildEnv` 4.5 s、`inferWorkspaceDeep` 18.7 s 仍串行；本轮已落：按包推断缓存格式 3（组内条目压缩去重 176985→3493 条，恒等映射整组沿用、变更行原地改号，`fill` 2602→483 ms，`merge` 142 ms，`chain` 173 ms，缓存 4.0→1.1 MB），语义签名换逐包接口摘要链（`packageDeclSurfaceHash` 快键 + `requires` 链 + `FcBaseType` 基池描述按形重定位），改叶子包注释仅 34/228 单元 miss、改 unicode 接口 16 命中/212 失效；冷首跑未重测 |
-| 测试裁剪（未收） | `tools/test.sh` 单筛选只检查与发射目标包闭包，命中包级检查与发射缓存直接运行；已落：`package.closurePlanMany` 与 `driver` 的 `loadEntryTargetedMany`/`frontHalfClosureMany`/`assembleWorkspaceClosureMany` 支持多入口依赖闭包，依赖包去掉测试目标（只留入口包测试）；测试命令在无锚点/目标且带 `--filter` 时按测试声明名扫描候选包（仅解析含 `|test` 的源文件，遇坏文件回落整树），选集与分组按闭包计划走；读数见 `readings/2026-12-17-package-segment-profile.md` | 单筛选测试首轮 ≤10 s（本仓 80.74 → 33.8 s，仍超；余下为闭包内语义装配与降载 27 s、LLVM 发射 4 s）；全仓增量测试 ≤60 s 与缓存命中直接运行留待自举包缓存 |
-| 翻译腿（未收） | 自举 `pini build` 补齐翻译；已落：`build_leg.pini` 工作区翻译通道（按闭包裁模块逐目标发射 `.ll`、可执行链接、`interface.txt`、版本 2 的 `interfaces.host.toml`/`build-state.toml`、按包复用与脏传播、全干净快速路径），`test-gate.sh` 增翻译腿断言；本轮改为分份发射：每目标只出本包定义与引用合成函数、闭包依赖仅出声明，胶水与给定槽/任务体/惰性包装用 `linkonce_odr` 供分份链接，可执行按 requires 闭包库 `.ll` 用 `linkArgsMany` 合链并经 `runProcesses` 并行链接；发射任务经 `IrModuleSnap` 值快照四路分块并行且任务内落盘；build 同步写自举接口缓存（`interfaces.toml` + `interface.api.txt`）；读数见 `readings/2026-12-17-package-segment-profile.md` | 产物路径集/接口快照/宿主台账/可执行行为对照成立（21 份 `.ll` 合 61 MB 对宿主 211 MB、20 份 `interface.txt` 与 `interfaces.host.toml` 逐字节一致、`bin/pini` 与 `bin/pini-lsp` 可运行）；`.ll` 文本属自举后端；墙钟 84.52 s 对宿主 77.03 s（1.097×，达成 ≤1.25×），二次构建 1.36 s；含翻译步计划仍只落计划 |
+| 主题 | 内容 | 终态与验收 | 状态 |
+| --- | --- | --- | --- |
+| 编辑器接入 | 语法仓与插件仓分建，安装体检、语料冒烟、索引交互、Linux 监视兜底、插件 CI、上游收录材料 | 六课题收口；413 合法文件无 ERROR；冒烟 1.6–2.8 s；Neovim 自举仓代表文件冒烟 44 项 | 已收 |
+| 语义层接口 | `PackageSummary`/`PackageInterface` 导出摘要、单包独立装配 `assembleIndependent`、稳定符号键与类型池闭包映射 | driver 与 LSP 双通道诊断逐条一致 | 已收 |
+| 内存缓存 | 分段装配与包段复用、出现/诊断切片、出现目标稳定键、`module-loader` 单元内容槽与记号注释缓存 | 出现表索引 248 → 1.6 s；编辑重建 23.5 → 0.88–0.93 s；双通道一致 | 已收 |
+| 后台索引 | 进程内后台任务、值快照、workDoneProgress 进度、检查点取消、代次丢弃、`partialResultToken`、补全回退 | 主循环不阻塞；冷索引期间悬停毫秒级；命令响应延迟到完成 | 已收 |
+| 磁盘缓存 | `renameFile` 跨仓落地；格式 3 代数目录原子改名、逐单元文本校验、符号/定义/引用与诊断切片查询、配置开关与目录、清理 | 二次启动首查询 120.3–159.3 ms；损坏自愈；响应逐字一致 | 已收 |
+| 验收读数 | `tools/lsp-acceptance.py --check` 九项硬判据、`tools/lsp-acceptance-gate.sh`、Neovim 冒烟与缓存命中断言、`tools/test-gate.sh` 接入 | 九项硬判据全过（门禁 4m32s）；未达项如实留档 | 已收 |
+| 增量构建与并行（历史项） | 声明面复用、单元切片、出现表局部范围、补全分层、宿主包缓存与测试选择、`tools/test.sh` 闭包选择与二进制缓存 | 编辑重建 927.6 ms（首次达成）、AST 等价 0.276 s、宿主单文件增量 11.4–13.38 s、无改动 0.95–1.00 s；余项并入自举包缓存/测试裁剪/内存预算 | 已收（余项转下） |
+| 自举编译用时优化 | 宿主运行时 slab/临时 UTF-8 直写/ASCII 字节快路/`-Ounchecked`；自举 SHA-256、裁剪、哈希桶、二分索引与二元字面量期望传播；取种对齐 | 构建产物级 1.026× 达成；`check .` 19.5×、`test-llvm` 173.6× 未达（读数留档） | 已收（读数留档） |
+| 包段自足 | `PackageInterface` 泛型模板与枚举用例物化、单包全链检查与诊断通道 | 与整工作区诊断逐条一致；未覆盖泛型枚举载荷与泛型方法体 | 已收（边角留档） |
+| 分片结构 | `PackageShard` 持自有符号/类型表与池/成员环境/表达式类型，`StableSymbolIndex`，LSP 出现切片为唯一出现表，逐包字节画像 | 对拍与字节归因通过；全局合并视图为兼容视图未退役、泛型实例表未按包段持有 | 已收（残余留档） |
+| 包段并行 | 依赖波次并行装配与确定性合并、32 槽包内单元并发检查、键缓存八分片、成员桶/二分/直读/预转字节、单元并行装载、暂存载荷改名、`.sum` 只落头行、数组读写单次取存储 | 冷索引 47.37 → 29.17–29.25 s；并行/串行诊断逐条一致；LSP 三例 + 语料对拍 | 已收 |
+| 分阶段发布 | 三面就绪版本、进程级发布槽、编辑路径成员面先行 | 编辑后语义诊断 554–576 ms、编辑到语义补全 586–608 ms、硬判据不破 | 已收（冷通道按面回退口径留档） |
+| 按需包段 | 多文档目标计划加锁加版本、波次内闭包提前发布（补齐边界/跨包/全局诊断）、语义读请求触发闭包外补齐、与包段落盘/内存预算共用通道 | 闭包快照与整快照诊断一致；LSP 54/54 含新增用例 | 已收（波次已过等下一轮检查留档） |
+| 包段落盘 | 格式 3 逐包 `p-<序>.sem/.shd/.aux`、装配键恢复、坏载荷自愈重写、恢复耗时清零 | 恢复 20/20 包；冷 73.58 → 热 11.20 s；响应与状态摘要逐字一致；改体只重算本包、接口改动连带依赖方 | 已收 |
+| 内存预算 | 实测 RSS 口径与预算字段；数组连续缓冲与位图、空数组免分配、分配器直走系统与 `pini_memory_relieve`（ABI 159）；语义模式装载、并行任务共享快照、合并前瘦身、载荷暂存与收尾释放 | 冷结束 488–490 MB（峰值 521–524 MB 单列）、热 364 MB、四轮编辑 +1.0 MB；门禁与宿主 181 测试通过 | 已收（结构箱等残余留档） |
+| 自举包缓存 | 检查报告缓存、按包推断缓存格式 3（可达压缩/恒等沿用/基池描述/接口摘要链）、按单元并行推断与体/表达式检查、分份并行发射、接口缓存 | `fill` 2602 → 483 ms、缓存 4.0 → 1.1 MB、逐包失效对照通过；冷 `check .` 42.22 s、`build` 1.097×；冷首跑差距约 12× 留档 | 部分收口（留档） |
+| 测试裁剪 | 多入口依赖闭包、依赖包去测试目标、`--filter` 候选包扫描、`pini test` 闭包发射缓存 | 单筛选首轮 80.74 → 33.8 s；发射缓存命中 2.59 s（整链 3.8 s）；首轮 ≤10 s 与全仓增量 ≤60 s 未达 | 部分收口（留档） |
+| 翻译腿 | 工作区 build 翻译通道、按包复用与脏传播、分份发射、可执行合链、接口/台账版本 2 | 84.52 s 对 77.03 s（1.097×）；产物路径集/接口/台账/可执行行为对照成立；含翻译步/宏仍只落计划 | 已收（边角留档） |
 
-依赖与优先级：已收口批次为编辑器接入 → 语义层接口 → 内存缓存 → 后台索引 → 磁盘缓存 → 增量构建与并行 → 验收读数 → 自举编译用时优化；未收主题（部分已先行落地，见分批实施各行）为包段自足 → 分片结构 → 包段并行 → 分阶段发布 → 按需包段 → 包段落盘 → 内存预算 → 自举包缓存 → 测试裁剪 → 翻译腿，架构与假设见「用时优化架构补充」。剩余差距（冷索引 ≤30 s、常驻 ≤500 MB、单筛选测试首轮 ≤10 s、全仓增量测试 ≤60 s、编辑后补全含探针口径、跨包并行与全局结构分片、自举同任务 check/test 与宿主差 19.5×/173.6×）由未收主题承接，读数在读数件与目标表留档，不当作已达成。
+依赖与优先级：前序已收批次为编辑器接入 → 语义层接口 → 内存缓存 → 后台索引 → 磁盘缓存 → 增量构建与并行 → 验收读数 → 自举编译用时优化；本次收口的共享底座为包段自足 → 分片结构 → 包段并行 → 分阶段发布 → 按需包段 → 包段落盘 → 内存预算（LSP 侧全部收口），以及自举包缓存 → 测试裁剪 → 翻译腿（部分收口，残余留档）。本次优化至此停止，残余项见第一节第 3 款与第七节结论列。
 
 ## 七、目标读数与核查结论
 
-| 目标读数 | 现状 | 核查结论 |
+| 目标读数 | 终态读数 | 核查结论 |
 | --- | --- | --- |
-| 打开文件到语法诊断推送 ≤100 ms | 31.8–32.1 ms；打开只标脏不触发索引 | 已满足；改动未把语法诊断拉回语义重建路径 |
-| 握手 ≤50 ms；打开即可编辑 | 握手 4.6–6.5 ms；降级悬停 0.2 ms；冷索引期间主循环持续轮询，悬停 12.97 ms、语义记号 20.66 ms（3790 条） | 已满足；索引在进程内后台任务执行，进度 7 帧可见，命令响应延迟到完成 |
-| 自举仓冷启动后台全量索引 ≤30 s | 冷索引 113.4–123.7 s（基线）→ 串行分片 73.86 s → 包段并行 55.2 s → 波次内提前发布 57.4 s → 并行收口 29.17–29.25 s（自举仓画像，报告 27.71–27.82 s，20 包 350 单元 21533 符号）；峰值/常驻 RSS 1136.0 → 1365.8 → 1883.4 → 521.5–523.7 / 488.1–490.4 MB（本轮） | 达成：≤30 s 达标；余量说明：填表 11.1 s、体检查 5.4 s、出现表索引 3.9 s、合并 1.4 s 仍为余下大头（读数见 `readings/2026-12-17-package-segment-profile.md` 末节） |
-| 二次启动（磁盘缓存命中）可用语义 ≤2 s | 新进程未重建、`workspace.ready == false`：`initialize` 6.5 ms、首个 `workspace/symbol` 159.3 ms（含载入与 330 单元文本校验）、重复 47.0 ms、定义 4.9 ms、引用 3.9 ms（8 处）、重建前悬停 0.2 ms 空结果 | 已达成索引类能力（符号、引用、定义，与整快照响应逐字一致）；悬停、补全与类型语义仍需整工作区快照，不在索引缓存覆盖范围内 |
-| 单文件编辑后语义诊断 ≤1 s | 非等价函数体改写重建 927.6 ms（报告 907 ms，语义诊断推送 927.7 ms）；AST 等价编辑 0.276 s；编辑脏期间悬停 16.0 ms 读上一快照、补全 2.1 ms 回退 | 已达成（硬判据）：声明面未变时整包解析切片与符号表沿用，只重算改动单元的体/泛型/出现/诊断切片；验收复跑编辑后语义诊断 554.2–576.3 ms（上限 1000 ms）；冷索引见上行为 57.4 s（原 113.4–123.7 s） |
-| 热请求悬停/定义/补全 ≤50 ms，工作区符号 ≤200 ms | 16.05 / 15.30 / 37.50 ms；工作区符号 50.20 ms；文档符号 3.45 ms（热中位） | 已满足；热查询数据留在内存，磁盘缓存只服务冷启动与二次启动首查询 |
-| 补全分层时延：编辑后语义补全 ≤1 s；索引或脏期间本地与语法级补全 ≤100 ms；不排队等待全量 | 脏期间补全 2.1 ms 回退不排队、悬停 16.0 ms 读上一快照；无快照降级 0.2 ms；编辑重建 927.6 ms 后语义补全 37.5 ms（45 项）；从编辑起算含脏探针与额外悬停到语义补全 1028.8 ms（纯重建+补全约 965 ms） | 分层回退与重建+补全本身达成且不阻塞；验收复跑编辑到语义补全 586.2–608.3 ms（编辑路径已开成员面先行分阶段发布）；含额外探针整体口径接近 1 s 留档 |
-| 增量构建与测试反馈：单文件改动后产物更新 ≤15 s、单筛选测试 ≤10 s、全仓增量测试 ≤60 s（首次全量除外） | 宿主单文件增量 13.38 s、无改动 1.00 s、首次全量并行 78.30 s；`build.sh` 源码未变跳过 0.19 s；单筛选测试首轮 80.74 → 33.8 s（闭包裁剪 + 去依赖测试目标）、发射缓存命中 2.59 s（含 clang 约 3.8 s，输出逐字节一致）；全仓工作区测试上一批首轮 2m46s | 部分达成：产物更新 ≤15 s 与跳过已达标；单筛选测试首轮 33.8 s 仍超 10 s（闭包内语义装配与降载约 27 s）；全仓增量测试未达，留待自举按包缓存/并行 |
-| 常驻内存 ≤500 MB，编辑后不持续上涨 | 冷索引起始 15.2 MB → 峰值/常驻 1136.0 MB；编辑重建前 1136.6 MB → 峰值/常驻 1146.4 MB；写盘 27.01 MB/917 文件 | 达成：紧凑数组与语义装载瘦身后，冷索引结束 369.8 MB（峰值 502.8 MB）、热启动结束 376.4 MB（峰值 409.0 MB）；四轮编辑重建结束 RSS 376.0→377.2 MB（+1.2 MB）。冷峰值 502.8 MB 单列记录，不设硬线（读数见 `readings/2026-12-20-rss-compact-arrays.md`）；并行收口后复核：冷索引结束 488.1–490.4 MB（峰值 521.5–523.7 MB 单列）、热启动结束 364.2 MB（峰值 397.1 MB）、四轮编辑 365.4→366.4 MB（见 `readings/2026-12-17-package-segment-profile.md` 末节） |
-| 自举仓同任务用时 ≤ 宿主仓 1.25×（双工具链同工作区） | 构建产物级 77.032 s / 79.014 s（1.026×）；`check .` 3.494 s / 68.064 s（19.5×）；`test-llvm packages/support` 0.656 s / 113.918 s（173.6×）；LSP 工作区索引宿主无同能力 | 构建产物级达成（两侧翻译均由宿主种子执行）；检查与测试未达，且自举 `build` 只落计划；已落 `pini test` 闭包发射缓存（首次 32.28 s → 命中 2.59 s）；自举冷索引 29.2 s 已达成 ≤30 s 目标；按包缓存与并行检查/发射 |
-| tree-sitter 单文件增量解析毫秒级；合法语料（legal/pass、70 个顶层示例与自举仓 317 个源文件）无 ERROR；无 LSP 时高亮/折叠可用，装 nvim-treesitter 时缩进可用 | 语法仓与插件语料冒烟持续覆盖 413 文件无 ERROR（插件侧 1.6–2.8 s，预算 120 s）；插件 `scripts/smoke.sh` 全项通过（含配置一致性与缓存配置健康检查）；Neovim 自举仓代表文件冒烟 44 项通过 | 已达标；树只作展示层，缩进合法性仍以编译器为准 |
+| 打开文件到语法诊断推送 ≤100 ms | 13.5–32.1 ms；打开只标脏不触发索引 | 达成 |
+| 握手 ≤50 ms；打开即可编辑 | 握手 4.6–6.5 ms；降级响应 0.2 ms；冷索引期间主循环持续轮询 | 达成 |
+| 自举仓冷启动后台全量索引 ≤30 s | 29.17–29.25 s（报告 27.71–27.82 s）；峰值 521.5–523.7 MB、结束 488.1–490.4 MB | 达成（≤30 s、结束 ≤500 MB）；余量见残余 |
+| 二次启动可用语义 ≤2 s | 首查询 120.3–159.3 ms、重复 47 ms、定义 4.9 ms、引用 3.9 ms；格式 3 包段恢复热启动 11.20 s 直接服务悬停/补全/类型 | 达成并扩展至包段恢复 |
+| 单文件编辑后语义诊断 ≤1 s（硬判据） | 927.6 ms 首次达成 → 分阶段发布后 554.2–576.3 ms；AST 等价 276 ms；编辑重建 83–112 ms | 达成 |
+| 热请求悬停/定义/补全 ≤50 ms，工作区符号 ≤200 ms | 0.8 / 0.6 / 10.4 ms（验收），16.05 / 15.30 / 37.50 ms（历史峰值口径）；工作区符号 30.7–50.2 ms | 达成；热查询数据留内存 |
+| 补全分层 ≤1 s，脏期间本地/语法级 ≤100 ms，不排队 | 编辑到语义补全 586.2–608.3 ms；脏期间补全回退 2.1 ms、悬停读上一快照 16.0 ms、无快照降级 0.2 ms | 达成 |
+| 增量构建与测试反馈：产物更新 ≤15 s、单筛选测试 ≤10 s、全仓增量测试 ≤60 s | 宿主单文件增量 11.4–13.38 s、无改动 0.95–1.00 s；单筛选首轮 33.8 s、发射缓存命中 2.59 s；全仓增量未达 | 部分达成留档（单筛选首轮与全仓增量为残余） |
+| 常驻内存 ≤500 MB，编辑后不持续上涨 | 冷结束 488.1–490.4 MB（峰值 521.5–523.7 MB 单列）、热结束 364.2 MB、四轮编辑 365.4 → 366.4 MB（+1.0 MB） | 达成（按实测 RSS 口径）；峰值单列 |
+| 自举仓同任务用时 ≤宿主 1.25× | 构建 1.026×–1.097× 达成；`check .` 42.22 s 对 3.494 s（约 12×，按包推断缓存后冷首跑未重测）、同源二次 1.37 s；`test-llvm` 173.6×；LSP 索引宿主无同能力 | 部分达成留档（检查/测试差距为残余） |
+| tree-sitter 单文件增量解析毫秒级；合法语料无 ERROR；无 LSP 时高亮/折叠可用，装 nvim-treesitter 时缩进可用 | 413 文件持续无 ERROR；插件语料冒烟 1.6–2.8 s；Neovim 自举仓冒烟 44 项通过 | 达成；树只作展示层 |
 
-单文件编辑后语义诊断与补全时延为硬判据，不得以「只保证语法诊断亚秒」交付；增量构建与测试反馈按首次全量除外执行；其余存疑项在对应批次后校准，再决定是否作为封版硬判据。验收读数与方法见 `readings/2026-12-17-lsp-acceptance.md`，读数脚本硬判据九项全过；未达项按上表如实留档，不作已达成处理。
+单文件编辑后语义诊断与补全时延为硬判据，未以「只保证语法诊断亚秒」交付；其余未达项按上表与读数件如实留档，不作已达成处理。验收读数与方法见 `readings/2026-12-17-lsp-acceptance.md`，本轮末次复跑全部通过。
 
 ## 八、风险
 
-| 风险 | 后果 | 处置 |
-| --- | --- | --- |
-| 分段装配与整工作区通道诊断漂移 | 增量重算后的诊断与 `pini check` 不一致 | driver 用例覆盖语义通道诊断逐条一致与真实夹具；LSP 用例覆盖体错误、签名改动、新增声明与单元下标位移后的增量诊断与整工作区通道逐条一致 |
-| 语义核心单次调用过大且不可切 | 取消与进度只能在阶段边界生效；单阶段内仍占满一个工作线程 | 后台索引已改进程内后台任务，主循环不冻结；取消在装载、装配、体检查、出现表包级检查点生效；装配单次调用内部仍不可切，进度按阶段推进；后续按单元步进或子进程索引细化 |
-| 重命名内建跨两仓落地链路 | 内建未完成前磁盘缓存无法启用原子写；顺序倒置会缺符号、遗漏 ABI 登记，半截文件可能被读入 | 已解决：宿主运行时段与 ABI 契约先合入（`32b22179`），再升 `seed/pin.toml` 且自举侧接内建；缓存清单用同目录临时文件加 `renameFile` 替换，代数目录隔离新旧代 |
-| 磁盘索引直读热路径 | 引用、实现类查询回退（gopls 早期实测回退数倍到十余倍） | 热分片保留内存解码结果并设上限；磁盘只服务冷启动与跨会话 |
-| Neovim 内置客户端仍请求语义高亮 full | 每次编辑或打开都发全量语义高亮请求 | 服务端保持语法层直出；以 tree-sitter 为主时编辑器侧关闭语义高亮能力；不依赖客户端只发 range |
-| Linux 不禁用文件监视却未声明动态登记 | 外部改动不触发索引失效 | 插件已按根递归监视并合并补发事件；已在 Linux 原生容器实测自动起监视、子目录、多根路由、停止清理与失败降级 |
-| Linux 大仓监视句柄耗尽或事件洪泛 | 外部改动漏报或编辑器卡顿 | 监视跳过 `.git`、`.build`、`node_modules` 等目录，事件按 100ms 合并；启动失败在健康检查与日志提示，必要时降级为手动重建 |
-| 显式索引仍长时间阻塞服务端 | 用户手动重建期间语义请求排队，进度不可见 | 已解决阻塞与进度：后台任务执行、主循环持续轮询、`$/progress` 可见、忙回执防重入、取消在检查点生效；长耗时本身留给增量修复与磁盘缓存 |
-| 增量构建与测试脚本过慢 | 单筛选测试每次 2m14–3m05、构建每次 2m05–2m22，调试与门禁循环被拖长，容易跳过验证或让用户等待分钟级反馈 | 按「增量构建与并行」落地包/单元级缓存、选择先裁剪发射、独立包并行发射编译链接；单测与产物增量反馈写入验收判据，首次全量除外不豁免；门禁与种子重登口径不放宽 |
-| 补全依赖全量索引或脏期间为空 | 编辑后补全无结果或等待分钟级显式索引，用户侧不可用 | 已落地回退：脏期间补全读上一份已发布快照，未就绪时从文档记号与中英关键字返回（≤100 ms），不排队等待全量；语义刷新时延仍由增量修复决定 |
-| nvim-treesitter 上游查询 capture 规范与插件查询不同 | 收录后高亮/折叠回退或漂移 | 插件 `queries/pini/` 为单一维护源；上游收录时按上游规范适配并固定 parser revision；语法仓 `queries/` 仅作 reference，不整份照搬 |
-| 缓存失效键设计不全 | 诊断与 `pini check` 漂移 | 内存包键覆盖包源摘要、标准库摘要、依赖接口摘要与格式号，声明级失效键随包摘要输出；磁盘缓存另需覆盖编译器身份（现有 `piniVersion()` 为常量版本号，按源码摘要取版本须先落生成期注入或强制升版本机制）；校验失败即重算；同一语料双通道比对 |
-| tree-sitter 语法与编译器解析器漂移 | 编辑器高亮/折叠与真实语法不一致 | 合法语料按 legal/pass、70 个顶层示例与自举仓 317 个源文件做无 ERROR 门禁（语法仓 CI 固定 rev 拉取两仓语料）；非语法诊断样例不作预期 ERROR 判据；语法与解析器跨仓同轮配对更新；树只作展示层，缩进合法性仍以编译器为准 |
-| tree-sitter 缩进扫描器边界错误与序列化越界 | 错误恢复时整树或折叠错位，深缩进加未闭合字符串可能越界崩溃 | 参考 tree-sitter-python 扫描器与测试并逐条对齐 `packages/syntax/src/_internal/scan.pini`；状态含缩进宽度栈与块携带括号栈；缩进栈增量编码并守 1024 字节缓冲上限；覆盖注释、空行、括号内换行、块携带括号、不匹配反缩进、未闭合字符串、深缩进用例 |
-| 语法仓生成物过期或跨机器重编号 | 消费端拿到旧 `parser.c`，或 generate 比对出现大量噪声差异 | 生成物与 `grammar.js` 同提交；固定 `tree-sitter-cli` 0.27.3 与生成平台（容器）；generate 差异比对只在固定容器跑且重编号只告警 |
-| 缓存占盘与旧快照内存 | 磁盘膨胀或内存回升 | 内存槽容量上限 1024 按最近使用淘汰，快照刷新清可弃字段并读数监控峰值与常驻；磁盘缓存按版本目录与大小上限清理 |
-| 目标读数超出当前架构能力 | 30 s 冷索引、1 s 语义补全含探针口径、500 MB 常驻未达成，被误当硬失败 | 已按「目标读数与核查结论」验收留档：编辑器接入、单文件语义诊断 ≤1 s、二次启动缓存命中与热请求均达成；冷索引 57.4 s（原 113.4–123.7 s）、常驻 1947.8 MB（目标 ≤500 MB）、单筛选测试首轮 33.8 s（缓存命中 2.59 s）、全仓增量测试等作为残余项跟踪，由后续包段落盘、内存预算与按包缓存/并行推进 |
-| 自举编译同任务用时与宿主差距 | 自举 `check .` 19.5×、`test-llvm` 单包 173.6×、自举 `build` 仅落计划，1.25× 目标被误判为达标 | 读数件分任务列明：仅构建产物级 1.026× 达成且两侧均由宿主种子翻译；检查、测试未达，LSP 工作区索引宿主无同能力；不把命令同名当同任务；已落 `pini test` LLVM 闭包发射缓存（首次 32.28 s → 命中 2.59 s），后续按自举架构级按包缓存与并行检查/发射推进 |
-| 依赖 Neovim 新版本特性与工具链版本 | 旧客户端体验退化；CLI 过旧装不上语法 | 新仓以最新环境为基线：只依赖 Neovim 0.13+ 正式特性，不保留 0.11/0.12 兼容分支；文档写明固定 tree-sitter-cli 0.27.3（nvim-treesitter main 要求 0.26.1+），自编解析器不受限 |
-| 运行时段容器句柄登记全局锁 | 并行装配仅 1.35–1.38×、分配路径并行无收益，包段并行铺开收益受限 | 已句柄登记去锁（删表与锁、清理入口保留幂等占位）；两包并行复测 1.76–1.83×；分配微探针仍无并行收益，铺开多任务前再评估 |
-| 并行包段共享可变状态与内存峰值 | 并发装配随机段错误/陷阱（键缓存共享写、数组 COW 无互斥）或深层递归耗尽线程栈；并行重装载与合并副本推高常驻 | 已修：`KeyCache` 用互斥锁串行（算键在锁外）、`=>` 任务线程栈抬到 8 MiB；并行冷索引峰值 RSS 2291 → 1883 MB（原 1365.8 MB）；按需波次内提前发布 1947.8 MB（并发双跑 2673.3 MB、串行两阶段 2251.8 MB 方案已弃）；任务不切分片、合并后统一切分片并逐波释放任务单元表，重复词法语法与合并副本仍留待内存预算与免重解析优化 |
+| 风险 | 处置 |
+| --- | --- |
+| 分段装配、并行通道、包段恢复与整工作区通道诊断漂移 | driver 用例覆盖双通道逐条一致；LSP 并行/恢复/缓存/单包用例覆盖改体、改签名、新增声明、下标位移与恢复快照响应逐字对拍；并行与串行诊断一致为门禁 |
+| 语义核心单次调用不可切，取消与进度只能到阶段/包边界 | 后台任务在装载、装配、体检查、出现表包级检查点取消，进度按阶段推进；并行由包段波次与包内单元切片承担；单包 `fillExprTypes` 共享类型池仍串行 |
+| 磁盘缓存失效键/身份不全或旧载荷被误信 | 装配键含编译器戳、标准库摘要、本包源摘要与直接依赖接口链；缓存身份含源码摘要戳；载荷逐项校验（头键、源摘要、接口摘要、单元摘要、反序列化），任一失败回落现场装配并重写；接口摘要链改动连带依赖方失效 |
+| 磁盘索引直读热路径导致查询回退 | 热分片保留内存解码结果并设容量上限，磁盘只服务冷启动与二次启动 |
+| Neovim 内置客户端仍请求语义高亮 full | 服务端保持语法层直出；编辑器侧按缓冲区能力过滤默认关闭；不依赖客户端只发 range |
+| Linux 文件监视缺失或洪泛 | 插件仓递归监视并 100ms 合并补发，跳过 `.git`/`.build`/`node_modules`；容器实测覆盖新建/删除/子目录/多根/失败降级；失败进健康检查 |
+| 补全依赖全量索引或脏期间为空 | 脏期间读上一快照或回退文档记号与关键字（≤100 ms），不排队；编辑路径成员面先行发布 |
+| 缓存占盘与旧快照内存 | 单元槽容量 1024 按最近使用淘汰；代数目录切换后清理旧代/过期版本/临时文件；结束与峰值 RSS 持续读数，预算按实测口径 |
+| 并行包段共享可变状态、线程栈与内存峰值 | 键缓存八分片互斥（锁外算键）、`=>` 任务栈 8 MiB、合并前瘦身与载荷暂存改名/收尾释放；并行诊断对拍为门禁；冷峰值 521–524 MB 单列记录 |
+| 目标读数超出当前架构能力，被误当硬失败 | 冷索引 ≤30 s、结束 ≤500 MB、编辑后语义诊断/补全 ≤1 s 已达成；自举检查/测试差距、单筛选首轮、冷峰值等残余如实留档，由后续按包检查缓存与结构拆解承接 |
+| tree-sitter 语法/扫描器与编译器漂移、序列化越界 | 跨仓同轮配对；413 文件无 ERROR 门禁；扫描器逐条对齐 `scan.pini`，缩进栈增量编码并守 1024 字节缓冲，覆盖深缩进/未闭合字符串/块携带括号/错误恢复用例；树只作展示层 |
+| 自举同任务口径混淆 | 双工具链同任务指同一干净工作区跑同一命令；构建另计产物级；不把自举只落计划的 build 当同任务；读数件分任务列明 |
+| 依赖 Neovim 新版本与工具链版本 | 以 Neovim 0.13.0 为基线，不保留 0.12 兼容分支；固定 tree-sitter-cli 0.27.3，自编解析器不受限 |
 
 ## 九、已确认决策
 
-- 语义层接口：`packages/semantics` 提供包级导出摘要、分段装配入口与稳定身份/池映射，检查口径与整工作区通道逐条一致；内存缓存与磁盘缓存基于该接口实现，不改检查规则。
-- 内存缓存：分段装配按包源摘要、标准库摘要与依赖接口摘要复用包段；`PackageSummary` 带声明级失效键；`module-loader` 单元缓存扩展记号与旁路注释并加进程内内容键文件槽；LSP 按包复用出现表与诊断切片，出现目标改用稳定符号键；出现表扫描按单元局部范围与一次性声明位标记收窄；与整工作区通道诊断逐条一致。
-- 磁盘缓存目录：默认工作区 `.build/lsp-cache/`（随构建目录忽略），保留配置项切换目录与关闭。
-- 缓存原子写：新增重命名内建并跨仓升级种子；先落宿主运行时段与 ABI 契约、合并取哈希，再升 `seed/pin.toml` 且自举侧接内建；磁盘缓存写入用同目录临时文件加改名替换（已落地）。
-- 磁盘缓存身份与保存时机：身份取格式号、编译器版本与构建/安装落盘的源码摘要；缓存按根键与代数目录隔离，清单原子改名切换，旧代/过期版本/临时文件在保存后清理；小改增量不重写磁盘缓存，改包在下次启动校验时剔除并由索引补齐，冷构建或大比例重算才重写代数。
-- 语法仓落位：按主流独立成 `tree-sitter-pini` 仓（grammar、扫描器、生成物、corpus、reference 查询），不在 `pini-bootstrap` 建语法目录；与编译器解析器改动跨仓同轮配对。
-- 生成物策略：按语法仓主流，`src/parser.c`、`src/grammar.json`、`src/node-types.json`、`src/tree_sitter/*.h` 与手写 `src/scanner.c` 入库，`.gitattributes` 标 `linguist-generated`；生成物由固定平台与固定 `tree-sitter-cli` 0.27.3 产出。
-- Neovim 插件仓形态：按 Neovim 生态主流，Neovim 适配独立成插件仓（ftdetect、ftplugin、`lsp/pini_lsp.lua`、`queries/pini/`、`lua/pini/`），不放进 `pini-bootstrap`；另备 nvim-treesitter 与 nvim-lspconfig 的收录材料。
-- 编辑器接入：语料冒烟采用全量遍历（413 个合法文件，预算 120 s）并入插件 CI；新仓以最新环境为基线：最低支持 Neovim 0.13.0，CI 只跑 0.13.0，不保留 0.12 兼容分支与能力表回退；README 仅把 blink.cmp 列为可选推荐（不作依赖），textobjects 与 injections 留待上游收录后再议；语法诊断、握手、降级响应、热请求、补全分层时延与 tree-sitter 项作编辑器接入硬判据，单文件编辑后语义诊断与补全 ≤1 s 列为后续批次硬判据，冷索引 30 s、二次启动 2 s、常驻 500 MB 留待对应批次校准。
-- 增量构建与并行：首次全量构建可保持现状，增量编译与测试必须走包/单元级缓存、测试选择先裁剪发射与独立包并行发射编译链接，禁止单文件改动或单筛选测试重发全仓；LSP 刷新按包并行并在确定性序合并，文件槽按路径元数据与内容键跳过未改文件读盘重摘要，改动包内未改单元按单元切片与声明级失效键复用；并行与串行诊断逐条一致。
-- 后台索引：采用进程内后台任务（运行时段任务线程），输入经值快照传递（单元语法树拆五池、成员环境/泛型实例/装配状态逐层快照），旧快照只读、新快照完成后发布；进度经 workDoneProgress 创建与 `$/progress` 上报，取消走任务取消位与检查点；`pini.rebuildIndex` 响应延迟到完成保持插件/画像协议；在途编辑按脏计数代次舍弃过期结果；拉取诊断支持 `partialResultToken`；未扩子进程 ABI。
-- 验收读数：`tools/lsp-acceptance.py --check` 作为成对读数与硬判据入口，`tools/lsp-acceptance-gate.sh` 串起读数、Neovim 夹具全链路与自举仓代表文件冷/缓存两阶段冒烟；`tools/test-gate.sh` 在有 nvim 时接入夹具全链路回归；读数写入 `readings/2026-12-17-lsp-acceptance.md`，未达项在目标表与读数件留档，不记为已达成；插件仓保持 `lsp/pini_lsp.lua` 与上游配置副本逐字一致并同步适配说明。
-- 自举编译用时优化与验收口径：双工具链同任务指同一干净工作区上 `pini-swift` `pini` 与 `pini-bootstrap` `pini` 跑同一命令；构建产物级对照另计，不把自举只落计划的 `build` 当同任务；本轮结论为构建产物级 1.026× 达成，检查 19.5× 与测试 173.6× 未达，LSP 工作区索引宿主无同能力，读数写入 `readings/2026-12-17-selfhost-time-opt.md` 并如实留档；后续要逼近 1.25× 须补自举包级缓存与并行装配，而非单点热点。
-- 用时优化架构：剩余用时与内存目标按共享底座补充实施（包段自足、分片结构、包段并行、分阶段发布、按需包段、包段落盘、内存预算、自举包缓存、测试裁剪、翻译腿），语义层包段能力一次建设、LSP 与自举编译器共用；不选只扩磁盘缓存、不动语义层的路线（全量冷索引工作量不变，内存与自举检查/测试均不动）；实施顺序与验收见「用时优化架构补充」与「分批实施」。
-- 称呼约定：本计划内可枚举项统一用主题词，不用代号。缓存分层称文件缓存、包缓存、工作区索引；实施主题称编辑器接入、语义层接口、内存缓存、增量构建与并行、磁盘缓存、后台索引、验收读数；后台路线称进程内后台任务、单元步进、子进程索引；子进程实现路线称非阻塞 ABI、完成标记协议；语法与编辑器落位称语法仓（`tree-sitter-pini`）与 Neovim 插件仓。
-- 句柄登记去锁：运行时段容器句柄不再走全局登记表与锁，`_piniRegister` 只交出 `passRetained` 持有、`_piniReleaseShare` 归零直接释放；`pini_runtime_cleanup` 保留导出为幂等占位；不改导出 ABI；种子 rev 在分支合并发布时更新；两包并行复测 1.76–1.83×（读数见 `readings/2026-12-17-package-segment-profile.md`），分配路径残余争用留待铺开多任务并行前评估。
-- 跨包泛型：接口声明条目承载泛型模板描述（owner、形参名表、Collection 约束名与约束形参下标、按本地绑定解析的模板签名）；模板成员实例替换表以 unit 负一与接口条目下标为键，成员与签名查询优先读覆盖表；泛型函数名在类型解析留空、由实例化写回返回类型；名义索引只收无实参名义条目；实例环境合并全局形参绑定与实例实参绑定；泛型枚举载荷与泛型方法体不在本轮覆盖。
-- 分片结构：包段以 `PackageShard` 持有自有符号表、类型表与类型池、成员环境与表达式类型，装配后按脏包名单重切、复用段沿用；全局只留 `StableSymbolIndex` 稳定符号键索引（全局符号下标对稳定键、所属包与包内下标）；LSP 出现表只由包出现切片持有并取消扁平全局数组；画像逐包给出分片、出现、诊断字节与合计，作为后续按需包段与内存预算的计账口径；语义层全局合并成员环境与类型池暂留作兼容视图，退役归入后续主题。
-- 分阶段发布：`WorkspaceState` 三面就绪版本（成员/诊断/出现）与进程级 `PublishSlot` 发布槽（互斥锁串行，主循环先物化、任务线程只写槽）；编辑构建在装配与稳定键完成后语法健康即先发布成员面快照（诊断与出现切片沿用上一版并记旧版本），主循环 `serviceStagedPublish` 按任务号/代次/成员版本接管，整快照收尾三面齐平；冷构建并行通道的分阶段与按面版本查询回退口径留待后续。
-- 按需包段：不并发双跑也不串行两阶段，发起单遍全量并行构建；`OnDemandPlan` 携带全部打开文档的目标包表/任务号/代次/修订/根路径，每波结果落定后 `publishEarlyClosure` 检查目标包并集闭包齐备即按子集合并、回写出现与诊断切片、构稳定键并经 `publishJobState` 写发布槽，主循环先接管闭包快照、全量完成再替换；闭包快照按闭包单元补齐边界/跨包诊断与 `globalDiagnostics`，全局诊断键按子集段表计算；闭包外按需补齐留待后续。
-- 自举包缓存与测试裁剪：`pini test` 增 LLVM 测试模块发射缓存（身份取编译器版本 + 构建摘要戳 + 选项，键取闭包计划文本 + 闭包与标准库源摘要，落 `.build/<profile>/emit-cache/` 原子写，生成步计划与 eval/list 不缓存）；`package.closurePlanMany`/`closurePlanAllTests` 支持多入口依赖闭包，测试裁剪对依赖包去测试目标，`--filter` 无锚点时按测试声明名扫描候选包走并集闭包，遇坏文件回落整树。
-- 包段并行：冷启动多包按依赖 DAG 逐层并行装配（`packages/semantics/src/api/merge.pini` 的 `mergeIndependentAssemblies` 确定性合并，`lsp/src/_internal/semantic/parallel.pini` 的 `parallelBuildWorkspace` 派发波次并回写诊断/出现切片，失败或取消回退串行）；任务只收数组与标量参数并在任务内按路径文本重装载本包单元（大结构体/引用类型跨任务传值被类型检查拒绝）；任务走 `assembleIndependentBare` 不切分片，合并后按全局状态重切分片并逐波释放任务单元表与装配态；并发前置修复：进程级键缓存 `KeyCache` 用运行时段互斥锁串行（键计算在锁外、语义包内声明 `pini_mutex_new/lock/unlock` 外部符号），`=>` 任务线程栈抬到 8 MiB 与主线程对齐（深层类型解析在默认线程栈溢出）；并行与串行诊断/稳定键/表达式类型/出现切片逐条对拍为门禁，LSP 冷索引 54.4 s、峰值 RSS 2291 MB 留档，后续叠加按需波次内发布后 57.4 s / 1947.8 MB。
+- 语义层接口：`packages/semantics` 提供包级导出摘要、分段装配入口与稳定身份/池映射，检查口径与整工作区通道逐条一致；内存缓存、磁盘缓存与自举按包推断缓存均基于该接口，不改检查规则。
+- 包段序列化落点：落在 `packages/semantics`（`segment_store.pini`），覆盖独立装配态与分片的文本编解码，派生索引解码后按单元重建；恢复、暂存与代目录切换留在 `lsp`。
+- 内存缓存：分段装配按包源摘要、标准库摘要与依赖接口摘要复用包段；`PackageSummary` 带声明级失效键；单元缓存含记号与旁路注释并加进程内内容键槽；LSP 按包复用出现表与诊断切片，出现目标用稳定符号键。
+- 磁盘缓存目录、身份与保存时机：默认 `<工作区根>/.build/lsp-cache/`，可配置开关与目录；身份取格式号、编译器版本与源码摘要；按根键与代数目录隔离、清单原子改名、清理旧代；小改增量不重写，冷构建或大比例重算才重写代数。
+- 缓存原子写：新增 `renameFile` 内建并跨仓升级种子（宿主时、ABI、自举落地），缓存写入用同目录临时文件加改名替换；格式 3 的载荷先暂存再改名入代。
+- 按需包段与包段并行收口：按需走单遍全量并行构建 + 波次内闭包提前发布（不并发双跑、不串行两阶段）；读请求让在途计划加目标（加锁加版本）；并行经依赖波次与包内 32 槽单元并发检查，键缓存分片互斥，任务走值快照，诊断一致为门禁。
+- RSS 验收口径：结束 RSS ≤500 MB、连续编辑不增长（≤5% 或 20 MB）、峰值单列记录；逻辑估算 `totalResidentBytes` 不作 RSS 判据，以 `/bin/ps` 实测为预算口径；紧凑数组、空数组免分配、分配器退块与 `pini_memory_relieve`（ABI 159）为落地手段。
+- 按包推断缓存与接口摘要链：按包推断缓存格式 3（组内条目可达压缩、恒等映射沿用、变更行原地改号、基池按形重定位）；语义签名换逐包接口摘要链（声明面快键沿 `requires` 链合成），不再哈希全工作区表。
+- 语法仓与插件仓落位：语法仓独立为 `tree-sitter-pini`（grammar、扫描器、生成物、corpus、reference 查询），Neovim 适配独立为 `pini.nvim`（ftdetect、ftplugin、`lsp/pini_lsp.lua`、`queries/pini/`、`lua/pini/`、上游收录材料），不放进 `pini-bootstrap`；生成物与 `grammar.js` 同提交，固定平台与 tree-sitter-cli 0.27.3；语法与解析器改动跨仓同轮配对。
+- 编辑器接入：语料冒烟全量遍历 413 合法文件并入插件 CI；最低支持 Neovim 0.13.0、CI 只跑 0.13.0；blink.cmp 仅可选推荐，textobjects 与 injections 留待上游收录；语法诊断、握手、降级响应、热请求、补全分层与 tree-sitter 项为编辑器接入硬判据，单文件编辑后语义诊断与补全 ≤1 s 为硬判据。
+- 后台索引：采用进程内后台任务（值快照、旧快照只读、新快照发布）；进度 workDoneProgress 与 `$/progress`，取消走取消位与检查点；`pini.rebuildIndex` 响应延迟到完成保持插件/画像协议；在途编辑按代次舍弃过期结果；拉取诊断支持 `partialResultToken`；不扩子进程 ABI。
+- 增量构建与并行：首次全量可保持现状，增量编译与测试走包/单元缓存、测试选择裁剪发射与并行发射链接，禁止单文件改动或单筛选测试重发全仓；LSP 刷新按包并行并在确定性序合并，并行与串行诊断逐条一致。
+- 验收读数：`tools/lsp-acceptance.py --check` 为成对读数与硬判据入口，门禁脚本串起读数、Neovim 夹具全链路与自举仓冷/缓存冒烟；未达项在目标表与读数件留档不记达成；插件配置与上游副本逐字一致。
+- 自举编译用时优化与验收口径：双工具链同任务指同一干净工作区跑同一命令，构建另计产物级；构建产物级 1.026×–1.097× 达成，检查/测试差距与冷首跑未重测如实留档；逼近 1.25× 须补自举包级缓存与并行装配。
+- 架构路线与称呼：剩余用时与内存目标按共享底座推进（包段自足、分片结构、包段并行、分阶段发布、按需包段、包段落盘、内存预算、自举包缓存、测试裁剪、翻译腿），语义层包段能力一次建设、LSP 与自举编译器共用；不选只扩磁盘缓存、不动语义层的路线。可枚举项统一用主题词，不用代号。
+- 分片结构、分阶段发布、跨包泛型、句柄去锁：包段以 `PackageShard` 持自有表并逐包画像，全局只留稳定键索引，合并视图暂留；发布槽主循环先物化、任务线程只写槽；接口声明条目承载泛型模板与枚举用例载荷；运行时段容器句柄登记去锁后并行加速 1.76–1.83×。
 
 ## 十、用时优化架构补充
 
-剩余用时与内存目标的共同结构根因有三：语义层是全局单线程的整工作区快照（冷索引 113.4–123.7 s、常驻 1136–1146 MB 的根源），自举编译器缺包级缓存与并行（`check .` 19.5×、`test-llvm` 173.6× 的根源），快照只有单一发布点（编辑后补全含探针 1028.8 ms 的根源）。补充架构按「共享底座」推进：语义层的包段能力做一次，LSP 与自举编译器共用；不走只扩磁盘缓存、不动语义层的路线——全量冷索引工作量不变，内存与自举检查/测试均不动，天花板不足。
-
-### 1. 架构补充
-
-- 包段自足：以依赖的导出接口摘要为输入，单包独立完成类型解析、填表、泛型实例、体检查、诊断与出现，不再依赖全局成员环境与类型池。
-- 包段并行：按依赖 DAG 逐层并行装配、检查与出现表，按稳定符号键确定性序合并；并行与串行诊断逐条一致为门禁。
-- 分片结构：成员环境、类型池、出现表由包段持有，全局只留稳定符号键索引；按包段统计常驻字节。
-- 分阶段发布：快照按成员面、诊断面、出现面分级就绪并带版本号；补全在成员面（填表与泛型实例完成）即服务，体检查与出现表随后补齐。
-- 按需包段：冷索引先做打开文件所在包及其依赖闭包，其余成员包按需或渐进补齐，打开即用的语义能力不依赖全量快照。
-- 包段落盘：磁盘缓存从「符号、定义、引用」扩展到包段摘要与切片（类型、成员、出现、诊断分片），启动校验后直接装配未改包段。
-- 内存预算：包段常驻计账与最近使用淘汰，上限按常驻 ≤500 MB 目标设定。
-- 自举包缓存：自举编译器向宿主对齐包级缓存（源码摘要、依赖接口摘要、编译器身份）与包间/包内并行检查发射。
-- 测试裁剪：`tools/test.sh` 单筛选只检查与发射目标包闭包，命中包级检查与发射缓存直接运行，不再整闭包装配降载发射。
-- 翻译腿：自举 `pini build` 补齐翻译，才与宿主构成同任务对照。
-
-依赖顺序：包段自足 → 分片结构 → 包段并行 → 分阶段发布 → 按需包段 → 包段落盘 → 内存预算 → 自举包缓存 → 测试裁剪 → 翻译腿；各主题验收判据见「分批实施」对应行。
-
-### 2. 先行读数与约束
-
-- 并行能力：原生编译产物上纯算术两任务 57 → 26 ms（约 2.2×），多任务真并行；共享同一只读数组的并发读 272 → 1166 ms（4.3× 退化），包段并行前须确认共享语义结构的读取争用（免引用计数或按段分片拷贝）；解释执行通道 CPU 负载不并行，以原生编译产物为准。
-- 按包画像：自举仓 330 单元、19746 符号，六阶段合计 60.3 s；最大单包 semantics 14.7 s，其后 backend_llvm 8.9 s、lsp 8.3 s、driver 6.1 s、syntax 6.0 s、ir 5.4 s、backend_eval 4.2 s；词法语法 11.6 s 与解析全局部分约 3.1 s 尚未按包拆。六阶段按包满并行时冷索引下界约 31 s，贴近 30 s 目标；继续推进需再拆词法语法与大包单元级并行。
-- 两包并行装配原型与去锁复测：自举仓当前 20 包 218 单元；`lsp` 与 `driver` 独立装配串行 5.45 s，并行共享 4.02 s（1.35×）、私有副本 3.94 s（1.38×），并行下每任务慢约 45%；根因是运行时段容器句柄登记的全局锁（`_liveHandles` 全局表与 `_liveHandlesLock`，每次创建与销毁过锁）。句柄登记去锁后复测：串行 5.09 s、并行共享 2.90 s（1.76×）、私有副本 2.78 s（1.83×），每任务放慢 11–13%，指纹与整工作区一致；分配微探针仍无并行收益（串行 4.08 s 对并行 4.72 s），残余指向系统分配器或内存带宽，铺开多任务前再评估。读数见 `readings/2026-12-17-package-segment-profile.md`。
-- 读数件：`readings/2026-12-17-package-segment-profile.md`。
-
+- 共享底座主题均已收口或留档：语义层包段能力（接口摘要、独立装配、分片、序列化、并行合并）一次建设，LSP 与自举编译器共用；LSP 侧包段自足、分片、并行、分阶段发布、按需、落盘、内存预算全部收口；自举侧包缓存、测试裁剪部分收口，翻译腿收口。
+- 关键约束（读数见 `readings/`）：运行时段原生编译纯算术两任务 57 → 26 ms（约 2.2×），共享只读数组并发读退化 4.3×，并行前须句柄去锁与按段持有；解释执行通道 CPU 不并行，以原生编译产物为准；按包画像六阶段满并行下界约 31 s，贴近 30 s 目标；本轮以波次并行、包内单元并发与缓存/恢复越过下界。
+- 读数件：`readings/2026-12-17-package-segment-profile.md`（历次落地结构与读数）、`readings/2026-12-20-rss-compact-arrays.md`（RSS 口径与紧凑数组）、`readings/2026-12-17-lsp-acceptance.md`（验收读数）。
