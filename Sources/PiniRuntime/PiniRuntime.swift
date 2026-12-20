@@ -68,19 +68,25 @@ import PiniRuntimeC
 /// 无需 IR 侧按类型分派 retain/split，也免去查三张 live 表的 O(n) 判型。
 private class _PiniBox {
     /// 持有此句柄的「变量槽」数目（显式 share count）。创建时为 1；别名点递增，分裂或销毁递减。
-    /// 计数住独立裸内存：类属性没有稳定地址，原子族要一个能长期传的指针。
-    /// 本属性只读，一切写走 `_piniShareAdd` / `_piniShareCas`，故裸自增编不过。
-    let sharesCell: UnsafeMutablePointer<Int64> = {
-        let cell = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
-        cell.initialize(to: 1)
-        return cell
-    }()
+    /// 计数内联在对象槽里，用 `withUnsafeMutablePointer` 取地址后走同一组原子原语。
+    var sharesValue: Int64 = 1
 
     /// 当前份额，只读。独占断言与诊断取这里。
-    var shares: Int { Int(_piniShareLoad(sharesCell)) }
+    var shares: Int { Int(shareLoad()) }
 
-    deinit {
-        sharesCell.deallocate()
+    /// 原子读份额。
+    @inline(__always) func shareLoad() -> Int64 {
+        withUnsafeMutablePointer(to: &sharesValue) { _piniShareLoad($0) }
+    }
+
+    /// 原子加份额，返回加后的值。
+    @inline(__always) func shareAdd(_ delta: Int64) -> Int64 {
+        withUnsafeMutablePointer(to: &sharesValue) { _piniShareAdd($0, delta) }
+    }
+
+    /// 份额比较交换：判独占与转移份额须合成一次。
+    @inline(__always) func shareCas(_ expected: Int64, _ desired: Int64) -> Bool {
+        withUnsafeMutablePointer(to: &sharesValue) { _piniShareCas($0, expected, desired) }
     }
 
     /// 深拷自身用于 COW 分裂：新 box `shares == 1`，且对每个 `tag == .handle` 的
@@ -99,7 +105,7 @@ private func _piniRegister(_ box: _PiniBox) -> UnsafeMutableRawPointer {
 private func _piniReleaseShare(_ h: UnsafeMutableRawPointer?) {
     guard let h else { return }
     let box = Unmanaged<_PiniBox>.fromOpaque(h).takeUnretainedValue()
-    guard _piniShareAdd(box.sharesCell, -1) <= 0 else { return }
+    guard box.shareAdd(-1) <= 0 else { return }
     Unmanaged<_PiniBox>.fromOpaque(h).release()
 }
 
@@ -114,7 +120,7 @@ private func _piniRetainIfHandle(_ elemBox: UnsafeRawPointer, _ tag: Int32) {
     guard _PiniTag(rawValue: tag) == .handle else { return }
     let inner = elemBox.load(as: UnsafeMutableRawPointer?.self)
     guard let inner else { return }
-    _ = _piniShareAdd(Unmanaged<_PiniBox>.fromOpaque(inner).takeUnretainedValue().sharesCell, 1)
+    _ = Unmanaged<_PiniBox>.fromOpaque(inner).takeUnretainedValue().shareAdd(1)
 }
 
 /// 元素 box 内容若为可计数引用（嵌套句柄或字符串），递减其计数（供 `deinit` / `releaseAllElements`）。
@@ -148,115 +154,251 @@ private func _piniEnsureUnique(_ h: UnsafeMutableRawPointer) -> UnsafeMutableRaw
     let box = Unmanaged<_PiniBox>.fromOpaque(h).takeUnretainedValue()
     // 判独占与转移份额合成一次比较交换：分两步会让两条任务都判共享、都减，原格多记一份
     while true {
-        let current = _piniShareLoad(box.sharesCell)
+        let current = box.shareLoad()
         if current <= 1 { return h }
-        if _piniShareCas(box.sharesCell, current, current - 1) {
+        if box.shareCas(current, current - 1) {
             return _piniRegister(box.cowCopy())
         }
     }
 }
 
-/// 数组元素存储——可由多个数组 box 共享的槽表；长度不在这里，而在 box 的 `count` 上（容量可大于长度）。
+/// 聚合元素钩子：只有带份额成员的聚合数组才分配，标量数组不付两份闭包槽的常驻代价。
+private final class _PiniArrayHooks {
+    let retain: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
+    let release: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
+
+    init(retain: (@convention(c) (UnsafeMutableRawPointer) -> Void)?, release: (@convention(c) (UnsafeMutableRawPointer) -> Void)?) {
+        self.retain = retain
+        self.release = release
+    }
+}
+
+/// 数组元素存储：一段按元素宽度步进的连续缓冲，可由切片视图共享；长度在 box 的 `count` 上。
 /// 独立成层是为 `append`：契约要求产出新数组、输入不变，而发射形态 append → destroy(旧) → store(新)
 /// 当场丢弃旧句柄 ⇒ 深拷退化成二次方；`refs == 1` 就地增长，否则深拷。对外函数均经 `@_cdecl` 导出 C ABI。
 private final class _PiniArrayStorage {
-    /// 装箱-raw 存储：每槽是一个由本存储拥有的堆 box（`UnsafeMutableRawPointer`），box 内 memcpy 存元素
-    /// 原始字节 ⇒ 对元素类型无关，宽度由 codegen 的 `elemBytes` 传入。元素 box 的生命周期由本存储持有，
-    /// 最后一个持有者离开时经 `releaseAllElements` 统一释放。
-    var elements: [UnsafeMutableRawPointer?]
-    /// 每槽内容的类型标签（与 `_PiniTag` 对齐）。COW 深拷时据此识别嵌套句柄元素
-    /// 并递增其 share count——否则字节复制会让两个数组共享同一内层句柄，
-    /// 而内层写因 `shares == 1` 原地生效，污染另一侧（嵌套 COW 的关键）。
-    var tags: [Int32]
-    /// 每槽字节宽度（深拷需要，且与 `elemBytes` 一致）。
-    var widths: [Int]
-    /// 聚合元素的成员钩子：`tag == .aggregate` 的槽里是一个内联结构体，逐成员的保留与归还
-    /// 需要布局知识，而布局只在发射层 ⇒ 由它合成的两个函数在这里登记。
-    ///  注意  其它 tag 的槽不看这两个字段；`nil` 表示「这个数组没有聚合元素」。
-    var elementRetain: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
-    var elementRelease: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
+    /// 连续元素缓冲：每槽按 `stride` 步进直接 memcpy 元素字节；容量以 `capacity` 为准。
+    var buffer: UnsafeMutableRawPointer?
+    /// 槽容量（可大于持有者 count，供就地追加）。
+    var capacity: Int
+    /// 每槽字节宽度；零表示尚未定宽（`create(len)` 后等第一次写入）。
+    var stride: Int
+    /// 元素类型标签（与 `_PiniTag` 对齐）；首槽写入时定下，同数组后写须一致。
+    var tag: Int32
+    /// 聚合元素的成员钩子：`tag == .aggregate` 的槽里是内联结构体，逐成员保留与归还的布局知识
+    /// 只在发射层 ⇒ 由它合成的两个函数装进独立小对象登记；标量数组为 nil，不占两份闭包槽。
+    var hooks: _PiniArrayHooks?
+    /// 初始化位图：前 64 槽内联在 `initWord`，超出部分落到 `extraBits` 的后续字。
+    ///  注意  没有独立记录就不能区分「写了零值的槽」与「尚未写过的槽」，释放与读取都会串。
+    var initWord: UInt64 = 0
+    var extraBits: UnsafeMutablePointer<UInt64>?
+    var extraWords: Int = 0
     /// 持有本存储的 **box 数**（由 `_PiniArrayBox` 的初始化器与反初始化器成对增减）。
-    /// 计数住独立裸内存，理由同 `_PiniBox.sharesCell`；本属性只读，一切写走 `_piniShareAdd`。
+    /// 计数内联在对象槽里，用 `withUnsafeMutablePointer` 取地址后走同一组原子原语。
     ///  行不通  不借 ARC / `isKnownUniquelyReferenced` 判定，要的是一个能被判据数出来的计数。
-    let refsCell: UnsafeMutablePointer<Int64> = {
-        let cell = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
-        cell.initialize(to: 0)
-        return cell
-    }()
+    var refsValue: Int64 = 0
 
     /// 当前持有本存储的 box 数，只读。独占断言与诊断取这里。
-    var refs: Int { Int(_piniShareLoad(refsCell)) }
+    var refs: Int { Int(refsNow()) }
+
+    @inline(__always) func refsNow() -> Int64 {
+        withUnsafeMutablePointer(to: &refsValue) { _piniShareLoad($0) }
+    }
+
+    @inline(__always) func refAdd(_ delta: Int64) -> Int64 {
+        withUnsafeMutablePointer(to: &refsValue) { _piniShareAdd($0, delta) }
+    }
 
     deinit {
-        refsCell.deallocate()
+        if let buffer { pini_fast_free(buffer) }
+        if let extraBits { extraBits.deallocate() }
     }
 
     init(capacity: Int) {
-        // 上限保护：负数容量按 0 处理，避免越界分配。
-        let n = max(capacity, 0)
-        elements = Array(repeating: nil, count: n)
-        tags = Array(repeating: 0, count: n)
-        widths = Array(repeating: 0, count: n)
+        self.capacity = max(capacity, 0)
+        stride = 0
+        tag = -1
+        ensureBitsCapacity(self.capacity)
     }
 
-    /// 扩容到至少容纳 `needed` 个槽（容量倍增；增量追加 ⇒ 单次摊销 O(1)）。
-    ///  注意  **只搬指针**：已存在的元素 box 继续原地被引用，份额不变
-    /// ——  行不通  **不**为它们重新分配 box，那正是改动前那条二次方路径。
+    /// 槽初始化位：槽号越界或未写过答假。
+    @inline(__always) func isInitialized(_ slot: Int) -> Bool {
+        guard slot >= 0 && slot < capacity else { return false }
+        let word = slot >> 6
+        let bit = UInt64(1) << UInt64(slot & 63)
+        if word == 0 { return (initWord & bit) != 0 }
+        guard let extraBits, word - 1 < extraWords else { return false }
+        return (extraBits[word - 1] & bit) != 0
+    }
+
+    /// 标槽已写：槽号越界即越界写，调用方先过边界检查。
+    @inline(__always) func markInitialized(_ slot: Int) {
+        let word = slot >> 6
+        let bit = UInt64(1) << UInt64(slot & 63)
+        if word == 0 {
+            initWord |= bit
+        } else if word - 1 < extraWords, let extraBits {
+            extraBits[word - 1] |= bit
+        }
+    }
+
+    /// 清槽初始化位：覆盖写前用于释放旧值。
+    @inline(__always) func clearInitialized(_ slot: Int) {
+        let word = slot >> 6
+        let bit = UInt64(1) << UInt64(slot & 63)
+        if word == 0 {
+            initWord &= ~bit
+        } else if word - 1 < extraWords, let extraBits {
+            extraBits[word - 1] &= ~bit
+        }
+    }
+
+    /// 连续前 `count` 槽置已写：供连续填写的构造路径一次标完，省逐槽位操作。
+    func markFirstInitialized(_ count: Int) {
+        let n = min(max(count, 0), capacity)
+        if n >= 64 {
+            initWord = ~UInt64(0)
+        } else if n > 0 {
+            initWord = (UInt64(1) << UInt64(n)) - 1
+        }
+        guard n > 64 else { return }
+        ensureBitsCapacity(n)
+        let fullWords = (n - 64) / 64
+        var w = 0
+        while w < fullWords {
+            extraBits![w] = ~UInt64(0)
+            w += 1
+        }
+        let rem = (n - 64) % 64
+        if rem > 0 {
+            extraBits![fullWords] = (UInt64(1) << UInt64(rem)) - 1
+        }
+    }
+
+    /// 位图随容量扩：只在越过首 64 槽且容量增长时分配或重分配。
+    func ensureBitsCapacity(_ newCapacity: Int) {
+        let words = (newCapacity + 63) / 64
+        let extra = words > 1 ? words - 1 : 0
+        guard extra > extraWords else { return }
+        let fresh = UnsafeMutablePointer<UInt64>.allocate(capacity: extra)
+        fresh.initialize(repeating: 0, count: extra)
+        if let old = extraBits {
+            for i in 0..<extraWords { fresh[i] = old[i] }
+            old.deallocate()
+        }
+        extraBits = fresh
+        extraWords = extra
+    }
+
+    /// 定宽定标签并确保缓冲存在：首次写入时以该宽与标签为准，之后须一致。
+    func ensureLayout(width: Int, elemTag: Int32) {
+        if stride == 0 {
+            stride = width
+            tag = elemTag
+            ensureBitsCapacity(capacity)
+            if capacity > 0 && buffer == nil {
+                buffer = pini_fast_alloc(UInt64(capacity * width))
+            }
+            return
+        }
+        if stride != width {
+            pini_panic("Pini runtime error: array element width mismatch (\(width) vs stored \(stride))")
+        }
+        if tag != elemTag {
+            pini_panic("Pini runtime error: array element tag mismatch (\(elemTag) vs stored \(tag))")
+        }
+    }
+
+    /// 扩容到至少容纳 `needed` 个槽（容量倍增）；已有元素字节随缓冲搬移，位图一并迁移。
     func grow(to needed: Int) {
-        var capacity = max(elements.count, 1)
-        while capacity < needed { capacity *= 2 }
-        guard capacity > elements.count else { return }
-        elements.append(contentsOf: Array(repeating: nil, count: capacity - elements.count))
-        tags.append(contentsOf: Array(repeating: 0, count: capacity - tags.count))
-        widths.append(contentsOf: Array(repeating: 0, count: capacity - widths.count))
+        if needed <= capacity && (buffer != nil || stride == 0) { return }
+        if stride == 0 {
+            if needed > capacity { capacity = needed }
+            return
+        }
+        var newCapacity = max(capacity, 1)
+        while newCapacity < needed { newCapacity *= 2 }
+        guard let grown = pini_fast_alloc(UInt64(newCapacity * stride)) else {
+            pini_panic("Pini runtime error: array storage allocation failed")
+        }
+        if let old = buffer, capacity > 0 {
+            memcpy(grown, old, capacity * stride)
+            pini_fast_free(old)
+        }
+        buffer = grown
+        capacity = newCapacity
+        ensureBitsCapacity(newCapacity)
+    }
+
+    /// 槽地址：仅供已定宽且槽在容内时取，调用方先检查边界与初始化位。
+    @inline(__always) func slotPointer(_ slot: Int) -> UnsafeMutableRawPointer {
+        guard let buffer, stride > 0, slot >= 0 && slot < capacity else {
+            pini_panic("Pini runtime error: array element \(slot) is uninitialized")
+        }
+        return buffer.advanced(by: slot * stride)
+    }
+
+    /// 归还一格已初始化槽的元素份额；标量 tag 为无操作，句柄 / 串 / 聚合逐类归还。
+    func releaseSlot(_ slot: Int) {
+        guard isInitialized(slot) else { return }
+        let ptr = slotPointer(slot)
+        if _PiniTag(rawValue: tag) == .aggregate {
+            hooks?.release?(ptr)
+        } else {
+            _piniReleaseIfHandle(ptr, tag)
+        }
+        clearInitialized(slot)
+    }
+
+    /// 保留一格已初始化槽的元素份额；深拷搬字节后逐份补计数。
+    func retainSlot(_ slot: Int) {
+        let ptr = slotPointer(slot)
+        if _PiniTag(rawValue: tag) == .aggregate {
+            hooks?.retain?(ptr)
+        } else {
+            _piniRetainIfHandle(ptr, tag)
+        }
     }
 
     /// 深拷 `[offset, offset + count)` 成一块**新存储**（COW 分裂 / 切片分离专用）。
-    /// 每个元素重新分配 box，计数与聚合元素逐份 retain；新存储从 0 起排槽。
+    /// 只拷活跃区间内已写的槽，计数与聚合元素逐份 retain；新存储从 0 起排槽。
     func deepCopy(count: Int, from offset: Int = 0) -> _PiniArrayStorage {
         let n = max(count, 0)
         let copy = _PiniArrayStorage(capacity: n)
-        copy.elementRetain = elementRetain
-        copy.elementRelease = elementRelease
+        copy.hooks = hooks
+        copy.stride = stride
+        copy.tag = tag
+        if n > 0 && stride > 0 {
+            copy.buffer = pini_fast_alloc(UInt64(n * stride))
+        }
         for i in 0..<n {
             let s = offset + i
-            copy.tags[i] = tags[s]
-            copy.widths[i] = widths[s]
-            guard let src = elements[s], widths[s] > 0 else { continue }
-            copy.elements[i] = _piniAllocBox(src, widths[s])
-            copy.retainElement(src, tag: tags[s])
+            guard stride > 0, isInitialized(s), let src = buffer, let dst = copy.buffer else { continue }
+            memcpy(dst.advanced(by: i * stride), src.advanced(by: s * stride), stride)
+            copy.markInitialized(i)
+            copy.retainSlot(i)
         }
         return copy
     }
 
-    /// 归还一格元素的份额：聚合按登记的钩子逐成员归还，其余按 tag 分派。
-    ///  注意  与 `retainElement` 成对 —— 两侧都走这一对入口，才不会一边逐成员保留、一边按标量释放。
-    func releaseElement(_ box: UnsafeMutableRawPointer, tag: Int32) {
-        if _PiniTag(rawValue: tag) == .aggregate {
-            elementRelease?(box)
-        } else {
-            _piniReleaseIfHandle(box, tag)
-        }
-    }
-
-    /// 保留一格元素的份额：聚合逐成员保留，其余按 tag 分派（深拷复制字节时要靠这一步）。
-    func retainElement(_ box: UnsafeMutableRawPointer, tag: Int32) {
-        if _PiniTag(rawValue: tag) == .aggregate {
-            elementRetain?(box)
-        } else {
-            _piniRetainIfHandle(box, tag)
-        }
-    }
-
-    /// 释放本存储拥有的全部元素 box（**最后一个**持有者离开时调用）。
-    ///  注意  遍历**整个容量**（ 行不通  不是某个 box 的 `count`）：被追加过的槽可能超出该持有者的长度，
-    /// 却仍由本存储拥有；漏掉即泄漏、多放即双重释放。
+    /// 归还本存储拥有的全部已写槽（**最后一个**持有者离开时调用）。
+    ///  注意  遍历整个容量：被追加过的槽可能超出该持有者的长度，却仍由本存储拥有；
+    ///  位图只标已写槽，故不会碰空闲容量里的未初始化字节。
     func releaseAllElements() {
-        for i in elements.indices {
-            guard let b = elements[i] else { continue }
-            releaseElement(b, tag: tags[i])
-            pini_fast_free(b)
+        var slot = 0
+        let total = min(capacity, ((extraWords + 1) * 64))
+        while slot < total {
+            if isInitialized(slot) {
+                let ptr = slotPointer(slot)
+                if _PiniTag(rawValue: tag) == .aggregate {
+                    hooks?.release?(ptr)
+                } else {
+                    _piniReleaseIfHandle(ptr, tag)
+                }
+            }
+            slot += 1
         }
+        initWord = 0
     }
 }
 
@@ -265,8 +407,8 @@ private final class _PiniArrayBox: _PiniBox {
     /// 元素存储。 注意  可与 `append` 产出的兄弟 box **共享**（`refs > 1`）⇒ 写入前须先分裂。
     var storage: _PiniArrayStorage
     /// 本数组的**长度**（元素个数）。
-    ///  注意  与 `storage.elements.count`（**容量**）不是一回事：容量可因追加而更大，也可被更长的
-    /// 兄弟 box 共享 ⇒ 一切越界判定（get / set / ensure_unique_at）**只认本字段**。
+    ///  注意  与 `storage.capacity` 不是一回事：容量可因追加而更大，也可被更长的
+    ///  兄弟 box 共享 ⇒ 一切越界判定（get / set / ensure_unique_at）**只认本字段**。
     var count: Int
     /// 活跃区间起点：普通数组恒 0，切片视图为底层存储内的偏移。
     var offset: Int
@@ -279,7 +421,7 @@ private final class _PiniArrayBox: _PiniBox {
         self.count = n
         offset = 0
         isView = false
-        _ = _piniShareAdd(storage.refsCell, 1)
+        _ = storage.refAdd(1)
     }
 
     /// 承接一块已有存储（追加的就地增长路径 · 深拷之后的绑定）。
@@ -289,7 +431,7 @@ private final class _PiniArrayBox: _PiniBox {
         self.count = count
         offset = 0
         isView = false
-        _ = _piniShareAdd(storage.refsCell, 1)
+        _ = storage.refAdd(1)
     }
 
     /// 切片视图：共享底层存储并记录 `[offset, offset + count)` 区间。
@@ -298,7 +440,7 @@ private final class _PiniArrayBox: _PiniBox {
         self.offset = offset
         self.count = count
         isView = true
-        _ = _piniShareAdd(storage.refsCell, 1)
+        _ = storage.refAdd(1)
     }
 
     override func cowCopy() -> _PiniBox {
@@ -306,7 +448,7 @@ private final class _PiniArrayBox: _PiniBox {
     }
 
     deinit {
-        guard _piniShareAdd(storage.refsCell, -1) <= 0 else { return }
+        guard storage.refAdd(-1) <= 0 else { return }
         storage.releaseAllElements()
     }
 }
@@ -318,11 +460,11 @@ private func _piniArraySeparate(_ box: _PiniArrayBox) {
     if box.isView || box.offset != 0 {
         let old = box.storage
         let fresh = old.deepCopy(count: box.count, from: box.offset)
-        _ = _piniShareAdd(fresh.refsCell, 1)
+        _ = fresh.refAdd(1)
         box.storage = fresh
         box.offset = 0
         box.isView = false
-        guard _piniShareAdd(old.refsCell, -1) > 0 else {
+        guard old.refAdd(-1) > 0 else {
             old.releaseAllElements()
             return
         }
@@ -331,10 +473,10 @@ private func _piniArraySeparate(_ box: _PiniArrayBox) {
     guard box.storage.refs > 1 else { return }
     let old = box.storage
     let fresh = old.deepCopy(count: box.count, from: 0)
-    _ = _piniShareAdd(fresh.refsCell, 1)
+    _ = fresh.refAdd(1)
     box.storage = fresh
     // 减一与判零同一次操作：归零说明旧存储再无持有者，元素须在这里归还。
-    guard _piniShareAdd(old.refsCell, -1) > 0 else {
+    guard old.refAdd(-1) > 0 else {
         old.releaseAllElements()
         return
     }
@@ -385,7 +527,7 @@ public func pini_trap_run(
     pini_trap_run_c(body, code, env, out)
 }
 
-/// 陷阱出口：在任务体里就把消息交给 trap 帧、长跳回任务体出口，按 err 收场；
+/// 陷阱出口：在任务体里就把消息交给 trap 帧、长跳回任务体出口，以 err 收场；
 /// 不在任务体里（初始化、收尾、宿主直调）仍写 stderr 并退出进程。
 /// 注意  先问 C 层再接：接住那条路不分配任何 Swift 对象，长跳跳过本帧因此不留悬垂。
 @_cdecl("pini_panic")
@@ -410,7 +552,7 @@ public func pini_panic(_ msg: UnsafePointer<CChar>?) -> Never {
 @_cdecl("pini_handle_retain")
 public func pini_handle_retain(_ h: UnsafeMutableRawPointer?) {
     guard let h else { return }
-    _ = _piniShareAdd(Unmanaged<_PiniBox>.fromOpaque(h).takeUnretainedValue().sharesCell, 1)
+    _ = Unmanaged<_PiniBox>.fromOpaque(h).takeUnretainedValue().shareAdd(1)
 }
 
 /// 写入前的独占化：共享则深拷分裂并返回**新句柄**，独占则原样返回。
@@ -437,12 +579,13 @@ public func pini_array_ensure_unique_at(_ arr: UnsafeMutableRawPointer?, _ i: In
         pini_panic("Pini runtime error: array index \(idx) out of bounds (size \(box.count))")
     }
     let slotIndex = box.offset + idx
-    guard let slot = box.storage.elements[slotIndex] else {
+    guard box.storage.isInitialized(slotIndex) else {
         pini_panic("Pini runtime error: array element \(idx) is uninitialized")
     }
-    guard _PiniTag(rawValue: box.storage.tags[slotIndex]) == .handle else {
+    guard _PiniTag(rawValue: box.storage.tag) == .handle else {
         pini_panic("Pini runtime error: array element \(idx) is not a nested container handle")
     }
+    let slot = box.storage.slotPointer(slotIndex)
     let old = slot.load(as: UnsafeMutableRawPointer.self)
     let new = _piniEnsureUnique(old)
     // `_piniEnsureUnique` 已把本槽的 share 转移给 new，故仅改写字节、不再 release old。
@@ -464,7 +607,7 @@ public func pini_handle_release(_ h: UnsafeMutableRawPointer?) {
     _piniReleaseShare(h)
 }
 
-/// 创建长度为 `len` 的数组，返回不透明句柄。
+/// 创建长度为 `len` 的数组，返回不透明句柄。元素缓冲在首次写入时按 `elemBytes` 一次分配。
 @_cdecl("pini_array_create")
 public func pini_array_create(_ len: Int32) -> UnsafeMutableRawPointer {
     return _piniRegister(_PiniArrayBox(count: Int(len)))
@@ -481,8 +624,11 @@ public func pini_array_set_element_hooks(
 ) {
     guard let arr else { return }
     let box = Unmanaged<_PiniArrayBox>.fromOpaque(arr).takeUnretainedValue()
-    box.storage.elementRetain = retain
-    box.storage.elementRelease = release
+    if retain == nil && release == nil {
+        box.storage.hooks = nil
+    } else {
+        box.storage.hooks = _PiniArrayHooks(retain: retain, release: release)
+    }
 }
 
 /// 数组长度（元素个数）。
@@ -493,24 +639,27 @@ public func pini_array_len(_ arr: UnsafeMutableRawPointer?) -> Int32 {
     return Int32(box.count)
 }
 
-/// 读取下标 `i` 处的元素 box，返回运行时拥有的稳定 `ptr`，codegen 据此 `load T`；越界或槽未初始化
-/// 经 `pini_panic` 终止（与解释器报错一致）。稳定期到该槽被 `pini_array_set` 重写或本数组被释放为止；
+/// 读取下标 `i` 处的元素槽，返回连续缓冲里的稳定 `ptr`，codegen 据此 `load T`；越界或槽未初始化
+/// 经 `pini_panic` 终止（与解释器报错一致）。稳定期到该槽被 `pini_array_set` 重写、本数组被扩容/释放；
 /// 与兄弟数组共享存储的写入不会动到它（那条路先分裂成私有存储）。
 @_cdecl("pini_array_get")
 public func pini_array_get(_ arr: UnsafeMutableRawPointer?, _ i: Int32) -> UnsafeMutableRawPointer {
-    guard let arr else { pini_panic("Pini runtime error: array handle is null") }
+    guard let arr else {
+        pini_panic("Pini runtime error: array index \(Int(i)) out of bounds (size 0)")
+    }
     let box = Unmanaged<_PiniArrayBox>.fromOpaque(arr).takeUnretainedValue()
     let idx = Int(i)
     guard idx >= 0, idx < box.count else {
         pini_panic("Pini runtime error: array index \(idx) out of bounds (size \(box.count))")
     }
-    guard let ptr = box.storage.elements[box.offset + idx] else {
+    let slotIndex = box.offset + idx
+    guard box.storage.isInitialized(slotIndex) else {
         pini_panic("Pini runtime error: array element \(idx) is uninitialized")
     }
-    return ptr
+    return box.storage.slotPointer(slotIndex)
 }
 
-/// 写下标 `i`：两层分裂后把 `src` 的 `elemBytes` 字节 memcpy 进新箱、先释放该槽旧箱，返回须写回的句柄。
+/// 写下标 `i`：两层分裂后把 `src` 的 `elemBytes` 字节 memcpy 进目标槽、先释放该槽旧值，返回须写回的句柄。
 /// 份额由调用方自带：本入口只搬字节，覆盖或销毁时按 tag 归还旧元素 —— 少带即悬垂，多带即泄漏。
 /// Swift 名带 `_unsafe`；C 符号仍是 `pini_array_set`，生成 IR 不受影响。
 @_cdecl("pini_array_set")
@@ -520,7 +669,7 @@ public func pini_array_set_unsafe(
 ) -> UnsafeMutableRawPointer? {
     guard let arr else {
         _piniReleaseIfHandle(src, elemTag)
-        return nil
+        pini_panic("Pini runtime error: array index \(Int(i)) out of bounds (size 0)")
     }
     let target = _piniEnsureUnique(arr)
     let box = Unmanaged<_PiniArrayBox>.fromOpaque(target).takeUnretainedValue()
@@ -533,13 +682,11 @@ public func pini_array_set_unsafe(
     let n = Int(elemBytes)
     guard n > 0 else { return target }
     let slotIndex = box.offset + idx
-    if let old = box.storage.elements[slotIndex] {
-        box.storage.releaseElement(old, tag: box.storage.tags[slotIndex])
-        pini_fast_free(old)
-    }
-    box.storage.elements[slotIndex] = _piniAllocBox(src, n)
-    box.storage.tags[slotIndex] = elemTag
-    box.storage.widths[slotIndex] = n
+    box.storage.ensureLayout(width: n, elemTag: elemTag)
+    box.storage.releaseSlot(slotIndex)
+    let dst = box.storage.slotPointer(slotIndex)
+    memcpy(dst, src, n)
+    box.storage.markInitialized(slotIndex)
     return target
 }
 
@@ -558,39 +705,43 @@ public func pini_array_append_unsafe(
     }
     let source = arr.map { Unmanaged<_PiniArrayBox>.fromOpaque($0).takeUnretainedValue() }
     let count = source?.count ?? 0
-    // 分岔点：普通数组且存储独占（`refs == 1`）⇒ 就地增长，旧元素不动，只有追加那格新分配（容量不足则倍增）
+    // 分岔点：普通数组且存储独占（`refs == 1`）⇒ 就地增长，旧元素不动，只有追加那格写进缓冲
     // ⇒ 单次摊销 O(1)。切片视图与共享存储走下面的独立存储深拷路，输入不受影响。
     if let source, !source.isView, source.offset == 0, source.storage.refs == 1 {
         let storage = source.storage
+        storage.ensureLayout(width: width, elemTag: elemTag)
         storage.grow(to: count + 1)
-        if let old = storage.elements[count] {
-            storage.releaseElement(old, tag: storage.tags[count])
-            pini_fast_free(old)
-        }
-        storage.elements[count] = _piniAllocBox(src, width)
-        storage.tags[count] = elemTag
-        storage.widths[count] = width
+        storage.releaseSlot(count)
+        let dst = storage.slotPointer(count)
+        memcpy(dst, src, width)
+        storage.markInitialized(count)
         return _piniRegister(_PiniArrayBox(reusing: storage, count: count + 1))
     }
-    // 存储被共享、切片视图或输入为空句柄：逐元素深拷活跃区间，新数组拿到一块**自己独占**的存储。
-    let grown = _PiniArrayBox(count: count + 1)
+    // 存储被共享、切片视图或输入为空句柄：把活跃区间搬进一块**自己独占**的新存储，再接上新元素。
+    let fresh = _PiniArrayStorage(capacity: count + 1)
     if let source {
-        let base = source.offset
-        grown.storage.elementRetain = source.storage.elementRetain
-        grown.storage.elementRelease = source.storage.elementRelease
-        for i in 0..<count {
-            let s = base + i
-            grown.storage.tags[i] = source.storage.tags[s]
-            grown.storage.widths[i] = source.storage.widths[s]
-            guard let elem = source.storage.elements[s], source.storage.widths[s] > 0 else { continue }
-            grown.storage.elements[i] = _piniAllocBox(elem, source.storage.widths[s])
-            grown.storage.retainElement(elem, tag: source.storage.tags[s])
+        let old = source.storage
+        fresh.hooks = old.hooks
+        if old.stride > 0 {
+            fresh.stride = old.stride
+            fresh.tag = old.tag
+            fresh.buffer = pini_fast_alloc(UInt64((count + 1) * old.stride))
+            for i in 0..<count {
+                let s = source.offset + i
+                guard old.isInitialized(s), let sb = old.buffer, let db = fresh.buffer else { continue }
+                memcpy(db.advanced(by: i * old.stride), sb.advanced(by: s * old.stride), old.stride)
+                fresh.markInitialized(i)
+                fresh.retainSlot(i)
+            }
         }
     }
-    grown.storage.elements[count] = _piniAllocBox(src, width)
-    grown.storage.tags[count] = elemTag
-    grown.storage.widths[count] = width
-    return _piniRegister(grown)
+    fresh.ensureLayout(width: width, elemTag: elemTag)
+    fresh.grow(to: count + 1)
+    fresh.releaseSlot(count)
+    let dst = fresh.slotPointer(count)
+    memcpy(dst, src, width)
+    fresh.markInitialized(count)
+    return _piniRegister(_PiniArrayBox(reusing: fresh, count: count + 1))
 }
 
 /// 释放数组句柄的一份 share；归零才真正回收，并按元素 tag 逐格归还。
@@ -601,7 +752,7 @@ public func pini_array_destroy(_ arr: UnsafeMutableRawPointer?) {
 }
 
 /// 从数组或切片句柄创建共享视图：边界按当前长度折尾并夹紧，空区间得独立空句柄。
-/// 视图共享底层存储并记录偏移与长度，不移动、不复制、不 retain 元素箱。
+/// 视图共享底层存储并记录偏移与长度，不移动、不复制、不 retain 元素槽。
 @_cdecl("pini_array_slice")
 public func pini_array_slice(
     _ arr: UnsafeMutableRawPointer?, _ hasStart: Int32, _ start: Int32,
@@ -630,16 +781,20 @@ public func pini_slice_to_array(_ arr: UnsafeMutableRawPointer?) -> UnsafeMutabl
     let box = Unmanaged<_PiniArrayBox>.fromOpaque(arr).takeUnretainedValue()
     let n = box.count
     let fresh = _PiniArrayBox(count: n)
-    fresh.storage.elementRetain = box.storage.elementRetain
-    fresh.storage.elementRelease = box.storage.elementRelease
+    fresh.storage.hooks = box.storage.hooks
     let base = box.offset
+    let old = box.storage
+    fresh.storage.stride = old.stride
+    fresh.storage.tag = old.tag
+    if n > 0 && old.stride > 0 {
+        fresh.storage.buffer = pini_fast_alloc(UInt64(n * old.stride))
+    }
     for i in 0..<n {
         let s = base + i
-        fresh.storage.tags[i] = box.storage.tags[s]
-        fresh.storage.widths[i] = box.storage.widths[s]
-        guard let elem = box.storage.elements[s], box.storage.widths[s] > 0 else { continue }
-        fresh.storage.elements[i] = _piniAllocBox(elem, box.storage.widths[s])
-        fresh.storage.retainElement(elem, tag: box.storage.tags[s])
+        guard old.stride > 0, old.isInitialized(s), let sb = old.buffer, let db = fresh.storage.buffer else { continue }
+        memcpy(db.advanced(by: i * old.stride), sb.advanced(by: s * old.stride), old.stride)
+        fresh.storage.markInitialized(i)
+        fresh.storage.retainSlot(i)
     }
     return _piniRegister(fresh)
 }
@@ -862,6 +1017,18 @@ nonisolated(unsafe) private var _piniRuntimeCleaned = false
 public func pini_runtime_cleanup() {
     if _piniRuntimeCleaned { return }
     _piniRuntimeCleaned = true
+}
+
+/// 归还空闲页：让系统分配器把已释放的空闲页还给内核；构建收尾调用，避免峰值留成常驻。
+@_cdecl("pini_memory_relieve")
+public func pini_memory_relieve() -> Int64 {
+    #if canImport(Darwin)
+    return Int64(malloc_zone_pressure_relief(nil, 0))
+    #elseif canImport(Glibc)
+    return Int64(malloc_trim(0))
+    #else
+    return 0
+    #endif
 }
 
 /// 进程退出钩子：打让出观测汇总后走收尾入口。
@@ -2049,20 +2216,18 @@ public func pini_str_handle_release(_ handle: UnsafeRawPointer?) {
 // 这组名字在解释器侧已有实现、降载侧也已降成 `call` 节点，缺的只有 LLVM 侧符号：缺则 emit 照常产出
 // `call`，直到 clang 才以 `use of undefined value` 拒绝。语义一律镜像解释器， 行不通  不另造第二套解释。
 
-/// 把一组 Swift 字符串装成语言层 `Array<String>`：每槽是一个 8 字节的 C 串指针 box。
-///  注意  不能把字节直接塞进槽：发射层读元素是先 `pini_array_get` 拿 box 指针、再按指针装填
-/// ⇒ box 内容必须是指针、宽度必须是 8。
+/// 把一组 Swift 字符串装成语言层 `Array<String>`：连续缓冲里每槽 8 字节 C 串指针。
 private func _piniStringArray(_ items: [String]) -> UnsafeMutableRawPointer {
-    let box = _PiniArrayBox(count: items.count)
+    var handle = pini_array_create(Int32(items.count))
     for (index, item) in items.enumerated() {
         var pointer: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(_piniStrDup(item))
-        withUnsafeBytes(of: &pointer) { raw in
-            box.storage.elements[index] = _piniAllocBox(raw.baseAddress!, MemoryLayout<UnsafeMutableRawPointer?>.size)
+        handle = withUnsafeBytes(of: &pointer) { raw in
+            pini_array_set_unsafe(
+                handle, Int32(index), raw.baseAddress!, Int32(MemoryLayout<UnsafeMutableRawPointer?>.size),
+                _PiniTag.str.rawValue) ?? handle
         }
-        box.storage.tags[index] = _PiniTag.str.rawValue
-        box.storage.widths[index] = MemoryLayout<UnsafeMutableRawPointer?>.size
     }
-    return _piniRegister(box)
+    return handle
 }
 
 // MARK: - Char：八字节按值
@@ -2231,14 +2396,16 @@ public func pini_temp_utf8_bytes(_ s: UnsafePointer<CChar>?) -> UnsafeMutableRaw
     guard let s else { return pini_array_create(0) }
     let length = Int(_piniStrLen(s).pointee)
     let box = _PiniArrayBox(count: length)
-    let storage = box.storage
-    var i = 0
-    while i < length {
-        let boxed = _piniAllocBox(s + i, 1)
-        storage.elements[i] = boxed
-        storage.tags[i] = 0
-        storage.widths[i] = 1
-        i += 1
+    if length > 0 {
+        let storage = box.storage
+        storage.stride = 1
+        storage.tag = _PiniTag.i32.rawValue
+        guard let raw = pini_fast_alloc(UInt64(length)) else {
+            pini_panic("Pini runtime error: utf8 byte buffer allocation failed")
+        }
+        memcpy(raw, s, length)
+        storage.buffer = raw
+        storage.markFirstInitialized(length)
     }
     return _piniRegister(box)
 }
@@ -3593,7 +3760,7 @@ public func pini_task_join_all(
 }
 
 /// 变量数组的入口：句柄还在数组盒里，逐槽取出再走同一段聚合。
-///  注意  元素槽存的是「装着句柄字的 box」，故先解一层 box 再读那一个字。
+///  注意  元素槽直接存 8 字节句柄字，读出前先验初始化位。
 @_cdecl("pini_task_join_all_box")
 public func pini_task_join_all_box(
     _ array: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?
@@ -3603,9 +3770,11 @@ public func pini_task_join_all_box(
     var handles: [UnsafeMutableRawPointer?] = []
     handles.reserveCapacity(box.count)
     for index in 0..<box.count {
-        guard let cell = box.storage.elements[box.offset + index] else {
+        let slot = box.offset + index
+        guard box.storage.isInitialized(slot) else {
             pini_panic("Pini runtime error: task joinAll got an uninitialized member at \(index)")
         }
+        let cell = box.storage.slotPointer(slot)
         handles.append(cell.load(as: UnsafeMutableRawPointer?.self))
     }
     return _piniJoinAll(handles, out)
