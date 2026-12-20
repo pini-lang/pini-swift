@@ -131,7 +131,8 @@ extension UnrollExpander {
             FuncDecl(
                 name: node.name, modifiers: node.modifiers, genericParams: node.genericParams,
                 params: node.params, returnTypes: node.returnTypes, returnLabels: node.returnLabels,
-                isAsync: node.isAsync, body: node.body.map { block($0, map: map) },
+                isAsync: node.isAsync, returnAnnotated: node.returnAnnotated,
+                body: node.body.map { block($0, map: map) },
                 location: node.location, captured: node.captured)
         }
 

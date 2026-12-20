@@ -106,6 +106,55 @@ struct MatchCaseSpellingTests: Sendable {
         }
     }
 
+    @Test func 空返回省略与显式写法都保真() {
+        let 源码 = """
+            (盒)
+            值: I32 = 0
+
+            ((盒))
+            置|self(v: I32,):
+                self.值 = v
+                return
+            取|self() -> ():
+                return
+
+            <动作>
+            做|self()
+
+            空|func():
+                return
+            带|func() -> ():
+                return
+
+            主|func():
+                let f = func (): return
+                let g = func () -> (): return
+                return
+
+            """
+        let 一次 = 格式化(源码)
+        #expect(一次.contains("置|self(v: I32,):"))
+        #expect(一次.contains("取|self() -> ():"))
+        #expect(一次.contains("做|self()"))
+        #expect(一次.contains("空|func():"))
+        #expect(一次.contains("带|func() -> ():"))
+        #expect(一次.contains("func (): return"))
+        #expect(一次.contains("func () -> (): return"))
+        #expect(格式化(一次) == 一次)
+    }
+
+    @Test func 类型标注不省略返回子句() {
+        let 源码 = """
+            (盒)
+            元组: (I32,)
+            回调: (I32,) -> ()
+
+            """
+        let 一次 = 格式化(源码)
+        #expect(一次.contains("元组: (I32,)"))
+        #expect(一次.contains("回调: (I32,) -> ()"))
+    }
+
     @Test func 关键字nil形态保真() {
         let 源码 = """
             甲|func(x: Optional<I32>,) -> (I32,):

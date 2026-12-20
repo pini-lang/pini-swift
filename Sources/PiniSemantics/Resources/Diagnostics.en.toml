@@ -90,8 +90,6 @@ message = "missing block end"
 message = "invalid modifier: {reason}"
 [E2-012]
 message = "missing parameter name"
-[E2-013]
-message = "missing return type"
 [E2-014]
 message = "missing field name"
 [E2-015]

@@ -13,7 +13,6 @@ public enum ParserError: Error, Equatable {
     case missingBlockEnd(location: SourceLocation)
     case invalidModifier(reason: String, location: SourceLocation)
     case missingParameterName(location: SourceLocation)
-    case missingReturnType(location: SourceLocation)
     case missingFieldName(location: SourceLocation)
     case missingCaseName(location: SourceLocation)
     case missingMethodName(location: SourceLocation)

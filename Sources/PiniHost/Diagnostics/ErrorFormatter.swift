@@ -279,7 +279,6 @@ public enum ErrorFormatter {
         case .missingBlockEnd: return "缺少块结束"
         case .invalidModifier(let reason, _): return "无效修饰符：\(reason)"
         case .missingParameterName: return "缺少参数名"
-        case .missingReturnType: return "缺少返回类型"
         case .missingFieldName: return "缺少字段名"
         case .missingCaseName: return "缺少 case 名"
         case .missingMethodName: return "缺少方法名"

@@ -133,7 +133,6 @@ public struct DiagnosticPublisher {
         case .missingBlockEnd(let loc): return loc
         case .invalidModifier(_, let loc): return loc
         case .missingParameterName(let loc): return loc
-        case .missingReturnType(let loc): return loc
         case .missingFieldName(let loc): return loc
         case .missingCaseName(let loc): return loc
         case .missingMethodName(let loc): return loc

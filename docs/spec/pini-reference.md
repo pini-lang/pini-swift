@@ -1325,6 +1325,12 @@ x: I32 = 0
 函数名(参数,)->返回类型      ; 单返回糖
 ```
 
+**空返回省略**：同步函数返回元组为空时，可省略整个返回子句 `-> ()`，直接写 `函数名(参数,):`；
+闭包同样可写 `func (参数,):`。写全 `-> ()` 与省略等价，但格式化器保留用户写法，不自动补写或删除。
+异步形式 `=> ()` 不可省略（它返回 `Future`，不是空返回）。该写法适用于自由函数、`main`、`|test`、
+`|self` / `|own` 方法与特征抽象签名；类型标注位置（函数类型、`[名称|foreign]` 条目）仍须写 `-> ()`，
+`(T,)` 在那里表示元组类型。
+
 **示例**：
 
 ```
@@ -4783,7 +4789,9 @@ modifier        ::= 'func' | 'self' | 'own' | 'test' | 'unsafe' | 'foreign';
 bare-func-decl  ::= IDENT ['|' modifier] ['<' generic-params '>'] func-signature;
 
 func-literal    ::= 'func' '(' [param {',' param} [',']] ')'
-                    [('->' | '=>') '(' [ret-item {',' ret-item} [',']] ')'] ':' func-body;
+                  [('->' | '=>') '(' [ret-item {',' ret-item} [',']] ')'] ':' func-body;
+
+; 返回子句省略等价于 `-> ()`（仅同步）；类型标注中的函数类型仍必须写 `->`。
 
 capture-stmt    ::= 'capture' IDENT ;
 

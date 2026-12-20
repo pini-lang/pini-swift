@@ -90,8 +90,6 @@ message = "缺少块结束"
 message = "无效修饰符：{reason}"
 [E2-012]
 message = "缺少参数名"
-[E2-013]
-message = "缺少返回类型"
 [E2-014]
 message = "缺少字段名"
 [E2-015]
