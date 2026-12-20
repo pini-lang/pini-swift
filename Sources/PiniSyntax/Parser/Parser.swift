@@ -2104,9 +2104,6 @@ public class Parser {
         case .keyword(.pass, let l):
             advance()
             return .passStatement(location: l)
-        case .keyword(.unreachable, let l):
-            advance()
-            return .unreachableStatement(location: l)
         case .keyword(.elif, let l):
             // elif/else 是 if 专属的延续关键字——走到此处必为「孤儿」：
             // 无同级 if 可匹配（跨级被 dedent 拦截、其他块关键字不消费它们）。明确报错，

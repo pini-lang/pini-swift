@@ -169,7 +169,7 @@ extension UnrollExpander {
                     target: assignTarget(target, map: map), value: expression(value, map: map), location: loc)
             case .returnStatement(let value, let loc):
                 return .returnStatement(value: value.map { expression($0, map: map) }, location: loc)
-            case .breakStatement, .continueStatement, .passStatement, .unreachableStatement, .captureStatement:
+            case .breakStatement, .continueStatement, .passStatement, .captureStatement:
                 return node
             case .ifStatement(let condition, let thenBlock, let elifs, let elseBlock, let label, let loc):
                 return .ifStatement(
@@ -436,7 +436,7 @@ extension UnrollExpander.Worker {
             scan(value, names: names)
         case .returnStatement(let value, _):
             if let value { scan(value, names: names) }
-        case .breakStatement, .continueStatement, .passStatement, .unreachableStatement:
+        case .breakStatement, .continueStatement, .passStatement:
             break
         case .ifStatement(let condition, let thenBlock, let elifs, let elseBlock, _, _):
             scan(condition, names: names)

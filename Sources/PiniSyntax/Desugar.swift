@@ -218,8 +218,6 @@ public enum Desugar {
             return .deferStatement(statement: desugar(inner), location: loc)
         case .passStatement(let loc):
             return .passStatement(location: loc)
-        case .unreachableStatement(let loc):
-            return .unreachableStatement(location: loc)
         case .captureStatement(let name, let loc):
             return .captureStatement(name: name, location: loc)
         case .scopedBlock(let label, let body, let loc):
