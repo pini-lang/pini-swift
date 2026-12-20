@@ -182,8 +182,6 @@ public enum SignatureSerializer {
             renderStatement(inner, depth: depth + 1, into: &into)
         case .passStatement:
             emit("pass", depth: depth, into: &into)
-        case .unreachableStatement:
-            emit("unreachable", depth: depth, into: &into)
         case .captureStatement(let name, _):
             emit("capture \(name)", depth: depth, into: &into)
         }

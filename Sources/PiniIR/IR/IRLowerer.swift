@@ -2837,10 +2837,6 @@ public enum IRLowerer {
             }
             return [.exprStmt(.intConst(value: 0, type: .i32))]
 
-        case .unreachableStatement:
-            // 无消息的陷阱：与 `panic` 同一条终止路径，测试降载同样登记失败。
-            return [.panicStmt(message: "unreachable")]
-
         case .captureStatement(let name, _):
             // 只是个标记 —— 捕获集合在闭包字面量创建处解析（自由变量分析），语句本身没有运行期效果。
             return [.captureMarker(name: name)]
@@ -3291,8 +3287,6 @@ public enum IRLowerer {
         if let last = handler.statements.last {
             switch last {
             case .returnStatement:
-                break
-            case .unreachableStatement:
                 break
             case .passStatement:
                 guard okTarget == nil else {
@@ -7026,7 +7020,6 @@ extension Statement {
         case .expressionStmt(_, let l): return l
         case .deferStatement(_, let l): return l
         case .passStatement(let l): return l
-        case .unreachableStatement(let l): return l
         case .captureStatement(_, let l): return l
         case .scopedBlock(_, _, let l): return l
         }
@@ -7051,7 +7044,6 @@ extension Statement {
         case .expressionStmt: return "expression statement"
         case .deferStatement: return "defer"
         case .passStatement: return "pass"
-        case .unreachableStatement: return "unreachable"
         case .captureStatement: return "capture"
         }
     }

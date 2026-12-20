@@ -2689,8 +2689,6 @@ public final class TypeChecker {
             return isTrailing && !isVoidCall(expr)
         case .passStatement:
             return isTrailing
-        case .unreachableStatement:
-            return true
         default:
             return false
         }
@@ -3117,8 +3115,6 @@ public final class TypeChecker {
         case .breakStatement, .continueStatement:
             break
         case .passStatement(_):
-            break
-        case .unreachableStatement(_):
             break
         case .captureStatement(_):
             break
