@@ -36,16 +36,11 @@ public struct EnumCase: Equatable, ASTNode, Sendable {
     }
 }
 
-/// 枚举关联参数（可选命名 + 类型 + 可选默认表达式）
+/// 枚举关联参数：只写类型，不写载荷名。
 public struct AssociatedParam: Equatable, Sendable {
-    public let name: String?
     public let type: TypeAnnotation
-    /// 可选默认表达式（如字面量 `0`）。仅在枚举 case 关联值位置求值，供构造期按默认补位。
-    public let defaultValue: Expression?
 
-    public init(name: String?, type: TypeAnnotation, defaultValue: Expression? = nil) {
-        self.name = name
+    public init(type: TypeAnnotation) {
         self.type = type
-        self.defaultValue = defaultValue
     }
 }

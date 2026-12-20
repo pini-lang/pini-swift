@@ -802,11 +802,7 @@ extension Printer {
 
     static func enumCase(_ node: EnumCase) -> String {
         guard !node.associatedParams.isEmpty else { return node.name }
-        let parts = node.associatedParams.map { param -> String in
-            let annotation = type(param.type)
-            guard let name = param.name else { return annotation }
-            return "\(name): \(annotation)"
-        }
+        let parts = node.associatedParams.map { param in type(param.type) }
         return node.name + "(" + parts.joined(separator: ", ") + ",)"
     }
 

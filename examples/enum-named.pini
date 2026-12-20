@@ -1,8 +1,8 @@
-; 具名枚举关联值：声明 / 标签实参构造 / match 解构（位置 · 具名 · `_` 占位）
+; 枚举载荷只写类型；调用点标签实参与 match 具名绑定按位置对位（位置 · 标签 · `_` 占位）
 ; 运行：pini run examples/enum-named.pini
 ; 预期：x / y / 3 / plus
 [Token]
-identifier(text: String, loc: I32,)
+identifier(String, I32,)
 plus
 
 取文本|func(_t: Token,) -> (String,):

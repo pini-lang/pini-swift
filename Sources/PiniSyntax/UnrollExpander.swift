@@ -84,9 +84,7 @@ extension UnrollExpander {
                     EnumCase(
                         name: item.name,
                         associatedParams: item.associatedParams.map { param in
-                            AssociatedParam(
-                                name: param.name, type: param.type,
-                                defaultValue: param.defaultValue.map { expression($0, map: map) })
+                            AssociatedParam(type: param.type)
                         },
                         location: item.location)
                 }

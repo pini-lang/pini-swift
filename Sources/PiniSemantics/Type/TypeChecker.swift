@@ -193,8 +193,8 @@ public final class TypeChecker {
             name: "Result",
             genericParams: ["T", "E"],
             cases: [
-                "ok": [(name: nil, type: t)],
-                "err": [(name: nil, type: e)],
+                "ok": [t],
+                "err": [e],
             ]
         )
 
@@ -1612,10 +1612,10 @@ public final class TypeChecker {
             else { return true }  // 泛型实参个数不符等：已由注解校验路径覆盖，此处不重复报错
             for (i, arg) in args.enumerated() where i < fields.count {
                 guard let actual = inference.infer(expression: arg.expression) else { continue }
-                if !isAssignable(actual: actual, expected: fields[i].type) {
+                if !isAssignable(actual: actual, expected: fields[i]) {
                     try report(
                         TypeError.mismatch(
-                            expected: fields[i].type.describe(),
+                            expected: fields[i].describe(),
                             got: actual.describe(),
                             location: location
                         ))
@@ -1647,9 +1647,8 @@ public final class TypeChecker {
         if caseCandidates.count > 1 {
             var fitsSome = false
             for cand in caseCandidates {
-                guard let req = typeEnv.enumCaseRequiredArity(enumName: cand, caseName: caseName) else { continue }
                 let total = typeEnv.lookupEnumCaseFields(enumName: cand, caseName: caseName)?.count ?? 0
-                if (req...total).contains(args.count) { fitsSome = true; break }
+                if args.count == total { fitsSome = true; break }
             }
             if !fitsSome {
                 try report(
@@ -1659,26 +1658,13 @@ public final class TypeChecker {
             }
             return
         }
-        // 声明为具名形态时标签实参合法（按名对位）；位置声明仍拒绝具名实参。
-        let declaredNames = typeEnv.lookupEnumCaseFields(enumName: parent, caseName: caseName) ?? []
-        let declaredNamed = declaredNames.allSatisfy { $0.name != nil } && !declaredNames.isEmpty
-        if !declaredNamed, let labeled = args.first(where: { $0.label != nil }) {
-            try report(
-                TypeError.enumCaseArgumentLabel(
-                    label: labeled.label!, caseName: caseName, location: location
-                ))
-            return
-        }
+        // 枚举用例构造按位置对位：实参可写标签（调用点装饰），不校验与声明名对应。
         let fields = typeEnv.lookupEnumCaseFields(enumName: parent, caseName: caseName) ?? []
         let total = fields.count
-        // arity 合法区间 = [必填个数 … 总字段数]；必填个数 = 总字段数 − 带默认值的字段数
-        // （如 `东(0)` 的 `东()` 合法）。既不容许多传也不容少传必填项。
-        guard let required = typeEnv.enumCaseRequiredArity(enumName: parent, caseName: caseName) else { return }
-        guard (required...total).contains(args.count) else {
-            let expected = args.count < required ? required : total
+        guard args.count == total else {
             try report(
                 TypeError.argumentCountMismatch(
-                    expected: expected, got: args.count, location: location
+                    expected: total, got: args.count, location: location
                 ))
             return
         }
@@ -1686,14 +1672,14 @@ public final class TypeChecker {
         // refineEnumCaseConstruction 在期望特化类型下推路径处理。
         if typeEnv.genericEnumParamCount(name: parent) == nil {
             for (i, arg) in args.enumerated() {
-                // 裸名 case 消歧（实参位补全）：以字段声明类型作期望——嵌套 case 构造（如 target_annot: none(...)）
-                // 的歧义名由此消歧；不线程期望则嵌套歧义名一律推断失败。
-                guard let actual = inference.infer(expression: arg.expression, expected: fields[i].type) else { continue }
+                // 裸名 case 消歧（实参位补全）：以字段声明类型作期望——嵌套 case 构造的歧义名由此消歧；
+                // 不线程期望则嵌套歧义名一律推断失败。
+                guard let actual = inference.infer(expression: arg.expression, expected: fields[i]) else { continue }
                 try noteBareCaseOutcome(arg.expression, actual: actual, location: location)
-                if !isAssignable(actual: actual, expected: fields[i].type) {
+                if !isAssignable(actual: actual, expected: fields[i]) {
                     try report(
                         TypeError.mismatch(
-                            expected: fields[i].type.describe(),
+                            expected: fields[i].describe(),
                             got: actual.describe(),
                             location: location
                         ))
@@ -1928,25 +1914,21 @@ public final class TypeChecker {
                 registerTraitMethods(for: g.name, traits: g.traits, location: loc)
             }
         case .enumDecl(let e):
-            // 注册判别联合：将各用例的关联参数（字段名? + 类型）存入类型环境，
+            // 注册判别联合：将各用例的关联参数类型存入类型环境，
             // 供 variant→union 可赋值性校验与 match 模式绑定类型注入使用。
-            // 同时记录「带默认值的字段数」，使构造期 arity 校验可容忍字面量默认值。
-            var caseMap: [String: [(name: String?, type: TypeAnnotation)]] = [:]
-            var defaultedCounts: [String: Int] = [:]
+            var caseMap: [String: [TypeAnnotation]] = [:]
             for c in e.cases {
-                caseMap[c.name] = c.associatedParams.map { (name: $0.name, type: $0.type) }
-                defaultedCounts[c.name] = c.associatedParams.filter { $0.defaultValue != nil }.count
+                caseMap[c.name] = c.associatedParams.map { $0.type }
             }
             if !e.genericParams.isEmpty {
                 // 泛型枚举按模板注册，实例化由特化路径完成。
                 typeEnv.defineGenericEnum(
                     name: e.name,
                     genericParams: e.genericParams.map { $0.name },
-                    cases: caseMap,
-                    defaultedCounts: defaultedCounts
+                    cases: caseMap
                 )
             } else {
-                typeEnv.defineEnum(name: e.name, cases: caseMap, defaultedCounts: defaultedCounts)
+                typeEnv.defineEnum(name: e.name, cases: caseMap)
             }
             if !e.traits.isEmpty {
                 registerTraitMethods(for: e.name, traits: e.traits, location: e.location)
@@ -2800,11 +2782,11 @@ public final class TypeChecker {
         typeEnv.popScope()
     }
 
-    /// 将 match 用例的解构绑定按「具名优先、否则按位」注入当前作用域。绑定数与关联值数不匹配
+    /// 将 match 用例的解构绑定按位置注入当前作用域；标签写法保留但不参与对位。绑定数与关联值数不匹配
     /// 即报 E4 类型错误（不再静默错绑或兜底 Any）；`_` 占位计入数量但不注入变量。
     private func bindMatchCaseVariables(
         _ c: MatchCase,
-        fields: [(name: String?, type: TypeAnnotation)]
+        fields: [TypeAnnotation]
     ) throws {
         if !c.bindings.isEmpty, c.bindings.count != fields.count {
             try report(
@@ -2818,12 +2800,8 @@ public final class TypeChecker {
         for (index, binding) in c.bindings.enumerated() {
             if binding.varName == "_" { continue }
             let type: TypeAnnotation
-            if let pname = binding.paramName,
-                let matched = fields.first(where: { $0.name == pname })
-            {
-                type = matched.type
-            } else if index < fields.count {
-                type = fields[index].type
+            if index < fields.count {
+                type = fields[index]
             } else {
                 type = TypeAnnotation.simple(name: "Any", location: c.location)
             }

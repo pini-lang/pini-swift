@@ -161,9 +161,6 @@ message = "symbol '{name}' ({level}) defined in '{definedIn}' is not visible fro
 message = "field '{typeName}.{fieldName}' is type-private (only accessible within {typeName} methods)"
 [E4-013]
 message = "cannot pass reference type '{typeName}' to concurrent task '{functionName}' parameter '{paramName}': sharing mutable references across tasks is unsafe. Pass a value type (struct) or join results with `joinAll`"
-[E4-014]
-message = "enum case '{caseName}' is constructed positionally; named argument '{label}:' is not allowed (use positional arguments, e.g. `{caseName}(value)`)"
-
 [E4-015]
 message = "the given block type name '{typeName}' cannot be used as a value -- take its default instance through a `using` parameter instead"
 

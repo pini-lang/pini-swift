@@ -290,7 +290,6 @@ extension TypeError: DiagnosticProviding {
         case .inaccessibleSymbol: return "\(DiagnosticDomain.type.rawValue)-011"
         case .inaccessibleField: return "\(DiagnosticDomain.type.rawValue)-012"
         case .sharedReferenceAcrossTasks: return "\(DiagnosticDomain.type.rawValue)-013"
-        case .enumCaseArgumentLabel: return "\(DiagnosticDomain.type.rawValue)-014"
         case .givenBlockTypeInValuePosition: return "\(DiagnosticDomain.type.rawValue)-015"
         case .exportCInvalid: return "\(DiagnosticDomain.type.rawValue)-026"
         case .errorCodeInvalid: return "\(DiagnosticDomain.type.rawValue)-027"
@@ -331,7 +330,6 @@ extension TypeError: DiagnosticProviding {
             .unknownMember(_, _, let loc), .reassignmentToImmutable(_, let loc),
             .inaccessibleSymbol(_, _, _, let loc), .inaccessibleField(_, _, let loc),
             .sharedReferenceAcrossTasks(_, _, _, let loc),
-            .enumCaseArgumentLabel(_, _, let loc),
             .givenBlockTypeInValuePosition(_, let loc):
             return loc
         case .exportCInvalid(_, let loc), .errorCodeInvalid(_, let loc),

@@ -187,11 +187,11 @@ try return break continue
 self own defer import export
 nil capture await wait
 unsafe test foreign detach
-pass using unroll weak as
+pass using given unroll weak as
 unreachable
 ```
 
-共 37 个。
+共 38 个。
 
 **拼写来源**：关键字由词表给出，上面这张是默认词表。中文词表（`变量`、`常量`、`函数` …）是同一套类别的另一种拼写，
 只在编译器选定它时生效；未选定时中文拼写按普通标识符扫描。两套拼写不混用。
@@ -204,6 +204,8 @@ TODO(中文关键字)：宿主编译器尚未提供选择中文词表的入口�
 
 **`using`**：参数位前缀，标该参数由给定块的默认实例填充，调用方可省略。只在有 Pini 调用方的
 声明位合法 —— `main`、`|test`、`|foreign`、特征抽象签名均拒绝，那里没有调用点可插默认实例。
+
+**`given`**：`[名称|given]` 给定块修饰符关键字（见 §4.11）；块名与修饰符位都按关键字放行，普通标识符位不再可用。
 
 ### 2.7 运算符与定界符 `[Provisional]`
 
@@ -583,6 +585,9 @@ a == c        ; false，不同实例
 矩形(点, 点,)
 点
 ```
+
+用例写 `名` 或 `名(载荷类型, ...)`；也可显式写 `名|case` / `名|case(载荷类型, ...)`，推荐省略 `|case`。
+载荷只写类型，不写载荷名，无载荷不带空括号。
 
 布局：
 
@@ -4074,7 +4079,6 @@ Sources/PiniSemantics/Resources/Diagnostics.{en,zh}.toml
 | E3-013 | 注入符号歧义 |
 | E4-001 | 类型不匹配 |
 | E4-005 | match 绑定数 ≠ 关联值数 |
-| E4-014 | 具名声明位置实参构造 |
 | E5-005 | 下标越界读 panic |
 | E5-006 | UB 陷阱 |
 | E5-021 | panic 陷阱 |
@@ -4653,11 +4657,11 @@ KEYWORD      ::= 'var' | 'let' | 'func' | 'enum' | 'object'
                | 'self' | 'own' | 'defer' | 'import' | 'export'
                | 'nil' | 'capture' | 'await' | 'wait'
                | 'unsafe' | 'test' | 'foreign' | 'detach'
-               | 'pass' | 'using' | 'unroll' | 'weak' | 'as'
+               | 'pass' | 'using' | 'given' | 'unroll' | 'weak' | 'as'
                | 'unreachable';
 ```
 
-共 37 个。
+共 38 个。
 
 #### 字面量
 
@@ -4756,7 +4760,7 @@ composition-line ::= IDENT;
 
 field-decl      ::= IDENT ':' type-annotation ['=' expression];
 
-enum-case       ::= IDENT ['(' type-annotation {',' type-annotation} [','] ')'];
+enum-case       ::= IDENT ['|' 'case'] ['(' type-annotation {',' type-annotation} [','] ')'];
 
 trait-line      ::= '实现' ':' IDENT;
 
@@ -4957,7 +4961,7 @@ generic-params  ::= IDENT [':' type-annotation] {',' IDENT [':' type-annotation]
 | 3.12 | `nil` 映射 | 表达式/匹配模式中 `nil` ≡ `Optional.none` |
 | 3.13 | 标签语法消歧 | 语句位置 `IDENT '\|'` 后跟控制流关键字 → 标签；声明位置后跟修饰符 → 声明修饰 |
 | 3.14 | 实现块内禁止自由函数 | 实现块内只允许带 `\|self` 或 `\|own` 的方法声明 |
-| 3.15 | 枚举关联参数 | 具名 `IDENT ':' type` 或位置 `type`；构造实参用 `IDENT '=' expression` |
+| 3.15 | 枚举关联参数 | 示例 `名` / `名(type,)`，可显式加 `\|case`（推荐省略）；构造实参与 match 标签按位置忽略 |
 | 3.16 | 下标 vs 切片消歧 | `[` 内首个非空白 token：`:` → 切片；否则先解析 expression，后跟 `:` → 切片 |
 | 3.17 | 切片边界语义 | 省略边界脱糖为 `nil`；半开区间 `[i, j)`；负索引尾部计数；数组切片结果为 `Slice<T>` |
 | 3.18 | 花括号集合 vs 字典 | 类型位条目含 `:` → 字典，否则集合；值位条目含 `=` / `:` → 字典，否则集合 |

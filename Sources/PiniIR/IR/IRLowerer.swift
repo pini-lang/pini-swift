@@ -458,7 +458,6 @@ public enum IRLowerer {
                     cases: ed.cases.enumerated().map { index, ec in
                         IREnumCase(
                             name: ec.name, tag: index,
-                            paramNames: ec.associatedParams.map { $0.name },
                             payloadTypes: [])
                     }
                 )
@@ -473,8 +472,8 @@ public enum IRLowerer {
             enums["ErrorValue"] = IREnumDecl(
                 name: "ErrorValue",
                 cases: [
-                    IREnumCase(name: "normal", tag: 0, paramNames: ["消息"], payloadTypes: [.string]),
-                    IREnumCase(name: "cancelled", tag: 1, paramNames: ["消息"], payloadTypes: [.string]),
+                    IREnumCase(name: "normal", tag: 0, payloadTypes: [.string]),
+                    IREnumCase(name: "cancelled", tag: 1, payloadTypes: [.string]),
                 ])
             userTypes["ErrorValue"] = .enumeration(name: "ErrorValue")
         }
@@ -1654,11 +1653,7 @@ public enum IRLowerer {
             EnumCase(
                 name: enumCase.name,
                 associatedParams: enumCase.associatedParams.map { param in
-                    AssociatedParam(
-                        name: param.name,
-                        type: resolveType(param.type),
-                        defaultValue: param.defaultValue
-                    )
+                    AssociatedParam(type: resolveType(param.type))
                 },
                 location: enumCase.location
             )
@@ -1867,10 +1862,10 @@ public enum IRLowerer {
         var resolvedCases: [IREnumCase] = []
         for (index, ec) in ed.cases.enumerated() {
             var payloadTypes: [IRType] = []
-            for param in ec.associatedParams {
+            for (position, param) in ec.associatedParams.enumerated() {
                 guard let payloadType = resolveAnnotationType(param.type, userTypes: userTypes) else {
                     throw unsupported(
-                        "associated value '\(param.name ?? "?")' of case '\(ec.name)' lacks a resolvable type",
+                        "associated value \(position + 1) of case '\(ec.name)' lacks a resolvable type",
                         at: ed.location
                     )
                 }
@@ -1879,7 +1874,6 @@ public enum IRLowerer {
             resolvedCases.append(
                 IREnumCase(
                     name: ec.name, tag: index,
-                    paramNames: ec.associatedParams.map { $0.name },
                     payloadTypes: payloadTypes
                 ))
         }
@@ -5223,8 +5217,7 @@ public enum IRLowerer {
         )
     }
 
-    /// 带关联值的枚举 case 构造：实参可位置可带标签（`text= "x"`），按 case 的参数名解析。
-    /// 缺的实参回落到声明里的默认表达式。
+    /// 带关联值的枚举 case 构造：实参可带标签但不参与对位，统一按位置落槽。
     private static func lowerEnumCaseConstructor(
         enumDecl: IREnumDecl,
         enumCase: IREnumCase,
@@ -5240,22 +5233,7 @@ public enum IRLowerer {
         }
         var payloads: [IRExpr?] = Array(repeating: nil, count: enumCase.payloadTypes.count)
         for (index, argument) in arguments.enumerated() {
-            var slot = index
-            if let label = argument.label {
-                guard let namedIndex = enumCase.paramNames.firstIndex(where: { $0 == label }) else {
-                    throw unsupported(
-                        "case '\(enumCase.name)' has no associated value labeled '\(label)'",
-                        at: location
-                    )
-                }
-                slot = namedIndex
-            }
-            guard payloads[slot] == nil else {
-                throw unsupported(
-                    "duplicate associated value at position \(slot + 1) of '\(enumCase.name)'",
-                    at: location
-                )
-            }
+            let slot = index
             let lowered = try lowerExpr(argument.expression, expected: enumCase.payloadTypes[slot], into: &context)
             try requireAssignable(lowered.type, to: enumCase.payloadTypes[slot], at: location)
             payloads[slot] = lowered.node
@@ -6233,20 +6211,7 @@ public enum IRLowerer {
                     bindingNames.append(nil)
                     continue
                 }
-                if let paramName = binding.paramName {
-                    guard let declaredIndex = enumCase.paramNames.firstIndex(where: { $0 == paramName }) else {
-                        throw unsupported(
-                            "case '\(enumCase.name)' has no associated value labeled '\(paramName)'",
-                            at: matchCase.location
-                        )
-                    }
-                    guard declaredIndex == index else {
-                        throw unsupported(
-                            "labeled binding '\(paramName)' out of order in '\(enumCase.name)'",
-                            at: matchCase.location
-                        )
-                    }
-                }
+                // 绑定标签仅作书写装饰，按位置对到载荷槽。
                 bindingNames.append(binding.varName)
                 scoped.append((binding.varName, enumCase.payloadTypes[index], context.variableTypes[binding.varName]))
             }

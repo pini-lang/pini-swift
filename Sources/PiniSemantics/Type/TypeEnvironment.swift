@@ -528,25 +528,20 @@ public final class TypeEnvironment {
 
     // MARK: - 枚举
 
-    /// 判别联合注册表：enumName -> caseName -> 关联参数（字段名? + 类型）。
+    /// 判别联合注册表：enumName -> caseName -> 关联参数类型（只存类型，不存载荷名）。
     /// 供 TypeChecker 实现「枚举变体 → 联合类型」可赋值性（判别联合子类型）与 match 模式绑定类型注入。
-    private var enumCases: [String: [String: [(name: String?, type: TypeAnnotation)]]] = [:]
+    private var enumCases: [String: [String: [TypeAnnotation]]] = [:]
     private var enumCaseToParent: [String: String] = [:]
     /// 裸名 case 消歧（静态收敛版）：case 名 → 全部声明枚举（含歧义），与单值反查并行维护
     private var caseParentMulti: [String: [String]] = [:]
-    /// 每个枚举用例「带默认值的关联值字段数」，供 arity 校验容忍字面量默认值。
-    /// 键为 枚举名 → 用例名 → 默认值字段数。
-    private var enumCaseDefaultedCounts: [String: [String: Int]] = [:]
 
     public func defineEnum(
         name: String,
-        cases: [String: [(name: String?, type: TypeAnnotation)]],
-        defaultedCounts: [String: Int] = [:]
+        cases: [String: [TypeAnnotation]]
     ) {
         enumCases[name] = cases.mapValues { params in
-            params.map { ($0.name, $0.type.unqualified) }
+            params.map { $0.unqualified }
         }
-        enumCaseDefaultedCounts[name] = defaultedCounts
         for (caseName, _) in cases {
             enumCaseToParent[caseName] = name
             caseParentMulti[caseName, default: []].append(name)
@@ -571,16 +566,16 @@ public final class TypeEnvironment {
         return nil
     }
 
-    public func lookupEnumCase(enumName: String, caseName: String) -> [(name: String?, type: TypeAnnotation)]? {
+    public func lookupEnumCase(enumName: String, caseName: String) -> [TypeAnnotation]? {
         return enumCases[enumName]?[caseName]
     }
 
-    /// 取枚举用例的关联值字段，同时覆盖非泛型（`defineEnum`）与泛型（`defineGenericEnum`）两种注册。
+    /// 取枚举用例的关联值类型，同时覆盖非泛型（`defineEnum`）与泛型（`defineGenericEnum`）两种注册。
     /// 泛型枚举返回的是**未特化**的原始字段（占位类型 `T` 等），仅供「仅校验 arity / 不依赖
     /// 期望类型的基础比对」使用；需要特化类型比对请改用 `lookupSpecializedEnumCase`。
     public func lookupEnumCaseFields(
         enumName: String, caseName: String
-    ) -> [(name: String?, type: TypeAnnotation)]? {
+    ) -> [TypeAnnotation]? {
         if let nonGeneric = enumCases[enumName] {
             return nonGeneric[caseName]
         }
@@ -588,21 +583,6 @@ public final class TypeEnvironment {
             return template.cases[caseName]
         }
         return nil
-    }
-
-    /// 枚举用例构造的「最少必填实参个数」= 总字段数 − 带默认值的字段数。
-    /// 供 arity 校验容忍默认值（字面量默认）：`东()`（0 个实参）对 `东(0)` 合法，
-    /// 既可全省略也可补传；合法区间 `[required … total]`。
-    public func enumCaseRequiredArity(enumName: String, caseName: String) -> Int? {
-        let total: Int?
-        if let nonGeneric = enumCases[enumName] {
-            total = nonGeneric[caseName]?.count
-        } else {
-            total = genericEnums[enumName]?.cases[caseName]?.count
-        }
-        guard let t = total else { return nil }
-        let defaulted = enumCaseDefaultedCounts[enumName]?[caseName] ?? 0
-        return max(0, t - defaulted)
     }
 
     public func parentEnum(of caseName: String) -> String? {
@@ -628,7 +608,7 @@ public final class TypeEnvironment {
 
     private struct GenericEnumTemplate {
         let genericParams: [String]
-        let cases: [String: [(name: String?, type: TypeAnnotation)]]
+        let cases: [String: [TypeAnnotation]]
     }
 
     private var genericEnums: [String: GenericEnumTemplate] = [:]
@@ -636,13 +616,11 @@ public final class TypeEnvironment {
     public func defineGenericEnum(
         name: String,
         genericParams: [String],
-        cases: [String: [(name: String?, type: TypeAnnotation)]],
-        defaultedCounts: [String: Int] = [:]
+        cases: [String: [TypeAnnotation]]
     ) {
         genericEnums[name] = GenericEnumTemplate(
             genericParams: genericParams,
-            cases: cases.mapValues { params in params.map { ($0.name, $0.type.unqualified) } })
-        enumCaseDefaultedCounts[name] = defaultedCounts
+            cases: cases.mapValues { params in params.map { $0.unqualified } })
         for (caseName, _) in cases {
             enumCaseToParent[caseName] = name
             caseParentMulti[caseName, default: []].append(name)
@@ -657,7 +635,7 @@ public final class TypeEnvironment {
         typeName: String,
         typeArgs: [TypeAnnotation],
         caseName: String
-    ) -> [(name: String?, type: TypeAnnotation)]? {
+    ) -> [TypeAnnotation]? {
         guard let template = genericEnums[typeName] else { return nil }
         guard typeArgs.count == template.genericParams.count else { return nil }
         guard let rawCases = template.cases[caseName] else { return nil }
@@ -667,6 +645,6 @@ public final class TypeEnvironment {
             bindings[template.genericParams[i]] = typeArgs[i]
         }
         let substitutor = TypeSubstitutor(bindings: bindings)
-        return rawCases.map { (name: $0.name, type: substitutor.substitute(type: $0.type)) }
+        return rawCases.map { substitutor.substitute(type: $0) }
     }
 }
