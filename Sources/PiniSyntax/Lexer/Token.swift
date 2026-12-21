@@ -142,7 +142,7 @@ extension Token {
             let inner = segs.map { seg in
                 switch seg {
                 case .literal(let s): return s
-                case .expression(let e): return "\\(\(e))"
+                case .expression(let e): return "${\(e)}"
                 }
             }.joined()
             return "\"\(inner)\""

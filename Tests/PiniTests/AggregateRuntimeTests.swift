@@ -228,7 +228,7 @@ struct AggregateRuntimeTests: Sendable {
                 print("  x  ".trimRight() + "|")
                 print(["a", "b"].join("-"))
                 print("abcdef".substring(1, 3))
-                print("n=\(2 + 3)")
+                print("n=${2 + 3}")
                 return
             """
         #expect(
