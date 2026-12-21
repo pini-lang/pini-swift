@@ -68,3 +68,21 @@
 - Zed 界面验收尚未执行（见第四节），扩展 wasm 与语法编译接入 Zed 1.33.0 的实机结果、`document_folding_ranges`/`semantic_tokens` 叠加表现、`styling` 细节与 `indents.scm` 声明块体顶格写法的取舍待人工验收后定稿。
 - 上架 PR 依赖先创建公开仓库 `pini-lang/pini-zed` 并推送本地 main；CI 在工作流文件内按 `extension.toml` 的 `commit` 检出语法仓，尚未在 GitHub Actions 实际运行。
 - 本地验证用副本 `/tmp/ZedPiniDev.app`、`/tmp/zed-pini-dev`、`/tmp/zed-pini-work` 为临时目录，可删。
+
+## 七、界面安装失败排查与实机加载（18:46）
+
+- 用户界面重试 `zed: install dev extension` 的两次失败原因：
+  - 18:29 日志 `running rustc: No such file or directory`：当时 PATH 中无可用 rustc；
+  - 18:39 日志 `the wasm32-wasip2 target is not installed, and rustup is not available`：Zed 找到 `/opt/homebrew/bin/{cargo,rustc}`（Homebrew Rust 1.100.1，无 `wasm32-wasip2` 目标库），而 `rustup` 不在 PATH（rustup 装于 `~/.cargo/bin`，按 `--no-modify-path` 未写入 shell 配置）；同时 Zed 下载 wasi-sdk 因 GitHub Releases 不可达而无法完成。
+- 本机修复（可回退）：
+  - `/usr/local/bin/{cargo,rustc,rustup,rustfmt}` 软链到 `~/.cargo/bin/*`；`/etc/paths` 首位为 `/usr/local/bin`，Zed 的命令查找优先命中 rustup 工具链（`rustc --print target-libdir --target wasm32-wasip2` 指向 `~/.rustup/toolchains/stable-aarch64-apple-darwin/...`）；
+  - 用 `brew install lld wasi-libc` 后，在 `~/Library/Application Support/Zed/extensions/build/wasi-sdk` 放置 `VERSION=34.0` 与 `bin/clang` 包装脚本（调用 Homebrew LLVM 23.1.8 + lld + wasi-libc，按 wasm32-wasip1 目标编译并链接 `crt1-reactor.o` 与 `libc.so`），Zed 不再触发 wasi-sdk 下载；
+  - 顺带把 Homebrew `z3`/`llvm` 升到 23.1.8；`pini-swift` 的 `tools/llvm-version-check.py` 对补丁号差异不拦，已复核通过。
+- 命令行安装（Zed CLI 无扩展安装子命令；复现 `install_dev_extension` 的落盘方式）：
+  - 在 `pini-zed` 根目录生成 `extension.wasm`（331402 字节，release 产物）与 `grammars/pini.wasm`（537769 字节，dylink.0 段、导入 `libc.so` 与导出 `tree_sitter_pini`/`_initialize`，与已装 lua 语法同构）；
+  - 建立软链 `~/Library/Application Support/Zed/extensions/installed/pini -> /Volumes/ZWTPSSD/Projects/Pini语言/pini-zed`，由 Zed 索引扫描识别为 dev 扩展（`dev: true`、`languages = ["languages/pini"]`、`lib.kind = Rust`、`Pini` 语言项已写入 index.json）。
+- 实机加载证据（运行中的 Zed 1.33.0，无需重启）：
+  - 18:46:50 日志 `[extension_host] rebuilt extension index in 11.45ms`、`extensions updated. loading 1, reloading 0, unloading 0`；
+  - 18:46:50 `[lsp] starting language server process. binary path: "/Users/zhangwentao/.local/bin/pini-lsp", working directory: "/Volumes/ZWTPSSD/Projects/Pini语言", args: []`（PATH 查找路径生效）；
+  - 18:47:05 用 `zed -n tests/fixtures/demo-workspace` 打开演示工作区并打开 `pkg/src/api.pini`，该工作区同样启动 `pini-lsp`（工作目录为演示工作区），两个 `pini-lsp` 进程常驻约 11–13 MB；日志无扩展加载或语言服务错误。
+- 以上完成后，界面层的高亮、括号、大纲、缩进与交互项仍由用户人工验收。
