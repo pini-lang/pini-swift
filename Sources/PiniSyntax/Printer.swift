@@ -22,6 +22,27 @@ public enum Printer {
         return writer.finish(comments: comments)
     }
 
+    /// 名字输出：关键字（含真假字面量）作标识符时按反引号转义，其余原样。
+    static func name(_ name: String) -> String {
+        if name.isEmpty { return name }
+        if Keyword(rawValue: name) != nil || name == "true" || name == "false" {
+            return "`\(name)`"
+        }
+        return name
+    }
+
+    /// 参数名输出：特征抽象签名的接收者 `self` 保持裸写，其余按名字规则转义。
+    static func parameterName(_ name: String) -> String {
+        if name == "self" { return name }
+        return Printer.name(name)
+    }
+
+    /// 类型名输出：`self` / `own` 是关键字类型拼写，其余按名字规则转义。
+    static func typeName(_ name: String) -> String {
+        if name == "self" || name == "own" { return name }
+        return Printer.name(name)
+    }
+
     /// 中缀运算符的写出形态。与解析共用一张表，避免只在一侧认得的记号。
     static func spelling(_ op: BinaryOperator) -> String {
         switch op {
@@ -210,21 +231,21 @@ extension Printer.SourceWriter {
 
     mutating func write(imports: [ImportDecl]) {
         anchor = imports.first?.location
-        line("[\(baseName)|import]")
+        line("[\(Printer.name(baseName))|import]")
         for item in imports {
             anchor = item.location
-            line("\(item.alias) = \(Printer.quote(item.packagePath))")
+            line("\(Printer.name(item.alias)) = \(Printer.quote(item.packagePath))")
         }
     }
 
     mutating func write(export: ExportDecl) {
         anchor = export.location
-        line("[\(export.name)|export]")
+        line("[\(Printer.name(export.name))|export]")
         for entry in export.entries {
             anchor = entry.location
             switch entry.target {
-            case .pini: line("\(entry.name) = \(entry.symbol)")
-            case .c: line("\(entry.name)|c = \(entry.symbol)")
+            case .pini: line("\(Printer.name(entry.name)) = \(Printer.name(entry.symbol))")
+            case .c: line("\(Printer.name(entry.name))|c = \(Printer.name(entry.symbol))")
             }
         }
     }
@@ -233,20 +254,20 @@ extension Printer.SourceWriter {
         anchor = decl.location
         switch decl {
         case .structDecl(let node):
-            line("(\(node.name)\(Printer.genericParams(node.genericParams)))")
+            line("(\(Printer.name(node.name))\(Printer.genericParams(node.genericParams)))")
             write(structBody: node)
         case .objectDecl(let node):
-            line("{\(node.name)\(Printer.genericParams(node.genericParams))}")
+            line("{\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))}")
             write(fields: node.fields)
             write(traits: node.traits)
             for method in node.methods { write(funcDecl: method) }
         case .givenDecl(let node):
-            line("[\(node.name)\(Printer.genericParams(node.genericParams))|given]")
+            line("[\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))|given]")
             write(fields: node.fields)
             write(traits: node.traits)
             for method in node.methods { write(funcDecl: method) }
         case .enumDecl(let node):
-            line("[\(node.name)\(Printer.genericParams(node.genericParams))]")
+            line("[\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))]")
             for item in node.cases {
                 anchor = item.location
                 line(Printer.enumCase(item))
@@ -254,13 +275,13 @@ extension Printer.SourceWriter {
             write(traits: node.traits)
             for method in node.methods { write(funcDecl: method) }
         case .traitDecl(let node):
-            line("<\(node.name)\(Printer.genericParams(node.genericParams))>")
+            line("<\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))>")
             for signature in node.signatures { write(funcDecl: signature) }
         case .implDecl(let node):
             line(Printer.implHeader(node))
             for method in node.methods { write(funcDecl: method) }
         case .foreignDecl(let node):
-            line("[\(node.name)|foreign]")
+            line("[\(Printer.name(node.name))|foreign]")
             for symbol in node.symbols {
                 anchor = symbol.location
                 line(Printer.foreignSymbol(symbol))
@@ -278,7 +299,7 @@ extension Printer.SourceWriter {
 
     /// 结构体体：内嵌父类型先出，随后字段与 `实现:`。父类型同时占一条字段，故跳过那一条。
     mutating func write(structBody node: StructDecl) {
-        if let composed = node.composedType { line(composed) }
+        if let composed = node.composedType { line(Printer.name(composed)) }
         var fields = node.fields
         if let composed = node.composedType, let first = fields.first,
             first.name == composed, first.initializer == nil
@@ -294,7 +315,7 @@ extension Printer.SourceWriter {
         for (index, field) in fields.enumerated() {
             if index > 0, hints.blanks(at: field.location.line) > 0 { blank() }
             anchor = field.location
-            var text = "\(field.name): \(Printer.type(field.typeAnnotation))"
+            var text = "\(Printer.name(field.name)): \(Printer.type(field.typeAnnotation))"
             if let initializer = field.initializer {
                 text += " = \(Printer.expr(initializer, indent: indent, fileName: fileName, hints: hints))"
             }
@@ -303,7 +324,7 @@ extension Printer.SourceWriter {
     }
 
     mutating func write(traits: [String]) {
-        for trait in traits { line("实现: \(trait)") }
+        for trait in traits { line("实现: \(Printer.name(trait))") }
     }
 
     mutating func write(funcDecl node: FuncDecl) {
@@ -333,13 +354,14 @@ extension Printer.SourceWriter {
         anchor = statement.location
         switch statement {
         case .varDecl(let name, let type, let initializer, let isMutable, _):
-            var text = "\(isMutable ? "var" : "let") \(name)"
+            var text = "\(isMutable ? "var" : "let") \(Printer.name(name))"
             if let type { text += ": \(Printer.type(type))" }
             if let initializer { text += " = \(Printer.expr(initializer, indent: indent, fileName: fileName, hints: hints))" }
             line(text)
 
         case .varDestructure(let names, let type, let initializer, let isMutable, _):
-            var text = "\(isMutable ? "var" : "let") (\(names.joined(separator: ", ")),)"
+            let parts = names.map { Printer.name($0) }.joined(separator: ", ")
+            var text = "\(isMutable ? "var" : "let") (\(parts),)"
             if let type { text += ": \(Printer.type(type))" }
             if let initializer { text += " = \(Printer.expr(initializer, indent: indent, fileName: fileName, hints: hints))" }
             line(text)
@@ -356,10 +378,10 @@ extension Printer.SourceWriter {
             }
 
         case .breakStatement(let label, _):
-            line(label.map { "break \($0)" } ?? "break")
+            line(label.map { "break \(Printer.name($0))" } ?? "break")
 
         case .continueStatement(let label, _):
-            line(label.map { "continue \($0)" } ?? "continue")
+            line(label.map { "continue \(Printer.name($0))" } ?? "continue")
 
         case .ifStatement(let condition, let thenBlock, let elifs, let elseBlock, let label, _):
             let head = Printer.labelPrefix(label) + "if " + Printer.expr(condition, indent: indent, fileName: fileName, hints: hints)
@@ -382,7 +404,8 @@ extension Printer.SourceWriter {
             write(step: step)
 
         case .forStatement(let pattern, let iterable, let body, let step, let label, _):
-            let head = Printer.labelPrefix(label) + "for (" + pattern.joined(separator: ", ") + ",) in "
+            let patternText = pattern.map { Printer.name($0) }.joined(separator: ", ")
+            let head = Printer.labelPrefix(label) + "for (" + patternText + ",) in "
                 + Printer.expr(iterable, indent: indent, fileName: fileName, hints: hints)
             line(head + ":")
             write(nested: body)
@@ -390,7 +413,7 @@ extension Printer.SourceWriter {
 
         case .unrollStatement(let pattern, let table, let body, _):
             line(
-                "unroll (" + pattern.joined(separator: ", ") + ",) in "
+                "unroll (" + pattern.map { Printer.name($0) }.joined(separator: ", ") + ",) in "
                     + Printer.expr(table, indent: indent, fileName: fileName, hints: hints) + ":")
             write(nested: body)
 
@@ -428,7 +451,7 @@ extension Printer.SourceWriter {
             line("pass")
 
         case .captureStatement(let name, _):
-            line("capture \(name)")
+            line("capture \(Printer.name(name))")
         }
     }
 
@@ -482,7 +505,7 @@ extension Printer {
     static func expr(_ node: Expression, indent: Indent, fileName: String, hints: PrintHints) -> String {
         switch node {
         case .identifier(let name, _):
-            return name
+            return Printer.name(name)
         case .integerLiteral(let value, let location):
             return hints.spelling(at: location) ?? "\(value)"
         case .floatLiteral(let value, let location):
@@ -498,7 +521,7 @@ extension Printer {
         case .selfTypeKeyword:
             return "own"
         case .dotCaseRef(let name, _):
-            return ".\(name)"
+            return "." + Printer.name(name)
         case .binary(let left, let op, let right, _):
             return binaryText(left: left, op: op, right: right, tail: true, indent: indent, fileName: fileName, hints: hints)
         case .unary(let op, let operand, _):
@@ -508,7 +531,7 @@ extension Printer {
                 atom(callee, indent: indent, fileName: fileName, hints: hints) + "(",
                 callArguments(arguments, indent: indent, fileName: fileName, hints: hints), ")", column: indent.column)
         case .member(let object, let name, _):
-            return atom(object, indent: indent, fileName: fileName, hints: hints) + "." + name
+            return atom(object, indent: indent, fileName: fileName, hints: hints) + "." + Printer.name(name)
         case .tupleIndex(let object, let index, _):
             return atom(object, indent: indent, fileName: fileName, hints: hints) + ".\(index)"
         case .subscript(let target, let index, _):
@@ -546,7 +569,7 @@ extension Printer {
             return funcLiteral(decl, indent: indent, fileName: fileName, hints: hints)
         case .genericConstruct(let typeName, let typeArgs, let arguments, _):
             let types = typeArgs.map { type($0) }.joined(separator: ", ")
-            let head = typeName + "<" + types + ">("
+            let head = Printer.typeName(typeName) + "<" + types + ">("
             return wrapper(
                 head,
                 callArguments(arguments, indent: indent, fileName: fileName, hints: hints), ")", column: indent.column)
@@ -618,7 +641,7 @@ extension Printer {
         let parts = elements.enumerated().map { index, element -> String in
             let text = expr(element, indent: indent, fileName: fileName, hints: hints)
             if labels.indices.contains(index), let label = labels[index] {
-                return "\(label) = \(text)"
+                return "\(Printer.name(label)) = \(text)"
             }
             return text
         }
@@ -668,7 +691,7 @@ extension Printer {
         arguments.map { argument -> String in
             let text = expr(argument.expression, indent: indent, fileName: fileName, hints: hints)
             guard let label = argument.label else { return text }
-            return "\(label) = \(text)"
+            return "\(Printer.name(label)) = \(text)"
         }.joined(separator: ", ")
     }
 
@@ -693,7 +716,7 @@ extension Printer {
     }
 
     static func tryText(operand: Expression, errorVar: String, handler: Block, indent: Indent, fileName: String, hints: PrintHints) -> String {
-        let head = "try " + expr(operand, indent: indent, fileName: fileName, hints: hints) + " else " + errorVar + ":"
+        let head = "try " + expr(operand, indent: indent, fileName: fileName, hints: hints) + " else " + Printer.name(errorVar) + ":"
         var writer = SourceWriter(fileName: fileName, hints: hints)
         writer.indent = indent
         writer.enterBlock(sourceLine: handler.statements.first?.location.line)
@@ -719,15 +742,15 @@ extension Printer {
         case .passStatement:
             return "pass"
         case .breakStatement(let label, _):
-            return label.map { "break \($0)" } ?? "break"
+            return label.map { "break \(Printer.name($0))" } ?? "break"
         case .continueStatement(let label, _):
-            return label.map { "continue \($0)" } ?? "continue"
+            return label.map { "continue \(Printer.name($0))" } ?? "continue"
         case .captureStatement(let name, _):
-            return "capture \(name)"
+            return "capture \(Printer.name(name))"
         case .detachStatement(let expression, _):
             return "detach " + expr(expression, indent: indent, fileName: fileName, hints: hints)
         case .varDecl(let name, let annotation, let initializer, let isMutable, _):
-            var text = "\(isMutable ? "var" : "let") \(name)"
+            var text = "\(isMutable ? "var" : "let") \(Printer.name(name))"
             if let annotation { text += ": \(type(annotation))" }
             if let initializer { text += " = \(expr(initializer, indent: indent, fileName: fileName, hints: hints))" }
             return text
@@ -739,9 +762,9 @@ extension Printer {
     static func assignTarget(_ target: AssignTarget, indent: Indent, fileName: String, hints: PrintHints) -> String {
         switch target {
         case .identifier(let name):
-            return name
+            return Printer.name(name)
         case .member(let object, let name):
-            return atom(object, indent: indent, fileName: fileName, hints: hints) + "." + name
+            return atom(object, indent: indent, fileName: fileName, hints: hints) + "." + Printer.name(name)
         case .subscript(let target, let index):
             return atom(target, indent: indent, fileName: fileName, hints: hints) + "["
                 + expr(index, indent: indent, fileName: fileName, hints: hints) + "]"
@@ -755,14 +778,15 @@ extension Printer {
 
     static func labelPrefix(_ label: String?) -> String {
         guard let label else { return "" }
-        return "\(label)|"
+        return "\(Printer.name(label))|"
     }
 
     static func genericParams(_ params: [GenericParam]) -> String {
         guard !params.isEmpty else { return "" }
         let parts = params.map { param -> String in
-            guard let constraint = param.constraint else { return param.name }
-            return "\(param.name): \(type(constraint))"
+            let name = Printer.name(param.name)
+            guard let constraint = param.constraint else { return name }
+            return "\(name): \(type(constraint))"
         }
         return "<" + parts.joined(separator: ", ") + ">"
     }
@@ -770,7 +794,8 @@ extension Printer {
     static func parameters(_ params: [Parameter]) -> String {
         guard !params.isEmpty else { return "" }
         let parts = params.map { parameter -> String in
-            var text = parameter.isUsing ? "using \(parameter.name)" : parameter.name
+            let name = Printer.parameterName(parameter.name)
+            var text = parameter.isUsing ? "using \(name)" : name
             if let annotation = parameter.typeAnnotation { text += ": \(type(annotation))" }
             return text
         }
@@ -781,7 +806,7 @@ extension Printer {
         guard !types.isEmpty else { return "" }
         let parts = types.enumerated().map { index, annotation -> String in
             if labels.indices.contains(index), let label = labels[index] {
-                return "\(label): \(type(annotation))"
+                return "\(Printer.name(label)): \(type(annotation))"
             }
             return type(annotation)
         }
@@ -790,7 +815,7 @@ extension Printer {
 
     /// 函数签名（不含体与结尾冒号）。匿名函数也走这里，故名字为空时不写名字与修饰符。
     static func funcSignature(_ node: FuncDecl) -> String {
-        var text = node.name
+        var text = Printer.name(node.name)
         for modifier in node.modifiers { text += "|\(modifier)" }
         text += genericParams(node.genericParams)
         text += "(" + parameters(node.params) + ")"
@@ -801,14 +826,15 @@ extension Printer {
     }
 
     static func enumCase(_ node: EnumCase) -> String {
-        guard !node.associatedParams.isEmpty else { return node.name }
+        let name = Printer.name(node.name)
+        guard !node.associatedParams.isEmpty else { return name }
         let parts = node.associatedParams.map { param in type(param.type) }
-        return node.name + "(" + parts.joined(separator: ", ") + ",)"
+        return name + "(" + parts.joined(separator: ", ") + ",)"
     }
 
     static func foreignSymbol(_ node: ForeignSymbol) -> String {
-        var text = node.name
-        for flag in node.flags { text += "|\(flag)" }
+        var text = Printer.name(node.name)
+        for flag in node.flags { text += "|\(Printer.name(flag))" }
         return text + ": " + type(node.annotation)
     }
 
@@ -820,7 +846,7 @@ extension Printer {
         case .universalImpl: delimiters = ("[[", "]]")
         case .traitImpl: delimiters = ("<<", ">>")
         }
-        var text = delimiters.0 + node.targetType + genericParams(node.genericParams)
+        var text = delimiters.0 + Printer.typeName(node.targetType) + genericParams(node.genericParams)
         if let annotation = node.targetTypeAnnotation { text += ": " + type(annotation) }
         return text + delimiters.1
     }
@@ -829,8 +855,9 @@ extension Printer {
         let pattern = matchPattern(node.pattern, spelling: node.spelling, hints: hints)
         guard !node.bindings.isEmpty else { return "case \(pattern):" }
         let parts = node.bindings.map { binding -> String in
-            guard let param = binding.paramName else { return binding.varName }
-            return "\(param): \(binding.varName)"
+            let varName = Printer.name(binding.varName)
+            guard let param = binding.paramName else { return varName }
+            return "\(Printer.name(param)): \(varName)"
         }
         return "case \(pattern)(" + parts.joined(separator: ", ") + ",):"
     }
@@ -840,7 +867,7 @@ extension Printer {
         case .wildcard: return "_"
         case .enumCase(let name):
             if case .nilKeyword = spelling { return "nil" }
-            return spelling.namePrefix + name
+            return spelling.namePrefix + Printer.name(name)
         case .intLiteral(let value, let location):
             return hints.spelling(at: location) ?? "\(value)"
         case .floatLiteral(let value, let location):
@@ -853,9 +880,9 @@ extension Printer {
     static func type(_ annotation: TypeAnnotation) -> String {
         switch annotation {
         case .simple(let name, _):
-            return name
+            return Printer.typeName(name)
         case .qualified(let owner, let name, _):
-            return owner + "." + name
+            return Printer.typeName(owner) + "." + Printer.typeName(name)
         case .pointer(let element, _):
             return "*" + type(element)
         case .generic(let name, let params, _)
@@ -864,7 +891,7 @@ extension Printer {
         case .generic(let name, let params, _):
             // 嵌套泛型照原样并写 `>>` 收尾：解析器在类型位按两颗 `>` 消费并写记号，打印不补空格。
             let inner = params.map { type($0) }.joined(separator: ", ")
-            return name + "<" + inner + ">"
+            return Printer.typeName(name) + "<" + inner + ">"
         case .function(let params, let returns, _, _, _):
             let parameters = params.isEmpty ? "" : params.map { type($0) }.joined(separator: ", ") + ","
             let results = returns.isEmpty ? "" : returns.map { type($0) }.joined(separator: ", ") + ","
@@ -873,7 +900,7 @@ extension Printer {
             if elements.isEmpty { return "()" }
             let parts = elements.enumerated().map { index, element -> String in
                 if labels.indices.contains(index), let label = labels[index] {
-                    return "\(label): \(type(element))"
+                    return "\(Printer.name(label)): \(type(element))"
                 }
                 return type(element)
             }
