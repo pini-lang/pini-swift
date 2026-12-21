@@ -688,7 +688,7 @@ public class Lexer {
         var segments: [StringSegment] = []
         var literal = ""
         // `\0` = 内容终止符：命中后不再追加内容、不再产出插值段；
-        // 但 `\(` 仍要扫过去 —— 边界靠扫描推进， 行不通  不能跳。
+        // 但 `${` 仍要扫过去 —— 边界靠扫描推进， 行不通  不能跳。
         var truncated = false
 
         func flushLiteral() {
@@ -704,7 +704,17 @@ public class Lexer {
                 // 版面处理照常），不再抛 unterminatedString
                 break
             }
+            if char == "$", peek(offset: 1) == "{" {
+                _ = advance()
+                let exprSource = try scanInterpolationExpression()
+                if !truncated {
+                    flushLiteral()
+                    segments.append(.expression(exprSource))
+                }
+                continue
+            }
             if char == "\\" {
+                let escapeLoc = currentLocation
                 _ = advance()
                 guard let cluster = currentChar else {
                     throw LexerError.unterminatedString(loc)
@@ -713,35 +723,24 @@ public class Lexer {
                 // 整簇比对认不出转义字母，反斜杠会被原样写进值里。
                 let scalars = cluster.unicodeScalars
                 let esc = Character(String(scalars.first!))
-                if esc == "(" {
-                    let exprSource = try scanInterpolationExpression()
-                    if !truncated {
-                        flushLiteral()
-                        segments.append(.expression(exprSource))
-                    }
+                if scalars.count > 1 {
+                    chars.replaceSubrange(
+                        position...position, with: Array(String(scalars.dropFirst())))
                 } else {
-                    if scalars.count > 1 {
-                        chars.replaceSubrange(
-                            position...position, with: Array(String(scalars.dropFirst())))
-                    } else {
-                        _ = advance()
-                    }
-                    if esc == "0" {
-                        flushLiteral()
-                        truncated = true
-                    } else if !truncated {
-                        switch esc {
-                        case "n": literal.append("\n")
-                        case "t": literal.append("\t")
-                        case "r": literal.append("\r")
-                        case "\\": literal.append("\\")
-                        case "\"": literal.append("\"")
-                        default:
-                            // 宽松词法：非法转义原样保留（反斜杠 + 字符），不报错
-                            literal.append("\\")
-                            literal.append(esc)
-                        }
-                    }
+                    _ = advance()
+                }
+                switch esc {
+                case "n": if !truncated { literal.append("\n") }
+                case "t": if !truncated { literal.append("\t") }
+                case "r": if !truncated { literal.append("\r") }
+                case "\\": if !truncated { literal.append("\\") }
+                case "\"": if !truncated { literal.append("\"") }
+                case "$": if !truncated { literal.append("$") }
+                case "0":
+                    flushLiteral()
+                    truncated = true
+                default:
+                    throw LexerError.invalidEscape("\\\(esc)", escapeLoc)
                 }
             } else {
                 recordBidiWarning(in: char, role: .string)
@@ -766,10 +765,10 @@ public class Lexer {
         return .interpolatedString(segments: segments, loc)
     }
 
-    /// 扫描 `\(` 之后的插值表达式源码，直到匹配的 `)` 结束。
-    /// 表达式内可含嵌套 `()[]{}` 与字符串字面量；MVP 不支持插值内再嵌套 `\(`。
+    /// 扫描 `${` 之后的插值表达式源码，直到匹配的 `}` 结束。
+    /// 表达式内可含嵌套 `{}` 与字符串字面量；MVP 不支持插值内再嵌套 `${`。
     private func scanInterpolationExpression() throws -> String {
-        // 进入时 currentChar 为 '('（即 '\' 之后的 '('）
+        // 进入时 currentChar 为 '{'（即 '$' 之后的 '{'）
         _ = advance()
         var depth = 1
         var text = ""
@@ -800,23 +799,18 @@ public class Lexer {
                 }
                 continue
             }
-            if char == "(" {
+            if char == "{" {
                 depth += 1
                 text.append(char)
                 _ = advance()
                 continue
             }
-            if char == ")" {
+            if char == "}" {
                 depth -= 1
                 if depth == 0 {
                     _ = advance()
                     return text
                 }
-                text.append(char)
-                _ = advance()
-                continue
-            }
-            if char == "[" || char == "{" || char == "]" || char == "}" {
                 text.append(char)
                 _ = advance()
                 continue

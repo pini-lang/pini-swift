@@ -155,6 +155,10 @@ public enum ErrorFormatter {
 
     /// 从错误 case 关联值提取模板参数（label → String）。位置参数不入参。
     static func diagnosticArgs(of error: Error) -> [String: String] {
+        // 非法转义按转义文本取槽：模板槽名与载荷无 label 的元组分量对不上。
+        if let e = error as? LexerError, case .invalidEscape(let escape, _) = e {
+            return ["escape": escape]
+        }
         // 接口漂移是包级诊断：模板槽是 {name} 与 {detail}，与字段名不同，故显式取槽。
         if let e = error as? WorkspaceInterfaceDriftError {
             return ["name": e.packageName, "detail": e.detailText]
@@ -188,6 +192,7 @@ public enum ErrorFormatter {
             case .invalidCharacter(let ch, _): return "invalid character '\(ch)'"
             case .unterminatedString: return "unterminated string literal"
             case .indentationError: return "indentation error"
+            case .invalidEscape(let escape, _): return "非法转义 '\(escape)'"
             case .invisibleCharacter(let label, _): return "源码含不可见字符 '\(label)'"
             case .misplacedCombiningMark(let label, _):
                 return "组合附加符号 '\(label)' 不能作标识符首字符"

@@ -102,6 +102,7 @@ extension LexerError: DiagnosticProviding {
         case .invisibleCharacter: return "\(DiagnosticDomain.lexer.rawValue)-004"
         case .misplacedCombiningMark: return "\(DiagnosticDomain.lexer.rawValue)-005"
         case .mixedScriptIdentifier: return "\(DiagnosticDomain.lexer.rawValue)-006"
+        case .invalidEscape: return "\(DiagnosticDomain.lexer.rawValue)-007"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
@@ -109,6 +110,8 @@ extension LexerError: DiagnosticProviding {
         switch self {
         case .invisibleCharacter:
             return "删除它；标识符只用字母、数字、下划线与组合附加符号"
+        case .invalidEscape:
+            return "插值写 `${表达式}`；要输出字面 `$` 写 `\\$`"
         case .misplacedCombiningMark:
             return "把组合附加符号并到前一个字符上；它可以续写，不能作首字符"
         case .mixedScriptIdentifier:
@@ -120,8 +123,8 @@ extension LexerError: DiagnosticProviding {
     public var diagnosticLocation: SourceLocation {
         switch self {
         case .invalidCharacter(_, let loc), .unterminatedString(let loc), .indentationError(let loc),
-            .invisibleCharacter(_, let loc), .misplacedCombiningMark(_, let loc),
-            .mixedScriptIdentifier(_, let loc):
+            .invisibleCharacter(_, let loc), .invalidEscape(_, let loc),
+            .misplacedCombiningMark(_, let loc), .mixedScriptIdentifier(_, let loc):
             return loc
         }
     }

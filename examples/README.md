@@ -36,7 +36,7 @@
 |------|----------|------------------|--------|
 | `hello.pini` | 入门 Hello World | `Hello, World!` / `欢迎使用Pini语言` | Stable |
 | `comments.pini` | `;` 行注释 | `Pini` | Stable |
-| `lexical.pini` | 词法补全（数值进制 / 科学计数 / 字符串转义 / 插值 `\(...)`） | `255 / 10 / 15 / 1500` / 转义 / 插值 | Provisional |
+| `lexical.pini` | 词法补全（数值进制 / 科学计数 / 字符串转义 / 插值 `${...}`） | `255 / 10 / 15 / 1500` / 转义 / 插值 | Provisional |
 | `control-if.pini` | `if` / `elif` / `else` | `大于5` | Stable |
 | `control-while.pini` | `while` + `break`/`continue`/`标签\|while` 定向跳出 | `0 1 2` / `1 3 5` / `0 1` | Stable |
 | `step.pini` | `while step` 步进块（每轮后执行 / `break` 跳过 / `continue` 仍触发） | `0 step 1 step 2 step` / `0 步进块 1 步进块 2` | Provisional |

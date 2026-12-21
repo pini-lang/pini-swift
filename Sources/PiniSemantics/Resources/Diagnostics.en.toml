@@ -67,6 +67,10 @@ suggestion = "attach the combining mark to the preceding character; it may conti
 message = "identifier '{name}' mixes multiple high-risk scripts"
 suggestion = "use a single script; combining Chinese with Latin is not affected"
 
+[E1-007]
+message = "invalid escape '{escape}'"
+suggestion = "write interpolation as `${...}`; write a literal `$` as a backslash followed by `$`"
+
 [E2-001]
 message = "expected {expected}, got {actual}"
 # E2-002 expectedToken(token) 为单关联值 case（无法提取参数名），走英文硬编码兜底。

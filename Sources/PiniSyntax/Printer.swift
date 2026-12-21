@@ -980,11 +980,12 @@ extension TopLevelDecl {
 
 extension Printer {
 
-    /// 字符串字面量：反斜杠先转义，否则后面的 `\(` 会被重新读成插值。
+    /// 字符串字面量：反斜杠与 `$` 先转义，否则 `\$` 与 `${` 会被重新读成转义或插值。
     /// 按标量遍历而非字素：CRLF 是一个字素簇，按簇比对会把 `\r\n` 原样写进字面量。
     static func quote(_ value: String) -> String {
         var text = "\""
-        for scalar in value.unicodeScalars {
+        let scalars = Array(value.unicodeScalars)
+        for (index, scalar) in scalars.enumerated() {
             switch scalar {
             case "\\": text += "\\\\"
             case "\"": text += "\\\""
@@ -992,6 +993,8 @@ extension Printer {
             case "\t": text += "\\t"
             case "\r": text += "\\r"
             case "\0": text += "\\0"
+            case "$" where index + 1 < scalars.count && scalars[index + 1] == "{":
+                text += "\\$"
             default: text.unicodeScalars.append(scalar)
             }
         }
@@ -1005,7 +1008,7 @@ extension Printer {
             case .literal(let value):
                 text += String(quote(value).dropFirst().dropLast())
             case .expression(let expression):
-                text += "\\(" + expr(expression, indent: indent, fileName: fileName, hints: hints) + ")"
+                text += "${" + expr(expression, indent: indent, fileName: fileName, hints: hints) + "}"
             }
         }
         return text + "\""
