@@ -18,10 +18,10 @@ mkdir -p "$cache_dir" "$work"
 #  注意  上一轮被强杀会留下锁目录，确认没有 docker 进程后手工删掉再重跑。
 lock="${work}.lock"
 if ! mkdir "$lock" 2>/dev/null; then
-    echo " 行不通  [容器] 另一轮 CI 正占用 $work；结束或删掉 $lock 后重试" >&2
+    echo " 行不通  [容器] 另一轮 CI 正占用 ${work}；结束或删掉 $lock 后重试" >&2
     exit 1
 fi
-trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+trap 'command rmdir "$lock" 2>/dev/null || true' EXIT
 
 printf '镜像: %s\n工作副本: %s（固定）\n构建缓存: %s\n' "$image" "$work" "$cache_dir"
 
