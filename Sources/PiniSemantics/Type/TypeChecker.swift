@@ -2117,6 +2117,10 @@ public final class TypeChecker {
             implMethodIsUniversal["\(x.targetType).\(method.name)"] = isUniversal
             if method.isAsync { asyncMethodParamNames["\(x.targetType).\(method.name)"] = method.params.map { $0.name } }
         }
+        // 通用实现块头 `[[名|impl 特征+特征]]` 声明的遵循登记进类型环境。
+        if !x.conformsTraits.isEmpty {
+            registerTraitMethods(for: x.targetType, traits: x.conformsTraits, location: x.location)
+        }
         // 目标为特征：方法追加进特征签名（抽象签名与默认实现并存），供 conformance 校验可见。
         // 特征实现块 `<<T>>` 与通用实现块 `[[T]]` 在这一层同归，块形差异已在目标比对时判过。
         if x.kind == .traitImpl || x.kind == .universalImpl, let trait = typeEnv.lookupTrait(name: x.targetType) {
@@ -2157,6 +2161,11 @@ public final class TypeChecker {
 
     /// 实现块形的源码写法，报错时原样回显。
     private func implBlockSpelling(_ x: ImplDecl) -> String {
+        if let header = x.header {
+            var text = "[[\(x.targetType)|\(header.rawValue)"
+            if !x.conformsTraits.isEmpty { text += " " + x.conformsTraits.joined(separator: "+") }
+            return text + "]]"
+        }
         switch x.kind {
         case .structImpl: return "((\(x.targetType)))"
         case .objectImpl: return "{{\(x.targetType)}}"
@@ -2185,6 +2194,11 @@ public final class TypeChecker {
             throw TypeError.undefined(name: x.targetType, location: x.location)
         }
         guard implFormAccepts(x.kind, target: target) else {
+            throw TypeError.implFormRejectsTarget(
+                block: implBlockSpelling(x), location: x.location)
+        }
+        // 特征遵循列表只允许出现在通用实现块 `[[名|impl ...]]` 上，且目标须是类型（特征自身不遵循特征）。
+        if !x.conformsTraits.isEmpty && (x.kind != .universalImpl || target == .trait) {
             throw TypeError.implFormRejectsTarget(
                 block: implBlockSpelling(x), location: x.location)
         }
@@ -2259,6 +2273,11 @@ public final class TypeChecker {
         case .implDecl(let x):
             // 块形按收受面排异、抽象签名的位置规则，都在这一层判（此时类型表已完整）。
             try admitImpl(x)
+            // 通用实现块头列出的特征遵循与类型体 `实现:` 走同一套满足校验。
+            if !x.conformsTraits.isEmpty {
+                try verifyTraitConformance(
+                    typeName: x.targetType, traits: x.conformsTraits, location: x.location)
+            }
             // 特征实现块的默认体按具体接收者展开后检查，模板期不查体。
             // 其余实现块按目标类型作用域检查方法体，字段表供同文件私有字段访问。
             let targetFields = typeFieldsByName[x.targetType] ?? []

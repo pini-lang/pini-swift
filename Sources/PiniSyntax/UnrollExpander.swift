@@ -64,14 +64,15 @@ extension UnrollExpander {
                         name: node.name, genericParams: node.genericParams,
                         fields: node.fields.map { field($0, map: map) },
                         methods: node.methods.map { funcDecl($0, map: map) },
-                        composedType: node.composedType, traits: node.traits, location: node.location))
+                        composedType: node.composedType, traits: node.traits,
+                        generalForm: node.generalForm, location: node.location))
             case .objectDecl(let node):
                 return .objectDecl(
                     ObjectDecl(
                         name: node.name, genericParams: node.genericParams,
                         fields: node.fields.map { field($0, map: map) },
                         methods: node.methods.map { funcDecl($0, map: map) },
-                        traits: node.traits, location: node.location))
+                        traits: node.traits, generalForm: node.generalForm, location: node.location))
             case .givenDecl(let node):
                 return .givenDecl(
                     GivenDecl(
@@ -92,7 +93,7 @@ extension UnrollExpander {
                     EnumDecl(
                         name: node.name, genericParams: node.genericParams, cases: cases,
                         methods: node.methods.map { funcDecl($0, map: map) }, traits: node.traits,
-                        location: node.location))
+                        generalForm: node.generalForm, location: node.location))
             case .funcDecl(let node):
                 return .funcDecl(funcDecl(node, map: map))
             case .traitDecl(let node):
@@ -100,13 +101,13 @@ extension UnrollExpander {
                     TraitDecl(
                         name: node.name, genericParams: node.genericParams,
                         signatures: node.signatures.map { funcDecl($0, map: map) },
-                        location: node.location))
+                        generalForm: node.generalForm, location: node.location))
             case .implDecl(let node):
                 return .implDecl(
                     ImplDecl(
-                        kind: node.kind, targetType: node.targetType,
-                        genericParams: node.genericParams,
-                        targetTypeAnnotation: node.targetTypeAnnotation,
+                        kind: node.kind, header: node.header, targetType: node.targetType,
+                        genericParams: node.genericParams, conformsTraits: node.conformsTraits,
+                        genericConstraints: node.genericConstraints,
                         methods: node.methods.map { funcDecl($0, map: map) }, location: node.location))
             case .foreignDecl(let node):
                 return .foreignDecl(node)

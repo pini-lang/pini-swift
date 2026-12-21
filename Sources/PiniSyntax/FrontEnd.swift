@@ -75,8 +75,9 @@ public enum FrontEnd {
             declarations.append(
                 .implDecl(
                     ImplDecl(
-                        kind: ext.kind, targetType: ext.targetType, genericParams: ext.genericParams,
-                        targetTypeAnnotation: ext.targetTypeAnnotation, methods: kept, location: ext.location)))
+                        kind: ext.kind, header: ext.header, targetType: ext.targetType,
+                        genericParams: ext.genericParams, conformsTraits: ext.conformsTraits,
+                        genericConstraints: ext.genericConstraints, methods: kept, location: ext.location)))
         }
         declarations.append(contentsOf: module.declarations)
         return Module(

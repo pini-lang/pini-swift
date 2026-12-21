@@ -42,9 +42,11 @@ public enum Desugar {
     public static func desugar(_ x: ImplDecl) -> ImplDecl {
         return ImplDecl(
             kind: x.kind,
+            header: x.header,
             targetType: x.targetType,
             genericParams: x.genericParams,
-            targetTypeAnnotation: x.targetTypeAnnotation,
+            conformsTraits: x.conformsTraits,
+            genericConstraints: x.genericConstraints,
             methods: x.methods.map(desugar),
             location: x.location
         )
@@ -79,6 +81,7 @@ public enum Desugar {
             methods: s.methods.map(desugar),
             composedType: s.composedType,
             traits: s.traits,
+            generalForm: s.generalForm,
             location: s.location)
     }
 
@@ -95,6 +98,7 @@ public enum Desugar {
             },
             methods: o.methods.map(desugar),
             traits: o.traits,
+            generalForm: o.generalForm,
             location: o.location)
     }
 
@@ -129,6 +133,7 @@ public enum Desugar {
             },
             methods: e.methods.map(desugar),
             traits: e.traits,
+            generalForm: e.generalForm,
             location: e.location)
     }
 
@@ -137,6 +142,7 @@ public enum Desugar {
             name: t.name,
             genericParams: t.genericParams,
             signatures: t.signatures.map(desugar),
+            generalForm: t.generalForm,
             location: t.location)
     }
 

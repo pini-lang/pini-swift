@@ -254,10 +254,12 @@ extension Printer.SourceWriter {
         anchor = decl.location
         switch decl {
         case .structDecl(let node):
-            line("(\(Printer.name(node.name))\(Printer.genericParams(node.genericParams)))")
+            let name = "\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))"
+            line(node.generalForm ? "[\(name)|struct]" : "(\(name))")
             write(structBody: node)
         case .objectDecl(let node):
-            line("{\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))}")
+            let name = "\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))"
+            line(node.generalForm ? "[\(name)|object]" : "{\(name)}")
             write(fields: node.fields)
             write(traits: node.traits)
             for method in node.methods { write(funcDecl: method) }
@@ -267,7 +269,8 @@ extension Printer.SourceWriter {
             write(traits: node.traits)
             for method in node.methods { write(funcDecl: method) }
         case .enumDecl(let node):
-            line("[\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))]")
+            let name = "\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))"
+            line(node.generalForm ? "[\(name)|enum]" : "[\(name)]")
             for item in node.cases {
                 anchor = item.location
                 line(Printer.enumCase(item))
@@ -275,7 +278,8 @@ extension Printer.SourceWriter {
             write(traits: node.traits)
             for method in node.methods { write(funcDecl: method) }
         case .traitDecl(let node):
-            line("<\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))>")
+            let name = "\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))"
+            line(node.generalForm ? "[\(name)|trait]" : "<\(name)>")
             for signature in node.signatures { write(funcDecl: signature) }
         case .implDecl(let node):
             line(Printer.implHeader(node))
@@ -839,6 +843,19 @@ extension Printer {
     }
 
     static func implHeader(_ node: ImplDecl) -> String {
+        if let header = node.header {
+            var text = "[[\(Printer.typeName(node.targetType))\(genericParams(node.genericParams))|\(header.rawValue)"
+            if !node.conformsTraits.isEmpty {
+                text += " " + node.conformsTraits.map { Printer.name($0) }.joined(separator: "+")
+            }
+            if !node.genericConstraints.isEmpty {
+                let constraints = node.genericConstraints.map {
+                    "\(Printer.name($0.name)): \(type($0.type))"
+                }.joined(separator: ", ")
+                text += node.conformsTraits.isEmpty ? " " + constraints : ", " + constraints
+            }
+            return text + "]]"
+        }
         let delimiters: (String, String)
         switch node.kind {
         case .structImpl: delimiters = ("((", "))")
@@ -846,9 +863,7 @@ extension Printer {
         case .universalImpl: delimiters = ("[[", "]]")
         case .traitImpl: delimiters = ("<<", ">>")
         }
-        var text = delimiters.0 + Printer.typeName(node.targetType) + genericParams(node.genericParams)
-        if let annotation = node.targetTypeAnnotation { text += ": " + type(annotation) }
-        return text + delimiters.1
+        return delimiters.0 + Printer.typeName(node.targetType) + genericParams(node.genericParams) + delimiters.1
     }
 
     static func matchCaseHead(_ node: MatchCase, hints: PrintHints) -> String {

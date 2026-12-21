@@ -596,17 +596,27 @@ public class Parser {
             genericParams = try parseGenericParams()
         }
 
-        // 检查是否有 | 修饰符
+        // 检查是否有 | 关键字：通用块形 `[名称|关键字]`；无修饰符缺省枚举。
         var isObject = false
         var isGiven = false
+        var isStruct = false
+        var isTrait = false
+        var isGeneralEnum = false
 
         if case .pipe(_) = currentToken {
             advance()
-            if checkKeyword(.object) {
+            if checkKeyword(.struct) {
+                advance()
+                isStruct = true
+            } else if checkKeyword(.trait) {
+                advance()
+                isTrait = true
+            } else if checkKeyword(.object) {
                 advance()
                 isObject = true
             } else if checkKeyword(.enum) {
                 advance()
+                isGeneralEnum = true
             } else if checkKeyword(.given) {
                 // `[名称|given]`：给定块声明。
                 advance()
@@ -636,15 +646,27 @@ public class Parser {
         // 期望 ]
         _ = try expectBlockEnd(.rightBracket(loc))
 
+        if isStruct {
+            return .structDecl(
+                try parseStructDeclContent(
+                    name: name, genericParams: genericParams, generalForm: true, location: loc))
+        }
+        if isTrait {
+            return .traitDecl(
+                try parseTraitDeclContent(
+                    name: name, genericParams: genericParams, generalForm: true, location: loc))
+        }
         if isGiven {
             let givenDecl = try parseGivenDeclContent(name: name, genericParams: genericParams, location: loc)
             return .givenDecl(givenDecl)
         }
         if isObject {
-            let objectDecl = try parseObjectDeclContent(name: name, genericParams: genericParams, location: loc)
+            let objectDecl = try parseObjectDeclContent(
+                name: name, genericParams: genericParams, location: loc, generalForm: true)
             return .objectDecl(objectDecl)
         } else {
-            let enumDecl = try parseEnumDeclContent(name: name, genericParams: genericParams, location: loc)
+            let enumDecl = try parseEnumDeclContent(
+                name: name, genericParams: genericParams, location: loc, generalForm: isGeneralEnum)
             return .enumDecl(enumDecl)
         }
     }
@@ -795,20 +817,21 @@ public class Parser {
 
     // MARK: - 实现块解析
 
-    /// 解析实现块 `((T))` / `{{T}}` / `[[T]]` / `<<T>>`：行首双定界符由 Lexer 拆成 token 对送达，
-    /// 特征实现块的 `<<` 需在此再消歧。数据与逻辑分离——类型体只含字段/用例，方法必须写在本文件
-    /// 实现块并显式 `|self`/`|Self`，块内禁止自由函数。
+    /// 解析实现块：糖形 `((T))` / `{{T}}` / `[[T]]` / `<<T>>` 与通用块形 `[[T|关键字 ...]]`。
+    /// 行首双定界符由 Lexer 拆成 token 对送达；实现块内只收方法，禁止自由函数。
     private func parseImplDecl() throws -> ImplDecl {
         let loc = currentLocation
-        let kind: ImplDecl.Kind
+        let delimiterKind: ImplDecl.Kind
         switch currentToken {
-        case .leftParen(_): kind = .structImpl
-        case .leftBrace(_): kind = .objectImpl
-        case .leftBracket(_): kind = .universalImpl
-        case .lessThan(_): kind = .traitImpl
+        case .leftParen(_): delimiterKind = .structImpl
+        case .leftBrace(_): delimiterKind = .objectImpl
+        case .leftBracket(_): delimiterKind = .universalImpl
+        case .lessThan(_): delimiterKind = .traitImpl
         default:
             throw ParserError.invalidDeclaration(reason: "无法识别的实现块起始定界符", location: loc)
         }
+        let isUniversalSyntax = delimiterKind == .universalImpl
+        var kind = delimiterKind
         advance()  // 第一个定界符
         advance()  // 第二个定界符
 
@@ -820,16 +843,64 @@ public class Parser {
             genericParams = try parseGenericParams()
         }
 
-        // 通用实现块 `[[类型]]` 可带 `: type-annotation`（暂只解析存储，合并按 targetType 名称匹配）；
-        // `((值))`、`{{引用}}` 不承载特征遵循语法，块头不接受该槽位。
-        var targetAnnotation: TypeAnnotation? = nil
-        if kind == .universalImpl, case .colon(_) = currentToken {
+        // 通用块头 `[[名|关键字 ...]]`；糖形不接受 `|`。
+        var header: ImplDecl.Header? = nil
+        var conformsTraits: [String] = []
+        var genericConstraints: [ImplConstraint] = []
+        if case .pipe(_) = currentToken {
+            guard isUniversalSyntax else {
+                throw ParserError.invalidDeclaration(
+                    reason: "只有通用写法 `[[名称|关键字]]` 可写 `|` 修饰符；`(( ))` / `{{ }}` / `<< >>` 是糖形",
+                    location: currentLocation)
+            }
             advance()
-            targetAnnotation = try parseTypeAnnotation()
+            if checkKeyword(.struct) {
+                advance()
+                header = .struct
+                kind = .structImpl
+            } else if checkKeyword(.object) {
+                advance()
+                header = .object
+                kind = .objectImpl
+            } else if checkKeyword(.trait) {
+                advance()
+                header = .trait
+                kind = .traitImpl
+            } else if checkKeyword(.impl) {
+                advance()
+                header = .impl
+                kind = .universalImpl
+                // `|impl 特征+特征, T: 约束`：首项由其后是否跟 `:` 区分特征名与约束名。
+                if case .comma(_) = currentToken {
+                    advance()
+                    genericConstraints = try parseImplGenericConstraints()
+                } else if case .identifier = currentToken {
+                    if case .colon(_) = peek() {
+                        genericConstraints = try parseImplGenericConstraints()
+                    } else {
+                        conformsTraits = try parseImplTraitList()
+                        if case .comma(_) = currentToken {
+                            advance()
+                            genericConstraints = try parseImplGenericConstraints()
+                        }
+                    }
+                }
+            } else {
+                throw ParserError.invalidDeclaration(
+                    reason: "无效的实现块修饰符：应为 `struct`、`object`、`trait` 或 `impl`",
+                    location: currentLocation)
+            }
+            // 头后约束只能约束本块声明的泛型形参；悬空名字在解析期拦下。
+            let declaredGenerics = Set(genericParams.map(\.name))
+            for constraint in genericConstraints where !declaredGenerics.contains(constraint.name) {
+                throw ParserError.invalidDeclaration(
+                    reason: "泛型约束 `\(constraint.name)` 不是本实现块声明的泛型形参",
+                    location: currentLocation)
+            }
         }
 
-        // 闭合定界符：)) / }} / ]] / >>
-        switch kind {
+        // 闭合定界符按起始定界符判：通用写法 `[[...]]` 始终两颗 `]`，糖形按各自括号。
+        switch delimiterKind {
         case .structImpl:
             _ = try expectBlockEnd(.rightParen(loc)); _ = try expectBlockEnd(.rightParen(loc))
         case .objectImpl:
@@ -883,8 +954,36 @@ public class Parser {
             }
         }
         return ImplDecl(
-            kind: kind, targetType: target, genericParams: genericParams,
-            targetTypeAnnotation: targetAnnotation, methods: methods, location: loc)
+            kind: kind, header: header, targetType: target, genericParams: genericParams,
+            conformsTraits: conformsTraits, genericConstraints: genericConstraints,
+            methods: methods, location: loc)
+    }
+
+    /// 通用实现块头部的特征遵循列表：`A+B+C`。
+    private func parseImplTraitList() throws -> [String] {
+        var names: [String] = [try parseName()]
+        while case .plus(_) = currentToken {
+            advance()
+            names.append(try parseName())
+        }
+        return names
+    }
+
+    /// 通用实现块头部的泛型形参约束列表：`T: 特征, U: 特征`。
+    private func parseImplGenericConstraints() throws -> [ImplConstraint] {
+        var out: [ImplConstraint] = []
+        while true {
+            let name = try parseName()
+            _ = try expect(.colon(currentLocation))
+            let type = try parseTypeAnnotation()
+            out.append(ImplConstraint(name: name, type: type))
+            if case .comma(_) = currentToken {
+                advance()
+                continue
+            }
+            break
+        }
+        return out
     }
 
     /// 当前是否为 `方法名|self(...)` / `方法名|own(...)` 的方法声明头（实现块方法预判）。
@@ -905,9 +1004,6 @@ public class Parser {
         // 解析名称
         let name = try parseName(missing: ParserError.missingStructName)
 
-        // 内嵌组合：父类型名以「结构体内首行裸标识符」形式给出（下方检测）。
-        var composedType: String? = nil
-
         // 检查泛型参数
         var genericParams: [GenericParam] = []
         if case .lessThan = currentToken {
@@ -916,6 +1012,16 @@ public class Parser {
 
         // 期望 )
         _ = try expectBlockEnd(.rightParen(loc))
+        return try parseStructDeclContent(
+            name: name, genericParams: genericParams, generalForm: false, location: loc)
+    }
+
+    /// 结构体体内容态（`(名称)` 糖与 `[名称|struct]` 共用）：头部与 `)` / `]` 已消费。
+    private func parseStructDeclContent(
+        name: String, genericParams: [GenericParam], generalForm: Bool, location loc: SourceLocation
+    ) throws -> StructDecl {
+        // 内嵌组合：父类型名以「结构体内首行裸标识符」形式给出（下方检测）。
+        var composedType: String? = nil
 
         // 内容态：类型体内只允许字段，方法移至实现块。
         var fields: [FieldDecl] = []
@@ -971,7 +1077,9 @@ public class Parser {
         }
 
         let (traits, remainingFields) = extractTraits(from: fields)
-        return StructDecl(name: name, genericParams: genericParams, fields: remainingFields, methods: [], composedType: composedType, traits: traits, location: loc)
+        return StructDecl(
+            name: name, genericParams: genericParams, fields: remainingFields, methods: [],
+            composedType: composedType, traits: traits, generalForm: generalForm, location: loc)
     }
 
     // MARK: - 对象块解析
@@ -1012,7 +1120,8 @@ public class Parser {
         name: String,
         genericParams: [GenericParam],
         location: SourceLocation,
-        implBracket: String? = nil
+        implBracket: String? = nil,
+        generalForm: Bool = false
     ) throws -> ObjectDecl {
         let bracket = implBracket ?? "{{\(name)}}"
         // 内容态：对象体内只允许字段，方法移至实现块。
@@ -1044,7 +1153,9 @@ public class Parser {
         }
 
         let (traits, remainingFields) = extractTraits(from: fields)
-        return ObjectDecl(name: name, genericParams: genericParams, fields: remainingFields, methods: [], traits: traits, location: location)
+        return ObjectDecl(
+            name: name, genericParams: genericParams, fields: remainingFields, methods: [],
+            traits: traits, generalForm: generalForm, location: location)
     }
 
     // MARK: - 给定块解析
@@ -1068,7 +1179,9 @@ public class Parser {
 
     // MARK: - 枚举块解析
 
-    private func parseEnumDeclContent(name: String, genericParams: [GenericParam], location: SourceLocation) throws -> EnumDecl {
+    private func parseEnumDeclContent(
+        name: String, genericParams: [GenericParam], location: SourceLocation, generalForm: Bool
+    ) throws -> EnumDecl {
         // 内容态：枚举体内只允许用例，方法移至实现块。
         var cases: [EnumCase] = []
         // `实现:` 与用例同属体内声明，但形状是「名: 特征」，故在用例分支之前摘出。
@@ -1114,7 +1227,7 @@ public class Parser {
 
         return EnumDecl(
             name: name, genericParams: genericParams, cases: cases, methods: [], traits: traits,
-            location: location)
+            generalForm: generalForm, location: location)
     }
 
     private func parseEnumCase() throws -> EnumCase {
@@ -1745,7 +1858,14 @@ public class Parser {
 
         // 期望 >
         _ = try expectBlockEnd(.greaterThan(loc))
+        return try parseTraitDeclContent(
+            name: name, genericParams: genericParams, generalForm: false, location: loc)
+    }
 
+    /// 特征体内容态（`<名称>` 糖与 `[名称|trait]` 共用）：头与 `>` / `]` 已消费。
+    private func parseTraitDeclContent(
+        name: String, genericParams: [GenericParam], generalForm: Bool, location loc: SourceLocation
+    ) throws -> TraitDecl {
         // 解析内容态：函数签名（可带 body 作为默认实现）和变量签名
         var signatures: [FuncDecl] = []
 
@@ -1801,7 +1921,9 @@ public class Parser {
             }
         }
 
-        return TraitDecl(name: name, genericParams: genericParams, signatures: signatures, location: loc)
+        return TraitDecl(
+            name: name, genericParams: genericParams, signatures: signatures,
+            generalForm: generalForm, location: loc)
     }
 
     private func parseTraitFuncSignature() throws -> FuncDecl {

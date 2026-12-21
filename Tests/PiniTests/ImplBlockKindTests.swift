@@ -245,9 +245,9 @@ struct ImplBlockKindTests: Sendable {
         #expect(!errors.isEmpty)
     }
 
-    @Test("[[类型]] 通用实现块保留 : 类型注解槽")
-    func universalImplKeepsHeaderAnnotation() throws {
-        let errors = try parserErrors(
+    @Test("通用实现块头改用 | 关键字与特征遵循列表")
+    func universalImplHeaderKeywordsAndConformance() throws {
+        let oldAnnotation = try parserErrors(
             """
             (点)
             x: I32 = 0
@@ -259,7 +259,103 @@ struct ImplBlockKindTests: Sendable {
             main|func() -> ():
                 return
             """)
+        #expect(!oldAnnotation.isEmpty)
+
+        let errors = try typeErrors(
+            """
+            <可比较>
+            比较|self(其他: own,) -> (I32,)
+
+            (盒<T>)
+            值: T = 0
+
+            [[盒<T>|impl 可比较, T: 可比较]]
+            比较|self(其他: 盒,) -> (I32,):
+                return 0
+
+            main|func() -> ():
+                return
+            """)
         #expect(errors.isEmpty)
+    }
+
+    @Test("通用块头按关键字映射实现块形")
+    func universalHeaderMapsImplForm() throws {
+        let structOnObject = try typeErrors(
+            """
+            {计数器}
+            数值: I32 = 0
+
+            [[计数器|struct]]
+            取|self() -> (I32,):
+                return self.数值
+
+            main|func() -> ():
+                return
+            """)
+        #expect(structOnObject.map(\.diagnosticCode) == ["E4-048"])
+
+        let objectOnStruct = try typeErrors(
+            """
+            (点)
+            x: I32 = 0
+
+            [[点|object]]
+            取|self() -> (I32,):
+                return self.x
+
+            main|func() -> ():
+                return
+            """)
+        #expect(objectOnStruct.map(\.diagnosticCode) == ["E4-048"])
+
+        let traitOnStruct = try typeErrors(
+            """
+            (点)
+            x: I32 = 0
+
+            [[点|trait]]
+            取|self() -> (I32,):
+                return self.x
+
+            main|func() -> ():
+                return
+            """)
+        #expect(traitOnStruct.map(\.diagnosticCode) == ["E4-048"])
+    }
+
+    @Test("通用实现块头遵循缺方法：E4-007")
+    func universalHeaderConformanceMissingMethod() throws {
+        let errors = try typeErrors(
+            """
+            <可描述>
+            描述|self() -> (String,)
+
+            (点)
+            x: I32 = 0
+
+            [[点|impl 可描述]]
+            取|self() -> (I32,):
+                return 0
+
+            main|func() -> ():
+                return
+            """)
+        #expect(errors.map(\.diagnosticCode) == ["E4-007"])
+    }
+
+    @Test("特征遵循列表只许写在通用实现块上")
+    func conformanceListOnlyOnUniversalImpl() throws {
+        let errors = try parserErrors(
+            """
+            (点)
+            x: I32 = 0
+
+            [[点|struct 可比较]]
+            取|self() -> (I32,):
+                return 0
+            """)
+        #expect(!errors.isEmpty)
     }
 
     @Test("特征遵循方法写在 ((值)) 实现块不满足遵循：E4-007")
