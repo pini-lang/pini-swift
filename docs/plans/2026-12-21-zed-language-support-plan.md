@@ -28,7 +28,7 @@
 
 ### 3. Zed 扩展机制调研结论
 
-- 扩展是含 `extension.toml` 的 Git 仓库；语言元数据与查询放 `languages/<语言>/`（`config.toml` 必填，查询按需），语法在 `extension.toml` 的 `[grammars.<名>]` 中按 `repository` 与不可变 `rev` 引用，本地开发可用 `file://` 指向语法仓。
+- 扩展是含 `extension.toml` 的 Git 仓库；语言元数据与查询放 `languages/<语言>/`（`config.toml` 必填，查询按需），语法在 `extension.toml` 的 `[grammars.<名>]` 中按 `repository` 与不可变 `commit`（完整 commit SHA）引用，本地开发可用 `file://` 指向语法仓。
 - 只提供语法高亮/查询的语言扩展不需要 Rust；提供语言服务器、调试器或上下文服务器时需 Rust 代码编译为 `wasm32-wasip2`，依赖 `zed_extension_api`，在 `Extension` trait 实现 `language_server_command`、`language_server_workspace_configuration` 等回调。WASM 沙箱不能直接继承宿主文件系统与进程环境，二进制需用 `worktree.which(...)` 在 PATH 查找或用发布下载 API 落到扩展工作目录；Zed 禁止扩展捆绑语言服务器。
 - 本机扩展清单与官方文档吻合：1.33.0 使用 `0.7.0` API 的扩展已可正常安装；crates.io 已发布最高版本为 `zed_extension_api 0.7.0`。
 - 本地开发与调试：命令面板执行 `zed: install dev extension` 选扩展目录即可加载，无需发布；同名发布版会被 dev extension 覆盖；日志看 `zed: open log`，语言服务日志看 `dev: open language server logs`，详细输出用 `zed --foreground` 起 Zed；CLI 支持 `--user-data-dir <目录>` 指定独立数据目录，可用于不污染日常配置的本地验收；项目级设置放工作区 `.zed/settings.json`。
@@ -91,7 +91,7 @@ Zed 1.33.0
 
   [grammars.pini]
   repository = "https://github.com/pini-lang/tree-sitter-pini"
-  rev = "d1247986462d16bc98559a23abd308d3f9bc18a2"
+  commit = "d1247986462d16bc98559a23abd308d3f9bc18a2"
 
   [language_servers.pini-lsp]
   name = "Pini Language Server"
