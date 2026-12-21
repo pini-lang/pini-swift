@@ -4,7 +4,7 @@
 
 ## 一、已落地状态
 
-- 本地扩展仓 `/Volumes/ZWTPSSD/Projects/Pini语言/pini-zed`，分支 `main`：
+- 本地扩展仓 `/Volumes/ZWTPSSD/Projects/Pini语言/zed-pini`，分支 `main`：
   - `05445e8` 扩展骨架、四类查询、演示工作区、WASM 适配器、README、门禁脚本与 CI；
   - `d6277f3` 语法清单字段改为上游使用的 `commit`，演示工作区加入项目级 `.zed/settings.json`；
   - `637d278` 新增 `pini-lsp` 配置契约检查并接入 `scripts/check.sh`。
@@ -42,8 +42,8 @@
 
 自动验证无法覆盖 Zed 界面层（辅助访问与屏幕录制被系统拒绝、单实例端口被运行中的 Zed 占用）；按用户决定由人工在界面完成；用户于 2026-12-21 在 Zed 1.33.0 界面完成验收，未回传异常项。
 
-1. 命令面板执行 `zed: install dev extension`，选择 `/Volumes/ZWTPSSD/Projects/Pini语言/pini-zed`；首次构建会由 Zed 自动获取 wasi-sdk。
-2. 打开 `/Volumes/ZWTPSSD/Projects/Pini语言/pini-zed/tests/fixtures/demo-workspace` 作为项目（自带 `.zed/settings.json` 开启格式化、语义记号与 LSP 折叠）；再分别验证 `pini-swift/examples` 与 `pini-bootstrap`。
+1. 命令面板执行 `zed: install dev extension`，选择 `/Volumes/ZWTPSSD/Projects/Pini语言/zed-pini`；首次构建会由 Zed 自动获取 wasi-sdk。
+2. 打开 `/Volumes/ZWTPSSD/Projects/Pini语言/zed-pini/tests/fixtures/demo-workspace` 作为项目（自带 `.zed/settings.json` 开启格式化、语义记号与 LSP 折叠）；再分别验证 `pini-swift/examples` 与 `pini-bootstrap`。
 3. 若提示找不到 `pini-lsp`，在项目设置把 `lsp.pini-lsp.binary.path` 指到 `/Users/zhangwentao/.local/bin/pini-lsp`（保持同前缀 `bin/`、`lib/`、`stdlib/`）。
 4. 验收项：
    - 展示层：`.pini` 识别为 Pini；关键字/类型/函数/字段/文档注释/插值/反引号转义着色；括号匹配含泛型尖括号、trait 糖形与实现块糖形头；大纲含声明、成员、变体与块头；回车缩进与 `case`/`elif`/`else` 对齐；切换注释可用。
@@ -54,7 +54,7 @@
 
 - 注册表核对：`zed-industries/extensions` 的 extensions.toml 中检索 `pini` 命中 0 条，扩展 ID `pini` 未被占用。
 - 扩展仓合规自查：MIT LICENSE、英文用户面 README、ID `pini`（kebab-case、不含 `zed`/`extension`）、名称 `Pini`、版本 `0.1.0`、不捆绑语言服务器、语法与清单均为公开 HTTPS 仓库地址。
-- 远端未创建：`https://github.com/pini-lang/pini-zed` 尚不存在；本机 SSH 可认证为 WinterArch，无 gh CLI 与 token，按用户决定先留本地。
+- 远端未创建：`https://github.com/pini-lang/zed-pini` 尚不存在；本机 SSH 可认证为 WinterArch，无 gh CLI 与 token，按用户决定先留本地。
 - 之后提交注册时顶层 `extensions.toml` 条目：
   ```toml
   [pini]
@@ -66,7 +66,7 @@
 ## 六、遗留与风险
 
 - Zed 界面验收已由用户完成（见第四节），未回传异常项；扩展 wasm 与语法编译接入 Zed 1.33.0、`document_folding_ranges`/`semantic_tokens` 叠加表现与 `indents.scm` 声明块体顶格写法按现行实现保留，如需调整随查询改动定稿。
-- 上架 PR 已按用户决定搁置（语言尚未稳定）；解冻时尚需创建公开仓库 `pini-lang/pini-zed` 并推送本地 main；CI 在工作流文件内按 `extension.toml` 的 `commit` 检出语法仓，尚未在 GitHub Actions 实际运行。
+- 上架 PR 已按用户决定搁置（语言尚未稳定）；解冻时尚需创建公开仓库 `pini-lang/zed-pini` 并推送本地 main；CI 在工作流文件内按 `extension.toml` 的 `commit` 检出语法仓，尚未在 GitHub Actions 实际运行。
 - 本地验证用副本 `/tmp/ZedPiniDev.app`、`/tmp/zed-pini-dev`、`/tmp/zed-pini-work` 为临时目录，可删。
 
 ## 七、界面安装失败排查与实机加载（18:46）
@@ -79,8 +79,8 @@
   - 用 `brew install lld wasi-libc` 后，在 `~/Library/Application Support/Zed/extensions/build/wasi-sdk` 放置 `VERSION=34.0` 与 `bin/clang` 包装脚本（调用 Homebrew LLVM 23.1.8 + lld + wasi-libc，按 wasm32-wasip1 目标编译并链接 `crt1-reactor.o` 与 `libc.so`），Zed 不再触发 wasi-sdk 下载；
   - 顺带把 Homebrew `z3`/`llvm` 升到 23.1.8；`pini-swift` 的 `tools/llvm-version-check.py` 对补丁号差异不拦，已复核通过。
 - 命令行安装（Zed CLI 无扩展安装子命令；复现 `install_dev_extension` 的落盘方式）：
-  - 在 `pini-zed` 根目录生成 `extension.wasm`（331402 字节，release 产物）与 `grammars/pini.wasm`（537769 字节，dylink.0 段、导入 `libc.so` 与导出 `tree_sitter_pini`/`_initialize`，与已装 lua 语法同构）；
-  - 建立软链 `~/Library/Application Support/Zed/extensions/installed/pini -> /Volumes/ZWTPSSD/Projects/Pini语言/pini-zed`，由 Zed 索引扫描识别为 dev 扩展（`dev: true`、`languages = ["languages/pini"]`、`lib.kind = Rust`、`Pini` 语言项已写入 index.json）。
+  - 在 `zed-pini` 根目录生成 `extension.wasm`（331402 字节，release 产物）与 `grammars/pini.wasm`（537769 字节，dylink.0 段、导入 `libc.so` 与导出 `tree_sitter_pini`/`_initialize`，与已装 lua 语法同构）；
+  - 建立软链 `~/Library/Application Support/Zed/extensions/installed/pini -> /Volumes/ZWTPSSD/Projects/Pini语言/zed-pini`，由 Zed 索引扫描识别为 dev 扩展（`dev: true`、`languages = ["languages/pini"]`、`lib.kind = Rust`、`Pini` 语言项已写入 index.json）。
 - 实机加载证据（运行中的 Zed 1.33.0，无需重启）：
   - 18:46:50 日志 `[extension_host] rebuilt extension index in 11.45ms`、`extensions updated. loading 1, reloading 0, unloading 0`；
   - 18:46:50 `[lsp] starting language server process. binary path: "/Users/zhangwentao/.local/bin/pini-lsp", working directory: "/Volumes/ZWTPSSD/Projects/Pini语言", args: []`（PATH 查找路径生效）；

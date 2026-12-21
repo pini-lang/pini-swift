@@ -16,7 +16,7 @@
 | 编辑器查询资产 | `pini.nvim/queries/pini/` 有 `highlights.scm`（与语法仓逐字一致）、`folds.scm`、`indents.scm`（Neovim `@indent.begin`/`@indent.end`/`@indent.dedent` 体系）与 `locals.scm`；Zed 不读取该目录，捕获名与文件集合需另适配 |
 | 语言服务 | `pini-lsp` 0.56.0；缺省进 stdio 主循环，仅特判 `--version`/`-v`/`version`，无需 `--stdio` 参数；动态库为 `@rpath/libPiniRuntime.dylib`，经 `@loader_path/..` 与 `@loader_path/../lib` 相对 rpath 定位；前缀布局为 `<prefix>/bin/{pini,pini-lsp}`、`<prefix>/lib/libPiniRuntime.*`、`<prefix>/stdlib`；构建树 `.build/release/bin/pini-lsp` 可直接运行（`.build/release/libPiniRuntime.dylib` 是指向 `pini-swift` 产物的符号链接） |
 | 发布包 | `tools/package-release.sh` 产出 `pini-<三元组>.tar.gz`（包内 `pini-<三元组>/bin/*`、`lib/libPiniRuntime.*`、`stdlib/`）；三元组由 `tools/seed-bin-check.py` 规则生成：macOS 为 `<arch>-apple-macosx`（本机 `arm64-apple-macosx`），Linux 为 `linux-<arch>` 且 x86_64 记作 `amd64`（即 `linux-amd64`），其余平台为 `<machine>-<system>`；`release.yml` 仅在 Ubuntu 容器构建，发布工作流只产出 `pini-linux-amd64.tar.gz`，macOS 与 Windows 暂无发布作业（本机 `dist/pini-arm64-apple-macosx.tar.gz` 为本地打包产物，不在发布流程内） |
-| 验收语料 | 工作区内排除 `.build` 与 `.seed` 的 `.pini` 文件共 593 个（`pini-bootstrap` 507、`pini-swift` 85、`pini.nvim` 1），含 `pini-bootstrap/tests/conformance/cases/unified-block-syntax`（带 `pini.toml`，覆盖通用块形/糖形与 `[[名称\|impl 特征, T: 约束]]`）、`pini-swift/examples`（82 个 `.pini`，其中 5 个目录带 `pini.toml`；`given-default.pini`、`own-method.pini`、`enum-dot-case.pini`、`closures.pini` 等含新语法）、`pini-bootstrap/fixtures` 下 21 个含 `pini.toml` 的夹具工作区与 `pini-bootstrap` 自举工作区；已在 `pini-zed/tests/fixtures/demo-workspace` 建演示工作区（含 `pini.toml`），覆盖枚举省略 `\|case`、`given` 块、空返回省略、闭包、`panic` 出口、块头通用形与糖形、反引号转义、文档注释、插值、泛型参数与实现块头 |
+| 验收语料 | 工作区内排除 `.build` 与 `.seed` 的 `.pini` 文件共 593 个（`pini-bootstrap` 507、`pini-swift` 85、`pini.nvim` 1），含 `pini-bootstrap/tests/conformance/cases/unified-block-syntax`（带 `pini.toml`，覆盖通用块形/糖形与 `[[名称\|impl 特征, T: 约束]]`）、`pini-swift/examples`（82 个 `.pini`，其中 5 个目录带 `pini.toml`；`given-default.pini`、`own-method.pini`、`enum-dot-case.pini`、`closures.pini` 等含新语法）、`pini-bootstrap/fixtures` 下 21 个含 `pini.toml` 的夹具工作区与 `pini-bootstrap` 自举工作区；已在 `zed-pini/tests/fixtures/demo-workspace` 建演示工作区（含 `pini.toml`），覆盖枚举省略 `\|case`、`given` 块、空返回省略、闭包、`panic` 出口、块头通用形与糖形、反引号转义、文档注释、插值、泛型参数与实现块头 |
 
 ### 2. `pini-lsp` 既有能力与配置协议
 
@@ -45,12 +45,12 @@
 
 ```text
 Zed 1.33.0
-├─ tree-sitter 展示层：tree-sitter-pini@<rev> + pini-zed/languages/pini/{config.toml, highlights, brackets, outline, indents}
+├─ tree-sitter 展示层：tree-sitter-pini@<rev> + zed-pini/languages/pini/{config.toml, highlights, brackets, outline, indents}
 ├─ LSP 客户端 ── stdio ── pini-lsp（binary.path / PATH / 后续发布包下载）
 │  ├─ 诊断：打开与编辑即推语法诊断；索引完成后语义诊断
 │  ├─ 语义：hover/定义/引用/补全/签名/代码操作/重命名/工作区符号/格式化/内联提示/代码透镜
 │  └─ 可选：语义记号（semantic_tokens = "combined"）、LSP 折叠范围（document_folding_ranges = "on"）
-└─ pini-zed 扩展（WASM，zed_extension_api 0.7.0）
+└─ zed-pini 扩展（WASM，zed_extension_api 0.7.0）
    ├─ 语言与语法声明：extension.toml pin 语法仓 rev；languages/pini 放 Zed 专属查询
    ├─ language_server_command：binary.path 覆盖 → PATH 查找 → 可操作错误提示
    └─ language_server_workspace_configuration：注入默认 autoIndex/profile/cache，合并用户 pini 设置
@@ -58,10 +58,10 @@ Zed 1.33.0
 
 ### 2. 独立扩展仓与清单
 
-- 独立仓 `pini-zed`，与 `pini.nvim`、`tree-sitter-pini` 平级，不放进既有仓；扩展 ID 用 `pini`，显示名 `Pini`，许可证 MIT。本地位于 `/Volumes/ZWTPSSD/Projects/Pini语言/pini-zed`；远端 `https://github.com/pini-lang/pini-zed` 尚未创建，随官方上架搁置暂不建。
+- 独立仓 `zed-pini`，与 `pini.nvim`、`tree-sitter-pini` 平级，不放进既有仓；扩展 ID 用 `pini`，显示名 `Pini`，许可证 MIT。本地位于 `/Volumes/ZWTPSSD/Projects/Pini语言/zed-pini`；远端 `https://github.com/pini-lang/zed-pini` 尚未创建，随官方上架搁置暂不建。
 - 仓库结构：
   ```text
-  pini-zed/
+  zed-pini/
     extension.toml
     Cargo.toml
     rust-toolchain.toml       # stable 与 wasm32-wasip2 目标声明
@@ -86,7 +86,7 @@ Zed 1.33.0
   version = "0.1.0"
   schema_version = 1
   description = "Pini language support."
-  repository = "https://github.com/pini-lang/pini-zed"
+  repository = "https://github.com/pini-lang/zed-pini"
   authors = ["The Pini Project Contributors"]
 
   [grammars.pini]
@@ -192,11 +192,11 @@ Zed 1.33.0
 
 ## 三、实施状态与后续批次
 
-已收口主题：扩展骨架、查询层、服务适配、语义验收（自动检查与用户界面验收）、门禁建设。落地状态、门禁与性能读数见 `readings/2026-12-21-zed-support-readings.md` 与 `pini-zed` 提交记录，本件不重复其验收判据。
+已收口主题：扩展骨架、查询层、服务适配、语义验收（自动检查与用户界面验收）、门禁建设。落地状态、门禁与性能读数见 `readings/2026-12-21-zed-support-readings.md` 与 `zed-pini` 提交记录，本件不重复其验收判据。
 
 | 主题 | 内容 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| 上架发布 | 语言稳定后再评估向 `zed-industries/extensions` 提交；已备材料见读数件第五节（注册表无同名 `pini`，公开仓 `pini-lang/pini-zed` 未建） | 语言稳定且决定上架时，先创建公开仓并推送本地 `main`，再按准入要求提交子模块与 `extensions.toml` 条目 | 搁置（语言尚未稳定） |
+| 上架发布 | 语言稳定后再评估向 `zed-industries/extensions` 提交；已备材料见读数件第五节（注册表无同名 `pini`，公开仓 `pini-lang/zed-pini` 未建） | 语言稳定且决定上架时，先创建公开仓并推送本地 `main`，再按准入要求提交子模块与 `extensions.toml` 条目 | 搁置（语言尚未稳定） |
 | 分发增强 | 视需要扩展 `pini-bootstrap` 发布矩阵（macOS arm64/x86_64、Linux arm64、Windows 等）并实现 release 自动下载（`latest_github_release`、`download_file` 配 `GzipTar`、`make_file_executable`）、三元组映射（按 `seed-bin-check.py` 规则）、完整性校验与状态上报 | 有资产的平台可一键安装并由 Zed 自动管理版本；无资产平台给出与 PATH/二进制覆盖一致的清晰提示 | 未开始（按需） |
 | 查询增强 | `textobjects.scm`（Vim 模式 text objects）、`overrides.scm`、`runnables.scm`（`main` 与 `\|test` 运行入口）、`redactions.scm`、`semantic_token_rules.json` | 按用户需求单独立项，分别验收 Vim 模式文本对象、注释/字符串作用域与运行按钮 | 未开始（按需） |
 
@@ -204,7 +204,7 @@ Zed 1.33.0
 
 ## 四、本地使用与复验判据
 
-本地使用：在 Zed 命令面板执行 `zed: install dev extension` 选择 `pini-zed` 目录（本机已安装：`extensions/installed/pini` 软链到扩展仓目录，改扩展或查询后在界面重装或重启 Zed）；语言服务经 `binary.path` 或 PATH 的 `~/.local/bin/pini-lsp` 启动；日志看 `zed: open log` 与 `dev: open language server logs`，详细输出用 `zed --foreground`；验收环境可用 `zed --user-data-dir` 隔离资料目录；卸载在扩展页移除 dev extension 并删除源码目录。
+本地使用：在 Zed 命令面板执行 `zed: install dev extension` 选择 `zed-pini` 目录（本机已安装：`extensions/installed/pini` 软链到扩展仓目录，改扩展或查询后在界面重装或重启 Zed）；语言服务经 `binary.path` 或 PATH 的 `~/.local/bin/pini-lsp` 启动；日志看 `zed: open log` 与 `dev: open language server logs`，详细输出用 `zed --foreground`；验收环境可用 `zed --user-data-dir` 隔离资料目录；卸载在扩展页移除 dev extension 并删除源码目录。
 
 当前实现已通过用户界面验收与自动门禁；改动扩展、查询或升语法 rev 后按以下判据复验：
 
@@ -223,7 +223,7 @@ Zed 1.33.0
 
 | 风险 | 处置 |
 | --- | --- |
-| 语言尚未稳定，语法主干仍在演进（块头统一、关键字表扩充、反引号转义、可选 `\|case`、`given` 等），扩展 pin 的 rev 与查询易落后 | 上架搁置即出于此；每次 `tree-sitter-pini` 升 rev 同轮更新 `extension.toml` 的 `commit` 与 `languages/pini/` 查询并跑 `pini-zed/scripts/check.sh`；解冻上架前重跑全量回归 |
+| 语言尚未稳定，语法主干仍在演进（块头统一、关键字表扩充、反引号转义、可选 `\|case`、`given` 等），扩展 pin 的 rev 与查询易落后 | 上架搁置即出于此；每次 `tree-sitter-pini` 升 rev 同轮更新 `extension.toml` 的 `commit` 与 `languages/pini/` 查询并跑 `zed-pini/scripts/check.sh`；解冻上架前重跑全量回归 |
 | Zed 对 `pini-lsp` 的部分能力可能不支持或展示受限（拉取诊断、折叠范围、语义记号、代码透镜、内联提示、文件监视动态登记等） | 推式诊断与跳转/补全等核心路径已验收；后续调整按 Zed 客户端能力留档，不为适配 Zed 改写服务端语义；评审以可用性与无不必要改服务端为准 |
 | Zed 查询捕获名不在主题白名单或与 Neovim 漂移 | 捕获白名单写进门禁脚本（`scripts/check_captures.py`）；Zed 专属查询独立维护；代表性捕获夹具覆盖 40 关键字、块头通用形/糖形、反引号转义、`given`、`\|case` 省略、文档注释、插值、枚举载荷与运算符 |
 | 既有发布矩阵覆盖不了 macOS/Windows，自动下载不可用 | 首版只走 `binary.path` 与 PATH 查找并在错误提示/README 给出安装路径；自动下载列作「分发增强」，先补发布矩阵再启用；不捆绑语言服务器 |
@@ -233,10 +233,10 @@ Zed 1.33.0
 
 待决项：
 
-- 扩展仓远端归属与维护者：本地仓已就绪，远端 `pini-lang/pini-zed` 未建；解冻上架时再定组织与 PR 操作人。
+- 扩展仓远端归属与维护者：本地仓已就绪，远端 `pini-lang/zed-pini` 未建；解冻上架时再定组织与 PR 操作人。
 - 分发增强的优先级：是否投入补 macOS/Windows 发布包与自动下载，按需求另行排期。
 - `line_comments` 是否保留 `# ` 文档注释前缀、`indents.scm` 与行模式兜底的最终组合、声明块体顶格写法下是否把声明块纳入 `@indent`：现行实现已通过界面验收，如需调整随查询改动定稿。
-- 演示工作区（`pini-zed/tests/fixtures/demo-workspace`）语料清单与是否随扩展仓公开：随上架搁置暂留本地仓，解冻时再定。
+- 演示工作区（`zed-pini/tests/fixtures/demo-workspace`）语料清单与是否随扩展仓公开：随上架搁置暂留本地仓，解冻时再定。
 - 是否把工作区级 `.zed/settings.json` 模板纳入示例或仓库文档，待用户使用方式明确后再定。
 
 ## 六、调研依据与已确认决策
@@ -245,7 +245,7 @@ Zed 1.33.0
 
 已确认决策：
 
-- 采用独立扩展仓 `pini-zed`（扩展 ID `pini`、名称 `Pini`、MIT 许可），不改用仅靠用户自写 LSP 配置的路线，也不把 Zed 适配塞进 `pini.nvim` 或 `tree-sitter-pini`。
+- 采用独立扩展仓 `zed-pini`（扩展 ID `pini`、名称 `Pini`、MIT 许可），不改用仅靠用户自写 LSP 配置的路线，也不把 Zed 适配塞进 `pini.nvim` 或 `tree-sitter-pini`。
 - 扩展使用 `zed_extension_api 0.7.0`、`wasm32-wasip2`；语法按 `extension.toml` 的 commit SHA 锁定（当前主干 `d1247986462d16bc98559a23abd308d3f9bc18a2`）；查询放扩展仓 `languages/pini/` 并按 Zed 白名单重写，不复用 Neovim 查询文件。
 - 查询范围首版为高亮、括号、大纲、缩进四类与语言配置；不提供 `folds.scm`，折叠走 tree-sitter 与缩进兜底加 LSP 折叠范围（语言设置 `document_folding_ranges`，缺省关闭）；语义记号靠 Zed `semantic_tokens = "combined"` 开启，图例全标准名，不额外造语义记号规则。
 - 二进制定位顺序为 `binary.path` 覆盖 → PATH 查找 → 可操作错误；首版不捆绑、不自动下载语言服务，自动下载留待发布矩阵补齐后作为分发增强。
