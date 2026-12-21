@@ -2,7 +2,7 @@ import Foundation
 
 /// 源码打印器：AST → 源码。`fmt` 与展开出口共用这一条映射：只从 AST 重建，原文本只经 `PrintHints` 取旁路。
 /// 版面三条：缩进落 2 / 4 / 8 三档；块内空行至多一行、块间按原文行数；行内空白归一。
-/// 不看列宽、不折行、不做列对齐。
+/// 不看列宽、不折行、不做列对齐；仅超过五个参数的函数签名逐项换行。
 public enum Printer {
 
     /// 打印整模块。结论以「重新解析得到同一棵树」验收，不以观感验收。
@@ -333,7 +333,7 @@ extension Printer.SourceWriter {
 
     mutating func write(funcDecl node: FuncDecl) {
         anchor = node.location
-        let signature = Printer.funcSignature(node)
+        let signature = Printer.funcSignature(node, indent: indent)
         guard let body = node.body else {
             line(signature)
             return
@@ -795,15 +795,22 @@ extension Printer {
         return "<" + parts.joined(separator: ", ") + ">"
     }
 
-    static func parameters(_ params: [Parameter]) -> String {
-        guard !params.isEmpty else { return "" }
-        let parts = params.map { parameter -> String in
+    /// 参数个数的换行阈值：超过这个数，函数签名的参数表逐项换行。
+    static let parameterWrapThreshold = 5
+
+    /// 参数逐项文本：`using` 前缀、名字与类型；不含分隔逗号。
+    static func parameterTexts(_ params: [Parameter]) -> [String] {
+        params.map { parameter -> String in
             let name = Printer.parameterName(parameter.name)
             var text = parameter.isUsing ? "using \(name)" : name
             if let annotation = parameter.typeAnnotation { text += ": \(type(annotation))" }
             return text
         }
-        return parts.joined(separator: ", ") + ","
+    }
+
+    static func parameters(_ params: [Parameter]) -> String {
+        guard !params.isEmpty else { return "" }
+        return parameterTexts(params).joined(separator: ", ") + ","
     }
 
     static func returnTypes(_ types: [TypeAnnotation], labels: [String?]) -> String {
@@ -818,11 +825,21 @@ extension Printer {
     }
 
     /// 函数签名（不含体与结尾冒号）。匿名函数也走这里，故名字为空时不写名字与修饰符。
-    static func funcSignature(_ node: FuncDecl) -> String {
+    /// 参数超过阈值时逐项换行：开括号留在名后一行，每项一行带尾逗号，收尾括号回函数所在列。
+    static func funcSignature(_ node: FuncDecl, indent: Indent) -> String {
         var text = Printer.name(node.name)
         for modifier in node.modifiers { text += "|\(modifier)" }
         text += genericParams(node.genericParams)
-        text += "(" + parameters(node.params) + ")"
+        let parts = parameterTexts(node.params)
+        if parts.count > parameterWrapThreshold {
+            let pad = String(repeating: " ", count: indent.column + indent.step)
+            let closePad = String(repeating: " ", count: indent.column)
+            var body = "(\n"
+            for part in parts { body += pad + part + ",\n" }
+            text += body + closePad + ")"
+        } else {
+            text += "(" + (parts.isEmpty ? "" : parts.joined(separator: ", ") + ",") + ")"
+        }
         if node.returnAnnotated {
             text += (node.isAsync ? " => " : " -> ") + "(" + returnTypes(node.returnTypes, labels: node.returnLabels) + ")"
         }
