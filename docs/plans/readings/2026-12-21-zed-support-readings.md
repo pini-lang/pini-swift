@@ -1,6 +1,6 @@
 # Zed 语言支持实施读数（2026-12-21）
 
-对应计划：docs/plans/2026-12-21-zed-language-support-plan.md。本件记录已完成的自动检查、性能读数、待人工界面验收清单与上架材料状态。
+对应计划：docs/plans/2026-12-21-zed-language-support-plan.md。本件记录已完成的自动检查、性能读数、人工界面验收清单、上架材料状态与搁置决定。
 
 ## 一、已落地状态
 
@@ -38,9 +38,9 @@
   - 编辑后语义诊断 481.7 ms（编辑前常驻 482.3 MB）；
   - 二次启动首查询 125.2 ms（定义 4.1 ms、引用 3.5 ms；悬停仍为空属服务端既有行为）。
 
-## 四、待人工界面验收清单
+## 四、人工界面验收清单（已由用户完成）
 
-自动验证无法覆盖 Zed 界面层（辅助访问与屏幕录制被系统拒绝、单实例端口被运行中的 Zed 占用）；按用户决定由人工在界面完成：
+自动验证无法覆盖 Zed 界面层（辅助访问与屏幕录制被系统拒绝、单实例端口被运行中的 Zed 占用）；按用户决定由人工在界面完成；用户于 2026-12-21 在 Zed 1.33.0 界面完成验收，未回传异常项。
 
 1. 命令面板执行 `zed: install dev extension`，选择 `/Volumes/ZWTPSSD/Projects/Pini语言/pini-zed`；首次构建会由 Zed 自动获取 wasi-sdk。
 2. 打开 `/Volumes/ZWTPSSD/Projects/Pini语言/pini-zed/tests/fixtures/demo-workspace` 作为项目（自带 `.zed/settings.json` 开启格式化、语义记号与 LSP 折叠）；再分别验证 `pini-swift/examples` 与 `pini-bootstrap`。
@@ -65,8 +65,8 @@
 
 ## 六、遗留与风险
 
-- Zed 界面验收尚未执行（见第四节），扩展 wasm 与语法编译接入 Zed 1.33.0 的实机结果、`document_folding_ranges`/`semantic_tokens` 叠加表现、`styling` 细节与 `indents.scm` 声明块体顶格写法的取舍待人工验收后定稿。
-- 上架 PR 依赖先创建公开仓库 `pini-lang/pini-zed` 并推送本地 main；CI 在工作流文件内按 `extension.toml` 的 `commit` 检出语法仓，尚未在 GitHub Actions 实际运行。
+- Zed 界面验收已由用户完成（见第四节），未回传异常项；扩展 wasm 与语法编译接入 Zed 1.33.0、`document_folding_ranges`/`semantic_tokens` 叠加表现与 `indents.scm` 声明块体顶格写法按现行实现保留，如需调整随查询改动定稿。
+- 上架 PR 已按用户决定搁置（语言尚未稳定）；解冻时尚需创建公开仓库 `pini-lang/pini-zed` 并推送本地 main；CI 在工作流文件内按 `extension.toml` 的 `commit` 检出语法仓，尚未在 GitHub Actions 实际运行。
 - 本地验证用副本 `/tmp/ZedPiniDev.app`、`/tmp/zed-pini-dev`、`/tmp/zed-pini-work` 为临时目录，可删。
 
 ## 七、界面安装失败排查与实机加载（18:46）
@@ -85,4 +85,9 @@
   - 18:46:50 日志 `[extension_host] rebuilt extension index in 11.45ms`、`extensions updated. loading 1, reloading 0, unloading 0`；
   - 18:46:50 `[lsp] starting language server process. binary path: "/Users/zhangwentao/.local/bin/pini-lsp", working directory: "/Volumes/ZWTPSSD/Projects/Pini语言", args: []`（PATH 查找路径生效）；
   - 18:47:05 用 `zed -n tests/fixtures/demo-workspace` 打开演示工作区并打开 `pkg/src/api.pini`，该工作区同样启动 `pini-lsp`（工作目录为演示工作区），两个 `pini-lsp` 进程常驻约 11–13 MB；日志无扩展加载或语言服务错误。
-- 以上完成后，界面层的高亮、括号、大纲、缩进与交互项仍由用户人工验收。
+- 以上完成后，界面层的高亮、括号、大纲、缩进与交互项由用户人工验收。
+
+## 八、界面验收与上架搁置（用户决定）
+
+- 用户在 Zed 1.33.0 界面完成验收，未回传异常项。
+- 向 `zed-industries/extensions` 推此扩展搁置，原因：语言尚未稳定。本地 dev extension（`extensions/installed/pini` 软链到扩展仓）与上架材料保留，解冻后按第五节继续。

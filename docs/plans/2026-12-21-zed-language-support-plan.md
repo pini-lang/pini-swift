@@ -1,6 +1,6 @@
 # Pini 的 Zed 编辑器支持调研与实施计划（2026-12-21）
 
-判据一句话：让 `.pini` 工作区在 Zed 1.33.0 中具备语法高亮、括号匹配、大纲、缩进、折叠与 `pini-lsp` 语义能力，本地经 dev extension 验收通过，并按 `zed-industries/extensions` 准入要求提交注册材料。
+判据一句话：让 `.pini` 工作区在 Zed 1.33.0 中具备语法高亮、括号匹配、大纲、缩进、折叠与 `pini-lsp` 语义能力，本地经 dev extension 验收通过并可供自装使用；向 Zed 官方扩展市场（`zed-industries/extensions`）上架在语言稳定前搁置。
 
 本件为调研结论与实施计划。现况以本机 Zed 1.33.0、Zed 扩展 API 0.7.0、`tree-sitter-pini` 主干 `d1247986462d16bc98559a23abd308d3f9bc18a2` 与 `pini-lsp` 当前能力为准；实施读数随轮次记入 `readings/`，本件不预填。
 
@@ -11,12 +11,12 @@
 | 项 | 现状 |
 | --- | --- |
 | 编辑器 | Zed 1.33.0，应用位于 `/Volumes/ZWTPSSD/MacAPP/Zed.app`，CLI `/opt/homebrew/bin/zed`；本机已装 lua、html、toml、dockerfile、swift、emmet、scheme、git-firefly 等扩展，清单中 `lib.version` 多为 `0.7.0`（swift 为 `0.6.0`），与 crates.io 已发布最高版本 `zed_extension_api 0.7.0` 一致（0.8.0 尚未发布） |
-| 扩展构建链 | Zed 用 rustup 安装的 Rust 与 `wasm32-wasip2` 目标编译扩展（rustup 存在时 Zed 自动装该目标），语法编译需 wasi-sdk（Zed 自动下载，也可用 `WASI_SDK_PATH` 指定）；本机 `~/.rustup/toolchains/stable-x86_64-apple-darwin` 有 rustc/cargo 1.89.0，但宿主为 macOS arm64、PATH 中无 rustc/cargo/rustup、`~/.cargo` 不存在，工具链的 `rustlib` 只有 `x86_64-apple-darwin`（无 `wasm32-wasip2`），开工前需装 rustup 原生 arm64 工具链并把该目标加上 |
+| 扩展构建链 | Zed 用 rustup 安装的 Rust 与 `wasm32-wasip2` 目标编译扩展，语法编译需 wasi-sdk（Zed 自动下载，也可用 `WASI_SDK_PATH` 指定）；本机已装 rustup 1.29.4、`stable-aarch64-apple-darwin` 工具链（rustc/cargo 1.100.1）与 `wasm32-wasip2` 目标，`/usr/local/bin/{cargo,rustc,rustup,rustfmt}` 软链到 `~/.cargo/bin` 使 Zed 能查到；wasi-sdk 从 GitHub 下载不可达，改用 `brew` 的 lld 与 wasi-libc，在 Zed 预期目录 `extensions/build/wasi-sdk` 放本地 `bin/clang` 包装脚本（`VERSION=34.0`）编译语法 |
 | 语法仓 | `tree-sitter-pini` 主干 `d1247986462d16bc98559a23abd308d3f9bc18a2`（合并提交：统一复合类型块头与实现块头为关键字修饰）；`grammar.js` 40 个英文关键字（含 `struct`、`trait`、`impl`），外部记号含 `_newline`/`_indent`/`_dedent`、注释与字符串分片（`comment`、`string_start`、`_string_content`、`interpolation_start`、`string_end`、`_interpolation_end`）；通用块头 `[名称<泛型>\|struct\|object\|enum\|trait\|given]` 与糖形 `(名称)`/`{名称}`/`[名称]`/`<名称>` 等价，实现块 `[[名称\|struct\|object\|trait\|impl 特征+特征, 约束]]` 与糖形 `((名称))`/`{{名称}}`/`[[名称]]`/`<<名称>>` 等价，另有反引号转义标识符、可选 `\|case`、空返回子句可省；生成物 `src/parser.c`（`LANGUAGE_VERSION 15`）与 `src/scanner.c` 入库；`tree-sitter` CLI 0.27.3；`queries/` 仅有 `highlights.scm` |
 | 编辑器查询资产 | `pini.nvim/queries/pini/` 有 `highlights.scm`（与语法仓逐字一致）、`folds.scm`、`indents.scm`（Neovim `@indent.begin`/`@indent.end`/`@indent.dedent` 体系）与 `locals.scm`；Zed 不读取该目录，捕获名与文件集合需另适配 |
 | 语言服务 | `pini-lsp` 0.56.0；缺省进 stdio 主循环，仅特判 `--version`/`-v`/`version`，无需 `--stdio` 参数；动态库为 `@rpath/libPiniRuntime.dylib`，经 `@loader_path/..` 与 `@loader_path/../lib` 相对 rpath 定位；前缀布局为 `<prefix>/bin/{pini,pini-lsp}`、`<prefix>/lib/libPiniRuntime.*`、`<prefix>/stdlib`；构建树 `.build/release/bin/pini-lsp` 可直接运行（`.build/release/libPiniRuntime.dylib` 是指向 `pini-swift` 产物的符号链接） |
 | 发布包 | `tools/package-release.sh` 产出 `pini-<三元组>.tar.gz`（包内 `pini-<三元组>/bin/*`、`lib/libPiniRuntime.*`、`stdlib/`）；三元组由 `tools/seed-bin-check.py` 规则生成：macOS 为 `<arch>-apple-macosx`（本机 `arm64-apple-macosx`），Linux 为 `linux-<arch>` 且 x86_64 记作 `amd64`（即 `linux-amd64`），其余平台为 `<machine>-<system>`；`release.yml` 仅在 Ubuntu 容器构建，发布工作流只产出 `pini-linux-amd64.tar.gz`，macOS 与 Windows 暂无发布作业（本机 `dist/pini-arm64-apple-macosx.tar.gz` 为本地打包产物，不在发布流程内） |
-| 验收语料 | 工作区内排除 `.build` 与 `.seed` 的 `.pini` 文件共 593 个（`pini-bootstrap` 507、`pini-swift` 85、`pini.nvim` 1），含 `pini-bootstrap/tests/conformance/cases/unified-block-syntax`（带 `pini.toml`，覆盖通用块形/糖形与 `[[名称\|impl 特征, T: 约束]]`）、`pini-swift/examples`（82 个 `.pini`，其中 5 个目录带 `pini.toml`；`given-default.pini`、`own-method.pini`、`enum-dot-case.pini`、`closures.pini` 等含新语法）、`pini-bootstrap/fixtures` 下 21 个含 `pini.toml` 的夹具工作区与 `pini-bootstrap` 自举工作区；计划在 `pini-zed/tests/fixtures/demo-workspace` 新建演示工作区（含 `pini.toml`），覆盖枚举省略 `\|case`、`given` 块、空返回省略、闭包、`panic` 出口、块头通用形与糖形、反引号转义、文档注释、插值、泛型参数与实现块头 |
+| 验收语料 | 工作区内排除 `.build` 与 `.seed` 的 `.pini` 文件共 593 个（`pini-bootstrap` 507、`pini-swift` 85、`pini.nvim` 1），含 `pini-bootstrap/tests/conformance/cases/unified-block-syntax`（带 `pini.toml`，覆盖通用块形/糖形与 `[[名称\|impl 特征, T: 约束]]`）、`pini-swift/examples`（82 个 `.pini`，其中 5 个目录带 `pini.toml`；`given-default.pini`、`own-method.pini`、`enum-dot-case.pini`、`closures.pini` 等含新语法）、`pini-bootstrap/fixtures` 下 21 个含 `pini.toml` 的夹具工作区与 `pini-bootstrap` 自举工作区；已在 `pini-zed/tests/fixtures/demo-workspace` 建演示工作区（含 `pini.toml`），覆盖枚举省略 `\|case`、`given` 块、空返回省略、闭包、`panic` 出口、块头通用形与糖形、反引号转义、文档注释、插值、泛型参数与实现块头 |
 
 ### 2. `pini-lsp` 既有能力与配置协议
 
@@ -58,7 +58,7 @@ Zed 1.33.0
 
 ### 2. 独立扩展仓与清单
 
-- 新建独立仓 `pini-zed`（建议 `https://github.com/pini-lang/pini-zed`），与 `pini.nvim`、`tree-sitter-pini` 平级，不放进既有仓；扩展 ID 用 `pini`，显示名 `Pini`，许可证 MIT。
+- 独立仓 `pini-zed`，与 `pini.nvim`、`tree-sitter-pini` 平级，不放进既有仓；扩展 ID 用 `pini`，显示名 `Pini`，许可证 MIT。本地位于 `/Volumes/ZWTPSSD/Projects/Pini语言/pini-zed`；远端 `https://github.com/pini-lang/pini-zed` 尚未创建，随官方上架搁置暂不建。
 - 仓库结构：
   ```text
   pini-zed/
@@ -190,58 +190,53 @@ Zed 1.33.0
 | 折叠 | `foldingRangeProvider`，按语法块返回范围 | `languages.Pini.document_folding_ranges` 设为 `"on"` 验证 LSP 折叠范围；缺省 `"off"` 时确认 tree-sitter 与缩进折叠可用 |
 | 文件与工作区事件 | 工作区文件夹动态变更、文件操作事件、`workspace/didChangeWatchedFiles` 动态登记 | Zed 客户端声明与注册能力按实测；至少保证保存触发标脏与语义刷新，外部改文件后的刷新按实测记录 |
 
-## 三、分批实施
+## 三、实施状态与后续批次
+
+已收口主题：扩展骨架、查询层、服务适配、语义验收（自动检查与用户界面验收）、门禁建设。落地状态、门禁与性能读数见 `readings/2026-12-21-zed-support-readings.md` 与 `pini-zed` 提交记录，本件不重复其验收判据。
 
 | 主题 | 内容 | 验收 | 状态 |
 | --- | --- | --- | --- |
-| 扩展骨架 | 准备 rustup 原生工具链与 `wasm32-wasip2` 目标（`rust-toolchain.toml` 声明，必要时设 `WASI_SDK_PATH`）；新建 `pini-zed` 仓与 `extension.toml`（语法 rev pin `d1247986462d16bc98559a23abd308d3f9bc18a2`）、`Cargo.toml`、最小 `src/lib.rs`、MIT `LICENSE`、`languages/pini/config.toml`；用独立 `--user-data-dir` 安装 dev extension | dev extension 编译加载成功；`.pini` 自动识别为 Pini；语法解析无 ERROR；Zed 日志无加载/查询错误 | 未开始 |
-| 查询层 | 在 `pini-zed/tests/fixtures/demo-workspace` 建演示工作区（含 `pini.toml` 与新语法代表文件）；按捕获映射写 `highlights.scm`，补 `brackets.scm`、`outline.scm`、`indents.scm`；补 `config.toml` 的注释、括号与缩进兜底项 | 代表性语法（40 关键字、块头通用形 `[名称\|struct\|object\|enum\|trait\|given]` 与糖形 `(名称)`/`{名称}`/`[名称]`/`<名称>`、实现块 `((名称))`/`{{名称}}`/`[[名称]]`/`<<名称>>`/`[[名称\|impl …]]`、反引号转义、`\|case` 省略、`given`、文档注释、插值、枚举载荷、字面量）高亮正确；括号匹配含泛型尖括号、trait 糖形与实现块头；大纲列出声明与成员；缩进与 `case`/`elif`/`else` 对齐正常；四份查询在演示工作区与全工作区语料上无查询编译错误 | 未开始 |
-| 服务适配 | 实现 `language_server_command`、`language_server_workspace_configuration`、`language_ids`；二进制 `binary.path → PATH → 错误提示` 顺序；设置归一化与默认合并（别名键透传）；README 写本地路径覆盖、安装与配置示例 | Zed 1.33 能起 `pini-lsp`，语言服务日志显示初始化与 `workspace/configuration` 应答；`binary.path` 指向构建树与 PATH 指向安装前缀两种方式均生效；默认 `autoIndex` 启动后台索引，用户关闭后不再自动索引；日志无未处理错误 | 未开始 |
-| 语义验收 | 在演示工作区、`pini-swift/examples` 与 `pini-bootstrap` 工作区跑诊断、导航、补全、签名、重命名、代码操作、格式化、符号、内联提示、代码透镜、`pini.showReferences`、语义记号与折叠；记录实测结果 | 打开/编辑后语法诊断即时出现且语义诊断在索引后可用；上表能力逐项标记通过/不支持并记录证据；二次打开命中磁盘缓存；多根与独立文件不崩；`semantic_tokens = "combined"` 与 `document_folding_ranges` 取 `"on"`/`"off"` 两条路径表现符合预期；日志无异常 | 未开始 |
-| 门禁建设 | 扩展仓 CI：`cargo fmt --check`、`cargo build --release --target wasm32-wasip2`、纯函数单测（配置归一化、路径/平台映射）、捕获白名单检查（对照 Zed 文档主题捕获表）、`tree-sitter query` 夹具与语料检查、语法 rev 与查询一致性检查；跨仓更新清单 | CI 在 Linux 通过；本地脚本一条命令复跑查询与白名单；`tree-sitter-pini` 升 rev 时按清单同步扩展并过门禁 | 未开始 |
-| 上架发布 | 补齐英文 README、许可证与版本 `0.1.0`；核对注册表无同名扩展；按准入要求向 `zed-industries/extensions` 提子模块与 `extensions.toml` 条目 PR 并跑 `pnpm sort-extensions` | PR 合规（单一扩展、版本与提交 commit 一致、commit 在分支、HTTPS 子模块、英文用户面、MIT 许可）；合并后注册表可安装；未合并时材料留档待跟 | 未开始 |
+| 上架发布 | 语言稳定后再评估向 `zed-industries/extensions` 提交；已备材料见读数件第五节（注册表无同名 `pini`，公开仓 `pini-lang/pini-zed` 未建） | 语言稳定且决定上架时，先创建公开仓并推送本地 `main`，再按准入要求提交子模块与 `extensions.toml` 条目 | 搁置（语言尚未稳定） |
 | 分发增强 | 视需要扩展 `pini-bootstrap` 发布矩阵（macOS arm64/x86_64、Linux arm64、Windows 等）并实现 release 自动下载（`latest_github_release`、`download_file` 配 `GzipTar`、`make_file_executable`）、三元组映射（按 `seed-bin-check.py` 规则）、完整性校验与状态上报 | 有资产的平台可一键安装并由 Zed 自动管理版本；无资产平台给出与 PATH/二进制覆盖一致的清晰提示 | 未开始（按需） |
 | 查询增强 | `textobjects.scm`（Vim 模式 text objects）、`overrides.scm`、`runnables.scm`（`main` 与 `\|test` 运行入口）、`redactions.scm`、`semantic_token_rules.json` | 按用户需求单独立项，分别验收 Vim 模式文本对象、注释/字符串作用域与运行按钮 | 未开始（按需） |
 
-依赖顺序：扩展骨架 → 查询层 → 服务适配 → 语义验收 → 门禁建设 → 上架发布；分发增强与查询增强按需排在语义验收之后，不阻塞本地可用与注册表首版。
+依赖顺序：分发增强与查询增强按需排在语义验收之后；上架发布待语言稳定后解冻，不阻塞本地自装使用。
 
-## 四、本地验收会话与判据
+## 四、本地使用与复验判据
 
-本地会话：用 `zed --user-data-dir /tmp/zed-pini-dev` 启动隔离资料目录，命令面板执行 `zed: install dev extension` 选择 `pini-zed` 目录；打开演示工作区或 `pini-bootstrap` 工作区；用 `dev: open language server logs` 与 `zed: open log` 核对加载与语言服务日志；改动扩展或查询后重装 dev extension（或重启 Zed）再复验；卸载在扩展页移除 dev extension 并删除源码目录即可，不影响日常资料目录。
+本地使用：在 Zed 命令面板执行 `zed: install dev extension` 选择 `pini-zed` 目录（本机已安装：`extensions/installed/pini` 软链到扩展仓目录，改扩展或查询后在界面重装或重启 Zed）；语言服务经 `binary.path` 或 PATH 的 `~/.local/bin/pini-lsp` 启动；日志看 `zed: open log` 与 `dev: open language server logs`，详细输出用 `zed --foreground`；验收环境可用 `zed --user-data-dir` 隔离资料目录；卸载在扩展页移除 dev extension 并删除源码目录。
+
+当前实现已通过用户界面验收与自动门禁；改动扩展、查询或升语法 rev 后按以下判据复验：
 
 | 判据 | 目标与核对方式 |
 | --- | --- |
 | 文件类型与解析 | `.pini` 自动识别为 Pini；语法仓 pin 的 rev 在工作区语料（排除 `.build`/`.seed`，593 个 `.pini`；故意错误夹具按预期报错）的合法文件上无 ERROR；扩展侧查询无编译/运行时错误 |
 | 展示层 | 关键词、类型、函数、字段、枚举用例、文档注释、插值、字面量与运算符着色符合映射；块头通用形/糖形与反引号转义着色正确；括号匹配含泛型尖括号、trait 糖形与实现块糖形头；大纲层级正确；回车缩进与子句对齐正常；切换注释可用 |
-| 语言服务附着 | 通过 `binary.path` 指向 `.build/release/bin/pini-lsp` 与 PATH 指向 `tools/install.sh` 安装前缀两种路径均可附着；根目录正确识别 `pini.toml` 工作区；独立 `.pini` 文件走单文件通道不崩 |
+| 语言服务附着 | 通过 `binary.path` 指向构建树或安装前缀与 PATH 指向安装前缀两种路径均可附着；根目录正确识别 `pini.toml` 工作区；独立 `.pini` 文件走单文件通道不崩 |
 | 配置 | 未写设置时默认 `autoIndex = true` 自动启动后台索引并在完成后可用语义能力；显式 `autoIndex = false` 后不自动索引；`cache`/`cacheDir`/`profile` 覆盖生效（以服务端行为或日志为证）；`semantic_tokens` 与 `document_folding_ranges` 的开关在按语言设置下生效；设置变更后的生效时机记录在验收读数 |
 | 诊断 | 打开与编辑后语法诊断出现为目标 ≤1 s（演示工作区与自举工作区各测）；索引完成后语义诊断补出；错误示例与合法示例对照无漏报/误报新类别 |
 | 语义能力 | 悬停、定义、引用、补全、签名帮助、重命名、代码操作、格式化、文档符号、工作区符号、内联提示、代码透镜（含 `pini.showReferences` 可达性）逐项核对并记录通过/受限；语义记号在 `combined` 下叠加正常；`document_folding_ranges = "on"` 时 LSP 折叠范围正确、`"off"` 时 tree-sitter 与缩进折叠可用 |
 | 工作区形态 | 演示工作区、自举工作区、独立单文件与多根（可选）均能附着；外部改文件后经保存/重建刷新语义结果符合服务端既有行为 |
-| 隔离与文档 | 验收全程使用独立 `--user-data-dir`；README 覆盖安装（PATH/二进制覆盖）、设置、语义记号与折叠开启、dev extension 安装与卸载、常见故障（找不到 `pini-lsp`、缺运行时库、parser 编译失败、日志位置） |
-| 上架材料 | MIT 许可证、英文 README、ID `pini`、版本与子模块 commit 对齐、单 PR 单扩展；提交前在目标 commit 手动跑完验收表 |
+| 隔离与文档 | 复验可用独立 `--user-data-dir`；README 覆盖安装（PATH/二进制覆盖）、设置、语义记号与折叠开启、dev extension 安装与卸载、常见故障（找不到 `pini-lsp`、缺运行时库、parser 编译失败、日志位置） |
 
 ## 五、风险与待决项
 
 | 风险 | 处置 |
 | --- | --- |
-| 本机无 rustup 与 `~/.cargo`，现有工具链为 `x86_64-apple-darwin` 且缺 `wasm32-wasip2`，宿主为 macOS arm64，Zed 编译 dev extension 会失败 | 扩展骨架先装 rustup 原生 arm64 工具链并加 `wasm32-wasip2`（或提供 Zed 可用的 Rust 安装）；wasi-sdk 交给 Zed 自动下载，受限环境用 `WASI_SDK_PATH`；在 1.33.0 上先跑通空扩展再写业务 |
-| Zed 对 `workspace/configuration` 的应答封装（按 section 取子对象或整对象返回）与预期不符 | 扩展统一返回规范 `{ "pini": { ... } }`，`pini-lsp` 已兼容直接对象、数组首元素与嵌套 `pini` 三种形态；验收以语言服务日志与实际 `autoIndex` 行为验证；若 Zed 不声明 `workspace.configuration`，只在 `pini-bootstrap/lsp` 与服务端能力匹配处补兼容并加测试，不另开第二套配置路径 |
-| Zed 1.33 对 `pini-lsp` 的部分能力可能不支持或展示受限（拉取诊断、折叠范围、语义记号、代码透镜、内联提示、文件监视动态登记等） | 推式诊断与跳转/补全等核心路径先验收；逐项记录实际支持度，不支持项按 Zed 客户端能力留档，不为适配 Zed 改写服务端语义；评审以可用性与无不必要改服务端为准 |
-| Zed 查询捕获名不在主题白名单或与 Neovim 漂移；语法主干近期改动密集（块头统一、反引号转义、可选 `\|case`、`given`），查询与夹具易落后 | 捕获白名单写进门禁脚本；Zed 专属查询独立维护；语法仓 rev 与查询同轮更新；代表性捕获夹具覆盖 40 关键字、块头通用形/糖形、反引号转义、`given`、`\|case` 省略、文档注释、插值、枚举载荷与运算符 |
-| 语法生成物 ABI（`LANGUAGE_VERSION 15`）与 Zed 内置 tree-sitter 运行时或 wasi-sdk 编译不兼容 | 扩展骨架即用现有 rev 安装 dev extension 验证编译与加载；若失败，在 `tree-sitter-pini` 侧检查生成 CLI 版本与 ABI，跨仓同轮处理，不在扩展侧自带解析器副本 |
-| 既有发布矩阵覆盖不了 macOS/Windows，自动下载不可用 | 首版只走 `binary.path` 与 PATH 查找并在错误提示/README 给出安装路径；自动下载列作「分发增强」，先补发布矩阵再启用；不捆绑语言服务器以满足上架前提 |
-| 默认 `autoIndex = true` 在自举仓规模下冷索引约 29 s、峰值内存约 520 MB（既有画像读数） | 服务端后台非阻塞且已有磁盘缓存；扩展默认开启换开箱语义可用，README 明示关闭方式；语义验收记录冷/热表现，若交互不可接受再评估默认值与更轻的显式触发入口 |
+| 语言尚未稳定，语法主干仍在演进（块头统一、关键字表扩充、反引号转义、可选 `\|case`、`given` 等），扩展 pin 的 rev 与查询易落后 | 上架搁置即出于此；每次 `tree-sitter-pini` 升 rev 同轮更新 `extension.toml` 的 `commit` 与 `languages/pini/` 查询并跑 `pini-zed/scripts/check.sh`；解冻上架前重跑全量回归 |
+| Zed 对 `pini-lsp` 的部分能力可能不支持或展示受限（拉取诊断、折叠范围、语义记号、代码透镜、内联提示、文件监视动态登记等） | 推式诊断与跳转/补全等核心路径已验收；后续调整按 Zed 客户端能力留档，不为适配 Zed 改写服务端语义；评审以可用性与无不必要改服务端为准 |
+| Zed 查询捕获名不在主题白名单或与 Neovim 漂移 | 捕获白名单写进门禁脚本（`scripts/check_captures.py`）；Zed 专属查询独立维护；代表性捕获夹具覆盖 40 关键字、块头通用形/糖形、反引号转义、`given`、`\|case` 省略、文档注释、插值、枚举载荷与运算符 |
+| 既有发布矩阵覆盖不了 macOS/Windows，自动下载不可用 | 首版只走 `binary.path` 与 PATH 查找并在错误提示/README 给出安装路径；自动下载列作「分发增强」，先补发布矩阵再启用；不捆绑语言服务器 |
+| 默认 `autoIndex = true` 在自举仓规模下冷索引约 29 s、峰值内存约 520 MB（既有画像读数） | 服务端后台非阻塞且已有磁盘缓存；扩展默认开启换开箱语义可用，README 明示关闭方式；交互不可接受时再评估默认值或更轻的显式触发入口 |
 | 中文关键字与语法仓关键字表边界（`grammar.js` 仅英文关键字，与 Neovim 现状一致；`docs/spec/pini-reference.md` 的中文词表仍是 `TODO(中文关键字)`） | 首版保持与 Neovim 相同的语法边界，不扩大范围；若后续要支持中文关键字，先在 `tree-sitter-pini` 改语法并重生成，再同轮升扩展 rev 与查询 |
-| 上架审核与维护成本：英文文案、许可证、ID、PR 规则、3 周响应、同名扩展占用 | 上架发布前逐条对照准入清单并先查注册表；PR 前在目标 commit 完成验收；未合并期间保留本地 dev extension 与 README 自装路径 |
-| 验收污染个人 Zed 配置不期望的改动 | 全程用 `zed --user-data-dir` 隔离资料目录；工作区级参数放 `.zed/settings.json`（不写用户全局）；文档给出 dev extension 卸载与临时目录清理步骤 |
+| 复验污染个人 Zed 配置不期望的改动 | 验收可用 `zed --user-data-dir` 隔离资料目录；工作区级参数放 `.zed/settings.json`（不写用户全局）；文档给出 dev extension 卸载与临时目录清理步骤 |
 
 待决项：
 
-- 扩展仓归属与维护者：建议放 `pini-lang` 组织并沿用项目贡献者；发布 PR 操作人按实际维护者确定。
-- 分发增强的优先级：是否投入补 macOS/Windows 发布包与自动下载，待本地验收后按需求排期。
-- `line_comments` 是否保留 `# ` 文档注释前缀、`indents.scm` 与行模式兜底的最终组合、声明块体顶格写法下是否把声明块纳入 `@indent`，均在查询层与语义验收实测后定稿。
-- 演示工作区（`pini-zed/tests/fixtures/demo-workspace`）的语料清单与是否随扩展仓公开（上架只可含扩展所需资源），在查询层开工前定稿。
+- 扩展仓远端归属与维护者：本地仓已就绪，远端 `pini-lang/pini-zed` 未建；解冻上架时再定组织与 PR 操作人。
+- 分发增强的优先级：是否投入补 macOS/Windows 发布包与自动下载，按需求另行排期。
+- `line_comments` 是否保留 `# ` 文档注释前缀、`indents.scm` 与行模式兜底的最终组合、声明块体顶格写法下是否把声明块纳入 `@indent`：现行实现已通过界面验收，如需调整随查询改动定稿。
+- 演示工作区（`pini-zed/tests/fixtures/demo-workspace`）语料清单与是否随扩展仓公开：随上架搁置暂留本地仓，解冻时再定。
 - 是否把工作区级 `.zed/settings.json` 模板纳入示例或仓库文档，待用户使用方式明确后再定。
 
 ## 六、调研依据与已确认决策
@@ -255,4 +250,4 @@ Zed 1.33.0
 - 查询范围首版为高亮、括号、大纲、缩进四类与语言配置；不提供 `folds.scm`，折叠走 tree-sitter 与缩进兜底加 LSP 折叠范围（语言设置 `document_folding_ranges`，缺省关闭）；语义记号靠 Zed `semantic_tokens = "combined"` 开启，图例全标准名，不额外造语义记号规则。
 - 二进制定位顺序为 `binary.path` 覆盖 → PATH 查找 → 可操作错误；首版不捆绑、不自动下载语言服务，自动下载留待发布矩阵补齐后作为分发增强。
 - 扩展向服务端注入默认工作区配置 `autoIndex = true`、`profile = true`、`cache = true`，并归一化合并用户 `pini` 设置；不依赖 `initializationOptions`；配置与二进制路径支持工作区 `.zed/settings.json`，本地验收用 `--user-data-dir` 隔离。
-- 先完成本地 dev extension 验收与扩展仓门禁，再按 `zed-industries/extensions` 准入提交发布 PR；上架材料须英文、MIT、ID 不含 `zed`/`extension`、版本与子模块 commit 对齐。
+- 本地 dev extension 验收与扩展仓门禁已通过；向 `zed-industries/extensions` 提交发布 PR 在语言稳定前搁置，解冻时沿用已备合规核对（英文、MIT、ID 不含 `zed`/`extension`、版本与子模块 commit 对齐）。
