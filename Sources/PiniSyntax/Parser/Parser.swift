@@ -587,14 +587,8 @@ public class Parser {
         let loc = currentLocation
         advance()  // 跳过 [
 
-        // 解析名称：`[given|import]` 的文件名块可用关键字 given 作块名。
-        let name: String
-        if case .keyword(.given, _) = currentToken {
-            name = "given"
-            advance()
-        } else {
-            name = try parseIdentifier(missing: ParserError.missingEnumName)
-        }
+        // 解析名称：块名按普通标识符规则，关键字作块名须写反引号转义。
+        let name = try parseName(missing: ParserError.missingEnumName)
 
         // 解析可选泛型形参 <T, E>（枚举/对象/引用均可带）
         var genericParams: [GenericParam] = []
@@ -688,12 +682,12 @@ public class Parser {
     /// 标志是封闭白名单；数据符号的类型在此放行，由语义层决定是否接通。
     private func parseForeignSymbolEntry() throws -> ForeignSymbol {
         let loc = currentLocation
-        let symbolName = try parseIdentifier()
+        let symbolName = try parseName()
         var flags: [String] = []
         while case .pipe(_) = currentToken {
             advance()
             let flagLoc = currentLocation
-            let flag = try parseIdentifier()
+            let flag = try parseName()
             guard ForeignSymbol.knownFlags.contains(flag) else {
                 throw ParserError.invalidStatement(
                     reason: "未知的外部符号标志 `|\(flag)`：可用的是 "
@@ -818,7 +812,7 @@ public class Parser {
         advance()  // 第一个定界符
         advance()  // 第二个定界符
 
-        let target = try parseIdentifier()
+        let target = try parseName()
 
         // 可选泛型参数（`((盒<T>))` 泛型实现块）：存进节点供打印器还原，合并仍按 targetType 名称匹配。
         var genericParams: [GenericParam] = []
@@ -909,7 +903,7 @@ public class Parser {
         advance()  // 跳过 (
 
         // 解析名称
-        let name = try parseIdentifier(missing: ParserError.missingStructName)
+        let name = try parseName(missing: ParserError.missingStructName)
 
         // 内嵌组合：父类型名以「结构体内首行裸标识符」形式给出（下方检测）。
         var composedType: String? = nil
@@ -997,7 +991,7 @@ public class Parser {
         _ = try expect(.leftBrace(loc))  // 跳过 {
 
         // 解析名称
-        let name = try parseIdentifier(missing: ParserError.missingObjectName)
+        let name = try parseName(missing: ParserError.missingObjectName)
 
         // 解析泛型参数（可选）
         var genericParams: [GenericParam] = []
@@ -1126,7 +1120,7 @@ public class Parser {
     private func parseEnumCase() throws -> EnumCase {
         let loc = currentLocation
 
-        let name = try parseIdentifier(missing: ParserError.missingCaseName)
+        let name = try parseName(missing: ParserError.missingCaseName)
         // 显式 `名|case` 与省略写法 `名` 等价，推荐省略。
         if case .pipe(_) = currentToken {
             advance()
@@ -1225,7 +1219,7 @@ public class Parser {
         let loc = currentLocation
 
         // 字段名
-        let name = try parseIdentifier(missing: ParserError.missingFieldName)
+        let name = try parseName(missing: ParserError.missingFieldName)
 
         // 期望 :
         _ = try expect(.colon(loc))
@@ -1385,7 +1379,7 @@ public class Parser {
         advance()  // 跳过 {
 
         // 解析名称
-        let name = try parseIdentifier()
+        let name = try parseName()
 
         // 解析修饰符
         var modifiers: [String] = []
@@ -1591,7 +1585,7 @@ public class Parser {
         let loc = currentLocation
 
         // 解析名称
-        let name = try parseIdentifier()
+        let name = try parseName()
 
         // 解析修饰符
         var modifiers: [String] = []
@@ -1741,7 +1735,7 @@ public class Parser {
         advance()  // 跳过 <
 
         // 解析名称
-        let name = try parseIdentifier(missing: ParserError.missingTraitName)
+        let name = try parseName(missing: ParserError.missingTraitName)
 
         // 泛型形参表（可选）：`<容器<T>>` 闭外尖号由这里消费一颗、下面再收一颗。
         var genericParams: [GenericParam] = []
@@ -1815,7 +1809,7 @@ public class Parser {
         advance()  // 跳过 {
 
         // 解析名称
-        let name = try parseIdentifier()
+        let name = try parseName()
 
         // 期望 }
         _ = try expect(.rightBrace(loc))
@@ -1888,7 +1882,7 @@ public class Parser {
         let loc = currentLocation
 
         // 变量名
-        let name = try parseIdentifier()
+        let name = try parseName()
 
         // 期望 :
         _ = try expect(.colon(loc))
@@ -2141,7 +2135,7 @@ public class Parser {
         }
 
         // 变量名
-        let name = try parseIdentifier()
+        let name = try parseName()
 
         // 类型标注（可选）
         var typeAnnotation: TypeAnnotation? = nil
@@ -2593,7 +2587,7 @@ public class Parser {
         let operand = try parseExpression()
 
         try expectKeyword(.else)
-        let errorVar = try parseIdentifier()
+        let errorVar = try parseName()
         let handler = try parseTryHandler()
 
         return Statement.expressionStmt(
@@ -2881,7 +2875,7 @@ public class Parser {
             advance()
             let operand = try parseExpression()
             try expectKeyword(.else)
-            let errorVar = try parseIdentifier()
+            let errorVar = try parseName()
             let handler = try parseTryHandler()
             return Expression.tryExpression(
                 operand: operand, errorVar: errorVar, handler: handler, location: loc)
@@ -3056,7 +3050,7 @@ public class Parser {
             // 按期望类型完成（命中 → 该枚举；唯一父枚举 → 回退；歧义或无 → 报错要求限定或期望类型）。
             // 带实参形态 `.caseName(args)` 由 parsePrimarySuffix 的调用后缀包成 .call(.dotCaseRef, args)。
             advance()
-            let name = try parseIdentifier()
+            let name = try parseName()
             return .dotCaseRef(name: name, location: loc)
         default:
             // 表达式位已到文件末尾（可跨行尾换行与块收尾）：这是截断，不是写错的表达式。
@@ -3370,7 +3364,7 @@ public class Parser {
                     result = Expression.tupleIndex(object: result, index: idx, location: loc)
                     continue
                 }
-                let name = try parseIdentifier()
+                let name = try parseName()
                 result = Expression.member(object: result, name: name, location: loc)
                 continue
             }
@@ -3650,7 +3644,7 @@ public class Parser {
         }
 
         while true {
-            let name = try parseIdentifier(missing: ParserError.missingGenericParam)
+            let name = try parseName(missing: ParserError.missingGenericParam)
 
             // 可选的约束：分隔符为 `:`，与实现块特征约束 `((块:特征))` 同形；`|` 不作分隔符，
             // 那里是块形态的关键字位。
@@ -3736,7 +3730,8 @@ public class Parser {
         }
 
         // 参数名：`_名` 整串就是名字，`_` 同时使它退出标签面，名字不改写。
-        let name = try parseIdentifier()
+        // 特征抽象签名的接收者按 `self` 原样作参数名，其余关键字须写反引号。
+        let name = try parseParameterName()
 
         // 类型标注（可选）
         var typeAnnotation: TypeAnnotation? = nil
@@ -3754,9 +3749,33 @@ public class Parser {
 
     // MARK: - 辅助
 
-    /// 读一个名字位：标识符与少数可作名字的关键字（`self` / `own` / `func` / `unsafe` /
-    /// `foreign` / `test`）放行。缺名时按调用方给的语境码报——同一处缺名在结构块、
-    /// 对象块、枚举块里含义不同，故由调用点决定码，不在此处一刀切。
+    /// 读一个名字位：只收标识符（含反引号转义）；关键字作名字须写反引号。
+    /// 缺名时按调用方给的语境码报——同一处缺名在不同块头含义不同，故由调用点决定码。
+    private func parseName(missing: ((SourceLocation) -> ParserError)? = nil) throws -> String {
+        if case .identifier(let name, _) = currentToken {
+            advance()
+            return name
+        }
+        if let missing = missing {
+            throw missing(currentLocation)
+        }
+        if isEOF() {
+            throw ParserError.unexpectedEOF(location: currentLocation)
+        }
+        throw ParserError.expectedToken(token: "identifier", location: currentLocation)
+    }
+
+    /// 参数名：普通标识符外，特征抽象签名的接收者按 `self` 原样作参数名。
+    private func parseParameterName() throws -> String {
+        if case .keyword(.self, _) = currentToken {
+            advance()
+            return "self"
+        }
+        return try parseName()
+    }
+
+    /// 读修饰符位的名字：`|` 后可接函数修饰关键字（`self` / `own` / `func` / `unsafe` /
+    /// `foreign` / `test`）；名字位走 `parseName`，关键字作名字须写反引号。
     private func parseIdentifier(missing: ((SourceLocation) -> ParserError)? = nil) throws -> String {
         switch currentToken {
         case .identifier(let name, _):
@@ -3772,15 +3791,12 @@ public class Parser {
             advance()
             return "func"
         case .keyword(.unsafe, _):
-            // `|unsafe` 函数修饰符。
             advance()
             return "unsafe"
         case .keyword(.foreign, _):
-            // `[名称|foreign]` 块修饰符。
             advance()
             return "foreign"
         case .keyword(.test, _):
-            // `名称|test` 测试函数块修饰符——宿主词法对齐自举 kw_test。
             advance()
             return "test"
         default:
