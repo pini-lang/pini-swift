@@ -318,4 +318,9 @@ public enum Keyword: String, CaseIterable {
     case `weak` = "weak"
     /// `as` 是转换算子关键字：`操作数 as 类型`，比二元运算紧、比前缀一元松；反引号转义后仍可作标识符。
     case `as` = "as"
+    /// `struct` / `trait` / `impl` 是块头修饰符关键字：`[名称|struct]` / `[名称|trait]` /
+    /// `[[名称|impl]]` 的通用块形；作名字须反引号转义。
+    case `struct` = "struct"
+    case `trait` = "trait"
+    case `impl` = "impl"
 }

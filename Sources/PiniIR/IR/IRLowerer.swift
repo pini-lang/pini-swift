@@ -128,13 +128,15 @@ public enum IRLowerer {
                     StructDecl(
                         name: sd.name, genericParams: sd.genericParams,
                         fields: fields, methods: [],
-                        composedType: sd.composedType, traits: sd.traits, location: sd.location
+                        composedType: sd.composedType, traits: sd.traits,
+                        generalForm: sd.generalForm, location: sd.location
                     ))
             case .objectDecl(let od):
                 copy.decl = .objectDecl(
                     ObjectDecl(
                         name: od.name, genericParams: od.genericParams,
-                        fields: fields, methods: [], traits: od.traits, location: od.location
+                        fields: fields, methods: [], traits: od.traits,
+                        generalForm: od.generalForm, location: od.location
                     ))
             default: break
             }
@@ -278,6 +280,13 @@ public enum IRLowerer {
             case .givenDecl(let gd) where !gd.traits.isEmpty: typeTraits[gd.name] = gd.traits
             default: break
             }
+        }
+        // 通用实现块头 `[[名|impl 特征+特征]]` 声明遵循并入类型遵循表，供默认方法派发。
+        for decl in module.declarations {
+            guard case .implDecl(let ext) = decl, !ext.conformsTraits.isEmpty else { continue }
+            var merged = typeTraits[ext.targetType] ?? []
+            for trait in ext.conformsTraits where !merged.contains(trait) { merged.append(trait) }
+            typeTraits[ext.targetType] = merged
         }
         // 编译器内置的 Collection 骨架先登记，标准库的特征实现块随后并入其默认成员。
         if traits["Collection"] == nil {
@@ -1562,6 +1571,7 @@ public enum IRLowerer {
             methods: [],
             composedType: template.composedType,
             traits: template.traits,
+            generalForm: template.generalForm,
             location: template.location
         )
         state.structSpecializations[specializedName] = specialized

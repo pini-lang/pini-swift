@@ -20,13 +20,15 @@ public enum ConstantFolder {
                     name: s.name, genericParams: s.genericParams,
                     fields: s.fields.map { FieldDecl(name: $0.name, typeAnnotation: $0.typeAnnotation, initializer: $0.initializer.map(fold), location: $0.location) },
                     methods: s.methods.map(fold),
-                    composedType: s.composedType, traits: s.traits, location: s.location))
+                    composedType: s.composedType, traits: s.traits,
+                    generalForm: s.generalForm, location: s.location))
         case .objectDecl(let o):
             return .objectDecl(
                 ObjectDecl(
                     name: o.name, genericParams: o.genericParams,
                     fields: o.fields.map { FieldDecl(name: $0.name, typeAnnotation: $0.typeAnnotation, initializer: $0.initializer.map(fold), location: $0.location) },
-                    methods: o.methods.map(fold), traits: o.traits, location: o.location))
+                    methods: o.methods.map(fold), traits: o.traits,
+                    generalForm: o.generalForm, location: o.location))
         case .givenDecl(let g):
             // 与对象体同规，字段初值里的常量表达式同样折叠。
             return .givenDecl(
@@ -38,7 +40,8 @@ public enum ConstantFolder {
             return .enumDecl(
                 EnumDecl(
                     name: e.name, genericParams: e.genericParams, cases: e.cases,
-                    methods: e.methods.map(fold), traits: e.traits, location: e.location))
+                    methods: e.methods.map(fold), traits: e.traits,
+                    generalForm: e.generalForm, location: e.location))
         case .funcDecl(let f):
             return .funcDecl(fold(f))
         case .traitDecl(let t):
@@ -47,9 +50,9 @@ public enum ConstantFolder {
         case .implDecl(let x):
             return .implDecl(
                 ImplDecl(
-                    kind: x.kind, targetType: x.targetType,
-                    genericParams: x.genericParams,
-                    targetTypeAnnotation: x.targetTypeAnnotation,
+                    kind: x.kind, header: x.header, targetType: x.targetType,
+                    genericParams: x.genericParams, conformsTraits: x.conformsTraits,
+                    genericConstraints: x.genericConstraints,
                     methods: x.methods.map(fold), location: x.location))
         case .foreignDecl(let fd):
             // 仅签名，无函数体，无需折叠。

@@ -207,6 +207,82 @@ struct MatchCaseSpellingTests: Sendable {
         #expect(格式化(一次) == 一次)
     }
 
+    @Test func 类型块通用形与糖形保真() {
+        let 源码 = """
+            [点|struct]
+            x: I32 = 0
+
+            (点糖)
+            y: I32 = 0
+
+            [计数|object]
+            数: I32 = 0
+
+            {对象糖}
+            值: I32 = 0
+
+            [颜色|enum]
+            红
+
+            [状态]
+            开
+
+            [可比较|trait]
+            比较|self(其他: own,) -> (I32,)
+
+            <可描述>
+            描述|self() -> (String,)
+
+            """
+        let 一次 = 格式化(源码)
+        #expect(一次 == 源码)
+        #expect(格式化(一次) == 一次)
+    }
+
+    @Test func 实现块通用形与遵循保真() {
+        let 源码 = """
+            (盒<T>)
+            值: T = 0
+
+            [[盒<T>|impl]]
+            取|self() -> (T,):
+                return self.值
+
+            [[盒<T>|impl 可比较+可描述, T: 可比较]]
+            取|self() -> (T,):
+                return self.值
+
+            [[盒<T>|struct]]
+            取|self() -> (T,):
+                return self.值
+
+            [[盒<T>|object]]
+            取|self() -> (T,):
+                return self.值
+
+            [[常|trait]]
+            比较|self(其他: own,) -> (I32,)
+
+            """
+        let 一次 = 格式化(源码)
+        #expect(一次 == 源码)
+        #expect(格式化(一次) == 一次)
+    }
+
+    @Test func 实现块头约束须是本块泛型形参() {
+        for 源码 in [
+            "[[点|impl 可比较, T: 可比较]]\n取|self() -> (I32,):\n    return 0\n",
+            "[[盒<T>|impl A, U: B]]\n取|self() -> (T,):\n    return 0\n",
+            "((盒<T>|impl))\n取|self() -> (T,):\n    return 0\n",
+        ] {
+            let 扫描 = FrontEnd.syntaxOnly(source: 源码, fileName: "t.pini")
+            guard case .parseFailed = 扫描.outcome else {
+                Issue.record("非法实现块头应被拒绝：\(源码)")
+                continue
+            }
+        }
+    }
+
     @Test func 关键字nil形态保真() {
         let 源码 = """
             甲|func(x: Optional<I32>,) -> (I32,):
