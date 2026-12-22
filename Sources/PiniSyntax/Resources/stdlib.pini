@@ -563,8 +563,8 @@ MessageError|func(_message: String,) -> (ErrorValue,):
 CancelError|func(_message: String,) -> (ErrorValue,):
     return .cancelled(_message)
 
-; 并发同步构件：由宿主同步原语拼装，只持有句柄的值 struct 可跨任务传递且不触对象跨任务禁令。
-; 副本共享底层锁、条件变量与计数；阻塞等待占 OS 线程，并发阻塞数受宿主线程池硬上限约束（规范 §8.2）。
+; 并发同步构件：由同步原语拼装，只持有句柄的值 struct 可跨任务传递且不触对象跨任务禁令。
+; 副本共享底层锁、条件变量与计数；阻塞等待占 OS 线程，并发阻塞数受运行时线程池硬上限约束（规范 §8.2）。
 (WaitGroup)
 守护: Mutex = Mutex()
 条件: Condvar = Condvar()
@@ -605,7 +605,7 @@ done|self() -> ():
         capture 计
         var 未完 = 计.load() > 0
         while 未完:
-            条.`wait`(mutex = 守)
+            条.`wait`(守)
             未完 = 计.load() > 0
     )
     return
@@ -635,7 +635,7 @@ acquire|self() -> ():
         capture 许
         var 不足 = 许.load() <= 0
         while 不足:
-            条.`wait`(mutex = 守)
+            条.`wait`(守)
             不足 = 许.load() <= 0
         许.add(-1)
     )
@@ -702,7 +702,7 @@ makeBarrier|func(_parties: I32,) -> (Barrier,):
         else:
             var 未放 = 代.load() == 本轮
             while 未放:
-                条.`wait`(mutex = 守)
+                条.`wait`(守)
                 未放 = 代.load() == 本轮
     )
     return
@@ -729,7 +729,7 @@ run|self(_f: () -> (),) -> ():
         else:
             var 未定 = 状.load() != 2
             while 未定:
-                条.`wait`(mutex = 守)
+                条.`wait`(守)
                 未定 = 状.load() != 2
     )
     if 是我:

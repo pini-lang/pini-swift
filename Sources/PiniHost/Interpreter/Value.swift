@@ -540,10 +540,6 @@ public final class ChanValue: @unchecked Sendable {
                 return .closed
             }
             if !blocking { unlock(); return .empty }
-            if timeoutMs == 0 {
-                unlock()
-                return .empty
-            }
             if let deadline, Self.nowMillis() >= deadline {
                 unlock()
                 return .cancelled
