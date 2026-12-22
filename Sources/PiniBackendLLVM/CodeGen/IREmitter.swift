@@ -368,6 +368,11 @@ public final class IREmitter {
         // 已由 `[..|foreign]` 声明过的符号：同一模块里再 `declare` 一次，LLVM 判成重定义。
         // 条件化的运行时段声明据此让位 —— 用户显式声明运行时段入口是合法写法（如 `pini_str_handle_new`）。
         let foreignDeclaredSymbols = Set(module.foreigns.flatMap { $0.funcs.map(\.name) })
+        // 用户外建声明与条件尾段可能指向同一符号：声明的文本仍只出一次，后到者让位。
+        func runtimeDeclaration(for symbol: String) -> String {
+            if foreignDeclaredSymbols.contains(symbol) { return "" }
+            return Builtins.declaration(for: symbol)
+        }
         var header = "; Pini LLVM IR\n"
         header += "declare i32 @printf(ptr, ...)\n"
         header += Builtins.declaration(for: "pini_print_lock")
@@ -626,7 +631,7 @@ public final class IREmitter {
 
         var tail = ""
         // 进程入口的收尾钩子：`main` 的每条返回前都要调，故与函数数量无关，一律声明。
-        tail += Builtins.declaration(for: "pini_runtime_cleanup")
+        tail += runtimeDeclaration(for: "pini_runtime_cleanup")
         // 测试模式的两个模块级插槽（ 行不通  不是运行时段符号，见 `testFailedGlobal` 那条注释）。
         // `internal` 而非 `private`：驱动器与各测试函数都在本模块内，两者都要读写它们。
         if testMode {
@@ -636,10 +641,10 @@ public final class IREmitter {
             // 逐用例工具帧：接住陷阱、读消息、归还错误箱。别的段已声明过的符号不再重复声明 ——
             // clang 对重复 `declare` 按重定义拒绝，不按幂等接受。
             if !usesTaskRuntime {
-                tail += Builtins.declaration(for: "pini_trap_run")
+                tail += runtimeDeclaration(for: "pini_trap_run")
             }
             if !usesErrorShims {
-                tail += Builtins.declaration(for: "pini_error_message")
+                tail += runtimeDeclaration(for: "pini_error_message")
             }
             usesNominalBoxes = true
             tail += "declare i32 @_pini_trap_caught()\n"
@@ -659,56 +664,56 @@ public final class IREmitter {
         // LazyRef 句柄类型 + C ABI 声明：只在模块真的创建 / 读取惰性引用时才追加。
         if usesLazyRef {
             tail += "%pini_lazyref = type { ptr }\n"
-            tail += Builtins.declaration(for: "pini_lazyref_create")
-            tail += Builtins.declaration(for: "pini_lazyref_value")
-            tail += Builtins.declaration(for: "pini_lazyref_destroy")
+            tail += runtimeDeclaration(for: "pini_lazyref_create")
+            tail += runtimeDeclaration(for: "pini_lazyref_value")
+            tail += runtimeDeclaration(for: "pini_lazyref_destroy")
         }
         if usesWeakRef {
             tail += "%pini_weakref = type { ptr }\n"
-            tail += Builtins.declaration(for: "pini_weak_create")
-            tail += Builtins.declaration(for: "pini_weak_value")
-            tail += Builtins.declaration(for: "pini_weak_destroy")
+            tail += runtimeDeclaration(for: "pini_weak_create")
+            tail += runtimeDeclaration(for: "pini_weak_value")
+            tail += runtimeDeclaration(for: "pini_weak_destroy")
         }
         // `writeFile` 的 declare，只在实际写入的模块里出现。
         // 落点是运行时 shim 的一次调用 —— 路径解析与写语义都在那一侧，此处不发 libc 写调用。
         if usesFileWrite {
-            tail += Builtins.declaration(for: "pini_write_file")
+            tail += runtimeDeclaration(for: "pini_write_file")
         }
         if usesFileAppend {
-            tail += Builtins.declaration(for: "pini_append_file")
+            tail += runtimeDeclaration(for: "pini_append_file")
         }
         if usesFileRead {
-            tail += Builtins.declaration(for: "pini_read_file")
+            tail += runtimeDeclaration(for: "pini_read_file")
         }
         // 可接住的 IO：读的成功值走返回值、错误走 out 参数；写与追加没有成功值，
         // 错误直接是返回值（`0` = 成功）。三者都**不引线程局部隐状态** —— 那个形状
         // 在嵌套调用下会互相覆盖，而正确性不该靠发射顺序维持。
         if usesFileTryRead {
-            tail += Builtins.declaration(for: "pini_try_read_file")
+            tail += runtimeDeclaration(for: "pini_try_read_file")
         }
         if usesFileTryWrite {
-            tail += Builtins.declaration(for: "pini_try_write_file")
+            tail += runtimeDeclaration(for: "pini_try_write_file")
         }
         if usesFileTryAppend {
-            tail += Builtins.declaration(for: "pini_try_append_file")
+            tail += runtimeDeclaration(for: "pini_try_append_file")
         }
         // `readLine` 走运行时段的一条入口：平台差异（`stdin` 与 `__stdinp`）收在 Swift 侧。
         if usesReadLine {
-            tail += Builtins.declaration(for: "pini_stdin_read_line")
+            tail += runtimeDeclaration(for: "pini_stdin_read_line")
         }
         // 任务族的 C ABI。只有真发过派发 / 等待 / 剪枝的模块才带它们。本段接派发、阻塞等待、
         // 剪枝三个符号；`join_all` / `capabilities` 的调用点尚未接线，故这里也不声明它们。
         if usesTaskRuntime {
-            tail += Builtins.declaration(for: "pini_task_spawn")
-            tail += Builtins.declaration(for: "pini_task_join")
-            tail += Builtins.declaration(for: "pini_task_detach")
-            tail += Builtins.declaration(for: "pini_trap_run")
+            tail += runtimeDeclaration(for: "pini_task_spawn")
+            tail += runtimeDeclaration(for: "pini_task_join")
+            tail += runtimeDeclaration(for: "pini_task_detach")
+            tail += runtimeDeclaration(for: "pini_trap_run")
             if usesTaskArgRelease {
-                tail += Builtins.declaration(for: "pini_handle_release")
+                tail += runtimeDeclaration(for: "pini_handle_release")
             }
         }
         if usesTaskJoinWithin {
-            tail += Builtins.declaration(for: "pini_task_join_within")
+            tail += runtimeDeclaration(for: "pini_task_join_within")
         }
         // 整除检查：除数过这一关，零即陷阱；模块里没除法就不带这两行。
         if usesDivisorCheck {
@@ -716,137 +721,137 @@ public final class IREmitter {
             tail += "declare i64 @_pini_check_divisor_i64(i64)\n"
         }
         if usesTaskJoinAll {
-            tail += Builtins.declaration(for: "pini_task_join_all")
+            tail += runtimeDeclaration(for: "pini_task_join_all")
         }
         if usesTaskJoinAllBox {
-            tail += Builtins.declaration(for: "pini_task_join_all_box")
+            tail += runtimeDeclaration(for: "pini_task_join_all_box")
         }
         // 让出族：帧的取用、帧内取槽、可让出的等待。与上面同规 —— 只有真发过的模块才带。
         if usesTaskCancel {
-            tail += Builtins.declaration(for: "pini_task_cancel")
+            tail += runtimeDeclaration(for: "pini_task_cancel")
         }
         if usesTaskFrame {
-            tail += Builtins.declaration(for: "pini_task_frame")
-            tail += Builtins.declaration(for: "pini_task_slot")
-            tail += Builtins.declaration(for: "pini_task_await")
+            tail += runtimeDeclaration(for: "pini_task_frame")
+            tail += runtimeDeclaration(for: "pini_task_slot")
+            tail += runtimeDeclaration(for: "pini_task_await")
         }
         if usesSleepShim {
-            tail += Builtins.declaration(for: "pini_sleep")
+            tail += runtimeDeclaration(for: "pini_sleep")
         }
         // 同步原语族（锁与原子）：声明逐符号按需出现，不碰它们的程序 IR 逐字节不变。
         if usesMutexNew {
-            tail += Builtins.declaration(for: "pini_mutex_new")
+            tail += runtimeDeclaration(for: "pini_mutex_new")
         }
         if usesMutexLock {
-            tail += Builtins.declaration(for: "pini_mutex_lock")
+            tail += runtimeDeclaration(for: "pini_mutex_lock")
         }
         if usesMutexUnlock {
-            tail += Builtins.declaration(for: "pini_mutex_unlock")
+            tail += runtimeDeclaration(for: "pini_mutex_unlock")
         }
         if usesAtomicNew {
-            tail += Builtins.declaration(for: "pini_atomic_new")
+            tail += runtimeDeclaration(for: "pini_atomic_new")
         }
         if usesAtomicLoad {
-            tail += Builtins.declaration(for: "pini_atomic_load_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_load_i64")
         }
         if usesAtomicStore {
-            tail += Builtins.declaration(for: "pini_atomic_store_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_store_i64")
         }
         if usesAtomicAdd {
-            tail += Builtins.declaration(for: "pini_atomic_add_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_add_i64")
         }
         if usesAtomicCas {
-            tail += Builtins.declaration(for: "pini_atomic_cas_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_cas_i64")
         }
         // 通道与条件变量族：逐符号按需声明，不碰它们的程序 IR 逐字节不变。
         for symbol in Self.chanRuntimeOrder where usedChanRuntime.contains(symbol) {
-            tail += Builtins.declaration(for: symbol)
+            tail += runtimeDeclaration(for: symbol)
         }
         // 字符内建与宿主环境查询的**运行时段落地**。
         //  注意  与上面同规：只有真调用过才带这几个 declare ⇒ 不碰它们的程序 IR 逐字节不变。
         //  行不通  谓词与 `ord` 一律 `i32` 返回（收敛到 i1 由调用点做，见 `.call` 那条注释）。
         if usesCharacterShims {
-            tail += Builtins.declaration(for: "pini_chars")
-            tail += Builtins.declaration(for: "pini_temp_utf8_bytes")
-            tail += Builtins.declaration(for: "pini_temp_byte_to_int")
-            tail += Builtins.declaration(for: "pini_temp_int_to_byte")
-            tail += Builtins.declaration(for: "pini_chr")
-            tail += Builtins.declaration(for: "pini_ord")
-            tail += Builtins.declaration(for: "pini_is_letter")
-            tail += Builtins.declaration(for: "pini_is_number")
-            tail += Builtins.declaration(for: "pini_char_to_heap_string")
-            tail += Builtins.declaration(for: "pini_char_retain")
-            tail += Builtins.declaration(for: "pini_char_release")
-            tail += Builtins.declaration(for: "pini_char_equal")
-            tail += Builtins.declaration(for: "pini_char_equal_string")
+            tail += runtimeDeclaration(for: "pini_chars")
+            tail += runtimeDeclaration(for: "pini_temp_utf8_bytes")
+            tail += runtimeDeclaration(for: "pini_temp_byte_to_int")
+            tail += runtimeDeclaration(for: "pini_temp_int_to_byte")
+            tail += runtimeDeclaration(for: "pini_chr")
+            tail += runtimeDeclaration(for: "pini_ord")
+            tail += runtimeDeclaration(for: "pini_is_letter")
+            tail += runtimeDeclaration(for: "pini_is_number")
+            tail += runtimeDeclaration(for: "pini_char_to_heap_string")
+            tail += runtimeDeclaration(for: "pini_char_retain")
+            tail += runtimeDeclaration(for: "pini_char_release")
+            tail += runtimeDeclaration(for: "pini_char_equal")
+            tail += runtimeDeclaration(for: "pini_char_equal_string")
         }
         if usesProcessShims {
-            tail += Builtins.declaration(for: "pini_argv")
-            tail += Builtins.declaration(for: "pini_list_dir")
+            tail += runtimeDeclaration(for: "pini_argv")
+            tail += runtimeDeclaration(for: "pini_list_dir")
             // 探测类：`i32` 返回（0/1），收敛到 `i1` 由调用点做 —— 同谓词那条。
-            tail += Builtins.declaration(for: "pini_exists")
-            tail += Builtins.declaration(for: "pini_is_dir")
-            tail += Builtins.declaration(for: "pini_ensure_dir")
-            tail += Builtins.declaration(for: "pini_rename_file")
+            tail += runtimeDeclaration(for: "pini_exists")
+            tail += runtimeDeclaration(for: "pini_is_dir")
+            tail += runtimeDeclaration(for: "pini_ensure_dir")
+            tail += runtimeDeclaration(for: "pini_rename_file")
         }
         if usesModuleRootShim {
-            tail += Builtins.declaration(for: "pini_module_root")
+            tail += runtimeDeclaration(for: "pini_module_root")
         }
         if usesErrorShims {
             // `print(e)` 只读消息；消息读口保留，构造与取消判定已退标准库。
-            tail += Builtins.declaration(for: "pini_error_message")
+            tail += runtimeDeclaration(for: "pini_error_message")
             // `calc_strerror` 的查表入口：码表与名字表由发射层按导出面生成，运行时只负责扫。
-            tail += Builtins.declaration(for: "pini_error_lookup")
+            tail += runtimeDeclaration(for: "pini_error_lookup")
         }
         if usesProgramBase {
-            tail += Builtins.declaration(for: "pini_set_program_base")
+            tail += runtimeDeclaration(for: "pini_set_program_base")
         }
         if usesCStrShim {
-            tail += Builtins.declaration(for: "pini_cstr")
+            tail += runtimeDeclaration(for: "pini_cstr")
         }
         if usesCStrRetrieval {
-            tail += Builtins.declaration(for: "pini_str_from_cstr")
+            tail += runtimeDeclaration(for: "pini_str_from_cstr")
         }
         if usesStringHandleNew, !foreignDeclaredSymbols.contains("pini_str_handle_new") {
-            tail += Builtins.declaration(for: "pini_str_handle_new")
+            tail += runtimeDeclaration(for: "pini_str_handle_new")
         }
         if usesCapturedSlots {
-            tail += Builtins.declaration(for: "pini_slot_alloc")
+            tail += runtimeDeclaration(for: "pini_slot_alloc")
         }
         if usesNominalBoxes {
-            tail += Builtins.declaration(for: "pini_nominal_alloc")
-            tail += Builtins.declaration(for: "pini_nominal_retain")
-            tail += Builtins.declaration(for: "pini_nominal_release")
+            tail += runtimeDeclaration(for: "pini_nominal_alloc")
+            tail += runtimeDeclaration(for: "pini_nominal_retain")
+            tail += runtimeDeclaration(for: "pini_nominal_release")
         }
         // 字符串的引用计数。与上一条同规 —— 只有真发过 retain / release 的模块才带，
         // 故「不碰计数字符串」的程序 IR 逐字节不变。
         if usesStringRefcount {
-            tail += Builtins.declaration(for: "pini_str_dup")
-            tail += Builtins.declaration(for: "pini_str_retain")
-            tail += Builtins.declaration(for: "pini_str_release")
+            tail += runtimeDeclaration(for: "pini_str_dup")
+            tail += runtimeDeclaration(for: "pini_str_retain")
+            tail += runtimeDeclaration(for: "pini_str_release")
         }
         if usesStringBuilders {
-            tail += Builtins.declaration(for: "pini_str_concat")
-            tail += Builtins.declaration(for: "pini_str_append_cstr")
+            tail += runtimeDeclaration(for: "pini_str_concat")
+            tail += runtimeDeclaration(for: "pini_str_append_cstr")
         }
         if usesStringShims {
-            tail += Builtins.declaration(for: "pini_substring")
-            tail += Builtins.declaration(for: "pini_string_count")
-            tail += Builtins.declaration(for: "pini_string_char_at")
-            tail += Builtins.declaration(for: "pini_string_slice")
-            tail += Builtins.declaration(for: "pini_string_upper")
-            tail += Builtins.declaration(for: "pini_string_lower")
-            tail += Builtins.declaration(for: "pini_string_contains")
-            tail += Builtins.declaration(for: "pini_string_split")
-            tail += Builtins.declaration(for: "pini_string_trim_left")
-            tail += Builtins.declaration(for: "pini_string_trim_right")
-            tail += Builtins.declaration(for: "pini_string_index_of")
+            tail += runtimeDeclaration(for: "pini_substring")
+            tail += runtimeDeclaration(for: "pini_string_count")
+            tail += runtimeDeclaration(for: "pini_string_char_at")
+            tail += runtimeDeclaration(for: "pini_string_slice")
+            tail += runtimeDeclaration(for: "pini_string_upper")
+            tail += runtimeDeclaration(for: "pini_string_lower")
+            tail += runtimeDeclaration(for: "pini_string_contains")
+            tail += runtimeDeclaration(for: "pini_string_split")
+            tail += runtimeDeclaration(for: "pini_string_trim_left")
+            tail += runtimeDeclaration(for: "pini_string_trim_right")
+            tail += runtimeDeclaration(for: "pini_string_index_of")
         }
         // 调度驱动面：派发点把调度器绑定交给运行时。与上面同规 ——
         // 只有真发过派发的模块才带。 注意  观测符号 `pini_task_state` **不在这里** ——
         // 它没有调用点（发射层从不发射它），它是给宿主与判据用的 C ABI 观测面。
         if usesSchedBinding {
-            tail += Builtins.declaration(for: "pini_task_bind_sched")
+            tail += runtimeDeclaration(for: "pini_task_bind_sched")
         }
         // 默认实例的存放位：模块级全局、初值 null ⇒ 首调由运行时建盒。
         for def in givenSlotDefs {
