@@ -1688,9 +1688,9 @@ extension Dispatch {
                 throw RuntimeError.invalidOperation(
                     reason: "waitWithin 需要整型毫秒时限", location: IRExecutor.noLocation)
             }
-            let 限 = Int32(clamping: ms)
-            if 限 <= 0 { return .bool(false) }
-            let timedOut = condvar.waitWithin(mutex: mutex, ms: 限)
+            let clampedMs = Int32(clamping: ms)
+            if clampedMs <= 0 { return .bool(false) }
+            let timedOut = condvar.waitWithin(mutex: mutex, ms: clampedMs)
             return .bool(!timedOut)
         case "Condvar.notify", "Condvar.notifyAll":
             guard args.count == 1, case .condvar(let condvar) = args[0] else {

@@ -566,178 +566,178 @@ CancelError|func(_message: String,) -> (ErrorValue,):
 ; 并发同步构件：由同步原语拼装，只持有句柄的值 struct 可跨任务传递且不触对象跨任务禁令。
 ; 副本共享底层锁、条件变量与计数；阻塞等待占 OS 线程，并发阻塞数受运行时线程池硬上限约束（规范 §8.2）。
 (WaitGroup)
-守护: Mutex = Mutex()
-条件: Condvar = Condvar()
-计数: AtomicI32 = AtomicI32(0)
+mutex: Mutex = Mutex()
+cond: Condvar = Condvar()
+count: AtomicI32 = AtomicI32(0)
 
 ((WaitGroup))
 ; 计数加一：在派发任务前调用，使等待方等到该任务的完成。
 add|self() -> ():
-    let 守 = self.守护
-    let 计 = self.计数
-    守.withLock(func () -> ():
-        capture 计
-        计.add(1)
+    let mutex = self.mutex
+    let count = self.count
+    mutex.withLock(func () -> ():
+        capture count
+        count.add(1)
     )
     return
 
 ; 计数减一：归零时唤醒全部等待者；计数为零时再调用会降为负数，按误用处理。
 done|self() -> ():
-    let 守 = self.守护
-    let 条 = self.条件
-    let 计 = self.计数
-    守.withLock(func () -> ():
-        capture 计
-        capture 条
-        if 计.add(-1) <= 0:
-            条.notifyAll()
+    let mutex = self.mutex
+    let cond = self.cond
+    let count = self.count
+    mutex.withLock(func () -> ():
+        capture count
+        capture cond
+        if count.add(-1) <= 0:
+            cond.notifyAll()
     )
     return
 
 ; 等到计数归零：每醒一次重读计数，防虚假唤醒与批量减计数。
 `wait`|self() -> ():
-    let 守 = self.守护
-    let 条 = self.条件
-    let 计 = self.计数
-    守.withLock(func () -> ():
-        capture 守
-        capture 条
-        capture 计
-        var 未完 = 计.load() > 0
-        while 未完:
-            条.`wait`(守)
-            未完 = 计.load() > 0
+    let mutex = self.mutex
+    let cond = self.cond
+    let count = self.count
+    mutex.withLock(func () -> ():
+        capture mutex
+        capture cond
+        capture count
+        var pending = count.load() > 0
+        while pending:
+            cond.`wait`(mutex)
+            pending = count.load() > 0
     )
     return
 
 (Semaphore)
-守护: Mutex = Mutex()
-条件: Condvar = Condvar()
-许可: AtomicI32 = AtomicI32(0)
+mutex: Mutex = Mutex()
+cond: Condvar = Condvar()
+permits: AtomicI32 = AtomicI32(0)
 
 ; 造一个初始许可数为 `_permits` 的信号量；负数属构造错误，直接陷阱。
 makeSemaphore|func(_permits: I32,) -> (Semaphore,):
     if _permits < 0:
         panic("Semaphore 许可数须非负")
-    let s = Semaphore()
-    s.许可.store(_permits)
-    return s
+    let semaphore = Semaphore()
+    semaphore.permits.store(_permits)
+    return semaphore
 
 ((Semaphore))
 ; 取一个许可：无许可时阻塞，醒后仍需重查许可数（可能被别的取走）。
 acquire|self() -> ():
-    let 守 = self.守护
-    let 条 = self.条件
-    let 许 = self.许可
-    守.withLock(func () -> ():
-        capture 守
-        capture 条
-        capture 许
-        var 不足 = 许.load() <= 0
-        while 不足:
-            条.`wait`(守)
-            不足 = 许.load() <= 0
-        许.add(-1)
+    let mutex = self.mutex
+    let cond = self.cond
+    let permits = self.permits
+    mutex.withLock(func () -> ():
+        capture mutex
+        capture cond
+        capture permits
+        var exhausted = permits.load() <= 0
+        while exhausted:
+            cond.`wait`(mutex)
+            exhausted = permits.load() <= 0
+        permits.add(-1)
     )
     return
 
 ; 归还一个许可：许可数加一并唤醒一个等待者。
 release|self() -> ():
-    let 守 = self.守护
-    let 条 = self.条件
-    let 许 = self.许可
-    守.withLock(func () -> ():
-        capture 条
-        capture 许
-        许.add(1)
-        条.notify()
+    let mutex = self.mutex
+    let cond = self.cond
+    let permits = self.permits
+    mutex.withLock(func () -> ():
+        capture cond
+        capture permits
+        permits.add(1)
+        cond.notify()
     )
     return
 
 ; 非阻塞取许可：有许可即取走答真，否则答假。
 tryAcquire|self() -> (Bool,):
-    let 许 = self.许可
-    var 已取 = false
-    while !已取:
-        let 当前 = 许.load()
-        if 当前 <= 0:
+    let permits = self.permits
+    var taken = false
+    while !taken:
+        let current = permits.load()
+        if current <= 0:
             return false
-        已取 = 许.cas(当前, 当前 - 1)
+        taken = permits.cas(current, current - 1)
     return true
 
 (Barrier)
-守护: Mutex = Mutex()
-条件: Condvar = Condvar()
-到达: AtomicI32 = AtomicI32(0)
-人数: AtomicI32 = AtomicI32(0)
-代际: AtomicI32 = AtomicI32(0)
+mutex: Mutex = Mutex()
+cond: Condvar = Condvar()
+arrived: AtomicI32 = AtomicI32(0)
+parties: AtomicI32 = AtomicI32(0)
+generation: AtomicI32 = AtomicI32(0)
 
 ; 造一个参与数为 `_parties` 的栅栏；非正参与数属构造错误，直接陷阱。
 makeBarrier|func(_parties: I32,) -> (Barrier,):
     if _parties <= 0:
         panic("Barrier 参与数须大于零")
-    let b = Barrier()
-    b.人数.store(_parties)
-    return b
+    let barrier = Barrier()
+    barrier.parties.store(_parties)
+    return barrier
 
 ((Barrier))
 ; 到达栅栏：最后到达者重置计数并开下一代唤醒全部；其余按代际变化判放行（可复用）。
 `wait`|self() -> ():
-    let 守 = self.守护
-    let 条 = self.条件
-    let 到 = self.到达
-    let 数 = self.人数
-    let 代 = self.代际
-    守.withLock(func () -> ():
-        capture 守
-        capture 条
-        capture 到
-        capture 数
-        capture 代
-        let 本轮 = 代.load()
-        if 到.add(1) >= 数.load():
-            到.store(0)
-            代.add(1)
-            条.notifyAll()
+    let mutex = self.mutex
+    let cond = self.cond
+    let arrived = self.arrived
+    let parties = self.parties
+    let generation = self.generation
+    mutex.withLock(func () -> ():
+        capture mutex
+        capture cond
+        capture arrived
+        capture parties
+        capture generation
+        let round = generation.load()
+        if arrived.add(1) >= parties.load():
+            arrived.store(0)
+            generation.add(1)
+            cond.notifyAll()
         else:
-            var 未放 = 代.load() == 本轮
-            while 未放:
-                条.`wait`(守)
-                未放 = 代.load() == 本轮
+            var waiting = generation.load() == round
+            while waiting:
+                cond.`wait`(mutex)
+                waiting = generation.load() == round
     )
     return
 
 (Once)
-守护: Mutex = Mutex()
-条件: Condvar = Condvar()
-状态: AtomicI32 = AtomicI32(0)
+mutex: Mutex = Mutex()
+cond: Condvar = Condvar()
+state: AtomicI32 = AtomicI32(0)
 
 ((Once))
 ; 只执行一次闭包：先到者置「执行中」跑闭包，后到者阻塞到「完成」；并发调用都等到完成。
 run|self(_f: () -> (),) -> ():
-    let 守 = self.守护
-    let 条 = self.条件
-    let 状 = self.状态
-    var 是我 = false
-    守.withLock(func () -> ():
-        capture 守
-        capture 条
-        capture 状
-        capture 是我
-        if 状.cas(0, 1):
-            是我 = true
+    let mutex = self.mutex
+    let cond = self.cond
+    let state = self.state
+    var claimed = false
+    mutex.withLock(func () -> ():
+        capture mutex
+        capture cond
+        capture state
+        capture claimed
+        if state.cas(0, 1):
+            claimed = true
         else:
-            var 未定 = 状.load() != 2
-            while 未定:
-                条.`wait`(守)
-                未定 = 状.load() != 2
+            var pending = state.load() != 2
+            while pending:
+                cond.`wait`(mutex)
+                pending = state.load() != 2
     )
-    if 是我:
+    if claimed:
         _f()
-        守.withLock(func () -> ():
-            capture 条
-            capture 状
-            状.store(2)
-            条.notifyAll()
+        mutex.withLock(func () -> ():
+            capture cond
+            capture state
+            state.store(2)
+            cond.notifyAll()
         )
     return

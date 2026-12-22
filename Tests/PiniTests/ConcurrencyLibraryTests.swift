@@ -39,26 +39,26 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         let 输出 = try 跑(
             """
             main|func() -> ():
-                let 道 = Chan<I32>(capacity = 2)
-                print(道.trySend(1))
-                print(道.trySend(2))
-                print(道.trySend(3))
-                print(道.len())
-                match 道.recv():
+                let 信道 = Chan<I32>(capacity = 2)
+                print(信道.trySend(1))
+                print(信道.trySend(2))
+                print(信道.trySend(3))
+                print(信道.len())
+                match 信道.recv():
                     case .ok(v,):
                         print(v)
                     case .err(e,):
                         print("err")
-                道.close()
-                道.close()
-                print(道.isClosed())
-                print(道.trySend(4))
-                match 道.recv():
+                信道.close()
+                信道.close()
+                print(信道.isClosed())
+                print(信道.trySend(4))
+                match 信道.recv():
                     case .ok(v,):
                         print(v)
                     case .err(e,):
                         print("err")
-                match 道.recv():
+                match 信道.recv():
                     case .ok(v,):
                         print("unexpected")
                     case .err(e,):
@@ -73,15 +73,15 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         let 输出 = try 跑(
             """
             main|func() -> ():
-                let 道 = Chan<I32>()
-                match 道.recvWithin(ms = 0):
+                let 信道 = Chan<I32>()
+                match 信道.recvWithin(ms = 0):
                     case .ok(v,):
                         print("unexpected")
                     case .err(e,):
                         print(isCancel(e))
-                let 满 = Chan<I32>(capacity = 1)
-                满.send(1)
-                match 满.sendWithin(value = 2, ms = 0):
+                let 满信道 = Chan<I32>(capacity = 1)
+                满信道.send(1)
+                match 满信道.sendWithin(value = 2, ms = 0):
                     case .ok(v,):
                         print("unexpected")
                     case .err(e,):
@@ -95,8 +95,8 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 取消唤醒阻塞接收() throws {
         let 输出 = try 跑(
             """
-            阻塞收|func(道: Chan<I32>,) => (I32,):
-                match 道.recv():
+            阻塞接收|func(信道: Chan<I32>,) => (I32,):
+                match 信道.recv():
                     case .ok(v,):
                         return ok(v)
                     case .err(e,):
@@ -105,34 +105,34 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                         return err(e)
 
             main|func() -> ():
-                let 道 = Chan<I32>()
-                let 手 = 阻塞收(道 = 道)
+                let 信道 = Chan<I32>()
+                let 任务 = 阻塞接收(信道 = 信道)
                 sleep(20)
-                手.cancel()
-                match wait 手:
+                任务.cancel()
+                match wait 任务:
                     case .ok(v,):
                         print("unexpected")
                     case .err(e,):
                         print(isCancel(e))
-                let 慢 = 阻塞收(道 = 道)
-                match joinWithin(慢, 20):
+                let 慢任务 = 阻塞接收(信道 = 信道)
+                match joinWithin(慢任务, 20):
                     case .ok(v,):
                         print("unexpected")
                     case .err(e,):
                         print(isCancel(e))
-                let 常 = 阻塞收(道 = 道)
-                let 发 = 发一(道 = 道)
-                match wait 常:
+                let 常任务 = 阻塞接收(信道 = 信道)
+                let 发送任务 = 发送一条(信道 = 信道)
+                match wait 常任务:
                     case .ok(v,):
                         print(v)
                     case .err(e,):
                         print("err")
-                wait 发
+                wait 发送任务
                 return
 
-            发一|func(道: Chan<I32>,) => ():
+            发送一条|func(信道: Chan<I32>,) => ():
                 sleep(20)
-                道.send(9)
+                信道.send(9)
                 return
             """)
         #expect(输出 == ["true", "true", "9"])
@@ -142,21 +142,21 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 结构体元素与份额回退() throws {
         let 输出 = try 跑(
             """
-            (信)
-            名: String = ""
-            数: I32 = 0
+            (消息)
+            名字: String = ""
+            数值: I32 = 0
 
-            送|func(道: Chan<信>,) => ():
-                var a = 信()
-                a.名 = "阿平"
-                a.数 = 7
-                match 道.send(a):
+            发送消息|func(信道: Chan<消息>,) => ():
+                var 内容 = 消息()
+                内容.名字 = "阿平"
+                内容.数值 = 7
+                match 信道.send(内容):
                     case .ok(v,):
                         print("sent")
                     case .err(e,):
                         print("bad")
-                道.close()
-                match 道.send(a):
+                信道.close()
+                match 信道.send(内容):
                     case .ok(v,):
                         print("unexpected")
                     case .err(e,):
@@ -164,13 +164,13 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                 return
 
             main|func() -> ():
-                let 道 = Chan<信>()
-                let 手 = 送(道 = 道)
-                wait 手
-                match 道.recv():
+                let 信道 = Chan<消息>()
+                let 任务 = 发送消息(信道 = 信道)
+                wait 任务
+                match 信道.recv():
                     case .ok(v,):
-                        print(v.名)
-                        print(v.数)
+                        print(v.名字)
+                        print(v.数值)
                     case .err(e,):
                         print("err")
                 return
@@ -183,36 +183,36 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         let 输出 = try 跑(
             """
             main|func() -> ():
-                let 甲 = Chan<String>()
-                let 乙 = Chan<String>()
-                乙.send("乙")
-                甲.send("甲")
-                match select([甲, 乙], 50):
+                let 第一信道 = Chan<String>()
+                let 第二信道 = Chan<String>()
+                第二信道.send("乙")
+                第一信道.send("甲")
+                match select([第一信道, 第二信道], 50):
                     case .ok(v,):
                         print(v.0)
                         match v.1:
-                            case .some(s,):
-                                print(s)
+                            case .some(文本,):
+                                print(文本)
                             case .none:
                                 print("none")
                     case .err(e,):
                         print("err")
-                甲.close()
-                乙.close()
-                甲.recv()
-                乙.recv()
-                match select([甲, 乙], 50):
+                第一信道.close()
+                第二信道.close()
+                第一信道.recv()
+                第二信道.recv()
+                match select([第一信道, 第二信道], 50):
                     case .ok(v,):
                         print(v.0)
                         match v.1:
-                            case .some(s,):
-                                print(s)
+                            case .some(文本,):
+                                print(文本)
                             case .none:
                                 print("none")
                     case .err(e,):
                         print("err")
-                let 空 = Chan<I32>()
-                match select([空], 0):
+                let 空信道 = Chan<I32>()
+                match select([空信道], 0):
                     case .ok(v,):
                         print("unexpected")
                     case .err(e,):
@@ -226,29 +226,29 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 条件变量等待() throws {
         let 输出 = try 跑(
             """
-            等|func(m: Mutex, cv: Condvar,) => ():
-                m.withLock(func () -> ():
-                    capture m
-                    capture cv
-                    cv.wait(mutex = m)
+            等待者|func(锁: Mutex, 条件: Condvar,) => ():
+                锁.withLock(func () -> ():
+                    capture 锁
+                    capture 条件
+                    条件.wait(mutex = 锁)
                 )
                 print("woke")
                 return
 
             main|func() -> ():
-                let m = Mutex()
-                let cv = Condvar()
-                let f = 等(m = m, cv = cv)
+                let 锁 = Mutex()
+                let 条件 = Condvar()
+                let 任务 = 等待者(锁 = 锁, 条件 = 条件)
                 sleep(20)
-                m.withLock(func () -> ():
-                    capture m
-                    capture cv
-                    print(cv.waitWithin(mutex = m, ms = 0))
-                    print(cv.waitWithin(mutex = m, ms = 10))
-                    cv.notifyAll()
+                锁.withLock(func () -> ():
+                    capture 锁
+                    capture 条件
+                    print(条件.waitWithin(mutex = 锁, ms = 0))
+                    print(条件.waitWithin(mutex = 锁, ms = 10))
+                    条件.notifyAll()
                 )
-                wait f
-                print(cv.waitWithin(mutex = m, ms = -5))
+                wait 任务
+                print(条件.waitWithin(mutex = 锁, ms = -5))
                 return
             """)
         #expect(输出 == ["false", "false", "woke", "false"])
@@ -258,27 +258,27 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 元素边界诊断() throws {
         let 标注 = try 诊断(
             """
-            {物}
-            值: I32 = 0
+            {物件}
+            数值: I32 = 0
 
-            (盒)
-            物: 物 = 物()
+            (盒子)
+            载荷: 物件 = 物件()
 
             main|func() -> ():
-                let a = Chan<物>()
-                let b = Chan<盒>()
-                let c = Chan<[物,]>(capacity = 1)
+                let a = Chan<物件>()
+                let b = Chan<盒子>()
+                let c = Chan<[物件,]>(capacity = 1)
                 return
             """)
         #expect(标注 == ["E4-054", "E4-054", "E4-054"])
         let 实参 = try 诊断(
             """
-            {物}
-            值: I32 = 0
+            {物件}
+            数值: I32 = 0
 
             main|func() -> ():
                 let c = Chan()
-                c.send(物())
+                c.send(物件())
                 return
             """)
         #expect(实参 == ["E4-054"])
@@ -286,29 +286,29 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
 
     @Test("LLVM 发射按需声明通道与条件变量符号")
     func 发射器按需声明() throws {
-        let 同步 = try 发射(
+        let 同步程序 = try 发射(
             """
             main|func() -> ():
-                let 道 = Chan<I32>(capacity = 1)
-                道.send(1)
-                match 道.recv():
+                let 信道 = Chan<I32>(capacity = 1)
+                信道.send(1)
+                match 信道.recv():
                     case .ok(v,):
                         print(v)
                     case .err(e,):
                         print("err")
-                道.close()
-                let 二 = Chan<I32>()
-                match select([道, 二], 10):
+                信道.close()
+                let 第二信道 = Chan<I32>()
+                match select([信道, 第二信道], 10):
                     case .ok(v,):
                         print(v.0)
                     case .err(e,):
                         print("err")
-                let m = Mutex()
-                let cv = Condvar()
-                m.withLock(func () -> ():
-                    capture m
-                    capture cv
-                    print(cv.waitWithin(mutex = m, ms = 1))
+                let 锁 = Mutex()
+                let 条件 = Condvar()
+                锁.withLock(func () -> ():
+                    capture 锁
+                    capture 条件
+                    print(条件.waitWithin(mutex = 锁, ms = 1))
                 )
                 return
             """)
@@ -317,16 +317,16 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
             "declare i32 @pini_chan_send(ptr, ptr, i32, ptr)",
             "declare i32 @pini_cond_timedwait(i64, i64, i32)",
         ] {
-            #expect(同步.contains(声明), "缺声明：\(声明)")
+            #expect(同步程序.contains(声明), "缺声明：\(声明)")
         }
-        let 净 = try 发射(
+        let 干净程序 = try 发射(
             """
             main|func() -> ():
                 print("ok")
                 return
             """)
-        #expect(!净.contains("pini_chan_"))
-        #expect(!净.contains("pini_cond_"))
+        #expect(!干净程序.contains("pini_chan_"))
+        #expect(!干净程序.contains("pini_cond_"))
     }
 
     @Test("通道与条件变量在宿主两通道输出逐字节一致")
@@ -341,30 +341,30 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         defer { try? FileManager.default.removeItem(at: 目录) }
         let 脚本 = 目录.appendingPathComponent("prog.pini")
         try """
-        产|func(道: Chan<String>,) => ():
-            道.send("甲")
-            道.send("乙")
-            道.close()
+        发送者|func(信道: Chan<String>,) => ():
+            信道.send("甲")
+            信道.send("乙")
+            信道.close()
             return
 
         main|func() -> ():
-            let 道 = Chan<String>(capacity = 1)
-            let 手 = 产(道 = 道)
+            let 信道 = Chan<String>(capacity = 1)
+            let 任务 = 发送者(信道 = 信道)
             while true:
-                match 道.recv():
+                match 信道.recv():
                     case .ok(v,):
                         print(v)
                     case .err(e,):
                         break
-            wait 手
-            let m = Mutex()
-            let cv = Condvar()
-            m.withLock(func () -> ():
-                capture m
-                capture cv
-                print(cv.waitWithin(mutex = m, ms = 0))
+            wait 任务
+            let 锁 = Mutex()
+            let 条件 = Condvar()
+            锁.withLock(func () -> ():
+                capture 锁
+                capture 条件
+                print(条件.waitWithin(mutex = 锁, ms = 0))
             )
-            print(道.isClosed())
+            print(信道.isClosed())
             return
         """.write(to: 脚本, atomically: true, encoding: .utf8)
         let 解释 = try PiniTestEnvironment.runCLI(

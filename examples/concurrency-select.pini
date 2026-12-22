@@ -1,47 +1,47 @@
 ; 多路等待 select：就绪下标最小者优先、已关闭排空答 nil、超时答取消 err。运行 pini run examples/concurrency-select.pini
 ; 预期输出 0 / 来自甲 / 0 / none / true / 1：两条都就绪取下标最小者，排空后答 nil。
 main|func() -> ():
-    let 甲 = Chan<String>()
-    let 乙 = Chan<String>()
-    乙.send("来自乙")
-    甲.send("来自甲")
-    match select([甲, 乙], 100):
+    let first = Chan<String>()
+    let second = Chan<String>()
+    second.send("来自乙")
+    first.send("来自甲")
+    match select([first, second], 100):
         case .ok(v,):
             print(v.0)
             match v.1:
-                case .some(文,):
-                    print(文)
+                case .some(item,):
+                    print(item)
                 case .none:
                     print("none")
         case .err(e,):
             print("err")
-    甲.close()
-    乙.close()
-    甲.recv()
-    乙.recv()
-    match select([甲, 乙], 100):
+    first.close()
+    second.close()
+    first.recv()
+    second.recv()
+    match select([first, second], 100):
         case .ok(v,):
             print(v.0)
             match v.1:
-                case .some(文,):
-                    print(文)
+                case .some(item,):
+                    print(item)
                 case .none:
                     print("none")
         case .err(e,):
             print("err")
-    let 空 = Chan<I32>()
-    match select([空], 20):
+    let empty = Chan<I32>()
+    match select([empty], 20):
         case .ok(v,):
             print("unexpected")
         case .err(e,):
             print(isCancel(e))
-    空.send(1)
-    空.send(2)
-    match select([空], -1):
+    empty.send(1)
+    empty.send(2)
+    match select([empty], -1):
         case .ok(v,):
             match v.1:
-                case .some(文,):
-                    print(文)
+                case .some(item,):
+                    print(item)
                 case .none:
                     print("none")
         case .err(e,):
