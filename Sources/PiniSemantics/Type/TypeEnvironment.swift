@@ -7,6 +7,8 @@ public final class TypeEnvironment {
     private struct Scope {
         var variables: [String: TypeAnnotation] = [:]
         var variableMutable: [String: Bool] = [:]
+        var variableIsParameter: [String: Bool] = [:]
+        var variableIsUsing: [String: Bool] = [:]
         var functions: [String: FunctionSignature] = [:]
     }
 
@@ -110,12 +112,15 @@ public final class TypeEnvironment {
     /// 模块级值都要靠它，类型作用域注入的名字必须传 `false`——那张表按裸名索引且模块内共享，
     /// 而字段名是每个类型各自的成员，混入会让同名局部变量被别的类型的字段类型顶替。
     public func defineVariable(
-        name: String, type: TypeAnnotation, isMutable: Bool = true, persistent: Bool = true
+        name: String, type: TypeAnnotation, isMutable: Bool = true, persistent: Bool = true,
+        isParameter: Bool = false, isUsing: Bool = false
     ) {
         let idx = scopes.count - 1
         let type = type.unqualified
         scopes[idx].variables[name] = type
         scopes[idx].variableMutable[name] = isMutable
+        scopes[idx].variableIsParameter[name] = isParameter
+        scopes[idx].variableIsUsing[name] = isUsing
         if persistent {
             persistentVarTypes[name] = type
         }
@@ -146,6 +151,22 @@ public final class TypeEnvironment {
             }
         }
         return nil
+    }
+
+    /// 查询变量是否形参；未记录按局部变量处理。
+    public func lookupVariableIsParameter(name: String) -> Bool {
+        for scope in scopes.reversed() {
+            if let parameter = scope.variableIsParameter[name] { return parameter }
+        }
+        return false
+    }
+
+    /// 查询变量是否 `using` 形参；仅形参位有意义。
+    public func lookupVariableIsUsing(name: String) -> Bool {
+        for scope in scopes.reversed() {
+            if let using = scope.variableIsUsing[name] { return using }
+        }
+        return false
     }
 
     /// 登记一个外部数据符号的类型。模块级、不属于任何作用域：它没有声明处，只有符号名。

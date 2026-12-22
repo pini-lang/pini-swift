@@ -188,24 +188,26 @@ struct NominalRuntimeTests: Sendable {
         #expect(try 跑(source) == ["42", "103"])
     }
 
-    @Test func 形参捕获双向可见() throws {
+    @Test func 局部状态捕获双向可见() throws {
         let source = """
             算|func(基: I32,) -> (I32,):
+                var 本 = 基
                 var 取 = func () -> (I32,):
-                    capture 基
-                    return 基
-                基 = 基 + 10
+                    capture 本
+                    return 本
+                本 = 本 + 10
                 print(取())
-                return 基
+                return 本
 
             改|func(计数: I32,) -> (I32,):
+                var 累 = 计数
                 var 加 = func () -> (I32,):
-                    capture 计数
-                    计数 = 计数 + 1
-                    return 计数
+                    capture 累
+                    累 = 累 + 1
+                    return 累
                 print(加())
                 print(加())
-                return 计数
+                return 累
 
             main|func() -> ():
                 print(算(基 = 5))
@@ -215,13 +217,14 @@ struct NominalRuntimeTests: Sendable {
         #expect(try 跑(source) == ["15", "15", "1", "2", "2"])
     }
 
-    @Test func 逃逸闭包改写形参状态跨调用保持() throws {
+    @Test func 逃逸闭包改写局部状态跨调用保持() throws {
         let source = """
             造|func(起: I32,) -> ((I32,) -> (I32,),):
+                var 状态 = 起
                 return func (n: I32,) -> (I32,):
-                    capture 起
-                    起 = 起 + n
-                    return 起
+                    capture 状态
+                    状态 = 状态 + n
+                    return 状态
 
             main|func() -> ():
                 var f = 造(起 = 100)

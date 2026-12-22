@@ -20,6 +20,8 @@ public final class SemanticAnalyzer {
     /// 值的类型解析父枚举，而不是按 case 名反查。判不出类型时不留登记，上层据此跳过校验。
     /// 进入块 / 函数时快照、离开时回滚，使同名遮蔽不把外层类型带给内层之后的判断。
     private var declaredTypes: [String: String] = [:]
+    /// 写自身方法分析：`using` 形参调用写自身方法时据此发竞争风险警告。
+    private var writeSelfAnalysis = WriteSelfAnalysis()
 
     /// 类型字段表（登记阶段填充），供实现块方法体检查时注入 self 字段作用域。
     private var typeFields: [String: [FieldDecl]] = [:]
@@ -143,6 +145,7 @@ public final class SemanticAnalyzer {
     /// 单模块主体：入口负责重置状态，包级入口据此携带跳过名表。
     private func analyzeModule(_ module: Module) throws {
         warnings = []  // B2：每次分析重置（实例可复用）
+        writeSelfAnalysis = WriteSelfAnalysis(declarations: module.declarations)
         usedSymbols = []
         // 登记 import 别名（被引入模块的加载与环检测由加载器负责）。
         importAliasInfos = [:]
@@ -152,6 +155,7 @@ public final class SemanticAnalyzer {
         for imp in module.imports {
             let dir = (imp.location.fileName as NSString).deletingLastPathComponent
             let loaded = try ModuleDependencyLoader.shared.load(packagePath: imp.packagePath, relativeTo: dir)
+            writeSelfAnalysis.merge(WriteSelfAnalysis(declarations: loaded.declarations))
             importAliasInfos[imp.alias] = (loaded.publicSymbols, loaded.allSymbols)
             importAliasCaseNames[imp.alias] = loaded.caseNames
             // 裸 `.用例` 只在 `_别名` 下进裸名空间；普通别名走限定访问，不进这一关。
@@ -207,6 +211,7 @@ public final class SemanticAnalyzer {
         }
 
         let index = try PackageSymbolIndex.build(package: package)
+        writeSelfAnalysis = WriteSelfAnalysis(declarations: package.fileUnits.flatMap { $0.module.declarations })
         // 建表覆盖全包：外部符号是模块级资源，跨文件同名必须在这里定案，
         // 晚一步就退回「后注册者覆盖前者」的松口径。
         foreignSymbols = try ForeignSymbolTable.build(
@@ -225,6 +230,7 @@ public final class SemanticAnalyzer {
             for imp in unit.module.imports {
                 let dir = (imp.location.fileName as NSString).deletingLastPathComponent
                 let loaded = try ModuleDependencyLoader.shared.load(packagePath: imp.packagePath, relativeTo: dir)
+                writeSelfAnalysis.merge(WriteSelfAnalysis(declarations: loaded.declarations))
                 importAliasInfos[imp.alias] = (loaded.publicSymbols, loaded.allSymbols)
                 importAliasCaseNames[imp.alias] = loaded.caseNames
                 if imp.alias.hasPrefix("_") { importedCaseNames.formUnion(loaded.caseNames) }
@@ -549,6 +555,7 @@ public final class SemanticAnalyzer {
     /// 仍遇错即抛，不跨函数累积。
     public func analyzeCollecting(module: Module) -> [SemanticError] {
         warnings = []  // B2：收集模式同样重置（实例可复用）
+        writeSelfAnalysis = WriteSelfAnalysis(declarations: module.declarations)
         unavailableForeignNames = [:]
         usedSymbols = []
         var errors: [SemanticError] = []
@@ -559,6 +566,7 @@ public final class SemanticAnalyzer {
             let dir = (imp.location.fileName as NSString).deletingLastPathComponent
             do {
                 let loaded = try ModuleDependencyLoader.shared.load(packagePath: imp.packagePath, relativeTo: dir)
+                writeSelfAnalysis.merge(WriteSelfAnalysis(declarations: loaded.declarations))
                 importAliasInfos[imp.alias] = (loaded.publicSymbols, loaded.allSymbols)
                 importAliasCaseNames[imp.alias] = loaded.caseNames
                 if imp.alias.hasPrefix("_") { importedCaseNames.formUnion(loaded.caseNames) }
@@ -869,7 +877,7 @@ public final class SemanticAnalyzer {
 
         // 注册参数
         for param in funcDecl.params {
-            symbolTable.define(Symbol(name: param.name, kind: .parameter, location: funcDecl.location))
+            symbolTable.define(Symbol(name: param.name, kind: .parameter(isUsing: param.isUsing), location: funcDecl.location))
             if let annotation = param.typeAnnotation {
                 recordDeclaredType(param.name, typeNameOfAnnotation(annotation))
             }
@@ -945,6 +953,7 @@ public final class SemanticAnalyzer {
             }
 
         case .assign(let target, let value, let location):
+            recordUsingWrite(target: target, location: location)
             switch target {
             case .identifier(let name):
                 try requireDefined(name, location, isFunction: false)
@@ -1329,6 +1338,48 @@ public final class SemanticAnalyzer {
 
     // MARK: - 表达式检查
 
+    /// 写目标根标识符：沿成员与下标链回溯到名字；不是名字起头答 nil。
+    private func rootIdentifier(of expr: PiniSyntax.Expression) -> String? {
+        switch expr {
+        case .identifier(let name, _): return name
+        case .member(let base, _, _): return rootIdentifier(of: base)
+        case .subscript(let base, _, _): return rootIdentifier(of: base)
+        case .tupleIndex(let base, _, _): return rootIdentifier(of: base)
+        default: return nil
+        }
+    }
+
+    /// 写目标根：标识符目标自身不算写穿（重绑由类型层拒），成员与下标目标回溯到根名字。
+    private func writeRootIdentifier(_ target: AssignTarget) -> String? {
+        switch target {
+        case .identifier: return nil
+        case .member(let object, _): return rootIdentifier(of: object)
+        case .subscript(let container, _): return rootIdentifier(of: container)
+        }
+    }
+
+    private func usingParameterRoot(_ name: String?) -> String? {
+        guard let name, let symbol = symbolTable.resolve(name),
+            case .parameter(let isUsing) = symbol.kind, isUsing
+        else { return nil }
+        return name
+    }
+
+    private func recordUsingWrite(target: AssignTarget, location: SourceLocation) {
+        guard let root = usingParameterRoot(writeRootIdentifier(target)) else { return }
+        warnings.append(.usingParameterWrite(parameterName: root, location: location))
+    }
+
+    private func recordUsingMethodWrite(
+        object: PiniSyntax.Expression, methodName: String, location: SourceLocation
+    ) {
+        guard let root = usingParameterRoot(rootIdentifier(of: object)),
+            let declared = declaredTypes[root],
+            writeSelfAnalysis.writesSelf(typeName: declared, methodName: methodName)
+        else { return }
+        warnings.append(.usingParameterWrite(parameterName: root, location: location))
+    }
+
     private func checkExpression(_ expr: PiniSyntax.Expression) throws {
         switch expr {
         case .identifier(let name, let location):
@@ -1360,6 +1411,9 @@ public final class SemanticAnalyzer {
             symbolTable.exitScope()
 
         case .call(let callee, let arguments, _):
+            if case .member(let objExpr, let memberName, let memberLocation) = callee {
+                recordUsingMethodWrite(object: objExpr, methodName: memberName, location: memberLocation)
+            }
             // 检查是否是未定义的函数调用
             if case .identifier(let name, let location) = callee {
                 // 裸名枚举用例构造 `圆(1.0)`：case 名与函数共用标识符命名空间，但用例不进
@@ -1429,7 +1483,7 @@ public final class SemanticAnalyzer {
         case .funcLiteral(let decl, _):
             symbolTable.enterScope(name: "funcLiteral")
             for param in decl.params {
-                symbolTable.define(Symbol(name: param.name, kind: .parameter, location: decl.location))
+                symbolTable.define(Symbol(name: param.name, kind: .parameter(isUsing: param.isUsing), location: decl.location))
             }
             // 作用域边界：此之后解析命中点若在边界之外，即为「外层局部」。
             // captured 集**按语句序增量**填充（checkStatement 的 captureStatement 分支），

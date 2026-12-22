@@ -23,7 +23,7 @@
     return
 
 main|func() -> ():
-    let c = 倒计数()
+    var c = 倒计数()
     c.增加()
     c.增加()
     print(c.数值)

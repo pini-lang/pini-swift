@@ -235,6 +235,8 @@ public enum ErrorFormatter {
                 return "identifier '\(name)' looks the same as '\(existing)'"
             case .unusedInjectedAlias(let alias, let target, _):
                 return "injected alias '\(alias)' is unused: none of the '\(target)' public names are referenced here"
+            case .usingParameterWrite(let name, _):
+                return "write through `using` parameter '\(name)': the given default instance is shared across call sites, so writes from multiple places (especially concurrent tasks) risk data races"
             }
         case let e as IRValidator.Failure:
             return e.report
@@ -371,6 +373,12 @@ public enum ErrorFormatter {
             return "实现块目标 `\(targetType)` 不是特征：成员 `\(methodName)` 没有方法体，抽象签名只在特征目标上成立"
         case .tryPositionInvalid:
             return "try 只许语句位、变量初值位与返回位三处；先取到变量里再展开"
+        case .readonlyParameterReassignment(let name, _):
+            return "不能对只读形参 '\(name)' 重新赋值"
+        case .readonlyParameterWrite(let name, _):
+            return "不能修改只读形参 '\(name)'：值类型形参只读，先绑定到局部 var 或改为返回新值"
+        case .readonlyReceiverMethodCall(let typeName, let methodName, let variableName, _):
+            return "不能在只读值类型 '\(variableName): \(typeName)' 上调用修改自身的方法 '\(methodName)'"
         }
     }
 

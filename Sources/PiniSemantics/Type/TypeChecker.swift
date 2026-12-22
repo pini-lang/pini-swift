@@ -49,6 +49,9 @@ public final class TypeChecker {
     /// `Type.method` → 形参名列表，覆盖标了 `=>` 的方法（与自由函数同等对待）。
     private var asyncMethodParamNames: [String: [String]] = [:]
 
+    /// 写自身方法分析：值类型只读接收者不可调用这些方法；跨模块导入时合并。
+    private var writeSelfAnalysis = WriteSelfAnalysis()
+
     /// 类型名 → 字段表（登记阶段填充），供实现块方法体检查注入 self 字段作用域。
     private var typeFieldsByName: [String: [(name: String, type: TypeAnnotation)]] = [:]
     /// 已声明析构的类型名：每个类型至多一个 `deinit`，跨实现块累计。
@@ -704,6 +707,7 @@ public final class TypeChecker {
         collectExportCContext(module.declarations)
         cExportPiniNames = Self.cExportedPiniNames(module.exports)
         BareCaseResolutionRegistry.reset()
+        writeSelfAnalysis = WriteSelfAnalysis(declarations: module.declarations)
         // 预注册所有 trait 声明，确保后续类型声明（无论出现先后）都能解析其 `traits` 引用
         preregisterTraits(module)
         registerImportedDeclarations([module])
@@ -735,6 +739,7 @@ public final class TypeChecker {
         }
 
         let index = PackageSymbolIndex(package: package)
+        writeSelfAnalysis = WriteSelfAnalysis(declarations: package.fileUnits.flatMap { $0.module.declarations })
         collectExportCContext(package.fileUnits.flatMap { $0.module.declarations })
         cExportPiniNames = Self.cExportedPiniNames(package.fileUnits.flatMap { $0.module.exports })
         // 预注册所有 trait + 顶级签名（全局命名空间，供跨文件解析）
@@ -787,6 +792,7 @@ public final class TypeChecker {
         defer { collecting = false }
 
         let index = PackageSymbolIndex(package: package)
+        writeSelfAnalysis = WriteSelfAnalysis(declarations: package.fileUnits.flatMap { $0.module.declarations })
         collectExportCContext(package.fileUnits.flatMap { $0.module.declarations })
         cExportPiniNames = Self.cExportedPiniNames(package.fileUnits.flatMap { $0.module.exports })
         for unit in package.fileUnits {
@@ -1016,6 +1022,7 @@ public final class TypeChecker {
         diagnostics = []
         collecting = true
         defer { collecting = false }
+        writeSelfAnalysis = WriteSelfAnalysis(declarations: module.declarations)
         preregisterTraits(module)
         registerImportedDeclarations([module])
         for decl in module.declarations {
@@ -1108,6 +1115,8 @@ public final class TypeChecker {
                 typeEnv.defineMethod(
                     typeName: typeName, methodName: sig.name, params: params, returns: returns,
                     paramCalls: Self.paramCalls(of: kept, at: sig.location))
+                writeSelfAnalysis.inheritTraitMethod(
+                    traitName: traitName, methodName: sig.name, into: typeName)
             }
         }
     }
@@ -1762,6 +1771,7 @@ public final class TypeChecker {
                         packagePath: imp.packagePath, relativeTo: dir)
                 else { continue }
                 guard loadedImportRoots.insert(loaded.rootPath).inserted else { continue }
+                writeSelfAnalysis.merge(WriteSelfAnalysis(declarations: loaded.declarations))
                 var extensions: [TopLevelDecl] = []
                 for decl in loaded.declarations {
                     if case .implDecl(let ext) = decl {
@@ -2614,7 +2624,9 @@ public final class TypeChecker {
         }
         for param in funcDecl.params {
             if let paramType = param.typeAnnotation {
-                typeEnv.defineVariable(name: param.name, type: paramType)
+                typeEnv.defineVariable(
+                    name: param.name, type: paramType, isMutable: false,
+                    isParameter: true, isUsing: param.isUsing)
             }
         }
         for stmt in body.statements {
@@ -2925,6 +2937,92 @@ public final class TypeChecker {
 
     // MARK: - 语句检查
 
+    /// 写目标根标识符：沿成员、下标与元组链回溯到名字；不是名字起头答 nil。
+    private func rootIdentifier(of expr: Expression) -> String? {
+        switch expr {
+        case .identifier(let name, _): return name
+        case .member(let base, _, _): return rootIdentifier(of: base)
+        case .subscript(let base, _, _): return rootIdentifier(of: base)
+        case .tupleIndex(let base, _, _): return rootIdentifier(of: base)
+        default: return nil
+        }
+    }
+
+    /// 写权限宽容的引用承载：object 与无主引用指针可写，其余值类型只读。
+    private func isWritableReference(_ typeName: String) -> Bool {
+        referenceTypeNames.contains(typeName) || typeName == "UnownedRef"
+    }
+
+    private func variableTypeName(_ name: String) -> String? {
+        guard let type = typeEnv.lookupVariable(name: name) else { return nil }
+        switch type {
+        case .simple(let name, _): return name
+        case .generic(let name, _, _): return name
+        default: return nil
+        }
+    }
+
+    private func expressionTypeName(_ expr: Expression) -> String? {
+        guard let type = inference.infer(expression: expr) else { return nil }
+        switch type {
+        case .simple(let name, _): return name
+        case .generic(let name, _, _): return name
+        default: return nil
+        }
+    }
+
+    /// 只读根写守卫：using 形参与 object 引用根放行，其余值类型根拒绝；self 方法接收者豁免。
+    private func enforceWritableRoot(
+        _ expr: Expression, location: SourceLocation, treatIdentifierAsBinding: Bool = false
+    ) throws {
+        if case .identifier(let name, _) = expr {
+            if treatIdentifierAsBinding {
+                if let mutable = typeEnv.lookupVariableMutability(name: name), !mutable {
+                    if typeEnv.lookupVariableIsParameter(name: name) {
+                        try report(TypeError.readonlyParameterReassignment(parameterName: name, location: location))
+                    } else {
+                        try report(TypeError.reassignmentToImmutable(variableName: name, location: location))
+                    }
+                }
+            } else if let mutable = typeEnv.lookupVariableMutability(name: name), !mutable {
+                if typeEnv.lookupVariableIsParameter(name: name) && typeEnv.lookupVariableIsUsing(name: name) {
+                    return
+                }
+                if let tn = variableTypeName(name), isWritableReference(tn) { return }
+                if typeEnv.lookupVariableIsParameter(name: name) {
+                    try report(TypeError.readonlyParameterWrite(parameterName: name, location: location))
+                } else {
+                    try report(TypeError.reassignmentToImmutable(variableName: name, location: location))
+                }
+            }
+            return
+        }
+        guard let root = rootIdentifier(of: expr), root != "self" else { return }
+        guard let mutable = typeEnv.lookupVariableMutability(name: root), !mutable else { return }
+        if typeEnv.lookupVariableIsParameter(name: root) && typeEnv.lookupVariableIsUsing(name: root) { return }
+        if let tn = variableTypeName(root), isWritableReference(tn) { return }
+        if typeEnv.lookupVariableIsParameter(name: root) {
+            try report(TypeError.readonlyParameterWrite(parameterName: root, location: location))
+        } else {
+            try report(TypeError.reassignmentToImmutable(variableName: root, location: location))
+        }
+    }
+
+    /// 只读值类型接收者不可调用写自身方法；object 引用、using 形参与可写绑定放行。
+    private func enforceReadonlyReceiver(
+        object: Expression, methodName: String, location: SourceLocation
+    ) throws {
+        guard let root = rootIdentifier(of: object), root != "self" else { return }
+        guard let mutable = typeEnv.lookupVariableMutability(name: root), !mutable else { return }
+        if typeEnv.lookupVariableIsParameter(name: root) && typeEnv.lookupVariableIsUsing(name: root) { return }
+        if let rootType = variableTypeName(root), isWritableReference(rootType) { return }
+        let receiverType = expressionTypeName(object) ?? variableTypeName(root)
+        guard let receiverType, !isWritableReference(receiverType) else { return }
+        guard writeSelfAnalysis.writesSelf(typeName: receiverType, methodName: methodName) else { return }
+        try report(TypeError.readonlyReceiverMethodCall(
+            typeName: receiverType, methodName: methodName, variableName: root, location: location))
+    }
+
     private func checkStatement(_ stmt: Statement) throws {
         switch stmt {
         case .varDecl(let name, let annot, let initializer, let isMutable, let location):
@@ -3018,9 +3116,12 @@ public final class TypeChecker {
             }
             switch target {
             case .identifier(let name):
-                // `let` 不可变边界静态检查：早于运行时的 immutableVariable 捕获重赋值。
                 if let mutable = typeEnv.lookupVariableMutability(name: name), !mutable {
-                    try report(TypeError.reassignmentToImmutable(variableName: name, location: location))
+                    if typeEnv.lookupVariableIsParameter(name: name) {
+                        try report(TypeError.readonlyParameterReassignment(parameterName: name, location: location))
+                    } else {
+                        try report(TypeError.reassignmentToImmutable(variableName: name, location: location))
+                    }
                 }
                 if let varType = typeEnv.lookupVariable(name: name) {
                     // [T] 元素标注：标注位仍逐项校验——推断只给出共同元素类型，
@@ -3038,26 +3139,7 @@ public final class TypeChecker {
                 try enforceUnownedAccess(object, at: location, what: "字段写")
                 // 字段写同样受 type-private 约束（与读对称）；写入方须为声明类型自身的方法。
                 try enforceFieldVisibility(object: object, fieldName: name, location: location)
-                // 根是不可变 `let` 绑定时拒绝字段写。
-                // 引用类型（object）的 let 只约束引用本身、对象内容仍可变，须豁免（见 `referenceTypeNames`）；
-                // 仅值类型（struct）整体不可变才拦截。self 豁免——方法内实例字段写按设计走 self.字段 路径。
-                if case .identifier(let rootName, _) = object, rootName != "self" {
-                    if let mutable = typeEnv.lookupVariableMutability(name: rootName), !mutable {
-                        let rootTypeName: String? = {
-                            guard let t = typeEnv.lookupVariable(name: rootName) else { return nil }
-                            switch t {
-                            case .simple(let n, _): return n
-                            case .generic(let n, _, _): return n
-                            default: return nil
-                            }
-                        }()
-                        if let typeName = rootTypeName, referenceTypeNames.contains(typeName) {
-                            // 引用类型：let 只约束引用，字段写允许——豁免
-                        } else {
-                            try report(TypeError.reassignmentToImmutable(variableName: rootName, location: location))
-                        }
-                    }
-                }
+                try enforceWritableRoot(object, location: location)
                 // 字段类型校验：成员赋值须与字段声明类型一致。
                 // AssignTarget.member 为 (object, name) 二元组，需重组为 Expression.member(object, name, location) 再推断字段类型。
                 // [T] 元素标注：字面量右值按字段元素类型逐项校验（与 identifier target 同轨）。
@@ -3071,14 +3153,8 @@ public final class TypeChecker {
                     }
                 }
             case .subscript(let containerExpr, let indexExpr):
-                // 数组下标写。元素级类型不进入类型系统，仅做索引检查 +
-                // identifier 容器 `let` 不可变静态拦截（与解释器运行时 immutableVariable 锁步）。
                 try checkExpression(indexExpr)
-                if case .identifier(let name, _) = containerExpr {
-                    if let mutable = typeEnv.lookupVariableMutability(name: name), !mutable {
-                        try report(TypeError.reassignmentToImmutable(variableName: name, location: location))
-                    }
-                }
+                try enforceWritableRoot(containerExpr, location: location)
             }
         case .returnStatement(let value, _):
             if let v = value { try checkExpression(v, allowingTry: true) }
@@ -3190,10 +3266,11 @@ public final class TypeChecker {
 
         case .unary(let op, let operand, let location):
             if op == .increment || op == .decrement {
-                // 前缀 ++/-- 的目标须可赋值（变量 / 成员 / 下标）；字面量等不可赋值目标为编译错误，
-                // 静态在这里拒绝，运行时 evaluateIncDec 兜底。
                 switch operand {
-                case .identifier, .member, .subscript: break
+                case .identifier:
+                    try enforceWritableRoot(operand, location: location, treatIdentifierAsBinding: true)
+                case .member, .subscript:
+                    try enforceWritableRoot(operand, location: location)
                 default:
                     try report(
                         TypeError.mismatch(
@@ -3410,6 +3487,7 @@ public final class TypeChecker {
                 } else if let sig = lookupMethodSignature(for: object, memberName: memberName) {
                     try validateCallArguments(
                         arguments: arguments, signature: sig, location: location, callee: memberName)
+                    try enforceReadonlyReceiver(object: object, methodName: memberName, location: object.location)
                     // 标了 `=>` 的方法与自由函数同等对待：方法也是并发进程的派发入口。
                     if let recv = inference.infer(expression: object) {
                         let recvName: String?
