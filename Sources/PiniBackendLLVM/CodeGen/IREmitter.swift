@@ -3893,7 +3893,7 @@ public final class IREmitter {
         let transferred = applyAdopt(
             element.adoption(of: node, sharingStructs: true), value, type: element)
         let box = builder.freshTemp()
-        entryAlloca(name: box, type: spelling)
+        entryAlloca(name: box, type: builder.printed(spelling))
         bodyIR += builder.fmtStore(value: transferred.ssaName, type: spelling, ptr: box) + "\n"
         return (box, transferred)
     }
@@ -3972,8 +3972,9 @@ public final class IREmitter {
             bodyIR += " store i32 0, ptr \(okSlot)\n"
             return collectResult(from: out, type: resultType, okType: okType, errorType: errorType)
         case "recv", "recvWithin", "tryRecv":
+            let printed = builder.printed(spelling)
             let buffer = builder.freshTemp()
-            entryAlloca(name: buffer, type: spelling)
+            entryAlloca(name: buffer, type: printed)
             bodyIR += builder.fmtStore(value: Self.zeroLiteral(for: element), type: spelling, ptr: buffer) + "\n"
             if name == "tryRecv" {
                 markChanRuntime("pini_chan_try_recv")
@@ -3986,13 +3987,13 @@ public final class IREmitter {
                 let loaded = builder.freshTemp()
                 bodyIR += builder.fmtLoad(name: loaded, type: spelling, ptr: buffer) + "\n"
                 let optType = IRType.optional(wrapped: element)
-                let optSpelling = optType.llvmSpelling
+                let optSpelling = builder.printed(optType.llvmSpelling)
                 let withTag = builder.freshTemp()
                 bodyIR += " \(withTag) = insertvalue \(optSpelling) undef, i64 \(tagWord), 0\n"
                 let full = builder.freshTemp()
                 bodyIR +=
-                    " \(full) = insertvalue \(optSpelling) \(withTag), \(spelling) \(loaded), 1\n"
-                return IRValue(llvmType: optSpelling, ssaName: full)
+                    " \(full) = insertvalue \(optSpelling) \(withTag), \(printed) \(loaded), 1\n"
+                return IRValue(llvmType: optType.llvmSpelling, ssaName: full)
             }
             let resultType = IRType.result(ok: element, error: errorType)
             let out = builder.freshTemp()
@@ -4161,8 +4162,9 @@ public final class IREmitter {
         entryAlloca(name: outPresent, type: "i32")
         bodyIR += builder.fmtStore(value: "0", type: "i32", ptr: outPresent) + "\n"
         let (spelling, _, _) = arrayElementABI(element, allowAggregate: true)
+        let printed = builder.printed(spelling)
         let outBytes = builder.freshTemp()
-        entryAlloca(name: outBytes, type: spelling)
+        entryAlloca(name: outBytes, type: printed)
         bodyIR += builder.fmtStore(value: Self.zeroLiteral(for: element), type: spelling, ptr: outBytes) + "\n"
         let errSlot = builder.freshTemp()
         entryAlloca(name: errSlot, type: "i64")
@@ -4184,15 +4186,15 @@ public final class IREmitter {
         let elementValue = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: elementValue, type: spelling, ptr: outBytes) + "\n"
         let optionalType = IRType.optional(wrapped: element)
-        let optSpelling = optionalType.llvmSpelling
+        let optSpelling = builder.printed(optionalType.llvmSpelling)
         let withOptTag = builder.freshTemp()
         bodyIR += " \(withOptTag) = insertvalue \(optSpelling) undef, i64 \(optTag), 0\n"
         let optional = builder.freshTemp()
         bodyIR +=
-            " \(optional) = insertvalue \(optSpelling) \(withOptTag), \(spelling) \(elementValue), 1\n"
+            " \(optional) = insertvalue \(optSpelling) \(withOptTag), \(printed) \(elementValue), 1\n"
         let indexValue = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: indexValue, type: "i32", ptr: outIndex) + "\n"
-        let okSpelling = okType.llvmSpelling
+        let okSpelling = builder.printed(okType.llvmSpelling)
         let withIndex = builder.freshTemp()
         bodyIR += " \(withIndex) = insertvalue \(okSpelling) undef, i32 \(indexValue), 0\n"
         let okValue = builder.freshTemp()
@@ -4200,7 +4202,7 @@ public final class IREmitter {
             " \(okValue) = insertvalue \(okSpelling) \(withIndex), \(optSpelling) \(optional), 1\n"
         let errorValue = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: errorValue, type: "ptr", ptr: errSlot) + "\n"
-        let resultSpelling = type.llvmSpelling
+        let resultSpelling = builder.printed(type.llvmSpelling)
         let withTag = builder.freshTemp()
         bodyIR += " \(withTag) = insertvalue \(resultSpelling) undef, i64 \(tagWord), 0\n"
         let withOk = builder.freshTemp()
@@ -4208,7 +4210,7 @@ public final class IREmitter {
             " \(withOk) = insertvalue \(resultSpelling) \(withTag), \(okSpelling) \(okValue), 1\n"
         let filled = builder.freshTemp()
         bodyIR +=
-            " \(filled) = insertvalue \(resultSpelling) \(withOk), \(errorType.llvmSpelling) \(errorValue), 2\n"
+            " \(filled) = insertvalue \(resultSpelling) \(withOk), \(builder.printed(errorType.llvmSpelling)) \(errorValue), 2\n"
         return IRValue(llvmType: resultSpelling, ssaName: filled)
     }
 
