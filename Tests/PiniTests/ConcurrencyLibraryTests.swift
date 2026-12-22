@@ -68,6 +68,29 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         #expect(输出 == ["true", "true", "false", "2", "1", "true", "false", "2", "false"])
     }
 
+    @Test("零毫秒时限只试一次并答取消错")
+    func 零毫秒时限() throws {
+        let 输出 = try 跑(
+            """
+            main|func() -> ():
+                let 道 = Chan<I32>()
+                match 道.recvWithin(ms = 0):
+                    case .ok(v,):
+                        print("unexpected")
+                    case .err(e,):
+                        print(isCancel(e))
+                let 满 = Chan<I32>(capacity = 1)
+                满.send(1)
+                match 满.sendWithin(value = 2, ms = 0):
+                    case .ok(v,):
+                        print("unexpected")
+                    case .err(e,):
+                        print(isCancel(e))
+                return
+            """)
+        #expect(输出 == ["true", "true"])
+    }
+
     @Test("取消唤醒阻塞接收与限时归约")
     func 取消唤醒阻塞接收() throws {
         let 输出 = try 跑(
