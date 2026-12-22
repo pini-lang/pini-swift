@@ -1,0 +1,38 @@
+; 通道元素：String 与含计数成员的结构体跨任务传递。运行 pini run examples/concurrency-channel-element.pini
+; 预期输出 7 / 问候 / 名: 阿平：元素份额随通道移交，接收方读到的内容正确，不泄漏。
+(信)
+名: String = ""
+数: I32 = 0
+
+产|func(道: Chan<String>,) => ():
+    道.send("问候")
+    return
+
+主产|func(道: Chan<信>,) => ():
+    var a = 信()
+    a.名 = "阿平"
+    a.数 = 7
+    道.send(a)
+    道.close()
+    return
+
+main|func() -> ():
+    let 文道 = Chan<String>()
+    let 手 = 产(道 = 文道)
+    match 文道.recv():
+        case .ok(v,):
+            print(v)
+        case .err(e,):
+            print("err")
+    wait 手
+
+    let 信道 = Chan<信>()
+    let 手2 = 主产(道 = 信道)
+    match 信道.recv():
+        case .ok(v,):
+            print(v.数)
+            print("名: " + v.名)
+        case .err(e,):
+            print("err")
+    wait 手2
+    return

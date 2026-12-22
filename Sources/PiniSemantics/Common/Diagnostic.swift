@@ -318,6 +318,7 @@ extension TypeError: DiagnosticProviding {
         case .readonlyParameterReassignment: return "\(DiagnosticDomain.type.rawValue)-051"
         case .readonlyParameterWrite: return "\(DiagnosticDomain.type.rawValue)-052"
         case .readonlyReceiverMethodCall: return "\(DiagnosticDomain.type.rawValue)-053"
+        case .chanElementNotShareable: return "\(DiagnosticDomain.type.rawValue)-054"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
@@ -353,7 +354,7 @@ extension TypeError: DiagnosticProviding {
             .duplicateArgumentLabel(_, _, let loc):
             return loc
         case .readonlyParameterReassignment(_, let loc), .readonlyParameterWrite(_, let loc),
-            .readonlyReceiverMethodCall(_, _, _, let loc):
+            .readonlyReceiverMethodCall(_, _, _, let loc), .chanElementNotShareable(_, _, let loc):
             return loc
         }
     }

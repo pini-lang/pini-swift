@@ -401,3 +401,7 @@ suggestion = "先绑定到局部 var 修改副本，或改为返回新值"
 [E4-053]
 message = "不能在只读值类型 '{variableName}: {typeName}' 上调用修改自身的方法 '{methodName}'"
 suggestion = "先绑定到局部 var 再调用，或改为返回新值"
+
+[E4-054]
+message = "通道元素类型 '{element}' 含引用类型 '{type}'：通道可跨任务传递，元素不得携带 object（含嵌套字段 / 容器 / 元组 / 泛型实参）"
+suggestion = "改用不含 object 的值类型（标量 / String / 集合 / 只持句柄的 struct）作元素"

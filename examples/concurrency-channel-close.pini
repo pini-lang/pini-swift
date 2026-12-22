@@ -1,0 +1,30 @@
+; 通道关闭与排空：关闭幂等、残留元素先取完、之后收非取消 err、发送被拒。运行 pini run examples/concurrency-channel-close.pini
+; 预期输出 1 / 2 / 已关闭 / false / true：close 两次不报错，trySend 答假，isClosed 为真。
+main|func() -> ():
+    let 道 = Chan<I32>()
+    道.send(1)
+    道.send(2)
+    道.close()
+    道.close()
+    print(道.trySend(3))
+    match 道.recv():
+        case .ok(v,):
+            print(v)
+        case .err(e,):
+            print("err")
+    match 道.recv():
+        case .ok(v,):
+            print(v)
+        case .err(e,):
+            print("err")
+    match 道.recv():
+        case .ok(v,):
+            print("unexpected")
+        case .err(e,):
+            if isCancel(e):
+                print("cancel?")
+            else:
+                print("已关闭")
+    print(道.isClosed())
+    print(道.len())
+    return

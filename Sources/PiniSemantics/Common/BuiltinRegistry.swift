@@ -121,6 +121,19 @@ public enum BuiltinRegistry {
             name: "AtomicBool", group: .concurrency, paramNames: ["value"],
             params: [t("Bool")], returns: [t("AtomicBool")],
             definesRuntimeValue: false),
+        // 通道构造：`Chan<T>()` 与 `Chan<T>(capacity: I32)` 两形态同名重载，签名由专属检查按
+        // 元数与容量标签分派（同名函数签名会互盖）；裸名形态从期望类型回填元素类型。
+        BuiltinDecl(
+            name: "Chan", group: .concurrency, paramNames: [],
+            definesRuntimeValue: false),
+        BuiltinDecl(
+            name: "Condvar", group: .concurrency, paramNames: [],
+            params: [], returns: [t("Condvar")],
+            definesRuntimeValue: false),
+        // 多路等待自由函数：元素类型从通道数组实参推出，签名由专属路径登记。
+        BuiltinDecl(
+            name: "select", group: .concurrency, paramNames: ["channels", "timeoutMs"],
+            definesRuntimeValue: false),
 
         // 字符谓词与 `ord` 取 `Char` 参数面；`chars` 仍收 `String`（契约是 len(chars(s)) == len(s)，
         // 收 `Char` 会退化成恒返回单元素数组）：只有元素类型是 `Char`；`chr` 返回 `Char`。
@@ -542,7 +555,65 @@ public enum BuiltinRegistry {
         MemberDecl(
             typeName: "AtomicBool", name: "cas", paramNames: ["expected", "new"],
             params: [t("Bool"), t("Bool")], returns: [t("Bool")], inTrait: false),
+        // 通道成员：阻塞收发、关闭、判关与计数；元素类型占位 `T` 由接收者实参回填。
+        // 超时形态与 `try` 形态共用同一状态码约定，语义见语言参考第 8 章通道一节。
+        MemberDecl(
+            typeName: "Chan", name: "send", paramNames: ["value"],
+            params: [t("T")],
+            returns: [resultType(ok: [], error: "ErrorValue")], inTrait: false),
+        MemberDecl(
+            typeName: "Chan", name: "recv", paramNames: [],
+            params: [],
+            returns: [resultType(ok: [t("T")], error: "ErrorValue")], inTrait: false),
+        MemberDecl(
+            typeName: "Chan", name: "trySend", paramNames: ["value"],
+            params: [t("T")], returns: [t("Bool")], inTrait: false),
+        MemberDecl(
+            typeName: "Chan", name: "tryRecv", paramNames: [],
+            params: [], returns: [optionalType("T")], inTrait: false),
+        MemberDecl(
+            typeName: "Chan", name: "sendWithin", paramNames: ["value", "ms"],
+            params: [t("T"), t("I32")],
+            returns: [resultType(ok: [], error: "ErrorValue")], inTrait: false),
+        MemberDecl(
+            typeName: "Chan", name: "recvWithin", paramNames: ["ms"],
+            params: [t("I32")],
+            returns: [resultType(ok: [t("T")], error: "ErrorValue")], inTrait: false),
+        MemberDecl(
+            typeName: "Chan", name: "close", paramNames: [],
+            params: [], returns: [], inTrait: false),
+        MemberDecl(
+            typeName: "Chan", name: "isClosed", paramNames: [],
+            params: [], returns: [t("Bool")], inTrait: false),
+        MemberDecl(
+            typeName: "Chan", name: "len", paramNames: [],
+            params: [], returns: [t("I32")], inTrait: false),
+        // 条件变量成员：等待须持锁进入（误用不做静态检测），等待期间原子释锁与重新持锁。
+        MemberDecl(
+            typeName: "Condvar", name: "wait", paramNames: ["mutex"],
+            params: [t("Mutex")], returns: [], inTrait: false),
+        MemberDecl(
+            typeName: "Condvar", name: "waitWithin", paramNames: ["mutex", "ms"],
+            params: [t("Mutex"), t("I32")], returns: [t("Bool")], inTrait: false),
+        MemberDecl(
+            typeName: "Condvar", name: "notify", paramNames: [],
+            params: [], returns: [], inTrait: false),
+        MemberDecl(
+            typeName: "Condvar", name: "notifyAll", paramNames: [],
+            params: [], returns: [], inTrait: false),
     ]
+
+    /// `Result<okTuple, error>` 的签名简写：`ok: []` 即空元组载荷。
+    private static func resultType(ok: [TypeAnnotation], error: String) -> TypeAnnotation {
+        let payload: TypeAnnotation = ok.count == 1
+            ? ok[0]
+            : .tuple(labels: [], elements: ok, location: builtinLocation)
+        return .generic(name: "Result", params: [payload, .simple(name: error, location: builtinLocation)], location: builtinLocation)
+    }
+
+    private static func optionalType(_ name: String) -> TypeAnnotation {
+        return .generic(name: "Optional", params: [.simple(name: name, location: builtinLocation)], location: builtinLocation)
+    }
 
     /// 内建容器的类型参数占位名，按位置对应类型实参：`Array<T>` 一个、`Dictionary<K, V>` 两个。
     /// `memberMethods` 的签名用这些名字写占位，查询时按接收者实参回填 —— 两张表必须同名同序，
@@ -552,6 +623,7 @@ public enum BuiltinRegistry {
         "Slice": ["T"],
         "Dictionary": ["K", "V"],
         "Set": ["T"],
+        "Chan": ["T"],
     ]
 
     public static func member(typeName: String, name: String) -> MemberDecl? {

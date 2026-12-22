@@ -3486,6 +3486,13 @@ public class Parser {
                     result = Expression.tupleIndex(object: result, index: idx, location: loc)
                     continue
                 }
+                // 成员位上的 `wait`：它是同步原语的条件变量方法名（`Condvar.wait`），
+                // 点号后的位置无歧义，直接收作成员名而不必写反引号。
+                if case .keyword(.wait, _) = currentToken {
+                    advance()
+                    result = Expression.member(object: result, name: "wait", location: loc)
+                    continue
+                }
                 let name = try parseName()
                 result = Expression.member(object: result, name: name, location: loc)
                 continue

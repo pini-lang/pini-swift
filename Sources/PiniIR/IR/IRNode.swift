@@ -80,6 +80,11 @@ public indirect enum IRType: Equatable, Hashable {
     case atomicI32
     case atomicI64
     case atomicBool
+    /// `Chan<T>`：语言内建泛型通道句柄，元素类型随行只为搬运 ABI（宽度 / 标签 / 钩子）。
+    /// 份额类 inert：句柄生命周期归运行时，语言面不计数。
+    case chan(element: IRType)
+    /// `Condvar`：与 `Mutex` 配对的不透明条件变量句柄；同样是 inert 句柄。
+    case condvar
 
     /// 注解层形态：`IRType(from:)` 的反向那一支。codegen 重推表达式类型时把它交回类型环境，
     /// 使本函数的局部变量按本函数的声明解析。
@@ -101,6 +106,10 @@ public indirect enum IRType: Equatable, Hashable {
         case .atomicI32: return .simple(name: "AtomicI32", location: at)
         case .atomicI64: return .simple(name: "AtomicI64", location: at)
         case .atomicBool: return .simple(name: "AtomicBool", location: at)
+        case .condvar: return .simple(name: "Condvar", location: at)
+        case .chan(let element):
+            guard let payload = element.typeAnnotation else { return nil }
+            return .generic(name: "Chan", params: [payload], location: at)
         case .result(let ok, let error):
             guard let payload = ok.typeAnnotation, let failure = error.typeAnnotation else { return nil }
             return .generic(name: "Result", params: [payload, failure], location: at)
@@ -176,7 +185,7 @@ public indirect enum IRType: Equatable, Hashable {
             // 不透明句柄，与其余 `pini_*` 家族同规：句柄形状属后端事务，没有载荷经它传递。
             return "ptr"
         /// 同步原语同属不透明句柄：锁的表示、原子格的宽度都由运行时段说定，不经 IR 传递。
-        case .mutex, .atomicI32, .atomicI64, .atomicBool:
+        case .mutex, .atomicI32, .atomicI64, .atomicBool, .condvar, .chan:
             return "ptr"
         case .array, .slice:
             return "ptr"
@@ -274,6 +283,10 @@ public indirect enum IRType: Equatable, Hashable {
             return "AtomicI64"
         case .atomicBool:
             return "AtomicBool"
+        case .condvar:
+            return "Condvar"
+        case .chan(let element):
+            return "Chan<\(element.describe())>"
         case .tuple(let labels, let fieldTypes):
             let parts = fieldTypes.enumerated().map { index, type -> String in
                 if labels.indices.contains(index), let label = labels[index] {
@@ -381,7 +394,7 @@ public indirect enum IRType: Equatable, Hashable {
     public var isNumeric: Bool {
         switch self {
         case .i8, .u8, .i32, .i64, .u64, .f64: return true
-        case .boolean, .string, .char, .result, .future, .array, .slice, .optional, .nominal, .enumeration, .dict, .set, .tuple, .function, .cFunction, .lazyRef, .weakRef, .unownedRef, .pointer, .stringHandle, .mutex, .atomicI32, .atomicI64, .atomicBool:
+        case .boolean, .string, .char, .result, .future, .array, .slice, .optional, .nominal, .enumeration, .dict, .set, .tuple, .function, .cFunction, .lazyRef, .weakRef, .unownedRef, .pointer, .stringHandle, .mutex, .atomicI32, .atomicI64, .atomicBool, .chan, .condvar:
             return false
         }
     }

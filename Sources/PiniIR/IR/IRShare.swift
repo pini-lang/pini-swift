@@ -60,7 +60,7 @@ extension IRType {
         /// `UnownedRef` 同理：裸对象指针，复制即复制指针，不碰计数。
         case .future, .pointer, .cFunction, .stringHandle, .unownedRef: return .inert
         /// 同步原语与 `Future` 同规：句柄由运行时段持有，Pini 侧不留份额也不归还。
-        case .mutex, .atomicI32, .atomicI64, .atomicBool: return .inert
+        case .mutex, .atomicI32, .atomicI64, .atomicBool, .chan, .condvar: return .inert
         }
     }
 

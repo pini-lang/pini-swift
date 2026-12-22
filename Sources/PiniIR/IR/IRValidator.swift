@@ -1332,6 +1332,8 @@ extension IRType {
         case .atomicI32: return "AtomicI32"
         case .atomicI64: return "AtomicI64"
         case .atomicBool: return "AtomicBool"
+        case .chan(let element): return "Chan<\(element.display)>"
+        case .condvar: return "Condvar"
         }
     }
 }

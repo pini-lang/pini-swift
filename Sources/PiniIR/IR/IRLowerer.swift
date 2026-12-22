@@ -1955,6 +1955,9 @@ public enum IRLowerer {
             case "LazyRef" where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .lazyRef(element: element)
+            case "Chan" where params.count == 1:
+                guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
+                return .chan(element: element)
             case "Result" where params.count == 1:
                 guard let ok = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .result(ok: ok, error: .enumeration(name: "ErrorValue"))
@@ -3414,27 +3417,7 @@ public enum IRLowerer {
             return LoweredExpr(node: .stringConst(value: value), type: .string)
 
         case .stringInterpolation(let segments, let location):
-            // 每个表达式片段在发射时走值显示管线（字符串化口径与解释器通道对齐）。
-            var parts: [IRExpr] = []
-            for segment in segments {
-                switch segment {
-                case .literal(let text):
-                    if !text.isEmpty {
-                        parts.append(.stringConst(value: text))
-                    }
-                case .expression(let inner):
-                    parts.append(try lowerExpr(inner, expected: nil, into: &context).node)
-                }
-            }
-            if parts.allSatisfy({ if case .stringConst = $0 { return true } else { return false } }) {
-                // 全为字面量：折叠成一个常量。
-                let folded = parts.compactMap { part -> String? in
-                    if case .stringConst(let v) = part { return v }
-                    return nil
-                }
-                return LoweredExpr(node: .stringConst(value: folded.joined()), type: .string)
-            }
-            return LoweredExpr(node: .interpString(parts: parts), type: .string)
+            return try lowerStringInterpolation(segments, at: location, into: &context)
 
         case .arrayLiteral(let elements, let location):
             return try lowerArrayLiteral(elements, expected: expected, at: location, into: &context)
@@ -3867,6 +3850,11 @@ public enum IRLowerer {
                     node: .unownedRefConstruct(target: loweredTarget.node, type: type),
                     type: type
                 )
+            }
+            // `Chan<T>()` / `Chan<T>(capacity:)`：内建泛型通道构造，放在用户泛型模板之前。
+            if typeName == "Chan" {
+                return try lowerChanGenericConstruct(
+                    typeArgs: typeArgs, arguments: arguments, at: location, into: &context)
             }
             // 单态化构造：`盒<I32>()` 造特化结构体名义类型，`身份<I32>(x = 100)` 调特化函数。
             // 预扫描已登记两者，这里只做分派。
@@ -4312,6 +4300,17 @@ public enum IRLowerer {
                     type: bounded
                 )
             }
+            // 裸名 `Chan()` / `Chan(capacity:)`：元素类型取自期望标注（`let c: Chan<I32> = Chan()`）。
+            if functionName == "Chan" {
+                return try lowerChanBareConstruct(
+                    expected: expected, arguments: arguments, at: location, into: &context)
+            }
+            // `select(channels, timeoutMs)`：多路等待，结果 `Result<(I32, Optional<T>), ErrorValue>`。
+            if functionName == "select" {
+                return try lowerSelectBuiltin(
+                    functionName: functionName, loweredArgs: loweredArgs, at: location,
+                    into: &context)
+            }
             // `F64(x)`：数值构造函数。浮点直接通过，整数经一次 `call` 加宽（执行器按名应答），
             // 其余类型在这里就拒，与运行时自己的拒绝一致。
             if functionName == "F64" {
@@ -4630,12 +4629,13 @@ public enum IRLowerer {
             }
             // 同步原语构造：`Mutex()` 无形参、原子各收一个初值；落地由运行时段同名内建负责。
             // 只认这四个名字 —— 其余内建各有专属路径，一并拦下会改掉既有行为。
-            if ["Mutex", "AtomicI32", "AtomicI64", "AtomicBool"].contains(functionName) {
+            if ["Mutex", "AtomicI32", "AtomicI64", "AtomicBool", "Condvar"].contains(functionName) {
                 let produced: IRType
                 switch functionName {
                 case "Mutex": produced = .mutex
                 case "AtomicI32": produced = .atomicI32
                 case "AtomicI64": produced = .atomicI64
+                case "Condvar": produced = .condvar
                 default: produced = .atomicBool
                 }
                 context.recordCall(functionName)
@@ -5323,6 +5323,228 @@ public enum IRLowerer {
         }
     }
 
+    /// 通道构造实参校验：零实参无界，单个 `capacity: I32` 有界。
+    private static func lowerChanConstruct(
+        element: IRType, arguments: [CallArgument], at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        let type = IRType.chan(element: element)
+        let lowered: [LoweredExpr]
+        if arguments.isEmpty {
+            lowered = []
+        } else if arguments.count == 1 {
+            guard arguments[0].label == "capacity" else {
+                throw unsupported("Chan capacity argument must be labelled 'capacity'", at: location)
+            }
+            let capacity = try lowerExpr(arguments[0].expression, expected: .i32, into: &context)
+            guard capacity.type == .i32 else {
+                throw unsupported("Chan capacity must be I32", at: location)
+            }
+            lowered = [capacity]
+        } else {
+            throw unsupported("Chan takes at most one capacity argument", at: location)
+        }
+        context.recordCall("Chan")
+        return LoweredExpr(
+            node: .call(function: "Chan", arguments: lowered.map(\.node), returnType: type),
+            type: type)
+    }
+
+    /// 裸名 `Chan()` / `Chan(capacity:)` 的降载：元素类型取自期望标注，参数校验与显式形态同形。
+    private static func lowerChanBareConstruct(
+        expected: IRType?, arguments: [CallArgument], at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        guard case .chan(let element)? = expected else {
+            throw unsupported(
+                "Chan() without explicit type arguments needs an annotated Chan<T> context",
+                at: location)
+        }
+        return try lowerChanConstruct(element: element, arguments: arguments, at: location, into: &context)
+    }
+
+    /// 显式类型实参 `Chan<T>(...)` 的入口：解析唯一元素类型实参后交给构造校验。
+    private static func lowerChanGenericConstruct(
+        typeArgs: [TypeAnnotation], arguments: [CallArgument], at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        guard typeArgs.count == 1,
+            let element = resolveAnnotationType(typeArgs[0], userTypes: context.userTypes)
+        else {
+            throw unsupported("Chan requires 1 resolvable type arg", at: location)
+        }
+        return try lowerChanConstruct(element: element, arguments: arguments, at: location, into: &context)
+    }
+
+    /// `select(channels, timeoutMs)` 的降载：通道数组元素类型即结果载荷元素。
+    private static func lowerSelectBuiltin(
+        functionName: String, loweredArgs: [LoweredExpr], at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        guard loweredArgs.count == 2,
+            case .array(.chan(let elementType)) = loweredArgs[0].type,
+            loweredArgs[1].type == .i32
+        else {
+            throw unsupported(
+                "select expects an Array<Chan<T>> and an I32 timeout", at: location)
+        }
+        let resultType = IRType.result(
+            ok: .tuple(labels: [nil, nil], fieldTypes: [.i32, .optional(wrapped: elementType)]),
+            error: .enumeration(name: "ErrorValue"))
+        context.recordCall(functionName)
+        return LoweredExpr(
+            node: .call(
+                function: "select", arguments: loweredArgs.map(\.node),
+                returnType: resultType),
+            type: resultType)
+    }
+
+    /// 通道成员降载：统一成 `Chan.<成员>` 命名调用，接收者作首个实参。
+    private static func lowerChanMember(
+        receiver: LoweredExpr, element: IRType, memberName: String,
+        arguments: [CallArgument], at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        let errorType = IRType.enumeration(name: "ErrorValue")
+        let voidResult = IRType.result(ok: .tuple(labels: [], fieldTypes: []), error: errorType)
+        let valueResult = IRType.result(ok: element, error: errorType)
+        let called = "Chan.\(memberName)"
+        switch memberName {
+        case "send", "sendWithin":
+            guard arguments.count == (memberName == "send" ? 1 : 2) else {
+                throw unsupported("\(memberName) expects \(memberName == "send" ? 1 : 2) arguments", at: location)
+            }
+            let value = try lowerExpr(arguments[0].expression, expected: element, into: &context)
+            try requireAssignable(value.type, to: element, at: location)
+            var nodes = [receiver.node, value.node]
+            if memberName == "sendWithin" {
+                let ms = try lowerExpr(arguments[1].expression, expected: .i32, into: &context)
+                guard ms.type == .i32 else { throw unsupported("ms must be I32", at: location) }
+                nodes.append(ms.node)
+            }
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(function: called, arguments: nodes, returnType: voidResult),
+                type: voidResult)
+        case "recv":
+            guard arguments.isEmpty else {
+                throw unsupported("recv takes no arguments", at: location)
+            }
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(function: called, arguments: [receiver.node], returnType: valueResult),
+                type: valueResult)
+        case "recvWithin":
+            guard arguments.count == 1 else {
+                throw unsupported("recvWithin expects one argument", at: location)
+            }
+            let ms = try lowerExpr(arguments[0].expression, expected: .i32, into: &context)
+            guard ms.type == .i32 else { throw unsupported("ms must be I32", at: location) }
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(
+                    function: called, arguments: [receiver.node, ms.node], returnType: valueResult),
+                type: valueResult)
+        case "trySend":
+            guard arguments.count == 1 else {
+                throw unsupported("trySend expects one argument", at: location)
+            }
+            let value = try lowerExpr(arguments[0].expression, expected: element, into: &context)
+            try requireAssignable(value.type, to: element, at: location)
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(
+                    function: called, arguments: [receiver.node, value.node],
+                    returnType: .boolean),
+                type: .boolean)
+        case "tryRecv":
+            guard arguments.isEmpty else {
+                throw unsupported("tryRecv takes no arguments", at: location)
+            }
+            let resultType = IRType.optional(wrapped: element)
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(function: called, arguments: [receiver.node], returnType: resultType),
+                type: resultType)
+        case "close", "notify":
+            guard arguments.isEmpty else {
+                throw unsupported("\(memberName) takes no arguments", at: location)
+            }
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(function: called, arguments: [receiver.node], returnType: nil),
+                type: .tuple(labels: [], fieldTypes: []))
+        case "isClosed":
+            guard arguments.isEmpty else {
+                throw unsupported("isClosed takes no arguments", at: location)
+            }
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(function: called, arguments: [receiver.node], returnType: .boolean),
+                type: .boolean)
+        case "len":
+            guard arguments.isEmpty else {
+                throw unsupported("len takes no arguments", at: location)
+            }
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(function: called, arguments: [receiver.node], returnType: .i32),
+                type: .i32)
+        default:
+            throw unsupported("unknown Chan member '\(memberName)'", at: location)
+        }
+    }
+
+    /// 条件变量成员降载：`Condvar.<成员>` 命名调用，接收者作首参，`wait` 系多带一个锁句柄。
+    private static func lowerCondvarMember(
+        receiver: LoweredExpr, memberName: String,
+        arguments: [CallArgument], at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        let called = "Condvar.\(memberName)"
+        switch memberName {
+        case "wait":
+            guard arguments.count == 1 else {
+                throw unsupported("wait expects a mutex argument", at: location)
+            }
+            let mutex = try lowerExpr(arguments[0].expression, expected: .mutex, into: &context)
+            guard mutex.type == .mutex else {
+                throw unsupported("wait expects a Mutex receiver argument", at: location)
+            }
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(
+                    function: called, arguments: [receiver.node, mutex.node], returnType: nil),
+                type: .tuple(labels: [], fieldTypes: []))
+        case "waitWithin":
+            guard arguments.count == 2 else {
+                throw unsupported("waitWithin expects a mutex and a timeout", at: location)
+            }
+            let mutex = try lowerExpr(arguments[0].expression, expected: .mutex, into: &context)
+            guard mutex.type == .mutex else {
+                throw unsupported("waitWithin expects a Mutex receiver argument", at: location)
+            }
+            let ms = try lowerExpr(arguments[1].expression, expected: .i32, into: &context)
+            guard ms.type == .i32 else { throw unsupported("ms must be I32", at: location) }
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(
+                    function: called, arguments: [receiver.node, mutex.node, ms.node],
+                    returnType: .boolean),
+                type: .boolean)
+        case "notify", "notifyAll":
+            guard arguments.isEmpty else {
+                throw unsupported("\(memberName) takes no arguments", at: location)
+            }
+            context.recordCall(memberName)
+            return LoweredExpr(
+                node: .call(function: called, arguments: [receiver.node], returnType: nil),
+                type: .tuple(labels: [], fieldTypes: []))
+        default:
+            throw unsupported("unknown Condvar member '\(memberName)'", at: location)
+        }
+    }
+
     /// String 成员方法：语料里的五种表面形式，加上 trim/index 三件套（去掉首尾 ASCII 空格、
     /// 按字形簇下标找首次出现）。`split` 产出真正的 `Array<String>`，与解释器一致；
     /// `slice` / `get` 落到宽容读通道。
@@ -5651,6 +5873,18 @@ public enum IRLowerer {
                 receiver: loweredObject, objectType: objectType, memberName: memberName,
                 arguments: arguments, at: location, into: &context
             )
+        }
+        // 通道成员：阻塞收发、关闭、判关与计数；元素按「发送成功才接管份额」的约定过手。
+        if case .chan(let element) = objectType {
+            return try lowerChanMember(
+                receiver: loweredObject, element: element, memberName: memberName,
+                arguments: arguments, at: location, into: &context)
+        }
+        // 条件变量成员：等待须持锁进入，运行时原子释锁与重新持锁。
+        if objectType == .condvar {
+            return try lowerCondvarMember(
+                receiver: loweredObject, memberName: memberName,
+                arguments: arguments, at: location, into: &context)
         }
         // 锁的唯一入口 `withLock`：降成一条同名调用并带接收者与闭包两个实参；
         // 取锁、调闭包、释锁由两条执行通道展开，闭包的正常出口先回到调用点再释锁。
@@ -6451,6 +6685,33 @@ public enum IRLowerer {
 
     // MARK: - 数组字面量
 
+    /// 字符串插值：表达式片段按值显示管线降载；全为字面量时折叠成一个常量。
+    private static func lowerStringInterpolation(
+        _ segments: [InterpolationSegment],
+        at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        var parts: [IRExpr] = []
+        for segment in segments {
+            switch segment {
+            case .literal(let text):
+                if !text.isEmpty {
+                    parts.append(.stringConst(value: text))
+                }
+            case .expression(let inner):
+                parts.append(try lowerExpr(inner, expected: nil, into: &context).node)
+            }
+        }
+        if parts.allSatisfy({ if case .stringConst = $0 { return true } else { return false } }) {
+            let folded = parts.compactMap { part -> String? in
+                if case .stringConst(let v) = part { return v }
+                return nil
+            }
+            return LoweredExpr(node: .stringConst(value: folded.joined()), type: .string)
+        }
+        return LoweredExpr(node: .interpString(parts: parts), type: .string)
+    }
+
     /// 降载数组字面量。检查器在静态侧推断 `Array<T>`；这里元素类型取自降载后的元素，
     /// 因为 IR 存的就是它们，且各元素必须一致。期望的 `.array(element:)` 上下文驱动
     /// 空字面量与整数字面量的采纳。
@@ -6864,6 +7125,8 @@ extension IRType {
             case "AtomicI32": self = .atomicI32
             case "AtomicI64": self = .atomicI64
             case "AtomicBool": self = .atomicBool
+            /// 条件变量句柄：与 `Mutex` 同族，仅作 inert 句柄传递。
+            case "Condvar": self = .condvar
             default: return nil
             }
         case .generic(let name, let params, _):
@@ -6907,6 +7170,11 @@ extension IRType {
             // `UnownedRef<T>`：无主引用，表示就是对象指针。
             if name == "UnownedRef", params.count == 1, let element = IRType(from: params[0]) {
                 self = .unownedRef(element: element)
+                return
+            }
+            // `Chan<T>`：元素类型随行，供搬运 ABI 的宽度、标签与钩子定型。
+            if name == "Chan", params.count == 1, let element = IRType(from: params[0]) {
+                self = .chan(element: element)
                 return
             }
             return nil

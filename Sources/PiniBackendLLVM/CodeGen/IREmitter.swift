@@ -303,6 +303,9 @@ public final class IREmitter {
     private var usesAtomicAdd = false
     private var usesAtomicCas = false
 
+    /// 通道与条件变量族的逐符号声明开关：只有真发过的符号才带 declare。
+    private var usedChanRuntime: Set<String> = []
+
     /// 是否调用过 `toCString` —— 外部 C 串转换走 `pini_cstr`，声明随它条件出现。
     private var usesCStrShim = false
 
@@ -518,6 +521,7 @@ public final class IREmitter {
         usesAtomicStore = false
         usesAtomicAdd = false
         usesAtomicCas = false
+        usedChanRuntime = []
         frameMode = .none
         blockDepth = 0
         frameSlotDecls = []
@@ -753,6 +757,10 @@ public final class IREmitter {
         }
         if usesAtomicCas {
             tail += Builtins.declaration(for: "pini_atomic_cas_i64")
+        }
+        // 通道与条件变量族：逐符号按需声明，不碰它们的程序 IR 逐字节不变。
+        for symbol in Self.chanRuntimeOrder where usedChanRuntime.contains(symbol) {
+            tail += Builtins.declaration(for: symbol)
         }
         // 字符内建与宿主环境查询的**运行时段落地**。
         //  注意  与上面同规：只有真调用过才带这几个 declare ⇒ 不碰它们的程序 IR 逐字节不变。
@@ -2689,6 +2697,23 @@ public final class IREmitter {
                 return emitAtomicMemberCall(
                     function: function, arguments: arguments, returnType: returnType)
             }
+            // 通道与条件变量：构造、成员与多路等待自由函数。
+            if function == "Chan", let type = returnType, case .chan(let element) = type {
+                return emitChanNew(element: element, capacityArg: arguments.first)
+            }
+            if function == "Condvar", arguments.isEmpty, returnType == .condvar {
+                return emitCondvarNew()
+            }
+            if function.hasPrefix("Chan."), arguments.count >= 1 {
+                return emitChanMemberCall(
+                    function: function, arguments: arguments, returnType: returnType)
+            }
+            if function.hasPrefix("Condvar."), arguments.count >= 1 {
+                return emitCondvarMemberCall(function: function, arguments: arguments)
+            }
+            if function == "select", arguments.count == 2, let type = returnType {
+                return emitChanSelect(channels: arguments[0], timeout: arguments[1], type: type)
+            }
             let args = arguments.map { emitExpr($0) }
             // 异步被调者的调用点就是派发点：判据取被调者自己的 `isAsync`，不取类型。
             // 调用节点上带的是体协议（`Result`，被调方真的返回什么），句柄类型只活在签名表里 ——
@@ -3647,7 +3672,8 @@ public final class IREmitter {
             .nominal, .mutex, .atomicI32, .atomicI64, .atomicBool:
             return false
         case .result, .future, .array, .slice, .optional, .enumeration, .dict,
-            .lazyRef, .weakRef, .unownedRef, .set, .tuple, .function, .cFunction, .stringHandle:
+            .lazyRef, .weakRef, .unownedRef, .set, .tuple, .function, .cFunction, .stringHandle,
+            .chan, .condvar:
             return true
         }
     }
@@ -3785,6 +3811,405 @@ public final class IREmitter {
         }
         bodyIR += " \(temp) = trunc i64 \(raw) to \(type.llvmSpelling)\n"
         return IRValue(llvmType: type.llvmSpelling, ssaName: temp)
+    }
+
+    // MARK: - 通道与条件变量（Chan / Condvar）
+
+    /// 通道 / 条件变量运行时符号的声明次序（与 `BuiltinInventory` 登记同集，顺序固定）。
+    private static let chanRuntimeOrder: [String] = [
+        "pini_chan_create", "pini_chan_set_element_hooks", "pini_chan_send", "pini_chan_recv",
+        "pini_chan_try_send", "pini_chan_try_recv", "pini_chan_send_within",
+        "pini_chan_recv_within", "pini_chan_select", "pini_chan_close", "pini_chan_is_closed",
+        "pini_chan_len", "pini_cond_new", "pini_cond_wait", "pini_cond_timedwait",
+        "pini_cond_signal", "pini_cond_broadcast",
+    ]
+
+    private func markChanRuntime(_ symbol: String) {
+        usedChanRuntime.insert(symbol)
+    }
+
+    /// `Chan<T>()` / `Chan<T>(capacity:)`：`pini_chan_create` 收元素宽度、标签与容量，
+    /// 聚合一族随后登记成员钩子（与数组同规，首次写入前登记）。
+    private func emitChanNew(element: IRType, capacityArg: IRExpr?) -> IRValue {
+        markChanRuntime("pini_chan_create")
+        let (_, width, tag) = arrayElementABI(element, allowAggregate: true)
+        let capacity: String
+        if let capacityArg {
+            let cap = emitExpr(capacityArg)
+            guard cap.llvmType == "i32" else {
+                fatalError("IREmitter: Chan capacity is not I32 (IRLowerer guarantees)")
+            }
+            capacity = cap.ssaName
+        } else {
+            capacity = "0"
+        }
+        let handle = builder.freshTemp()
+        bodyIR +=
+            " \(handle) = call ptr @pini_chan_create(i32 \(width), i32 \(tag), i32 \(capacity))\n"
+        emitChanElementHooks(handle, element: element)
+        return IRValue(llvmType: "ptr", ssaName: handle)
+    }
+
+    /// 聚合元素的通道要在首次写入前登记成员钩子：深拷与销毁时逐成员保留与归还，与数组同规。
+    private func emitChanElementHooks(_ handle: String, element: IRType) {
+        let needsHooks: Bool
+        switch element.shareClass {
+        case .aggregate: needsHooks = element.holdsAShare
+        case .valueBox: needsHooks = true
+        case .retained(.enumeration), .retained(.object): needsHooks = true
+        default: needsHooks = false
+        }
+        guard needsHooks else { return }
+        let hooks = ensureAggregateHooks(for: element)
+        markChanRuntime("pini_chan_set_element_hooks")
+        bodyIR +=
+            " call void @pini_chan_set_element_hooks(ptr \(handle), ptr @\(hooks.retain),"
+            + " ptr @\(hooks.release))\n"
+    }
+
+    /// `Condvar()`：`pini_cond_new` 答 `i64` 句柄，转 `ptr` 存进语言的 `.condvar` 值。
+    private func emitCondvarNew() -> IRValue {
+        markChanRuntime("pini_cond_new")
+        let raw = builder.freshTemp()
+        bodyIR += " \(raw) = call i64 @pini_cond_new()\n"
+        let handle = builder.freshTemp()
+        bodyIR += " \(handle) = inttoptr i64 \(raw) to ptr\n"
+        return IRValue(llvmType: "ptr", ssaName: handle)
+    }
+
+    /// 句柄值转运行时的 `i64` 句柄形参（锁 / 条件变量族签名维持 `Int64`）。
+    private func chanHandleWord(_ value: IRValue) -> String {
+        if value.llvmType == "i64" { return value.ssaName }
+        let raw = builder.freshTemp()
+        bodyIR += " \(raw) = ptrtoint \(builder.printed(value.llvmType)) \(value.ssaName) to i64\n"
+        return raw
+    }
+
+    /// 发送路径共用的元素装箱：把元素份额准备成可移交状态并写入栈槽。
+    /// 借来的值先保留一份、临时值直接移交；失败路径由 `releaseChanElementOnFailure` 归还。
+    private func prepareChanElement(element: IRType, node: IRExpr) -> (box: String, transferred: IRValue) {
+        let (spelling, _, _) = arrayElementABI(element, allowAggregate: true)
+        let value = emitExpr(node)
+        let transferred = applyAdopt(
+            element.adoption(of: node, sharingStructs: true), value, type: element)
+        let box = builder.freshTemp()
+        entryAlloca(name: box, type: spelling)
+        bodyIR += builder.fmtStore(value: transferred.ssaName, type: spelling, ptr: box) + "\n"
+        return (box, transferred)
+    }
+
+    /// 发送状态非零（已关闭 / 取消 / 超时 / 未发送）时归还预先准备的那份元素份额。
+    private func releaseChanElementOnFailure(status: String, element: IRType, transferred: IRValue) {
+        let failed = builder.freshTemp()
+        let id = builder.freshLabel()
+        let rollback = "chan.rollback.\(id)"
+        let join = "chan.join.\(id)"
+        bodyIR += " \(failed) = icmp ne i32 \(status), 0\n"
+        bodyIR += builder.fmtCondBr(cond: failed, thenLabelName: rollback, elseLabelName: join) + "\n"
+        bodyIR += builder.fmtLabelDef(rollback) + "\n"
+        releaseCounted(transferred, type: element)
+        bodyIR += builder.fmtBr(labelName: join) + "\n"
+        bodyIR += builder.fmtLabelDef(join) + "\n"
+    }
+
+    /// 通道成员调用：接收者为首参，元素搬运按「发送成功才接管份额」与「接收成功交出一份」执行。
+    private func emitChanMemberCall(
+        function: String, arguments: [IRExpr], returnType: IRType?
+    ) -> IRValue {
+        guard let receiverType = arguments[0].staticType, case .chan(let element) = receiverType else {
+            fatalError("IREmitter: Chan member receiver is not a Chan (IRLowerer guarantees)")
+        }
+        let name = String(function.dropFirst("Chan.".count))
+        let receiver = emitExpr(arguments[0])
+        guard receiver.llvmType == "ptr" else {
+            fatalError("IREmitter: Chan receiver is not a pointer (IRLowerer guarantees)")
+        }
+        let chan = receiver.ssaName
+        let errorType = IRType.enumeration(name: "ErrorValue")
+        let (spelling, _, tag) = arrayElementABI(element, allowAggregate: true)
+        switch name {
+        case "send", "sendWithin", "trySend":
+            let (box, transferred) = prepareChanElement(element: element, node: arguments[1])
+            if name == "trySend" {
+                markChanRuntime("pini_chan_try_send")
+                let raw = builder.freshTemp()
+                bodyIR +=
+                    " \(raw) = call i32 @pini_chan_try_send(ptr \(chan), ptr \(box), i32 \(tag))\n"
+                releaseChanElementOnFailure(status: raw, element: element, transferred: transferred)
+                let flag = builder.freshTemp()
+                bodyIR += " \(flag) = icmp eq i32 \(raw), 0\n"
+                return IRValue(llvmType: "i1", ssaName: flag)
+            }
+            let okType = IRType.tuple(labels: [], fieldTypes: [])
+            let resultType = IRType.result(ok: okType, error: errorType)
+            let out = builder.freshTemp()
+            bodyIR += " \(out) = alloca { i64, i64, i64 }, align 8\n"
+            let errSlot = builder.freshTemp()
+            bodyIR += builder.fmtGEPByteOffset(name: errSlot, base: out, offset: "16") + "\n"
+            bodyIR += " store i64 0, ptr \(errSlot)\n"
+            let status = builder.freshTemp()
+            if name == "send" {
+                markChanRuntime("pini_chan_send")
+                bodyIR +=
+                    " \(status) = call i32 @pini_chan_send(ptr \(chan), ptr \(box), i32 \(tag), ptr \(errSlot))\n"
+            } else {
+                markChanRuntime("pini_chan_send_within")
+                let ms = emitExpr(arguments[2])
+                guard ms.llvmType == "i32" else {
+                    fatalError("IREmitter: sendWithin timeout is not I32 (IRLowerer guarantees)")
+                }
+                bodyIR +=
+                    " \(status) = call i32 @pini_chan_send_within(ptr \(chan), ptr \(box), i32 \(tag), i32 \(ms.ssaName), ptr \(errSlot))\n"
+            }
+            releaseChanElementOnFailure(status: status, element: element, transferred: transferred)
+            let okFlag = builder.freshTemp()
+            bodyIR += " \(okFlag) = icmp eq i32 \(status), 0\n"
+            let tagWord = builder.freshTemp()
+            bodyIR += " \(tagWord) = select i1 \(okFlag), i64 0, i64 1\n"
+            bodyIR += builder.fmtStore(value: tagWord, type: "i64", ptr: out) + "\n"
+            let okSlot = builder.freshTemp()
+            bodyIR += builder.fmtGEPByteOffset(name: okSlot, base: out, offset: "8") + "\n"
+            bodyIR += " store i32 0, ptr \(okSlot)\n"
+            return collectResult(from: out, type: resultType, okType: okType, errorType: errorType)
+        case "recv", "recvWithin", "tryRecv":
+            let buffer = builder.freshTemp()
+            entryAlloca(name: buffer, type: spelling)
+            bodyIR += builder.fmtStore(value: Self.zeroLiteral(for: element), type: spelling, ptr: buffer) + "\n"
+            if name == "tryRecv" {
+                markChanRuntime("pini_chan_try_recv")
+                let raw = builder.freshTemp()
+                bodyIR += " \(raw) = call i32 @pini_chan_try_recv(ptr \(chan), ptr \(buffer))\n"
+                let got = builder.freshTemp()
+                bodyIR += " \(got) = icmp eq i32 \(raw), 0\n"
+                let tagWord = builder.freshTemp()
+                bodyIR += " \(tagWord) = select i1 \(got), i64 0, i64 1\n"
+                let loaded = builder.freshTemp()
+                bodyIR += builder.fmtLoad(name: loaded, type: spelling, ptr: buffer) + "\n"
+                let optType = IRType.optional(wrapped: element)
+                let optSpelling = optType.llvmSpelling
+                let withTag = builder.freshTemp()
+                bodyIR += " \(withTag) = insertvalue \(optSpelling) undef, i64 \(tagWord), 0\n"
+                let full = builder.freshTemp()
+                bodyIR +=
+                    " \(full) = insertvalue \(optSpelling) \(withTag), \(spelling) \(loaded), 1\n"
+                return IRValue(llvmType: optSpelling, ssaName: full)
+            }
+            let resultType = IRType.result(ok: element, error: errorType)
+            let out = builder.freshTemp()
+            bodyIR += " \(out) = alloca { i64, i64, i64 }, align 8\n"
+            let errSlot = builder.freshTemp()
+            bodyIR += builder.fmtGEPByteOffset(name: errSlot, base: out, offset: "16") + "\n"
+            bodyIR += " store i64 0, ptr \(errSlot)\n"
+            let status = builder.freshTemp()
+            if name == "recv" {
+                markChanRuntime("pini_chan_recv")
+                bodyIR +=
+                    " \(status) = call i32 @pini_chan_recv(ptr \(chan), ptr \(buffer), ptr \(errSlot))\n"
+            } else {
+                markChanRuntime("pini_chan_recv_within")
+                let ms = emitExpr(arguments[1])
+                guard ms.llvmType == "i32" else {
+                    fatalError("IREmitter: recvWithin timeout is not I32 (IRLowerer guarantees)")
+                }
+                bodyIR +=
+                    " \(status) = call i32 @pini_chan_recv_within(ptr \(chan), ptr \(buffer), i32 \(ms.ssaName), ptr \(errSlot))\n"
+            }
+            let okFlag = builder.freshTemp()
+            bodyIR += " \(okFlag) = icmp eq i32 \(status), 0\n"
+            let tagWord = builder.freshTemp()
+            bodyIR += " \(tagWord) = select i1 \(okFlag), i64 0, i64 1\n"
+            bodyIR += builder.fmtStore(value: tagWord, type: "i64", ptr: out) + "\n"
+            let okSlot = builder.freshTemp()
+            bodyIR += builder.fmtGEPByteOffset(name: okSlot, base: out, offset: "8") + "\n"
+            let loaded = builder.freshTemp()
+            bodyIR += builder.fmtLoad(name: loaded, type: spelling, ptr: buffer) + "\n"
+            bodyIR += builder.fmtStore(value: loaded, type: spelling, ptr: okSlot) + "\n"
+            return collectResult(from: out, type: resultType, okType: element, errorType: errorType)
+        case "close":
+            markChanRuntime("pini_chan_close")
+            bodyIR += " call void @pini_chan_close(ptr \(chan))\n"
+            return IRValue(llvmType: "void", ssaName: "")
+        case "isClosed":
+            markChanRuntime("pini_chan_is_closed")
+            let raw = builder.freshTemp()
+            bodyIR += " \(raw) = call i32 @pini_chan_is_closed(ptr \(chan))\n"
+            let flag = builder.freshTemp()
+            bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
+            return IRValue(llvmType: "i1", ssaName: flag)
+        case "len":
+            markChanRuntime("pini_chan_len")
+            let raw = builder.freshTemp()
+            bodyIR += " \(raw) = call i32 @pini_chan_len(ptr \(chan))\n"
+            return IRValue(llvmType: "i32", ssaName: raw)
+        default:
+            fatalError("IREmitter: unknown Chan member '\(name)' (IRLowerer guarantees)")
+        }
+    }
+
+    /// 条件变量成员：句柄在运行时是 `i64`，调用点做 `ptr` 与 `i64` 的转换。
+    private func emitCondvarMemberCall(function: String, arguments: [IRExpr]) -> IRValue {
+        let name = String(function.dropFirst("Condvar.".count))
+        let receiver = emitExpr(arguments[0])
+        let cond = chanHandleWord(receiver)
+        switch name {
+        case "wait", "waitWithin":
+            let mutexValue = emitExpr(arguments[1])
+            let mutex = chanHandleWord(mutexValue)
+            if name == "wait" {
+                markChanRuntime("pini_cond_wait")
+                bodyIR += " call i32 @pini_cond_wait(i64 \(cond), i64 \(mutex))\n"
+                return IRValue(llvmType: "void", ssaName: "")
+            }
+            markChanRuntime("pini_cond_timedwait")
+            let ms = emitExpr(arguments[2])
+            guard ms.llvmType == "i32" else {
+                fatalError("IREmitter: waitWithin timeout is not I32 (IRLowerer guarantees)")
+            }
+            let raw = builder.freshTemp()
+            bodyIR +=
+                " \(raw) = call i32 @pini_cond_timedwait(i64 \(cond), i64 \(mutex), i32 \(ms.ssaName))\n"
+            let flag = builder.freshTemp()
+            bodyIR += " \(flag) = icmp eq i32 \(raw), 0\n"
+            return IRValue(llvmType: "i1", ssaName: flag)
+        case "notify":
+            markChanRuntime("pini_cond_signal")
+            bodyIR += " call void @pini_cond_signal(i64 \(cond))\n"
+            return IRValue(llvmType: "void", ssaName: "")
+        case "notifyAll":
+            markChanRuntime("pini_cond_broadcast")
+            bodyIR += " call void @pini_cond_broadcast(i64 \(cond))\n"
+            return IRValue(llvmType: "void", ssaName: "")
+        default:
+            fatalError("IREmitter: unknown Condvar member '\(name)' (IRLowerer guarantees)")
+        }
+    }
+
+    /// `select(channels, timeoutMs)`：多路等待。字面量形态就地把句柄排进连续区，
+    /// 变量形态按数组长度动态开区并逐槽读句柄；结果 `Result<(I32, Optional<T>), ErrorValue>`。
+    private func emitChanSelect(channels: IRExpr, timeout: IRExpr, type: IRType) -> IRValue {
+        guard case .result(let okType, let errorType) = type,
+            case .tuple(_, let components) = okType, components.count == 2,
+            components[0] == .i32, case .optional(let element) = components[1]
+        else {
+            fatalError("IREmitter: select result is not Result<(I32, Optional<T>), E> (IRLowerer guarantees)")
+        }
+        let timeoutValue = emitExpr(timeout)
+        guard timeoutValue.llvmType == "i32" else {
+            fatalError("IREmitter: select timeout is not I32 (IRLowerer guarantees)")
+        }
+        let handles: String
+        let count: String
+        if case .arrayLiteral(let elements, _) = channels, !elements.isEmpty {
+            let buffer = builder.freshTemp()
+            entryAlloca(name: buffer, type: "[\(elements.count) x ptr]")
+            for (index, elementExpr) in elements.enumerated() {
+                let value = emitExpr(elementExpr)
+                guard value.llvmType == "ptr" else {
+                    fatalError("IREmitter: select channel element is not a Chan handle (IRLowerer guarantees)")
+                }
+                let slot = builder.freshTemp()
+                bodyIR +=
+                    " \(slot) = getelementptr inbounds [\(elements.count) x ptr], ptr \(buffer), i64 0, i64 \(index)\n"
+                bodyIR += builder.fmtStore(value: value.ssaName, type: "ptr", ptr: slot) + "\n"
+            }
+            handles = buffer
+            count = "\(elements.count)"
+        } else {
+            let arrayValue = emitExpr(channels)
+            guard arrayValue.llvmType == "%pini_array*" || arrayValue.llvmType == "ptr" else {
+                fatalError("IREmitter: select channels is not an array handle (IRLowerer guarantees)")
+            }
+            let raw = arrayValue.ssaName
+            let n = builder.freshTemp()
+            bodyIR += " \(n) = call i32 @pini_array_len(ptr \(raw))\n"
+            let buffer = builder.freshTemp()
+            bodyIR += " \(buffer) = alloca ptr, i32 \(n)\n"
+            let indexSlot = builder.freshTemp()
+            entryAlloca(name: indexSlot, type: "i32")
+            bodyIR += builder.fmtStore(value: "0", type: "i32", ptr: indexSlot) + "\n"
+            let id = builder.freshLabel()
+            let loopLabel = "chan.select.loop.\(id)"
+            let bodyLabel = "chan.select.fill.\(id)"
+            let doneLabel = "chan.select.filled.\(id)"
+            bodyIR += builder.fmtBr(labelName: loopLabel) + "\n"
+            bodyIR += builder.fmtLabelDef(loopLabel) + "\n"
+            let index = builder.freshTemp()
+            bodyIR += builder.fmtLoad(name: index, type: "i32", ptr: indexSlot) + "\n"
+            let inBounds = builder.freshTemp()
+            bodyIR += " \(inBounds) = icmp slt i32 \(index), \(n)\n"
+            bodyIR += builder.fmtCondBr(cond: inBounds, thenLabelName: bodyLabel, elseLabelName: doneLabel) + "\n"
+            bodyIR += builder.fmtLabelDef(bodyLabel) + "\n"
+            let slotPtr = builder.freshTemp()
+            bodyIR += " \(slotPtr) = call ptr @pini_array_get(ptr \(raw), i32 \(index))\n"
+            let chan = builder.freshTemp()
+            bodyIR += builder.fmtLoad(name: chan, type: "ptr", ptr: slotPtr) + "\n"
+            let destination = builder.freshTemp()
+            bodyIR += " \(destination) = getelementptr ptr, ptr \(buffer), i32 \(index)\n"
+            bodyIR += builder.fmtStore(value: chan, type: "ptr", ptr: destination) + "\n"
+            let next = builder.freshTemp()
+            bodyIR += " \(next) = add i32 \(index), 1\n"
+            bodyIR += builder.fmtStore(value: next, type: "i32", ptr: indexSlot) + "\n"
+            bodyIR += builder.fmtBr(labelName: loopLabel) + "\n"
+            bodyIR += builder.fmtLabelDef(doneLabel) + "\n"
+            handles = buffer
+            count = n
+        }
+        let outIndex = builder.freshTemp()
+        entryAlloca(name: outIndex, type: "i32")
+        bodyIR += builder.fmtStore(value: "0", type: "i32", ptr: outIndex) + "\n"
+        let outPresent = builder.freshTemp()
+        entryAlloca(name: outPresent, type: "i32")
+        bodyIR += builder.fmtStore(value: "0", type: "i32", ptr: outPresent) + "\n"
+        let (spelling, _, _) = arrayElementABI(element, allowAggregate: true)
+        let outBytes = builder.freshTemp()
+        entryAlloca(name: outBytes, type: spelling)
+        bodyIR += builder.fmtStore(value: Self.zeroLiteral(for: element), type: spelling, ptr: outBytes) + "\n"
+        let errSlot = builder.freshTemp()
+        entryAlloca(name: errSlot, type: "i64")
+        bodyIR += builder.fmtStore(value: "0", type: "i64", ptr: errSlot) + "\n"
+        markChanRuntime("pini_chan_select")
+        let status = builder.freshTemp()
+        bodyIR +=
+            " \(status) = call i32 @pini_chan_select(ptr \(handles), i32 \(count), i32 \(timeoutValue.ssaName), ptr \(outIndex), ptr \(outPresent), ptr \(outBytes), ptr \(errSlot))\n"
+        let okFlag = builder.freshTemp()
+        bodyIR += " \(okFlag) = icmp eq i32 \(status), 0\n"
+        let tagWord = builder.freshTemp()
+        bodyIR += " \(tagWord) = select i1 \(okFlag), i64 0, i64 1\n"
+        let present = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: present, type: "i32", ptr: outPresent) + "\n"
+        let hasValue = builder.freshTemp()
+        bodyIR += " \(hasValue) = icmp eq i32 \(present), 1\n"
+        let optTag = builder.freshTemp()
+        bodyIR += " \(optTag) = select i1 \(hasValue), i64 0, i64 1\n"
+        let elementValue = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: elementValue, type: spelling, ptr: outBytes) + "\n"
+        let optionalType = IRType.optional(wrapped: element)
+        let optSpelling = optionalType.llvmSpelling
+        let withOptTag = builder.freshTemp()
+        bodyIR += " \(withOptTag) = insertvalue \(optSpelling) undef, i64 \(optTag), 0\n"
+        let optional = builder.freshTemp()
+        bodyIR +=
+            " \(optional) = insertvalue \(optSpelling) \(withOptTag), \(spelling) \(elementValue), 1\n"
+        let indexValue = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: indexValue, type: "i32", ptr: outIndex) + "\n"
+        let okSpelling = okType.llvmSpelling
+        let withIndex = builder.freshTemp()
+        bodyIR += " \(withIndex) = insertvalue \(okSpelling) undef, i32 \(indexValue), 0\n"
+        let okValue = builder.freshTemp()
+        bodyIR +=
+            " \(okValue) = insertvalue \(okSpelling) \(withIndex), \(optSpelling) \(optional), 1\n"
+        let errorValue = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: errorValue, type: "ptr", ptr: errSlot) + "\n"
+        let resultSpelling = type.llvmSpelling
+        let withTag = builder.freshTemp()
+        bodyIR += " \(withTag) = insertvalue \(resultSpelling) undef, i64 \(tagWord), 0\n"
+        let withOk = builder.freshTemp()
+        bodyIR +=
+            " \(withOk) = insertvalue \(resultSpelling) \(withTag), \(okSpelling) \(okValue), 1\n"
+        let filled = builder.freshTemp()
+        bodyIR +=
+            " \(filled) = insertvalue \(resultSpelling) \(withOk), \(errorType.llvmSpelling) \(errorValue), 2\n"
+        return IRValue(llvmType: resultSpelling, ssaName: filled)
     }
 
     // MARK: - 惰性引用（LazyRef）
@@ -5214,6 +5639,9 @@ public final class IREmitter {
         case .future:
             // 任务句柄是指针字，生命周期由 join / detach 管，数组只暂存 ⇒ 裸指针 tag，不计数。
             return ("ptr", "8", 6)
+        // 通道 / 条件变量句柄是 inert 指针字：数组与通道元素只搬地址，不参与计数。
+        case .chan, .condvar:
+            return ("ptr", "8", 6)
         default:
             // 占位 ABI 只为了让发射走完：产物随即因 `refusals` 非空被丢掉，不会有人读到它。
             refuse(
@@ -6537,9 +6965,16 @@ public final class IREmitter {
             let close = emitStringConstant("}")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
-        case .mutex, .atomicI32, .atomicI64, .atomicBool:
-            // 同步句柄只打印种类名，不泄露地址 —— 与解释器 stringify 的固定文本同口径。
-            let text = emitStringConstant(type == .mutex ? "Mutex" : "Atomic")
+        case .mutex, .atomicI32, .atomicI64, .atomicBool, .chan, .condvar:
+            // 同步与通道句柄只打印种类名，不泄露地址 —— 与解释器 stringify 的固定文本同口径。
+            let label: String
+            switch type {
+            case .mutex: label = "Mutex"
+            case .condvar: label = "Condvar"
+            case .chan: label = "Chan"
+            default: label = "Atomic"
+            }
+            let text = emitStringConstant(label)
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(text.ssaName))\n"
 
         case .char:

@@ -98,4 +98,7 @@ public enum TypeError: Error, Equatable {
     case readonlyParameterWrite(parameterName: String, location: SourceLocation)
     /// 在只读值类型接收者上调用写自身的方法：接收者须可写或改用返回值。
     case readonlyReceiverMethodCall(typeName: String, methodName: String, variableName: String, location: SourceLocation)
+    /// 通道元素类型含引用类型（object，含嵌套于字段 / 容器 / 元组 / 泛型实参）：
+    /// inert 通道句柄不得成为跨任务共享可变引用的旁路，与 E4-013 同规拒收。
+    case chanElementNotShareable(type: String, element: String, location: SourceLocation)
 }

@@ -68,6 +68,7 @@ FAMILY = {
     "stdin": "行输入",
     "task": "任务 / 并发",
     "sync": "同步",
+    "chan": "通道",
     "atomic": "原子",
     "blocking": "阻塞内建",
     "yielding": "让出族",

@@ -274,6 +274,40 @@ public final class TypeInference {
                         return .tuple(labels: [], elements: returns, location: loc)
                     }
                 }
+                // `Chan()` / `Chan(capacity:)`：元素类型取期望标注，无期望时留通配。
+                if name == "Chan" {
+                    if case .generic(let expectedName, let params, _)? = expected,
+                        expectedName == "Chan", let element = params.first
+                    {
+                        return .generic(name: "Chan", params: [element], location: loc)
+                    }
+                    return .generic(name: "Chan", params: [.simple(name: "_", location: loc)], location: loc)
+                }
+                // `select(channels, timeoutMs)`：元素类型取通道数组实参的 Chan 元素，推不出留通配。
+                if name == "select", arguments.count == 2 {
+                    var element: TypeAnnotation = .simple(name: "_", location: loc)
+                    if case .generic(let container, let params, _)? = infer(
+                        expression: arguments[0].expression, scopedParams: scopedParams),
+                        container == "Array", params.count == 1,
+                        case .generic(let inner, let innerParams, _) = params[0],
+                        inner == "Chan", let first = innerParams.first
+                    {
+                        element = first
+                    }
+                    return .generic(
+                        name: "Result",
+                        params: [
+                            .tuple(
+                                labels: [nil, nil],
+                                elements: [
+                                    .simple(name: "I32", location: loc),
+                                    .generic(name: "Optional", params: [element], location: loc),
+                                ],
+                                location: loc),
+                            .simple(name: "ErrorValue", location: loc),
+                        ],
+                        location: loc)
+                }
                 // `LazyRef(closure)`：元素类型取自初值闭包的返回，省略的类型实参在此补齐。
                 if name == "LazyRef", arguments.count == 1,
                     case .function(_, let returns, _, _, _)? = infer(expression: arguments[0].expression),
@@ -473,7 +507,7 @@ public final class TypeInference {
             // 操作数类型不可解析或非 Future 时返回 nil，交由 TypeChecker 报错（此处仅做推断）。
             guard let operand = infer(expression: inner) else { return nil }
             if case .generic(let name, let params, let loc) = operand,
-                name == "Future" || name == "Chan",
+                name == "Future",
                 params.count == 2
             {
                 return .generic(name: "Result", params: params, location: loc)

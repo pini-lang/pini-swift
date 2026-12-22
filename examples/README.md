@@ -85,6 +85,14 @@
 | `concurrency-arrow-dual.pini` | 语法点：`=>`（异步声明）、`wait`（等待）与 `<=`（纯比较） | `true / 7` | Provisional |
 | `concurrency-future-handle.pini` | 语法点：Future 句柄即普通值（cancel / joinWithin / detach / isCancel） | `已被取消 / 已超时` | Provisional |
 | `concurrency-async-contagion-end.pini` | 语法点：异步传染性终点（同步函数也可 `wait` 落地） | `10` | Provisional |
+| `concurrency-channel.pini` | 通道收发：有界 `Chan<I32>(capacity = 2)` 的生产者—消费者 | `0 / 1 / 2 / 收到关闭` | Experimental |
+| `concurrency-channel-close.pini` | 通道关闭与排空（`close` 幂等、残留先取完、发送被拒） | `false / 1 / 2 / 已关闭 / true / 0` | Experimental |
+| `concurrency-channel-element.pini` | 通道元素：`String` 与含计数成员的结构体跨任务传递 | `问候 / 7 / 名: 阿平` | Experimental |
+| `concurrency-waitgroup.pini` | 同步构件 `WaitGroup`（`add` / `done` / `wait`） | `3 / 全部完成` | Experimental |
+| `concurrency-semaphore.pini` | 同步构件 `Semaphore`（`acquire` / `release` / `tryAcquire`） | `true / true / false / true / true / true` | Experimental |
+| `concurrency-once.pini` | 同步构件 `Once`（闭包只执行一次） | `1` | Experimental |
+| `concurrency-barrier.pini` | 同步构件 `Barrier`（全员到达后放行） | `2` | Experimental |
+| `concurrency-select.pini` | 多路等待 `select`（就绪下标优先、关闭排空答 `nil`、超时） | `0 / 来自甲 / 0 / none / true / 1` | Experimental |
 | `enum-namespacing.pini` | 跨枚举同名 case（命名空间化） | 见文件 | Stable |
 | `validated-match.pini` | match 穷尽性（D3①：case 缩进子块、`case _:` 通配兜底） | 见文件 | Stable |
 | `test.pini` | `|test` 测试块 + `assert` 内建（G41） | `全部测试通过` | Stable |

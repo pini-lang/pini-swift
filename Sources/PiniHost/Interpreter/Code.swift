@@ -1322,6 +1322,7 @@ private final class Emitter {
             if indices[name] == nil,
                 RuntimeOps.namedBuiltins[name] != nil || RuntimeOps.atomicBuiltins[name] != nil
                     || RuntimeOps.syncBuiltins[name] != nil
+                    || RuntimeOps.chanCallNames.contains(name)
             {
                 let base = takeTemps(arguments.count)
                 for (offset, argument) in arguments.enumerated() {

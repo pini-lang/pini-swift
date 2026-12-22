@@ -566,6 +566,8 @@ public enum RuntimeOps {
         case .rawPointer: return "Pointer"
         case .mutex: return "Mutex"
         case .atomic: return "Atomic"
+        case .chan: return "Chan"
+        case .condvar: return "Condvar"
         case .future: return "Future"
         case .null: return "Null"
         }
@@ -779,6 +781,8 @@ public enum RuntimeOps {
         // 同步原语句柄只暴露种类名，不泄露地址 —— 与发射通道的固定文本同口径。
         case .mutex: return "Mutex"
         case .atomic: return "Atomic"
+        case .chan: return "Chan"
+        case .condvar: return "Condvar"
         }
     }
 
@@ -1122,5 +1126,14 @@ public enum RuntimeOps {
     /// 翻译期据它决定发内建调用而不是报缺口；执行器据它分流到对应实现。
     static let taskCallNames: Set<String> = [
         "MessageError", "CancelError", "isCancel", "cancel", "joinWithin", "joinAll",
+    ]
+
+    /// 通道与条件变量内建的应答名：构造、成员与多路等待自由函数。
+    /// 它们的实现要读当前任务（取消联动）与值表（错误箱），故走执行器的专属分支。
+    static let chanCallNames: Set<String> = [
+        "Chan", "Condvar", "select",
+        "Chan.send", "Chan.recv", "Chan.trySend", "Chan.tryRecv",
+        "Chan.sendWithin", "Chan.recvWithin", "Chan.close", "Chan.isClosed", "Chan.len",
+        "Condvar.wait", "Condvar.waitWithin", "Condvar.notify", "Condvar.notifyAll",
     ]
 }

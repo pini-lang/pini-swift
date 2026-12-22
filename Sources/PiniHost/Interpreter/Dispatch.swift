@@ -967,6 +967,8 @@ final class Dispatch {
                 builtin = atomicBuiltin
             } else if let syncBuiltin = RuntimeOps.syncBuiltins[name] {
                 builtin = syncBuiltin
+            } else if RuntimeOps.chanCallNames.contains(name) {
+                builtin = { [unowned self] args in try self.chanBuiltin(name: name, args: args) }
             } else if let taskBuiltin = RuntimeOps.concurrencyBuiltins[name] {
                 builtin = taskBuiltin
             } else if name == "renameFile" {
@@ -1560,5 +1562,184 @@ final class Dispatch {
                 reason: "一元运算符无解释器对应：\(op)", location: IRExecutor.noLocation)
         }
         return try RuntimeOps.unaryValue(mapped, value)
+    }
+}
+
+
+extension Dispatch {
+    /// 通道与条件变量内建的应答：构造、成员与 `select`。
+    /// 错误值走任务族同一份 `errValue`（取消类带 `CancelError` 类型名，与 `isCancel` 判定同源）。
+    private func chanBuiltin(name: String, args: [Value]) throws -> Value {
+        func chanOf(_ value: Value) throws -> ChanValue {
+            guard case .chan(let handle) = value else {
+                throw RuntimeError.typeMismatch(
+                    expected: "Chan<T>", got: RuntimeOps.describeValueKind(value),
+                    location: IRExecutor.noLocation)
+            }
+            return handle
+        }
+        func okResult(_ payload: Value?) -> Value {
+            return .tagged(
+                tag: 0, payloads: [payload ?? .tuple(labels: [], elements: [])], name: "ok")
+        }
+        func errResult(cancel: Bool, message: String) -> Value {
+            let box: Value = .tagged(
+                tag: cancel ? 1 : 0, payloads: [.string(message)],
+                name: cancel ? "cancelled" : "normal")
+            return .tagged(tag: 1, payloads: [box], name: "err")
+        }
+        switch name {
+        case "Chan":
+            if args.count == 1, case .int(let capacity) = args[0] {
+                guard capacity > 0 else {
+                    throw RuntimeError.invalidOperation(
+                        reason: "Chan 容量必须大于零（得到 \(capacity)）",
+                        location: IRExecutor.noLocation)
+                }
+                return .chan(ChanValue(capacity: capacity))
+            }
+            guard args.isEmpty else {
+                throw RuntimeError.argumentCountMismatch(
+                    name: "Chan", expected: 1, got: args.count, location: IRExecutor.noLocation)
+            }
+            return .chan(ChanValue(capacity: 0))
+        case "Condvar":
+            return .condvar(CondvarValue())
+        case "Chan.send", "Chan.trySend", "Chan.sendWithin":
+            let chan = try chanOf(args[0])
+            let value = args[1]
+            let isTry = name == "Chan.trySend"
+            var timeout: Int32 = -1
+            if name == "Chan.sendWithin" {
+                guard args.count == 3, case .int(let ms) = args[2] else {
+                    throw RuntimeError.invalidOperation(
+                        reason: "sendWithin 需要整型毫秒时限", location: IRExecutor.noLocation)
+                }
+                timeout = Int32(clamping: ms)
+            }
+            let status = chan.send(
+                value, future: currentFuture, timeoutMs: isTry ? 0 : timeout,
+                blocking: !isTry)
+            if status == .sent { tables.retainShare(value) }
+            if isTry { return .bool(status == .sent) }
+            switch status {
+            case .sent:
+                return okResult(nil)
+            case .closed:
+                return errResult(cancel: false, message: "通道已关闭")
+            case .cancelled:
+                if currentFuture?.isCancelled != true {
+                    return errResult(cancel: true, message: "等待发送超时: \(timeout)ms")
+                }
+                return errResult(cancel: true, message: "任务已取消")
+            case .full:
+                return errResult(cancel: true, message: "等待发送超时: \(timeout)ms")
+            }
+        case "Chan.recv", "Chan.tryRecv", "Chan.recvWithin":
+            let chan = try chanOf(args[0])
+            let isTry = name == "Chan.tryRecv"
+            var timeout: Int32 = -1
+            if name == "Chan.recvWithin" {
+                guard args.count == 2, case .int(let ms) = args[1] else {
+                    throw RuntimeError.invalidOperation(
+                        reason: "recvWithin 需要整型毫秒时限", location: IRExecutor.noLocation)
+                }
+                timeout = Int32(clamping: ms)
+            }
+            let status = chan.recv(
+                future: currentFuture, timeoutMs: isTry ? 0 : timeout, blocking: !isTry)
+            switch status {
+            case .received(let value):
+                if isTry {
+                    return .tagged(tag: 0, payloads: [value], name: "some")
+                }
+                return okResult(value)
+            case .closed:
+                if isTry { return .tagged(tag: 1, payloads: [], name: "none") }
+                return errResult(cancel: false, message: "通道已关闭")
+            case .empty:
+                return .tagged(tag: 1, payloads: [], name: "none")
+            case .cancelled:
+                if isTry { return .tagged(tag: 1, payloads: [], name: "none") }
+                if currentFuture?.isCancelled != true {
+                    return errResult(cancel: true, message: "等待接收超时: \(timeout)ms")
+                }
+                return errResult(cancel: true, message: "任务已取消")
+            }
+        case "Chan.close":
+            try chanOf(args[0]).close()
+            return .null
+        case "Chan.isClosed":
+            return .bool(try chanOf(args[0]).isClosed)
+        case "Chan.len":
+            return .int(try chanOf(args[0]).count)
+        case "Condvar.wait", "Condvar.waitWithin":
+            guard args.count >= 2, case .condvar(let condvar) = args[0],
+                case .mutex(let mutex) = args[1]
+            else {
+                throw RuntimeError.typeMismatch(
+                    expected: "Condvar.wait(Mutex)", got: "实参不符", location: IRExecutor.noLocation)
+            }
+            if name == "Condvar.wait" {
+                condvar.wait(mutex: mutex)
+                return .null
+            }
+            guard args.count == 3, case .int(let ms) = args[2] else {
+                throw RuntimeError.invalidOperation(
+                    reason: "waitWithin 需要整型毫秒时限", location: IRExecutor.noLocation)
+            }
+            let 限 = Int32(clamping: ms)
+            if 限 <= 0 { return .bool(false) }
+            let timedOut = condvar.waitWithin(mutex: mutex, ms: 限)
+            return .bool(!timedOut)
+        case "Condvar.notify", "Condvar.notifyAll":
+            guard args.count == 1, case .condvar(let condvar) = args[0] else {
+                throw RuntimeError.typeMismatch(
+                    expected: "Condvar", got: "实参不符", location: IRExecutor.noLocation)
+            }
+            if name == "Condvar.notify" {
+                condvar.notify()
+            } else {
+                condvar.notifyAll()
+            }
+            return .null
+        case "select":
+            guard args.count == 2, case .int(let timeoutMs) = args[1] else {
+                throw RuntimeError.invalidOperation(
+                    reason: "select 需要通道数组与整型毫秒时限", location: IRExecutor.noLocation)
+            }
+            guard case .collection(let index) = args[0],
+                let items = tables.items(of: .collection(index))
+            else {
+                throw RuntimeError.typeMismatch(
+                    expected: "Array<Chan<T>>", got: RuntimeOps.describeValueKind(args[0]),
+                    location: IRExecutor.noLocation)
+            }
+            var channels: [ChanValue] = []
+            for item in items { channels.append(try chanOf(item)) }
+            guard !channels.isEmpty else {
+                throw RuntimeError.invalidOperation(
+                    reason: "select 没有通道", location: IRExecutor.noLocation)
+            }
+            let outcome = ChanValue.select(
+                channels, timeoutMs: Int32(clamping: timeoutMs), future: currentFuture)
+            switch outcome {
+            case .ready(let index, let value):
+                let optional: Value
+                if let value {
+                    optional = .tagged(tag: 0, payloads: [value], name: "some")
+                } else {
+                    optional = .tagged(tag: 1, payloads: [], name: "none")
+                }
+                return okResult(.tuple(labels: [nil, nil], elements: [.int(index), optional]))
+            case .cancelled:
+                return errResult(cancel: true, message: "任务已取消")
+            case .timeout:
+                return errResult(cancel: true, message: "等待通道超时: \(timeoutMs)ms")
+            }
+        default:
+            throw RuntimeError.invalidOperation(
+                reason: "内建未登记：\(name)", location: IRExecutor.noLocation)
+        }
     }
 }

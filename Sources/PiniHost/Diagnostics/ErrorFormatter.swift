@@ -379,6 +379,8 @@ public enum ErrorFormatter {
             return "不能修改只读形参 '\(name)'：值类型形参只读，先绑定到局部 var 或改为返回新值"
         case .readonlyReceiverMethodCall(let typeName, let methodName, let variableName, _):
             return "不能在只读值类型 '\(variableName): \(typeName)' 上调用修改自身的方法 '\(methodName)'"
+        case .chanElementNotShareable(let type, let element, _):
+            return "通道元素类型 '\(element)' 含引用类型 '\(type)'：通道可跨任务传递，元素不得携带 object（含嵌套）"
         }
     }
 

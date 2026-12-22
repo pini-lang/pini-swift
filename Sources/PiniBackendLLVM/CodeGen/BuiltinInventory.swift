@@ -32,8 +32,10 @@ extension BuiltinSpec {
     public enum Family: String, CaseIterable, Sendable {
         case array, dictionary, set, handle, lazyRef, weakRef, given, pointer, display, runtime
         case character, string, nominal, io, task, blocking, yielding, scheduler, error
-        /// 同步原语：锁族的构造与取放；`withLock` 在发射器内联展开。
+        /// 同步原语：锁族与条件变量的构造与取放；`withLock` 在发射器内联展开。
         case sync
+        /// 通道族：通道构造、元素搬运、关闭查询与多路等待。
+        case chan
         /// 原子格族：构造与四法；宽度差异由调用点收放。
         case atomic
         /// 字符串句柄：C 侧可持有的串。五个入口里只有 `new` 有发射器调用点。
@@ -458,6 +460,88 @@ public enum Builtins {
         BuiltinSpec(
             symbol: "pini_mutex_unlock", signature: .init(result: "i32", parameters: ["i64"]),
             family: .sync, lowerings: ["call"]
+        ),
+        // 条件变量族：句柄按 i64 进出（运行时建以单调钟），`waitWithin` 超时答非零。
+        BuiltinSpec(
+            symbol: "pini_cond_new", signature: .init(result: "i64", parameters: []),
+            family: .sync, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_cond_wait", signature: .init(result: "i32", parameters: ["i64", "i64"]),
+            family: .sync, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_cond_timedwait",
+            signature: .init(result: "i32", parameters: ["i64", "i64", "i32"]),
+            family: .sync, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_cond_signal", signature: .init(result: "void", parameters: ["i64"]),
+            family: .sync, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_cond_broadcast", signature: .init(result: "void", parameters: ["i64"]),
+            family: .sync, lowerings: ["call"]
+        ),
+
+        // MARK: 通道族
+        BuiltinSpec(
+            symbol: "pini_chan_create",
+            signature: .init(result: "ptr", parameters: ["i32", "i32", "i32"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_set_element_hooks",
+            signature: .init(result: "void", parameters: ["ptr", "ptr", "ptr"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_send",
+            signature: .init(result: "i32", parameters: ["ptr", "ptr", "i32", "ptr"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_recv",
+            signature: .init(result: "i32", parameters: ["ptr", "ptr", "ptr"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_try_send",
+            signature: .init(result: "i32", parameters: ["ptr", "ptr", "i32"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_try_recv",
+            signature: .init(result: "i32", parameters: ["ptr", "ptr"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_send_within",
+            signature: .init(result: "i32", parameters: ["ptr", "ptr", "i32", "i32", "ptr"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_recv_within",
+            signature: .init(result: "i32", parameters: ["ptr", "ptr", "i32", "ptr"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_select",
+            signature: .init(
+                result: "i32", parameters: ["ptr", "i32", "i32", "ptr", "ptr", "ptr", "ptr"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_close", signature: .init(result: "void", parameters: ["ptr"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_is_closed", signature: .init(result: "i32", parameters: ["ptr"]),
+            family: .chan, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_chan_len", signature: .init(result: "i32", parameters: ["ptr"]),
+            family: .chan, lowerings: ["call"]
         ),
 
         // MARK: 原子族
