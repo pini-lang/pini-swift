@@ -3134,7 +3134,7 @@ withLock|self(f: () -> (),) -> ()
 | `Chan<T>()` | 无界队列，发送不因容量阻塞 |
 | `Chan<T>(capacity: I32)` | 有界队列，`capacity` 须大于零；非正容量走运行时陷阱 |
 
-`Chan<T>(capacity = 3)` 按标签传容量；`Chan<String>()` 显式类型实参沿用泛型盒构造的既有写法，上下文中类型已知时可省类型实参（`let 道: Chan<I32> = Chan()`）。
+`Chan<T>(capacity = 3)` 按标签传容量；`Chan<String>()` 显式类型实参沿用泛型盒构造的既有写法，上下文中类型已知时可省类型实参（`let ch: Chan<I32> = Chan()`）。
 
 **成员**：
 
@@ -3173,24 +3173,24 @@ select(channels: [Chan<T>,], timeoutMs: I32,) -> Result<(I32, Optional<T>),>
 **示例**：
 
 ```
-产|func(道: Chan<I32>,) => ():
+produce|func(ch: Chan<I32>,) => ():
     var i = 0
     while i < 3:
-        道.send(i)
+        ch.send(i)
         i = i + 1
-    道.close()
+    ch.close()
     return
 
 main|func() -> ():
-    let 道 = Chan<I32>(capacity = 2)
-    let 手 = 产(道 = 道)
+    let ch = Chan<I32>(capacity = 2)
+    let task = produce(ch = ch)
     while true:
-        match 道.recv():
+        match ch.recv():
             case .ok(v,):
                 print(v)
             case .err(e,):
                 break
-    wait 手
+    wait task
     return
 ```
 

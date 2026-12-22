@@ -1,38 +1,38 @@
 ; 通道元素：String 与含计数成员的结构体跨任务传递。运行 pini run examples/concurrency-channel-element.pini
 ; 预期输出 7 / 问候 / 名: 阿平：元素份额随通道移交，接收方读到的内容正确，不泄漏。
-(信)
-名: String = ""
-数: I32 = 0
+(Message)
+name: String = ""
+count: I32 = 0
 
-产|func(道: Chan<String>,) => ():
-    道.send("问候")
+sendGreeting|func(ch: Chan<String>,) => ():
+    ch.send("问候")
     return
 
-主产|func(道: Chan<信>,) => ():
-    var a = 信()
-    a.名 = "阿平"
-    a.数 = 7
-    道.send(a)
-    道.close()
+sendMessage|func(ch: Chan<Message>,) => ():
+    var msg = Message()
+    msg.name = "阿平"
+    msg.count = 7
+    ch.send(msg)
+    ch.close()
     return
 
 main|func() -> ():
-    let 文道 = Chan<String>()
-    let 手 = 产(道 = 文道)
-    match 文道.recv():
+    let textCh = Chan<String>()
+    let textTask = sendGreeting(ch = textCh)
+    match textCh.recv():
         case .ok(v,):
             print(v)
         case .err(e,):
             print("err")
-    wait 手
+    wait textTask
 
-    let 信道 = Chan<信>()
-    let 手2 = 主产(道 = 信道)
-    match 信道.recv():
+    let msgCh = Chan<Message>()
+    let msgTask = sendMessage(ch = msgCh)
+    match msgCh.recv():
         case .ok(v,):
-            print(v.数)
-            print("名: " + v.名)
+            print(v.count)
+            print("名: " + v.name)
         case .err(e,):
             print("err")
-    wait 手2
+    wait msgTask
     return
