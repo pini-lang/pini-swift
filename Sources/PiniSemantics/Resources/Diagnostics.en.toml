@@ -402,3 +402,7 @@ suggestion = "bind it to a local var and modify the copy, or return a new value"
 [E4-053]
 message = "cannot call self-mutating method '{methodName}' on read-only value '{variableName}: {typeName}'"
 suggestion = "bind it to a local var first, or return a new value"
+
+[E4-054]
+message = "channel element type '{element}' contains reference type '{type}': a channel crosses task boundaries, so its element must not carry an `object` (including nested fields, containers, tuples and generic arguments)"
+suggestion = "use a value type without `object` (scalars, String, collections, structs holding only handles) as the element"

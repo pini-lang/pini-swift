@@ -1,0 +1,14 @@
+; Semaphore：许可数控制并发获取，tryAcquire 不阻塞。运行 pini run examples/concurrency-semaphore.pini
+; 预期输出 true / true / false / true / true / true：初始两许可，取尽答假，归还后可再取得。
+main|func() -> ():
+    let 号 = makeSemaphore(2)
+    print(号.tryAcquire())
+    print(号.tryAcquire())
+    print(号.tryAcquire())
+    号.release()
+    print(号.tryAcquire())
+    号.release()
+    号.release()
+    print(号.tryAcquire())
+    print(号.tryAcquire())
+    return

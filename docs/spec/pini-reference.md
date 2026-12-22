@@ -3076,9 +3076,10 @@ return try 取数() else 错:
 | 类型 | 唯一入口 | 语义 |
 |---|---|---|
 | `Mutex` | `withLock(f:)` | `f` 在本任务独占这把锁期间执行；同一把锁上并发的另一个 `withLock` 在其间阻塞 |
+| `Condvar` | `wait(mutex:)` · `waitWithin(mutex:ms:)` · `notify()` · `notifyAll()` | 条件变量：等待时原子释锁并重新持锁；限时等待超时答假 |
 | `AtomicI32` / `AtomicI64` / `AtomicBool` | `load` · `store` · `add` · `cas` | 每次操作是一个原子步，序 `seq_cst`（§7.8） |
 
-**构造**：`Mutex()` 造一把未持有的锁；`AtomicI32(0)` / `AtomicI64(0)` / `AtomicBool(false)` 造一个初值。四者都是**不透明句柄**，按引用共享，也不参与类型等价（§3.14）。句柄由运行时段持有，在进程收尾时一并归还——与 `Future`、`StringHandle` 同规：Pini 侧不留份额，也没有可观测的析构时点。
+**构造**：`Mutex()` 造一把未持有的锁；`Condvar()` 造一个条件变量；`AtomicI32(0)` / `AtomicI64(0)` / `AtomicBool(false)` 造一个初值。它们都是**不透明句柄**，按引用共享，也不参与类型等价（§3.14）。句柄由运行时段持有，在进程收尾时一并归还——与 `Future`、`StringHandle` 同规：Pini 侧不留份额，也没有可观测的析构时点。
 
 **`withLock` 的签名**：
 
@@ -3107,7 +3108,93 @@ withLock|self(f: () -> (),) -> ()
 
 注意 —— **死锁不自查**：语言不提供死锁检测。在 `withLock` 里 `wait` 一条别的任务、而那条任务要同一把锁，就是死锁；这属使用者的结构问题，语言层面唯一的硬约束是 `f` 里没有 `await`——由「同步函数值」这一条在类型上挡住。
 
+**条件变量**：
+
+| 成员 | 签名 | 语义 |
+|---|---|---|
+| `wait` | `(mutex: Mutex,) -> ()` | 调用时须持有该锁：原子释放它并阻塞，被唤醒后重新取得它再返回 |
+| `waitWithin` | `(mutex: Mutex, ms: I32,) -> Bool` | 限时等待；按时醒来答真，超时或无等待（`ms <= 0`）答假；毫秒按单调钟计 |
+| `notify` | `() -> ()` | 唤醒一个等待者 |
+| `notifyAll` | `() -> ()` | 唤醒全部等待者 |
+
+注意 条件变量等待**不承诺被任务取消打断**（与取锁阻塞同规）；等待期间被唤醒后须重查条件，语言不排除虚假唤醒。尚未取得该锁却调用 `wait` / `waitWithin` 属未定义用法，语言不做静态检测与运行期诊断（与死锁不自查同规）。
+
+注意 **阻塞等待占 OS 线程**：同时阻塞在锁、条件变量或通道上的任务数受宿主任务池硬上限 `max(64, 核数×8)` 约束；超过上限的并发阻塞不进承诺。示例与常规用例的并发阻塞数保持在 8 以内。
+
 **不做** —— 更弱的序、`lock` / `unlock` 手配对、`tryLock`、读写锁、所有权或借用式隔离检查。前几项是简化面，不是遗漏；最后一项要先有所有权系统。
+
+### 8.9 通道与多路等待 `[Experimental]`
+
+**类型**：`Chan<T>` 是内建泛型不透明句柄，跨任务传递元素值的队列；它是 inert 份额，可作结构体字段或参数跨 `=>` 边界传递。`Condvar`、`Mutex`、`Atomic*` 与 `Chan` 同为 inert 句柄。
+
+**构造**：
+
+| 形态 | 语义 |
+|---|---|
+| `Chan<T>()` | 无界队列，发送不因容量阻塞 |
+| `Chan<T>(capacity: I32)` | 有界队列，`capacity` 须大于零；非正容量走运行时陷阱 |
+
+`Chan<T>(capacity = 3)` 按标签传容量；`Chan<String>()` 显式类型实参沿用泛型盒构造的既有写法，上下文中类型已知时可省类型实参（`let 道: Chan<I32> = Chan()`）。
+
+**成员**：
+
+| 成员 | 签名 | 语义 |
+|---|---|---|
+| `send` | `(value: T,) -> Result<(), ErrorValue>` | 入队一份元素；有界且已满时阻塞；成功 `ok(())` |
+| `recv` | `() -> Result<T, ErrorValue>` | 出队一份元素；空时阻塞；成功 `ok(v)` |
+| `trySend` | `(value: T,) -> Bool` | 非阻塞发送：入队答真；已满或已关闭答假（不消费元素） |
+| `tryRecv` | `() -> Optional<T>` | 非阻塞接收：有值答 `some(v)`；空或已关闭排空答 `nil` |
+| `sendWithin` | `(value: T, ms: I32,) -> Result<(), ErrorValue>` | 限时发送；`ms` 负值一直等、零值只试一次、正值限时；超时与取消同构返回取消 err |
+| `recvWithin` | `(ms: I32,) -> Result<T, ErrorValue>` | 限时接收，毫秒语义同上 |
+| `close` | `() -> ()` | 关闭通道；幂等；已入队元素仍可被接收完 |
+| `isClosed` | `() -> Bool` | 只读关闭状态 |
+| `len` | `() -> I32` | 当前队列中的元素数 |
+
+**阻塞、唤醒与取消**：`send` / `recv` 与 `sendWithin` / `recvWithin`、`select` 的阻塞等待可被任务取消唤醒——手动 `cancel` 或 `joinWithin` 超时归约都在限时内醒来并返回 `isCancel` 为真的 err。成功结果与已关闭错误为非取消 err；已关闭后继续 `recv` 按空队列阻塞规则处理：队列已排空则立即以非取消 err 返回，未排空则先交出残留元素。
+
+**关闭与排空**：关闭后不再接受发送（`send` 返回非取消 err，`trySend` 答假）；已入队元素仍按入队顺序被接收完，之后 `recv` 返回非取消 err、`tryRecv` 答 `nil`、`isClosed` 为真。
+
+**超时口径**：`select` 的 `timeoutMs` 负值一直等、零值非阻塞、正值限时；`sendWithin` / `recvWithin` 同规；`Condvar.waitWithin` 的 `ms <= 0` 不进入等待直接答假。所有毫秒超时按单调钟计。
+
+**元素所有权**：`send` 把元素的一份份额移入队列，`recv` 把一份份额交给调用方。标量按字节搬运；`String`、集合、枚举等按各自份额规则移交；含计数成员或句柄的聚合元素逐成员保留与归还，发送失败或 `trySend` 答假时元素份额留在调用方，不泄漏、不双释放。
+
+**元素边界**：元素类型不得含 `object`（含嵌套于结构体字段、容器、元组与泛型实参），类型层在 `Chan<T>` 标注与 `send` 实参处拒收并报 `E4-054`；理由与 `E4-013` 一致——可变引用不得借 inert 句柄跨任务共享。只持有 inert 句柄（`Mutex`、`Condvar`、`Atomic*`、`Chan`）的值 struct 不是 `object`，可跨任务传递与作为元素。
+
+**多路等待**：
+
+```
+select(channels: [Chan<T>,], timeoutMs: I32,) -> Result<(I32, Optional<T>),>
+```
+
+在多个通道上等待最先可读者：多个通道同时就绪取下标最小者，返回 `ok((下标, some(值)))`；就绪通道已关闭且排空时答 `ok((下标, nil))`；超时与取消返回取消 err。`timeoutMs` 按「超时口径」。
+
+**`wait` / `await` 不变**：只接受 `Future`，`Chan` 不是可等待对象；接收只经成员调用。
+
+**示例**：
+
+```
+产|func(道: Chan<I32>,) => ():
+    var i = 0
+    while i < 3:
+        道.send(i)
+        i = i + 1
+    道.close()
+    return
+
+main|func() -> ():
+    let 道 = Chan<I32>(capacity = 2)
+    let 手 = 产(道 = 道)
+    while true:
+        match 道.recv():
+            case .ok(v,):
+                print(v)
+            case .err(e,):
+                break
+    wait 手
+    return
+```
+
+**不做** —— 异质通道 `select`、发送侧 `select`、可让出式通道等待、按消息优先级的公平性；`trySend` 答假后读 `isClosed` 再决定是否重试自带竞态，不作语义承诺。
 
 ---
 

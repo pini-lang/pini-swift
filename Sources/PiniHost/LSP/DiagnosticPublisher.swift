@@ -208,7 +208,7 @@ public struct DiagnosticPublisher {
         case .implFormRejectsTarget(_, let loc), .abstractMemberOutsideTrait(_, _, let loc): return loc
         case .tryPositionInvalid(let loc): return loc
         case .readonlyParameterReassignment(_, let loc), .readonlyParameterWrite(_, let loc),
-            .readonlyReceiverMethodCall(_, _, _, let loc): return loc
+            .readonlyReceiverMethodCall(_, _, _, let loc), .chanElementNotShareable(_, _, let loc): return loc
         }
     }
 }

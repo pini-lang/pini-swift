@@ -1,0 +1,16 @@
+; Barrier：全员到达后放行。运行 pini run examples/concurrency-barrier.pini
+; 预期输出 2：两个任务在栅栏相遇后各计一次，主任务等两任务结束后读总数。
+过|func(栏: Barrier, 计: AtomicI32,) => ():
+    栏.`wait`()
+    计.add(1)
+    return
+
+main|func() -> ():
+    let 计 = AtomicI32(0)
+    let 栏 = makeBarrier(2)
+    let a = 过(栏 = 栏, 计 = 计)
+    let b = 过(栏 = 栏, 计 = 计)
+    wait a
+    wait b
+    print(计.load())
+    return

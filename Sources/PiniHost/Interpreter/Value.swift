@@ -1,6 +1,13 @@
 import Foundation
 import PiniSemantics
 import PiniSyntax
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+// 原子格在非 Darwin 平台借 `Atomic<Int64>` 落地；Darwin 的部署目标够不到该框架，走 OSAtomic 一族。
+import Synchronization
 
 /// 并发工作节点同时是取消节点：取消沿 `Future` 树传播，不另立 `CancelScope`。
 /// 三重身份——结果载体（`resolve`/`reject`/`wait`）、取消节点（`isCancelled` + 递归 `cancel()`）、
@@ -300,8 +307,410 @@ public enum Value {
     case lazyRef(Int)
     /// 原始指针 `*T` —— 引用语义承载（class），复制共享同一地址。
     case rawPointer(RawPointerValue)
+    /// 互斥锁句柄：身份即句柄，非递归；语言面只经 `withLock` 进出。
+    case mutex(MutexValue)
+    /// 原子格句柄：8 字节格，按 `seq_cst` 读写；窄类型由调用点收放。
+    case atomic(AtomicCellValue)
+    /// 通道句柄：元素按值入队，阻塞等待可被任务取消唤醒。
+    case chan(ChanValue)
+    /// 条件变量句柄：与 `Mutex` 配对等待，误用不做检测。
+    case condvar(CondvarValue)
     case future(FutureValue)
     case null
+}
+
+/// 互斥锁句柄：非递归 `pthread_mutex_t`，与运行时的 `_PiniMutex` 同规（不检测重入）；
+/// 用 pthread 原语使解释器的条件变量能与同一把锁配对等待。
+public final class MutexValue: @unchecked Sendable {
+    let raw: UnsafeMutablePointer<pthread_mutex_t>
+
+    public init() {
+        raw = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
+        pthread_mutex_init(raw, nil)
+    }
+
+    deinit {
+        pthread_mutex_destroy(raw)
+        raw.deallocate()
+    }
+
+    public func lock() {
+        pthread_mutex_lock(raw)
+    }
+
+    public func unlock() {
+        pthread_mutex_unlock(raw)
+    }
+}
+
+/// 条件变量句柄：`wait` / `waitWithin` 原子释锁并等信号；`notify` 唤醒一个，
+/// `notifyAll` 唤醒全部。等待不承诺被任务取消打断。
+public final class CondvarValue: @unchecked Sendable {
+    let raw: UnsafeMutablePointer<pthread_cond_t>
+
+    public init() {
+        raw = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
+        #if canImport(Darwin)
+        pthread_cond_init(raw, nil)
+        #else
+        var attr = pthread_condattr_t()
+        pthread_condattr_init(&attr)
+        pthread_condattr_setclock(&attr, Int32(CLOCK_MONOTONIC))
+        pthread_cond_init(raw, &attr)
+        pthread_condattr_destroy(&attr)
+        #endif
+    }
+
+    deinit {
+        pthread_cond_destroy(raw)
+        raw.deallocate()
+    }
+
+    public func wait(mutex: MutexValue) {
+        pthread_cond_wait(raw, mutex.raw)
+    }
+
+    /// 等至多 `ms` 毫秒；答真表示超时。`ms <= 0` 不进入等待、直接答假（等待没发生）。
+    public func waitWithin(mutex: MutexValue, ms: Int32) -> Bool {
+        guard ms > 0 else { return false }
+        let timeout: Bool
+        #if canImport(Darwin)
+        var rel = timespec(tv_sec: Int(ms / 1000), tv_nsec: Int((ms % 1000) * 1_000_000))
+        timeout = pthread_cond_timedwait_relative_np(raw, mutex.raw, &rel) == ETIMEDOUT
+        #else
+        var ts = timespec()
+        clock_gettime(CLOCK_MONOTONIC, &ts)
+        let nanos = Int64(ts.tv_nsec) + Int64(ms % 1000) * 1_000_000
+        ts.tv_sec += Int(ms / 1000) + Int(nanos / 1_000_000_000)
+        ts.tv_nsec = Int(nanos % 1_000_000_000)
+        timeout = pthread_cond_timedwait(raw, mutex.raw, &ts) == ETIMEDOUT
+        #endif
+        return timeout
+    }
+
+    public func notify() {
+        pthread_cond_signal(raw)
+    }
+
+    public func notifyAll() {
+        pthread_cond_broadcast(raw)
+    }
+}
+
+/// 通道句柄（解释器通道）：定长容量（零为无界）的值队列，一把锁加一只条件变量。
+/// 发送成功才接管元素份额（解释器值是结构体拷贝，由值表记账规则统一）；阻塞等待登记任务取消，
+/// 唤醒后先读取消位再决定返回取消 err；关闭幂等，关闭后先排空再答已关闭。
+public final class ChanValue: @unchecked Sendable {
+    public enum SendStatus { case sent, closed, cancelled, full }
+    public enum RecvStatus { case received(Value), closed, cancelled, empty }
+    public enum SelectOutcome { case ready(index: Int, value: Value?), cancelled, timeout }
+
+    let capacity: Int
+    private let mutex: UnsafeMutablePointer<pthread_mutex_t>
+    private let cond: UnsafeMutablePointer<pthread_cond_t>
+    private var items: [Value] = []
+    private var closed = false
+    private var observers: [Int: () -> Void] = [:]
+    private var nextObserver = 1
+
+    public init(capacity: Int) {
+        self.capacity = capacity
+        mutex = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
+        pthread_mutex_init(mutex, nil)
+        cond = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
+        #if canImport(Darwin)
+        pthread_cond_init(cond, nil)
+        #else
+        var attr = pthread_condattr_t()
+        pthread_condattr_init(&attr)
+        pthread_condattr_setclock(&attr, Int32(CLOCK_MONOTONIC))
+        pthread_cond_init(cond, &attr)
+        pthread_condattr_destroy(&attr)
+        #endif
+    }
+
+    deinit {
+        pthread_cond_destroy(cond)
+        cond.deallocate()
+        pthread_mutex_destroy(mutex)
+        mutex.deallocate()
+    }
+
+    private func lock() { pthread_mutex_lock(mutex) }
+    private func unlock() { pthread_mutex_unlock(mutex) }
+
+    /// 在持锁状态下等至多 `ms` 毫秒（-1 不限）；答真表示超时。返回时仍持锁。
+    private func waitLocked(deadline: Int64?) -> Bool {
+        guard let deadline else {
+            pthread_cond_wait(cond, mutex)
+            return false
+        }
+        #if canImport(Darwin)
+        let remaining = deadline - Self.nowMillis()
+        if remaining <= 0 { return true }
+        var rel = timespec(tv_sec: Int(remaining / 1000), tv_nsec: Int((remaining % 1000) * 1_000_000))
+        return pthread_cond_timedwait_relative_np(cond, mutex, &rel) == ETIMEDOUT
+        #else
+        let remaining = deadline - Self.nowMillis()
+        if remaining <= 0 { return true }
+        var ts = timespec()
+        clock_gettime(CLOCK_MONOTONIC, &ts)
+        let nanos = Int64(ts.tv_nsec) + (remaining % 1000) * 1_000_000
+        ts.tv_sec += Int(remaining / 1000) + Int(nanos / 1_000_000_000)
+        ts.tv_nsec = Int(nanos % 1_000_000_000)
+        return pthread_cond_timedwait(cond, mutex, &ts) == ETIMEDOUT
+        #endif
+    }
+
+    private static func nowMillis() -> Int64 {
+        Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)
+    }
+
+    /// 持锁时广播并取观察者快照，调用方解锁后逐个调用。
+    private func notifyLocked() -> [() -> Void] {
+        pthread_cond_broadcast(cond)
+        return Array(observers.values)
+    }
+
+    private func registerCancel(_ future: FutureValue?) {
+        guard let future else { return }
+        future.onCancel { [weak self] in
+            guard let self else { return }
+            self.lock()
+            pthread_cond_broadcast(self.cond)
+            self.unlock()
+        }
+    }
+
+    public func send(_ value: Value, future: FutureValue?, timeoutMs: Int32, blocking: Bool) -> SendStatus {
+        let deadline: Int64? = timeoutMs < 0 ? nil : Self.nowMillis() + Int64(timeoutMs)
+        if blocking { registerCancel(future) }
+        lock()
+        while true {
+            if future?.isCancelled == true {
+                unlock()
+                return .cancelled
+            }
+            if closed {
+                unlock()
+                return .closed
+            }
+            if capacity == 0 || items.count < capacity {
+                items.append(value)
+                let observers = notifyLocked()
+                unlock()
+                for observer in observers { observer() }
+                return .sent
+            }
+            if !blocking { unlock(); return .full }
+            if timeoutMs == 0 {
+                unlock()
+                return .full
+            }
+            if let deadline, Self.nowMillis() >= deadline {
+                unlock()
+                return .cancelled
+            }
+            let timedOut = waitLocked(deadline: deadline)
+            if timedOut {
+                if future?.isCancelled == true { unlock(); return .cancelled }
+                if blocking && timeoutMs > 0 { unlock(); return .cancelled }
+            }
+        }
+    }
+
+    public func recv(future: FutureValue?, timeoutMs: Int32, blocking: Bool) -> RecvStatus {
+        let deadline: Int64? = timeoutMs < 0 ? nil : Self.nowMillis() + Int64(timeoutMs)
+        if blocking { registerCancel(future) }
+        lock()
+        while true {
+            if future?.isCancelled == true {
+                unlock()
+                return .cancelled
+            }
+            if !items.isEmpty {
+                let value = items.removeFirst()
+                let observers = notifyLocked()
+                unlock()
+                for observer in observers { observer() }
+                return .received(value)
+            }
+            if closed {
+                unlock()
+                return .closed
+            }
+            if !blocking { unlock(); return .empty }
+            if timeoutMs == 0 {
+                unlock()
+                return .empty
+            }
+            if let deadline, Self.nowMillis() >= deadline {
+                unlock()
+                return .cancelled
+            }
+            let timedOut = waitLocked(deadline: deadline)
+            if timedOut {
+                if future?.isCancelled == true { unlock(); return .cancelled }
+                if blocking && timeoutMs > 0 { unlock(); return .cancelled }
+            }
+        }
+    }
+
+    public func close() {
+        lock()
+        closed = true
+        let observers = notifyLocked()
+        unlock()
+        for observer in observers { observer() }
+    }
+
+    public var isClosed: Bool {
+        lock()
+        let value = closed
+        unlock()
+        return value
+    }
+
+    public var count: Int {
+        lock()
+        let value = items.count
+        unlock()
+        return value
+    }
+
+    private func addObserverLocked(_ body: @escaping () -> Void) -> Int {
+        let id = nextObserver
+        nextObserver += 1
+        observers[id] = body
+        return id
+    }
+
+    private func removeObserverLocked(_ id: Int) {
+        observers.removeValue(forKey: id)
+    }
+
+    /// 多路等待：单等待点上登记各通道观察者与任务取消，就绪取下标最小者；
+    /// 关闭且排空答 `ready(index, nil)`，超时与取消各答其类。
+    public static func select(
+        _ channels: [ChanValue], timeoutMs: Int32, future: FutureValue?
+    ) -> SelectOutcome {
+        final class Point: @unchecked Sendable {
+            let lock = NSLock()
+            var signalled = false
+            func notify() {
+                lock.lock()
+                signalled = true
+                lock.unlock()
+            }
+            func take() -> Bool {
+                lock.lock()
+                let value = signalled
+                signalled = false
+                lock.unlock()
+                return value
+            }
+        }
+        let deadline: Int64? = timeoutMs < 0 ? nil : nowMillis() + Int64(timeoutMs)
+        let point = Point()
+        let observer: () -> Void = { point.notify() }
+        var ids: [Int] = []
+        for channel in channels {
+            channel.lock()
+            ids.append(channel.addObserverLocked(observer))
+            channel.unlock()
+        }
+        future?.onCancel(observer)
+        defer {
+            for (index, channel) in channels.enumerated() {
+                channel.lock()
+                channel.removeObserverLocked(ids[index])
+                channel.unlock()
+            }
+        }
+        while true {
+            if future?.isCancelled == true { return .cancelled }
+            for (index, channel) in channels.enumerated() {
+                channel.lock()
+                if !channel.items.isEmpty {
+                    let value = channel.items.removeFirst()
+                    let observers = channel.notifyLocked()
+                    channel.unlock()
+                    for callback in observers { callback() }
+                    return .ready(index: index, value: value)
+                }
+                if channel.closed {
+                    channel.unlock()
+                    return .ready(index: index, value: nil)
+                }
+                channel.unlock()
+            }
+            if timeoutMs == 0 { return .timeout }
+            if let deadline, nowMillis() >= deadline { return .timeout }
+            if !point.take() {
+                // 未收到通知时短暂让出，循环重查（观察者会在状态变化或取消时置标志）。
+                Thread.sleep(forTimeInterval: 0.001)
+            }
+        }
+    }
+}
+
+/// 原子格句柄：一块 8 字节格上的 `seq_cst` 读改写；`add` 答加完之后的值。
+public final class AtomicCellValue: @unchecked Sendable {
+    private let cell: UnsafeMutablePointer<Int64>
+
+    public init(_ initial: Int64) {
+        cell = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
+        cell.initialize(to: initial)
+    }
+
+    deinit {
+        cell.deallocate()
+    }
+
+    /// 原子读：Darwin 无 `Synchronization`，用取加零的屏障原子操作代替裸读。
+    public func load() -> Int64 {
+        #if canImport(Darwin)
+        return OSAtomicAdd64Barrier(0, cell)
+        #else
+        return UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Atomic<Int64>.self).pointee
+            .load(ordering: .sequentiallyConsistent)
+        #endif
+    }
+
+    /// 原子写：同值块内 CAS 直到写入成功，保证读侧看不到裸写与非原子读的交错。
+    public func store(_ value: Int64) {
+        #if canImport(Darwin)
+        var expected = load()
+        while !OSAtomicCompareAndSwap64Barrier(expected, value, cell) {
+            expected = load()
+        }
+        #else
+        UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Atomic<Int64>.self).pointee
+            .store(value, ordering: .sequentiallyConsistent)
+        #endif
+    }
+
+    /// 原子加：答加完之后的值。
+    public func add(_ delta: Int64) -> Int64 {
+        #if canImport(Darwin)
+        return OSAtomicAdd64Barrier(delta, cell)
+        #else
+        return UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Atomic<Int64>.self).pointee
+            .add(delta, ordering: .sequentiallyConsistent).newValue
+        #endif
+    }
+
+    /// 比较交换：当前值等于期望才写入新值并答真。
+    public func compareExchange(expected: Int64, desired: Int64) -> Bool {
+        #if canImport(Darwin)
+        return OSAtomicCompareAndSwap64Barrier(expected, desired, cell)
+        #else
+        return UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Atomic<Int64>.self).pointee
+            .compareExchange(
+                expected: expected, desired: desired, ordering: .sequentiallyConsistent
+            ).exchanged
+        #endif
+    }
 }
 
 /// 变量槽指针：`&名` 的读写入口回到绑定所在的作用域层，不经内存地址。
@@ -403,6 +812,10 @@ extension Value: Equatable {
             if l.slot != nil || r.slot != nil { return false }
             return l.pointer == r.pointer
         case (.future(let l), .future(let r)): return l === r
+        case (.mutex(let l), .mutex(let r)): return l === r
+        case (.atomic(let l), .atomic(let r)): return l === r
+        case (.chan(let l), .chan(let r)): return l === r
+        case (.condvar(let l), .condvar(let r)): return l === r
         case (.null, .null): return true
         default: return false
         }

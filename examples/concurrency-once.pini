@@ -1,0 +1,15 @@
+; Once：闭包多次调用只执行一次，并发调用者都等到完成。运行 pini run examples/concurrency-once.pini
+; 预期输出 1：两次 run 只有第一次真正执行闭包，计数为 1。
+main|func() -> ():
+    let 状 = AtomicI32(0)
+    let 一次 = Once()
+    一次.run(func () -> ():
+        capture 状
+        状.add(1)
+    )
+    一次.run(func () -> ():
+        capture 状
+        状.add(1)
+    )
+    print(状.load())
+    return

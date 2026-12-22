@@ -27,7 +27,7 @@ public final class TypeChecker {
 
     /// 已登记成员方法的内建类型（见 `registerBuiltinTypes`）。在这两类值上调用未登记的成员
     /// 必须报 unknownMember，不能静默放行。
-    private static let builtinTypesWithMembers: Set<String> = ["String", "Array", "Slice", "Dictionary", "Set"]
+    private static let builtinTypesWithMembers: Set<String> = ["String", "Array", "Slice", "Dictionary", "Set", "Chan", "Condvar"]
 
     /// 引用类型（object）的名字：其 `let` 仅约束引用本身、对象内容仍可变，故成员赋值不可变性
     /// 拦截须豁免这些类型名，值类型（struct）才须拦截。类型层把 struct/object 都注册为 `defineStruct`，
@@ -261,6 +261,32 @@ public final class TypeChecker {
                     params: [wildcard, .simple(name: "ErrorValue", location: loc)],
                     location: loc
                 )
+            ]
+        )
+
+        // select：多路等待自由函数，形参 `Array<Chan<_>>` 与毫秒时限，结果 `Result<(I32, Optional<T>), ErrorValue>`。
+        // 元素类型 T 由调用点实参推断（TypeInference 与 IRLowerer 按通道数组实参取），签名只用通配锚定构造子。
+        let wildcardChan = TypeAnnotation.generic(name: "Chan", params: [wildcard], location: loc)
+        typeEnv.defineFunction(
+            name: "select",
+            params: [
+                .generic(name: "Array", params: [wildcardChan], location: loc),
+                .simple(name: "I32", location: loc),
+            ],
+            returns: [
+                .generic(
+                    name: "Result",
+                    params: [
+                        .tuple(
+                            labels: [nil, nil],
+                            elements: [
+                                .simple(name: "I32", location: loc),
+                                .generic(name: "Optional", params: [wildcard], location: loc),
+                            ],
+                            location: loc),
+                        .simple(name: "ErrorValue", location: loc),
+                    ],
+                    location: loc)
             ]
         )
 
@@ -2031,13 +2057,27 @@ public final class TypeChecker {
             }
         case .tuple(_, let elements, _):
             for e in elements { try validatePointerAnnotations(e) }
-        case .generic(_, let params, _):
+        case .generic(let name, let params, let typeLocation):
+            if name == "Chan", let element = params.first {
+                try validateChanElement(element, location: typeLocation)
+            }
             for p in params { try validatePointerAnnotations(p) }
         case .function(let params, let returns, _, _, _):
             for p in params { try validatePointerAnnotations(p) }
             for r in returns { try validatePointerAnnotations(r) }
         case .simple, .qualified:
             break
+        }
+    }
+
+    /// 通道元素边界：元素类型（含字段 / 容器 / 元组 / 泛型实参递归）不得含 `object`。
+    /// 通道句柄是 inert 句柄，可作不透明值跨任务传递；若元素含 `object`，它就成共享可变引用的旁路。
+    private func validateChanElement(_ element: TypeAnnotation, location: SourceLocation) throws {
+        var visiting: Set<String> = []
+        if let leaked = escapingReferenceType(in: element, visiting: &visiting) {
+            try report(
+                TypeError.chanElementNotShareable(
+                    type: leaked, element: element.describe(), location: location))
         }
     }
 
@@ -3394,6 +3434,32 @@ public final class TypeChecker {
                                 location: location))
                     }
                 }
+                if calleeName == "Chan" {
+                    // 通道构造：零实参无界，或单个带 `capacity` 标签的 I32 实参（有界）。
+                    if arguments.count > 1 {
+                        try report(
+                            TypeError.argumentCountMismatch(
+                                expected: 1, got: arguments.count, location: location))
+                    } else if arguments.count == 1 {
+                        let argument = arguments[0]
+                        if argument.label != "capacity" {
+                            try report(
+                                TypeError.mismatch(
+                                    expected: "capacity: I32",
+                                    got: argument.label.map { "\($0):" } ?? "无标签实参",
+                                    location: location))
+                        } else if let argType = inference.infer(expression: argument.expression),
+                            !isAssignable(
+                                actual: argType,
+                                expected: .simple(name: "I32", location: location))
+                        {
+                            try report(
+                                TypeError.mismatch(
+                                    expected: "I32", got: argType.describe(), location: location))
+                        }
+                    }
+                    return
+                }
                 if calleeName == "LazyRef" {
                     // 类型构造器不是用户函数：只判「一个初值闭包」，元素类型由初值的返回给出。
                     if arguments.count != 1 {
@@ -3488,6 +3554,16 @@ public final class TypeChecker {
                     try validateCallArguments(
                         arguments: arguments, signature: sig, location: location, callee: memberName)
                     try enforceReadonlyReceiver(object: object, methodName: memberName, location: object.location)
+                    // 通道发送实参同样受元素边界约束：接收者为推断出通配元素的 `Chan` 时，
+                    // 实参类型（含嵌套字段 / 容器 / 元组 / 泛型实参）不得含 object。
+                    if memberName == "send" || memberName == "trySend" || memberName == "sendWithin",
+                        let recvType = inference.infer(expression: object),
+                        case .generic(let container, _, _) = recvType, container == "Chan",
+                        let first = arguments.first,
+                        let argType = inference.infer(expression: first.expression)
+                    {
+                        try validateChanElement(argType, location: location)
+                    }
                     // 标了 `=>` 的方法与自由函数同等对待：方法也是并发进程的派发入口。
                     if let recv = inference.infer(expression: object) {
                         let recvName: String?
@@ -3701,6 +3777,35 @@ public final class TypeChecker {
                 } else {
                     try checkUnownedConstruction(arguments[0].expression, at: location)
                 }
+            } else if typeName == "Chan" {
+                // 显式类型实参形态：元素类型一个，且不得含 object；构造形态与裸名同规。
+                if typeArgs.count != 1 {
+                    try report(
+                        TypeError.genericArgumentCountMismatch(
+                            typeName: "Chan", expected: 1, got: typeArgs.count, location: location))
+                } else {
+                    try validateChanElement(typeArgs[0], location: location)
+                }
+                if arguments.count > 1 {
+                    try report(
+                        TypeError.argumentCountMismatch(
+                            expected: 1, got: arguments.count, location: location))
+                } else if arguments.count == 1 {
+                    let argument = arguments[0]
+                    if argument.label != "capacity" {
+                        try report(
+                            TypeError.mismatch(
+                                expected: "capacity: I32",
+                                got: argument.label.map { "\($0):" } ?? "无标签实参",
+                                location: location))
+                    } else if let argType = inference.infer(expression: argument.expression),
+                        !isAssignable(actual: argType, expected: .simple(name: "I32", location: location))
+                    {
+                        try report(
+                            TypeError.mismatch(
+                                expected: "I32", got: argType.describe(), location: location))
+                    }
+                }
             } else if typeEnv.lookupVariable(name: typeName) == nil,
                 typeEnv.lookupFunction(name: typeName) != nil
             {
@@ -3737,13 +3842,13 @@ public final class TypeChecker {
 
         case .join(let inner, let location, _):
             try checkExpression(inner)
-            // `await` / `wait` 的操作数必须是 Future<_,_>（或后续的 Chan<_>）；
-            // 对普通值 join 是类型错误，不做「非 Future 直接透传」。
+            // `await` / `wait` 的操作数必须是 Future<_,_>；`Chan` 不是可等待对象，
+            // 接收只走方法调用（`recv` / `recvWithin` / `tryRecv` / `select`）。
             // 操作数类型不可推断时跳过（沿用类型层既有容忍策略，避免误报）。
             if let operandType = inference.infer(expression: inner) {
                 var isJoinable = false
                 if case .generic(let name, let params, _) = operandType,
-                    name == "Future" || name == "Chan",
+                    name == "Future",
                     params.count == 2
                 {
                     isJoinable = true
