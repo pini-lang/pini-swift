@@ -160,6 +160,10 @@ enum Instruction {
     case weakValue(slot: Int, source: Int)
     /// 具名内建：参数连续落在 base..<base+count，实参不含接收者。
     case builtinCall(slot: Int, name: String, base: Int, count: Int)
+    /// 取锁：`slot` 槽持互斥锁句柄；取不到即阻塞在锁上。
+    case mutexLock(slot: Int)
+    /// 释锁：与取锁同一个句柄槽，`withLock` 的正常出口返回后才发这一条。
+    case mutexUnlock(slot: Int)
     /// 名义构造：字段按声明序取零值，字段名与种类随记录进表。
     case makeRecord(slot: Int, typeName: String, isObject: Bool, fieldNames: [String], valueBase: Int, count: Int, adopts: [IRAdopt], hasDeinit: Bool)
     /// 字段读：`name` 是声明序里那一位的字段名。
@@ -1273,6 +1277,18 @@ private final class Emitter {
             releaseTemps(to: temp)
 
         case .call(let name, let arguments, _):
+            // 带锁调用：取锁、调闭包、释锁三段；闭包正常出口回到这里后才释锁。
+            if name == "withLock", arguments.count == 2, arguments[0].staticType == .mutex {
+                let lockSlot = takeTemps(1)
+                emitExpr(arguments[0], target: lockSlot)
+                append(.mutexLock(slot: lockSlot))
+                let closureSlot = takeTemps(1)
+                emitExpr(arguments[1], target: closureSlot)
+                append(.callClosure(callee: closureSlot, slot: target, base: 0, count: 0))
+                append(.mutexUnlock(slot: lockSlot))
+                releaseTemps(to: lockSlot)
+                return
+            }
             if indices[name] == nil, emitArrayMember(name, arguments, into: target) { return }
             if indices[name] == nil, name == "chars", arguments.count == 1 {
                 let temp = takeTemps(1)
@@ -1305,6 +1321,7 @@ private final class Emitter {
             }
             if indices[name] == nil,
                 RuntimeOps.namedBuiltins[name] != nil || RuntimeOps.atomicBuiltins[name] != nil
+                    || RuntimeOps.syncBuiltins[name] != nil
             {
                 let base = takeTemps(arguments.count)
                 for (offset, argument) in arguments.enumerated() {

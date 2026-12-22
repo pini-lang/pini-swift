@@ -293,6 +293,16 @@ public final class IREmitter {
     /// 是否发射过变量数组形态的 `joinAll` —— 它让运行时逐槽取句柄，符号与上一条不同。
     private var usesTaskJoinAllBox = false
 
+    /// 同步原语族（锁与原子）的逐符号开关：不碰同步原语的模块不带这些 declare，IR 逐字节不变。
+    private var usesMutexNew = false
+    private var usesMutexLock = false
+    private var usesMutexUnlock = false
+    private var usesAtomicNew = false
+    private var usesAtomicLoad = false
+    private var usesAtomicStore = false
+    private var usesAtomicAdd = false
+    private var usesAtomicCas = false
+
     /// 是否调用过 `toCString` —— 外部 C 串转换走 `pini_cstr`，声明随它条件出现。
     private var usesCStrShim = false
 
@@ -500,6 +510,14 @@ public final class IREmitter {
         usesStringShims = false
         usesTaskFrame = false
         usesSchedBinding = false
+        usesMutexNew = false
+        usesMutexLock = false
+        usesMutexUnlock = false
+        usesAtomicNew = false
+        usesAtomicLoad = false
+        usesAtomicStore = false
+        usesAtomicAdd = false
+        usesAtomicCas = false
         frameMode = .none
         blockDepth = 0
         frameSlotDecls = []
@@ -710,6 +728,31 @@ public final class IREmitter {
         }
         if usesSleepShim {
             tail += Builtins.declaration(for: "pini_sleep")
+        }
+        // 同步原语族（锁与原子）：声明逐符号按需出现，不碰它们的程序 IR 逐字节不变。
+        if usesMutexNew {
+            tail += Builtins.declaration(for: "pini_mutex_new")
+        }
+        if usesMutexLock {
+            tail += Builtins.declaration(for: "pini_mutex_lock")
+        }
+        if usesMutexUnlock {
+            tail += Builtins.declaration(for: "pini_mutex_unlock")
+        }
+        if usesAtomicNew {
+            tail += Builtins.declaration(for: "pini_atomic_new")
+        }
+        if usesAtomicLoad {
+            tail += Builtins.declaration(for: "pini_atomic_load_i64")
+        }
+        if usesAtomicStore {
+            tail += Builtins.declaration(for: "pini_atomic_store_i64")
+        }
+        if usesAtomicAdd {
+            tail += Builtins.declaration(for: "pini_atomic_add_i64")
+        }
+        if usesAtomicCas {
+            tail += Builtins.declaration(for: "pini_atomic_cas_i64")
         }
         // 字符内建与宿主环境查询的**运行时段落地**。
         //  注意  与上面同规：只有真调用过才带这几个 declare ⇒ 不碰它们的程序 IR 逐字节不变。
@@ -2622,6 +2665,30 @@ public final class IREmitter {
             if function == "joinAll" {
                 return emitJoinAll(arguments: arguments, returnType: returnType)
             }
+            // 同步原语：构造与带锁调用各展开成运行时段符号；原子成员调用按接收者类型识别。
+            if function == "Mutex", arguments.isEmpty, returnType == .mutex {
+                return emitMutexNew()
+            }
+            if let returnType, arguments.count == 1,
+                (function == "AtomicI32" && returnType == .atomicI32)
+                    || (function == "AtomicI64" && returnType == .atomicI64)
+                    || (function == "AtomicBool" && returnType == .atomicBool)
+            {
+                return emitAtomicNew(value: arguments[0])
+            }
+            if function == "withLock", arguments.count == 2,
+                arguments[0].staticType == .mutex
+            {
+                return emitWithLock(lock: arguments[0], closure: arguments[1])
+            }
+            if ["load", "loadBool", "store", "add", "cas"].contains(function),
+                let receiverType = arguments.first?.staticType,
+                receiverType == .atomicI32 || receiverType == .atomicI64
+                    || receiverType == .atomicBool
+            {
+                return emitAtomicMemberCall(
+                    function: function, arguments: arguments, returnType: returnType)
+            }
             let args = arguments.map { emitExpr($0) }
             // 异步被调者的调用点就是派发点：判据取被调者自己的 `isAsync`，不取类型。
             // 调用节点上带的是体协议（`Result`，被调方真的返回什么），句柄类型只活在签名表里 ——
@@ -3577,13 +3644,147 @@ public final class IREmitter {
     private static func hasNoScalarRendering(_ type: IRType) -> Bool {
         switch type {
         case .i8, .u8, .i32, .i64, .u64, .f64, .boolean, .string, .char, .pointer,
-            .nominal:
+            .nominal, .mutex, .atomicI32, .atomicI64, .atomicBool:
             return false
         case .result, .future, .array, .slice, .optional, .enumeration, .dict,
-            .lazyRef, .weakRef, .unownedRef, .set, .tuple, .function, .cFunction, .stringHandle,
-            .mutex, .atomicI32, .atomicI64, .atomicBool:
+            .lazyRef, .weakRef, .unownedRef, .set, .tuple, .function, .cFunction, .stringHandle:
             return true
         }
+    }
+
+    // MARK: - 同步原语（Mutex / Atomic*）
+
+    /// `Mutex()`：`pini_mutex_new` 答 `i64` 句柄，转 `ptr` 存进语言的 `.mutex` 值。
+    private func emitMutexNew() -> IRValue {
+        usesMutexNew = true
+        let raw = builder.freshTemp()
+        bodyIR += " \(raw) = call i64 @pini_mutex_new()\n"
+        let handle = builder.freshTemp()
+        bodyIR += " \(handle) = inttoptr i64 \(raw) to ptr\n"
+        return IRValue(llvmType: "ptr", ssaName: handle)
+    }
+
+    /// 原子格构造：初值按接收类型加宽到 `i64`，`pini_atomic_new` 答格地址再转 `ptr`。
+    private func emitAtomicNew(value: IRExpr) -> IRValue {
+        usesAtomicNew = true
+        let lowered = emitExpr(value)
+        let initial = widenAtomicOperand(lowered)
+        let raw = builder.freshTemp()
+        bodyIR += " \(raw) = call i64 @pini_atomic_new(i64 \(initial))\n"
+        let handle = builder.freshTemp()
+        bodyIR += " \(handle) = inttoptr i64 \(raw) to ptr\n"
+        return IRValue(llvmType: "ptr", ssaName: handle)
+    }
+
+    /// `withLock`：取锁、调闭包、释锁三段；闭包的正常出口先回到调用点再释锁。
+    private func emitWithLock(lock: IRExpr, closure: IRExpr) -> IRValue {
+        let lockValue = emitExpr(lock)
+        let raw: String
+        if lockValue.llvmType == "i64" {
+            raw = lockValue.ssaName
+        } else {
+            raw = builder.freshTemp()
+            bodyIR += " \(raw) = ptrtoint ptr \(lockValue.ssaName) to i64\n"
+        }
+        usesMutexLock = true
+        bodyIR += " call i32 @pini_mutex_lock(i64 \(raw))\n"
+        let closureValue = emitExpr(closure)
+        guard closureValue.llvmType == "{ ptr, ptr }" else {
+            fatalError("IREmitter: withLock closure is not a function value (IRLowerer guarantees)")
+        }
+        let code = builder.freshTemp()
+        bodyIR += " \(code) = extractvalue { ptr, ptr } \(closureValue.ssaName), 0\n"
+        let env = builder.freshTemp()
+        bodyIR += " \(env) = extractvalue { ptr, ptr } \(closureValue.ssaName), 1\n"
+        bodyIR += " call void \(code)(ptr \(env))\n"
+        usesMutexUnlock = true
+        bodyIR += " call i32 @pini_mutex_unlock(i64 \(raw))\n"
+        return IRValue(llvmType: "void", ssaName: "")
+    }
+
+    /// 原子成员：实参加宽成 `i64` 送运行时，返回值按节点类型收窄或转布尔。
+    private func emitAtomicMemberCall(
+        function: String, arguments: [IRExpr], returnType: IRType?
+    ) -> IRValue {
+        let args = arguments.map { emitExpr($0) }
+        guard let cell = args.first, cell.llvmType == "ptr" else {
+            fatalError("IREmitter: atomic receiver is not a pointer (IRLowerer guarantees)")
+        }
+        switch function {
+        case "load", "loadBool":
+            usesAtomicLoad = true
+            let raw = builder.freshTemp()
+            bodyIR += " \(raw) = call i64 @pini_atomic_load_i64(ptr \(cell.ssaName))\n"
+            releaseCallArguments(args)
+            return narrowAtomicResult(raw, type: returnType ?? .i64)
+        case "store":
+            guard args.count == 2 else {
+                fatalError("IREmitter: atomic store arity (IRLowerer guarantees)")
+            }
+            let value = widenAtomicOperand(args[1])
+            usesAtomicStore = true
+            bodyIR +=
+                " call void @pini_atomic_store_i64(ptr \(cell.ssaName), i64 \(value))\n"
+            releaseCallArguments(args)
+            return IRValue(llvmType: "void", ssaName: "")
+        case "add":
+            guard args.count == 2 else {
+                fatalError("IREmitter: atomic add arity (IRLowerer guarantees)")
+            }
+            let delta = widenAtomicOperand(args[1])
+            usesAtomicAdd = true
+            let raw = builder.freshTemp()
+            bodyIR +=
+                " \(raw) = call i64 @pini_atomic_add_i64(ptr \(cell.ssaName), i64 \(delta))\n"
+            releaseCallArguments(args)
+            return narrowAtomicResult(raw, type: returnType ?? .i64)
+        case "cas":
+            guard args.count == 3 else {
+                fatalError("IREmitter: atomic cas arity (IRLowerer guarantees)")
+            }
+            let expected = widenAtomicOperand(args[1])
+            let next = widenAtomicOperand(args[2])
+            usesAtomicCas = true
+            let raw = builder.freshTemp()
+            bodyIR +=
+                " \(raw) = call i32 @pini_atomic_cas_i64(ptr \(cell.ssaName), i64 \(expected), i64 \(next))\n"
+            let flag = builder.freshTemp()
+            bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
+            releaseCallArguments(args)
+            return IRValue(llvmType: "i1", ssaName: flag)
+        default:
+            fatalError("IREmitter: unknown atomic member '\(function)' (IRLowerer guarantees)")
+        }
+    }
+
+    /// 原子实参加宽到 `i64`：布尔零扩展，窄整数符号扩展，`I64` 原样。
+    private func widenAtomicOperand(_ value: IRValue) -> String {
+        switch value.llvmType {
+        case "i64":
+            return value.ssaName
+        case "i1":
+            let temp = builder.freshTemp()
+            bodyIR += " \(temp) = zext i1 \(value.ssaName) to i64\n"
+            return temp
+        case "i32", "i8":
+            let temp = builder.freshTemp()
+            bodyIR += " \(temp) = sext \(value.llvmType) \(value.ssaName) to i64\n"
+            return temp
+        default:
+            return value.ssaName
+        }
+    }
+
+    /// 原子返回值从 `i64` 收窄回节点类型：布尔走非零比较，窄整数截断，`I64` 原样。
+    private func narrowAtomicResult(_ raw: String, type: IRType) -> IRValue {
+        if type == .i64 { return IRValue(llvmType: "i64", ssaName: raw) }
+        let temp = builder.freshTemp()
+        if type == .boolean {
+            bodyIR += " \(temp) = icmp ne i64 \(raw), 0\n"
+            return IRValue(llvmType: "i1", ssaName: temp)
+        }
+        bodyIR += " \(temp) = trunc i64 \(raw) to \(type.llvmSpelling)\n"
+        return IRValue(llvmType: type.llvmSpelling, ssaName: temp)
     }
 
     // MARK: - 惰性引用（LazyRef）
@@ -6335,6 +6536,11 @@ public final class IREmitter {
             bodyIR += "\(endLabel):\n"
             let close = emitStringConstant("}")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
+
+        case .mutex, .atomicI32, .atomicI64, .atomicBool:
+            // 同步句柄只打印种类名，不泄露地址 —— 与解释器 stringify 的固定文本同口径。
+            let text = emitStringConstant(type == .mutex ? "Mutex" : "Atomic")
+            bodyIR += " call i32 (ptr, ...) @printf(ptr \(text.ssaName))\n"
 
         case .char:
             // `Char` 是八字节内联值，标量打印会把它当整数打出来；先落成 C 串再走 `%s`。

@@ -5652,6 +5652,29 @@ public enum IRLowerer {
                 arguments: arguments, at: location, into: &context
             )
         }
+        // 锁的唯一入口 `withLock`：降成一条同名调用并带接收者与闭包两个实参；
+        // 取锁、调闭包、释锁由两条执行通道展开，闭包的正常出口先回到调用点再释锁。
+        if objectType == .mutex, memberName == "withLock" {
+            guard arguments.count == 1 else {
+                throw unsupported("withLock expects exactly one closure argument", at: location)
+            }
+            let closureExpected: IRType = .function(params: [], returnType: nil, usingIndices: [])
+            let closure = try lowerExpr(
+                arguments[0].expression, expected: closureExpected, into: &context)
+            guard case .function(let closureParams, let closureReturn, _) = closure.type,
+                closureParams.isEmpty, closureReturn == nil
+            else {
+                throw unsupported("withLock argument must be a synchronous closure () -> ()", at: location)
+            }
+            context.recordCall("withLock")
+            return LoweredExpr(
+                node: .call(
+                    function: "withLock",
+                    arguments: [loweredObject.node, closure.node],
+                    returnType: nil),
+                type: .tuple(labels: [], fieldTypes: [])
+            )
+        }
         // 数组成员方法 `join`：节点把每个元素字符串化并插入分隔符，
         // 解释器的 `join` 分支对数组里装什么都这么干 —— 故元素类型不必是字符串。
         if case .array = objectType, memberName == "join" {

@@ -947,12 +947,26 @@ final class Dispatch {
             } else {
                 slots.write(base + slot, .tagged(tag: 1, payloads: [], name: "none"))
             }
+        case .mutexLock(let slot):
+            guard case .mutex(let handle) = slots.read(base + slot) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "取锁：槽里不是 Mutex 句柄", location: IRExecutor.noLocation)
+            }
+            handle.lock()
+        case .mutexUnlock(let slot):
+            guard case .mutex(let handle) = slots.read(base + slot) else {
+                throw RuntimeError.invalidOperation(
+                    reason: "释锁：槽里不是 Mutex 句柄", location: IRExecutor.noLocation)
+            }
+            handle.unlock()
         case .builtinCall(let slot, let name, let argumentBase, let count):
             let builtin: ([Value]) throws -> Value
             if let registered = RuntimeOps.namedBuiltins[name] {
                 builtin = registered
             } else if let atomicBuiltin = RuntimeOps.atomicBuiltins[name] {
                 builtin = atomicBuiltin
+            } else if let syncBuiltin = RuntimeOps.syncBuiltins[name] {
+                builtin = syncBuiltin
             } else if let taskBuiltin = RuntimeOps.concurrencyBuiltins[name] {
                 builtin = taskBuiltin
             } else if name == "renameFile" {

@@ -186,13 +186,13 @@
 | `pini_str_alloc` `pini_str_header_bytes` `pini_str_refcount` `pini_str_table_min_cap` `pini_handle_shares` `pini_scope_close` | 6 | 只被 ABI 测试或宿主直接调用；`pini_str_alloc` 的拼接调用点已并入 `pini_str_concat` |
 | `pini_str_handle_bytes` `pini_str_handle_len` `pini_str_handle_retain` `pini_str_handle_release` | 4 | C 侧读字节与收账的入口；发射器只发 `pini_str_handle_new` |
 | `pini_double_bits` `pini_parse_double` | 2 | 只由自举编译器在编译期调用，发射器不产出 |
-| `pini_thread_*` `pini_mutex_*` `pini_cond_*` `pini_atomic_*` `pini_monotonic_millis` | 20 | 语言面同步内建的底层与解释器的线程化面；发射器不产出，接线按解释后端计划的分批推进 |
+| `pini_thread_*` `pini_mutex_free` `pini_mutex_guard` `pini_cond_*` `pini_atomic_free` `pini_monotonic_millis` | 12 | 解释面与运行时段观测面；锁的构造取放与原子四法已进内建清单，余下入口按解释后端计划逐批接线 |
 | `pini_exe_dir` | 1 | 自举工具链经外部块调用（hostproc）；不进内建清单，发射器不按内建产出 |
 | `pini_stdin_read_line_wait` `pini_stdin_read_bytes_wait` `pini_stdin_eof` `pini_stdout_write` | 4 | 自举工具链经外部块调用（lsp 标准流）；不进内建清单，发射器不按内建产出 |
 | `pini_error_code` | 1 | 导出桩已按静态错误类型在边界算码；该符号保留给 C 侧与工具面 |
 | `pini_memory_relieve` | 1 | 构建收尾归还空闲页；自举 LSP 经外部块调用，发射器不产出 |
 
-本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 104 条，本表列出其余 54 条，
+本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 113 条，本表列出其余 46 条，
 两者合计即第 2 节的 159。互补关系由 `tools/builtin-inventory-check.py` 校验。
 
 ## 5. 维护条款

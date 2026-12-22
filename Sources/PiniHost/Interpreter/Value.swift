@@ -1,6 +1,13 @@
 import Foundation
 import PiniSemantics
 import PiniSyntax
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+// 原子格在非 Darwin 平台借 `Atomic<Int64>` 落地；Darwin 的部署目标够不到该框架，走 OSAtomic 一族。
+import Synchronization
 
 /// 并发工作节点同时是取消节点：取消沿 `Future` 树传播，不另立 `CancelScope`。
 /// 三重身份——结果载体（`resolve`/`reject`/`wait`）、取消节点（`isCancelled` + 递归 `cancel()`）、
@@ -300,8 +307,86 @@ public enum Value {
     case lazyRef(Int)
     /// 原始指针 `*T` —— 引用语义承载（class），复制共享同一地址。
     case rawPointer(RawPointerValue)
+    /// 互斥锁句柄：身份即句柄，非递归；语言面只经 `withLock` 进出。
+    case mutex(MutexValue)
+    /// 原子格句柄：8 字节格，按 `seq_cst` 读写；窄类型由调用点收放。
+    case atomic(AtomicCellValue)
     case future(FutureValue)
     case null
+}
+
+/// 互斥锁句柄：非递归 `NSLock`，与运行时的 `_PiniMutex` 同规（不检测重入）。
+public final class MutexValue: @unchecked Sendable {
+    private let inner = NSLock()
+
+    public init() {}
+
+    public func lock() {
+        inner.lock()
+    }
+
+    public func unlock() {
+        inner.unlock()
+    }
+}
+
+/// 原子格句柄：一块 8 字节格上的 `seq_cst` 读改写；`add` 答加完之后的值。
+public final class AtomicCellValue: @unchecked Sendable {
+    private let cell: UnsafeMutablePointer<Int64>
+
+    public init(_ initial: Int64) {
+        cell = UnsafeMutablePointer<Int64>.allocate(capacity: 1)
+        cell.initialize(to: initial)
+    }
+
+    deinit {
+        cell.deallocate()
+    }
+
+    /// 原子读：Darwin 无 `Synchronization`，用取加零的屏障原子操作代替裸读。
+    public func load() -> Int64 {
+        #if canImport(Darwin)
+        return OSAtomicAdd64Barrier(0, cell)
+        #else
+        return UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Atomic<Int64>.self).pointee
+            .load(ordering: .sequentiallyConsistent)
+        #endif
+    }
+
+    /// 原子写：同值块内 CAS 直到写入成功，保证读侧看不到裸写与非原子读的交错。
+    public func store(_ value: Int64) {
+        #if canImport(Darwin)
+        var expected = load()
+        while !OSAtomicCompareAndSwap64Barrier(expected, value, cell) {
+            expected = load()
+        }
+        #else
+        UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Atomic<Int64>.self).pointee
+            .store(value, ordering: .sequentiallyConsistent)
+        #endif
+    }
+
+    /// 原子加：答加完之后的值。
+    public func add(_ delta: Int64) -> Int64 {
+        #if canImport(Darwin)
+        return OSAtomicAdd64Barrier(delta, cell)
+        #else
+        return UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Atomic<Int64>.self).pointee
+            .add(delta, ordering: .sequentiallyConsistent).newValue
+        #endif
+    }
+
+    /// 比较交换：当前值等于期望才写入新值并答真。
+    public func compareExchange(expected: Int64, desired: Int64) -> Bool {
+        #if canImport(Darwin)
+        return OSAtomicCompareAndSwap64Barrier(expected, desired, cell)
+        #else
+        return UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Atomic<Int64>.self).pointee
+            .compareExchange(
+                expected: expected, desired: desired, ordering: .sequentiallyConsistent
+            ).exchanged
+        #endif
+    }
 }
 
 /// 变量槽指针：`&名` 的读写入口回到绑定所在的作用域层，不经内存地址。
@@ -403,6 +488,8 @@ extension Value: Equatable {
             if l.slot != nil || r.slot != nil { return false }
             return l.pointer == r.pointer
         case (.future(let l), .future(let r)): return l === r
+        case (.mutex(let l), .mutex(let r)): return l === r
+        case (.atomic(let l), .atomic(let r)): return l === r
         case (.null, .null): return true
         default: return false
         }

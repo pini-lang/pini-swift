@@ -32,6 +32,10 @@ extension BuiltinSpec {
     public enum Family: String, CaseIterable, Sendable {
         case array, dictionary, set, handle, lazyRef, weakRef, given, pointer, display, runtime
         case character, string, nominal, io, task, blocking, yielding, scheduler, error
+        /// 同步原语：锁族的构造与取放；`withLock` 在发射器内联展开。
+        case sync
+        /// 原子格族：构造与四法；宽度差异由调用点收放。
+        case atomic
         /// 字符串句柄：C 侧可持有的串。五个入口里只有 `new` 有发射器调用点。
         case stringHandle
         /// 行输入：读标准输入的一行。拼写只此一条，平台差异收在运行时的 Swift 实现里。
@@ -440,6 +444,43 @@ public enum Builtins {
         BuiltinSpec(
             symbol: "pini_write_file", signature: .init(result: "void", parameters: ["ptr", "ptr"]),
             family: .io, lowerings: ["fileWrite"]
+        ),
+
+        // MARK: 同步原语（锁族）
+        BuiltinSpec(
+            symbol: "pini_mutex_new", signature: .init(result: "i64", parameters: []),
+            family: .sync, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_mutex_lock", signature: .init(result: "i32", parameters: ["i64"]),
+            family: .sync, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_mutex_unlock", signature: .init(result: "i32", parameters: ["i64"]),
+            family: .sync, lowerings: ["call"]
+        ),
+
+        // MARK: 原子族
+        BuiltinSpec(
+            symbol: "pini_atomic_new", signature: .init(result: "i64", parameters: ["i64"]),
+            family: .atomic, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_atomic_load_i64", signature: .init(result: "i64", parameters: ["ptr"]),
+            family: .atomic, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_atomic_store_i64", signature: .init(result: "void", parameters: ["ptr", "i64"]),
+            family: .atomic, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_atomic_add_i64", signature: .init(result: "i64", parameters: ["ptr", "i64"]),
+            family: .atomic, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_atomic_cas_i64",
+            signature: .init(result: "i32", parameters: ["ptr", "i64", "i64"]),
+            family: .atomic, lowerings: ["call"]
         ),
 
         // MARK: 任务
