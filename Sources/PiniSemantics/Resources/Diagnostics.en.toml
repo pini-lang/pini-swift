@@ -55,6 +55,10 @@ suggestion = "it changes how that text displays; remove it from comments, or bui
 message = "injected alias '{alias}' is unused: it pours the public names of '{targetName}' into this file's bare-name space, and this file references none of them"
 suggestion = "delete this import line; if another file in the package still needs the injection, the require entry and the dependency gate stay intact"
 
+[E7-011]
+message = "write through `using` parameter '{parameterName}': the given default instance is shared across call sites, so writes from multiple places (especially concurrent tasks) risk data races"
+suggestion = "confirm concurrent writes are not intended; copy to a local first, or share explicitly through an object"
+
 [E1-004]
 message = "source contains an invisible character '{label}'"
 suggestion = "remove it; identifiers may only use letters, numbers, underscores, and combining marks"
@@ -386,3 +390,15 @@ suggestion = "an abstract signature is only valid on a trait target; give the me
 [E4-050]
 message = "try is only allowed at a statement, a variable initializer or a return value"
 suggestion = "bind it to a variable first, then use try at one of those three positions; a try nested in an argument, a condition or an initializer does not count"
+
+[E4-051]
+message = "cannot reassign read-only parameter '{parameterName}'"
+suggestion = "bind it to a local var first, or return a new value"
+
+[E4-052]
+message = "cannot modify read-only parameter '{parameterName}': value-type parameters are read-only; object references and `using` parameters are the exceptions"
+suggestion = "bind it to a local var and modify the copy, or return a new value"
+
+[E4-053]
+message = "cannot call self-mutating method '{methodName}' on read-only value '{variableName}: {typeName}'"
+suggestion = "bind it to a local var first, or return a new value"

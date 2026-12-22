@@ -43,11 +43,12 @@ c整型|unsafe(_源: String,) -> (I32,):
 ; ── ③ 安全函数（非 unsafe 上下文）：检查前置条件，仅解引用那一行加 unsafe 前缀 ──
 ; 「最小不安全范围」推荐写法：函数本身不在 unsafe 上下文，出错也只在那一行。
 分配并写|func(_值: I32,) -> (*U8,):
-    if _值 < 0:
+    var 值: I32 = _值
+    if 值 < 0:
         print("分配并写: 负值被钳为 0")
-        _值 = 0
+        值 = 0
     var buf = unsafe ffi_malloc(8) ; unsafe 消耗点：单次不安全调用
-    unsafe store(buf, _值 as U8) ; unsafe 消耗点：单次指针写（*U8 收 U8，I32 须显式收窄）
+    unsafe store(buf, 值 as U8) ; unsafe 消耗点：单次指针写（*U8 收 U8，I32 须显式收窄）
     return buf
 
 ; ④ 语言级测试块（由 `pini test` 收集）：测试块本身非 unsafe 上下文，故经 unsafe 消耗点调用 unsafe 内核 / foreign 函数。

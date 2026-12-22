@@ -27,6 +27,8 @@ public enum SemanticWarning: Error, Equatable {
     /// 注入别名在本文件一个符号都没被引用：整行 import 可删。三条通道任一用过即不清——
     /// 裸名、裸 `.用例`、`_别名.符号` 限定访问，缺一条就会把仍在用的行判成死行。
     case unusedInjectedAlias(alias: String, targetName: String, location: SourceLocation)
+    /// `using` 形参写给定默认实例：实例跨调用点共享，多处写入存在数据竞争风险。
+    case usingParameterWrite(parameterName: String, location: SourceLocation)
 }
 
 extension SemanticWarning {
@@ -49,6 +51,7 @@ extension SemanticWarning: DiagnosticProviding {
         case .stringHandleForeignSymbol: return "\(DiagnosticDomain.warning.rawValue)-007"
         case .confusableIdentifier: return "\(DiagnosticDomain.warning.rawValue)-008"
         case .unusedInjectedAlias: return "\(DiagnosticDomain.warning.rawValue)-010"
+        case .usingParameterWrite: return "\(DiagnosticDomain.warning.rawValue)-011"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .warning }
@@ -73,6 +76,7 @@ extension SemanticWarning: DiagnosticProviding {
         case .stringHandleForeignSymbol(_, let loc): return loc
         case .confusableIdentifier(_, _, let loc): return loc
         case .unusedInjectedAlias(_, _, let loc): return loc
+        case .usingParameterWrite(_, let loc): return loc
         }
     }
 }

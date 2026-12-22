@@ -49,7 +49,7 @@ public struct CompletionProvider {
         case .enum: return .enum
         case .enumCase: return .enumMember
         case .trait: return .interface
-        case .parameter: return .variable
+        case .parameter(_): return .variable
         case .foreignSymbol: return .function
         }
     }
@@ -63,7 +63,7 @@ public struct CompletionProvider {
         case .enum: return "enum"
         case .enumCase: return "case"
         case .trait: return "trait"
-        case .parameter: return "param"
+        case .parameter(_): return "param"
         case .foreignSymbol: return "extern"
         }
     }

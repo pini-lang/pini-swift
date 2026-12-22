@@ -315,6 +315,9 @@ extension TypeError: DiagnosticProviding {
         case .implFormRejectsTarget: return "\(DiagnosticDomain.type.rawValue)-048"
         case .abstractMemberOutsideTrait: return "\(DiagnosticDomain.type.rawValue)-049"
         case .tryPositionInvalid: return "\(DiagnosticDomain.type.rawValue)-050"
+        case .readonlyParameterReassignment: return "\(DiagnosticDomain.type.rawValue)-051"
+        case .readonlyParameterWrite: return "\(DiagnosticDomain.type.rawValue)-052"
+        case .readonlyReceiverMethodCall: return "\(DiagnosticDomain.type.rawValue)-053"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
@@ -348,6 +351,9 @@ extension TypeError: DiagnosticProviding {
             return loc
         case .missingArgumentLabel(_, _, _, _, _, let loc), .unexpectedArgumentLabel(_, _, let loc),
             .duplicateArgumentLabel(_, _, let loc):
+            return loc
+        case .readonlyParameterReassignment(_, let loc), .readonlyParameterWrite(_, let loc),
+            .readonlyReceiverMethodCall(_, _, _, let loc):
             return loc
         }
     }

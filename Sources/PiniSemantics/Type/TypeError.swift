@@ -92,4 +92,10 @@ public enum TypeError: Error, Equatable {
     /// try-else 落在三处白名单之外：实参、条件、集合元素等都归此类（§8.4）。
     /// 放行的后果是降载层把它报成能力缺口，`check` 与 `emit` 各给一种说法。
     case tryPositionInvalid(location: SourceLocation)
+    /// 对只读形参名重新赋值：形参默认不可重绑。
+    case readonlyParameterReassignment(parameterName: String, location: SourceLocation)
+    /// 经只读值类型形参写字段、下标或嵌套写：值类型形参只读，不提供 var 形参。
+    case readonlyParameterWrite(parameterName: String, location: SourceLocation)
+    /// 在只读值类型接收者上调用写自身的方法：接收者须可写或改用返回值。
+    case readonlyReceiverMethodCall(typeName: String, methodName: String, variableName: String, location: SourceLocation)
 }
