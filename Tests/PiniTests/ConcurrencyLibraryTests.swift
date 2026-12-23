@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import PiniBackendLLVM
-import PiniHost
+@testable import PiniHost
 import PiniIR
 import PiniSemantics
 import PiniSyntax
@@ -375,5 +375,200 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         #expect(发射.status == 0, "LLVM 通道失败：\(发射.stderr.prefix(200))")
         #expect(解释.stdout == 发射.stdout)
         #expect(解释.stdout == "甲\n乙\nfalse\ntrue\n")
+    }
+
+    /// 检查期收集 await / wait 位置类诊断码（E6-009 / E6-010），其余诊断不参与计数。
+    private func 位置诊断码(_ source: String) throws -> [String] {
+        let lexer = Lexer(source: source, fileName: "inline.pini")
+        let parsed = Parser(tokens: try lexer.tokenize(), fileName: "inline.pini")
+            .parseModuleCollectingErrors()
+        guard parsed.errors.isEmpty else { throw parsed.errors[0] }
+        let module = try FrontEnd.passes(module: parsed.module)
+        try SemanticAnalyzer().analyze(module: module)
+        let errors = TypeChecker().checkCollecting(module: module, foreignConstantFailures: [:])
+        return errors.map { ($0 as any DiagnosticProviding).diagnosticCode }
+            .filter { $0 == "E6-009" || $0 == "E6-010" }
+    }
+
+    @Test("await/wait 的上下文与位置在检查期即报 E6-009 / E6-010")
+    func 位置诊断检查期拦截() throws {
+        let 同步体await = try 位置诊断码(
+            """
+            f|func() => (I32,):
+                return ok(1)
+
+            g|func() -> (I32,):
+                match await f():
+                    case .ok(v,):
+                        return v
+                    case .err(e,):
+                        return 0
+
+            main|func() -> ():
+                return
+            """)
+        #expect(同步体await == ["E6-009"])
+        let 异步体wait = try 位置诊断码(
+            """
+            f|func() => (I32,):
+                return ok(1)
+
+            g|func() => (I32,):
+                match wait f():
+                    case .ok(v,):
+                        return ok(v)
+                    case .err(e,):
+                        return err(e)
+
+            main|func() -> ():
+                return
+            """)
+        #expect(异步体wait == ["E6-009"])
+        let 嵌套await = try 位置诊断码(
+            """
+            f|func() => (I32,):
+                return ok(1)
+
+            g|func() => (I32,):
+                if true:
+                    let r = await f()
+                    match r:
+                        case .ok(v,):
+                            return ok(v)
+                        case .err(e,):
+                            return err(e)
+                return ok(0)
+
+            main|func() -> ():
+                return
+            """)
+        #expect(嵌套await == ["E6-010"])
+        let 闭包不继承 = try 位置诊断码(
+            """
+            f|func() => (I32,):
+                return ok(1)
+
+            g|func() => (I32,):
+                let h = func () -> (I32,):
+                    match await f():
+                        case .ok(v,):
+                            return v
+                        case .err(e,):
+                            return 0
+                return ok(h())
+
+            main|func() -> ():
+                return
+            """)
+        #expect(闭包不继承 == ["E6-009"])
+        let 合法形态 = try 位置诊断码(
+            """
+            f|func() => (I32,):
+                return ok(1)
+
+            g|func() => (I32,):
+                await f()
+                let a = await f()
+                match await f():
+                    case .ok(v,):
+                        return ok(v)
+                    case .err(e,):
+                        return err(e)
+
+            main|func() -> ():
+                match wait g():
+                    case .ok(v,):
+                        print(v)
+                    case .err(e,):
+                        print(e)
+                return
+            """)
+        #expect(合法形态.isEmpty)
+    }
+
+    @Test("check 命令对越界 await 报 E6-010 并非零退出")
+    func 检查命令拦截位置诊断() throws {
+        let cli = PiniTestEnvironment.cliPath()
+        guard PiniTestEnvironment.requireToolchain(
+            available: cli != nil, missing: "PINI_CLI_BIN"
+        ) else { return }
+        guard let cli else { return }
+        let 目录 = try PiniTestEnvironment.makeTemporaryDirectory(tag: "await-check")
+        defer { try? FileManager.default.removeItem(at: 目录) }
+        let 脚本 = 目录.appendingPathComponent("bad-await.pini")
+        try """
+        f|func() => (I32,):
+            return ok(1)
+
+        g|func() => (I32,):
+            if true:
+                let r = await f()
+                match r:
+                    case .ok(v,):
+                        return ok(v)
+                    case .err(e,):
+                        return err(e)
+            return ok(0)
+
+        main|func() -> ():
+            return
+        """.write(to: 脚本, atomically: true, encoding: .utf8)
+        let 结果 = try PiniTestEnvironment.runCLI(
+            cli, arguments: ["check", 脚本.path], cwd: 目录)
+        #expect(结果.status != 0, "check 应拒绝越界 await")
+        #expect(结果.stderr.contains("E6-010"), "应报 E6-010：\(结果.stderr.prefix(200))")
+        #expect(!结果.stdout.contains("检查通过"))
+    }
+
+    @Test("显式零或负容量在宿主两通道都走陷阱")
+    func 零容量陷阱() throws {
+        let cli = PiniTestEnvironment.cliPath()
+        let llvm = PiniTestEnvironment.llvmBinDirectory()
+        guard PiniTestEnvironment.requireToolchain(
+            available: cli != nil && llvm != nil, missing: "PINI_CLI_BIN/PINI_LLVM_BIN"
+        ) else { return }
+        guard let cli else { return }
+        let 目录 = try PiniTestEnvironment.makeTemporaryDirectory(tag: "chan-cap")
+        defer { try? FileManager.default.removeItem(at: 目录) }
+        for 容量 in [0, -1] {
+            let 脚本 = 目录.appendingPathComponent("cap\(容量).pini")
+            try """
+            main|func() -> ():
+                let 信道 = Chan<I32>(capacity = \(容量))
+                print(信道.trySend(1))
+                return
+            """.write(to: 脚本, atomically: true, encoding: .utf8)
+            let 解释 = try PiniTestEnvironment.runCLI(
+                cli, arguments: ["run", 脚本.path], cwd: 目录)
+            let 发射 = try PiniTestEnvironment.runCLI(
+                cli, arguments: ["run-llvm", 脚本.path], cwd: 目录)
+            #expect(解释.status != 0, "解释通道对容量 \(容量) 应走陷阱")
+            #expect(发射.status != 0, "LLVM 通道对容量 \(容量) 应走陷阱")
+            #expect(!解释.stdout.contains("true"), "解释通道不应把非正容量当无界通道")
+            #expect(!发射.stdout.contains("true"), "LLVM 通道不应把非正容量当无界通道")
+        }
+    }
+
+    @Test("通道等待结束即注销取消回调")
+    func 取消回调不累积() throws {
+        let 未来 = FutureValue()
+        let 信道 = ChanValue(capacity: 1)
+        for _ in 0..<32 {
+            if case .sent = 信道.send(.int(1), future: 未来, timeoutMs: -1, blocking: true) {
+            } else {
+                Issue.record("发送应成功")
+            }
+            if case .received = 信道.recv(future: 未来, timeoutMs: -1, blocking: true) {
+            } else {
+                Issue.record("接收应成功")
+            }
+        }
+        #expect(未来.cancelHandlerCount == 0, "收发结束后不应残留取消回调")
+        let 结果 = ChanValue.select([信道], timeoutMs: 0, future: 未来)
+        if case .timeout = 结果 {
+        } else {
+            Issue.record("空通道 select 应超时")
+        }
+        #expect(未来.cancelHandlerCount == 0, "select 结束后不应残留取消回调")
     }
 }

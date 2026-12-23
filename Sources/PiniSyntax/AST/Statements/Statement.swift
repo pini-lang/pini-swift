@@ -31,3 +31,26 @@ public indirect enum Statement: Equatable, Sendable {
     /// 仅在匿名函数体顶层语句位合法（解析器强制）；须先于所列名字在体内的首次使用（语义层强制）。
     case captureStatement(name: String, location: SourceLocation)
 }
+
+extension Statement {
+    /// 语句根位置上被允许的可让出 `await` 的位置（`nil` = 没有）。四类：裸表达式语句、
+    /// `var` 初值、`match` 判别式、`try-else` 的 operand；`try` 透明，剥掉包装再判。
+    public var allowedAwaitJoinLocation: SourceLocation? {
+        var root: Expression?
+        switch self {
+        case .expressionStmt(let expr, _):
+            root = expr
+        case .varDecl(_, _, let initializer, _, _):
+            root = initializer
+        case .matchStatement(let value, _, _):
+            root = value
+        default:
+            root = nil
+        }
+        while case .tryExpression(let operand, _, _, _)? = root {
+            root = operand
+        }
+        if case .join(_, let location, .awaits)? = root { return location }
+        return nil
+    }
+}

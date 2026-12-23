@@ -115,7 +115,13 @@ public enum ErrorFormatter {
         case is SemanticError: key = "semantic"; fallback = "语义错误"
         case is WorkspaceInterfaceDriftError: key = "semantic"; fallback = "语义错误"
         case is SemanticWarning: key = "semanticWarning"; fallback = "语义警告"
-        case is TypeError: key = "type"; fallback = "类型错误"
+        case let e as TypeError:
+            // await/wait 的检查期诊断沿用 E6 码，标签随码域走。
+            if e.diagnosticCode.hasPrefix("E6-") {
+                key = "irgen"; fallback = "IR 生成错误"
+            } else {
+                key = "type"; fallback = "类型错误"
+            }
         case is RuntimeError: key = "runtime"; fallback = "运行时错误"
         // 能力门禁复用 irgen 域的 `E6` 错误码面，因此显示该域的标签，
         // 而不是通用兜底标签。
@@ -386,6 +392,10 @@ public enum ErrorFormatter {
             return "不能在只读值类型 '\(variableName): \(typeName)' 上调用修改自身的方法 '\(methodName)'"
         case .chanElementNotShareable(let type, let element, _):
             return "通道元素类型 '\(element)' 含引用类型 '\(type)'：通道可跨任务传递，元素不得携带 object（含嵌套）"
+        case .joinContextMismatch:
+            return "`await`/`wait` 与所在函数体不匹配：`await` 只能用于异步体（`=>`），`wait` 只能用于同步体（`->`）"
+        case .joinPositionInvalid:
+            return "`await` 落在没有可恢复续跑点的位置：它会让出当前任务，而这里回不到精确的续跑点"
         }
     }
 
