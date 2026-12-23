@@ -1718,8 +1718,8 @@ extension Dispatch {
             var channels: [ChanValue] = []
             for item in items { channels.append(try chanOf(item)) }
             guard !channels.isEmpty else {
-                throw RuntimeError.invalidOperation(
-                    reason: "select 没有通道", location: IRExecutor.noLocation)
+                // 空通道表不进入等待：与运行时 `pini_chan_select` 同答非取消 err。
+                return errResult(cancel: false, message: "select 没有通道")
             }
             let outcome = ChanValue.select(
                 channels, timeoutMs: Int32(clamping: timeoutMs), future: currentFuture)
