@@ -12,6 +12,7 @@ type = "Type Error"
 runtime = "Runtime Error"
 irgen = "IRGen Error"
 validator = "IR Structure Error"
+loader = "Manifest Error"
 io = "IO Error"
 general = "Error"
 

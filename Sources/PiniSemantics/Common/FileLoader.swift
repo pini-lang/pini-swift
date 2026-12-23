@@ -122,6 +122,7 @@ public struct FileLoader {
 
     /// 自 `path`（文件或目录）向上定位所属模块根：逐级找含合法 `pini.toml` 的目录，抵达文件系统根
     /// 仍未见则返回 `nil`（独立文件 / 目录语义）。清单非法向上抛出——坏清单不当「无模块」。
+    /// 工作区清单是边界而非包根，文件落在其下时返回 `nil`。
     public static func locateModuleRoot(for path: String) throws -> String? {
         var isDir: ObjCBool = false
         let start =
@@ -130,6 +131,7 @@ public struct FileLoader {
             : (path as NSString).deletingLastPathComponent
         var dir = URL(fileURLWithPath: start).standardized.path
         while true {
+            if try WorkspaceManifest.load(directory: dir) != nil { return nil }
             if try loadManifest(directory: dir) != nil { return dir }
             let parent = (dir as NSString).deletingLastPathComponent
             if parent == dir { return nil }

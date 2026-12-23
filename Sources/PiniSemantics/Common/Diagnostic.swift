@@ -375,6 +375,6 @@ extension LoaderError: DiagnosticProviding {
         if case .parseErrors(_, let errors) = self, let first = errors.first {
             return first.diagnosticLocation
         }
-        return SourceLocation(line: 1, column: 1, fileName: "")
+        return SourceLocation(line: 0, column: 0, fileName: "")
     }
 }
