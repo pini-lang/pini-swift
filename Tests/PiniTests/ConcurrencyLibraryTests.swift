@@ -217,9 +217,15 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                         print("unexpected")
                     case .err(e,):
                         print(isCancel(e))
+                let 空表: Array<Chan<I32>> = []
+                match select(空表, 10):
+                    case .ok(v,):
+                        print("unexpected")
+                    case .err(e,):
+                        print(isCancel(e))
                 return
             """)
-        #expect(输出 == ["0", "甲", "0", "none", "true"])
+        #expect(输出 == ["0", "甲", "0", "none", "true", "false"])
     }
 
     @Test("条件变量限时等待与唤醒")
@@ -547,6 +553,37 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
             #expect(!解释.stdout.contains("true"), "解释通道不应把非正容量当无界通道")
             #expect(!发射.stdout.contains("true"), "LLVM 通道不应把非正容量当无界通道")
         }
+    }
+
+    @Test("空通道表 select 两通道同答非取消 err")
+    func 空表多路等待() throws {
+        let cli = PiniTestEnvironment.cliPath()
+        let llvm = PiniTestEnvironment.llvmBinDirectory()
+        guard PiniTestEnvironment.requireToolchain(
+            available: cli != nil && llvm != nil, missing: "PINI_CLI_BIN/PINI_LLVM_BIN"
+        ) else { return }
+        guard let cli else { return }
+        let 目录 = try PiniTestEnvironment.makeTemporaryDirectory(tag: "select-empty")
+        defer { try? FileManager.default.removeItem(at: 目录) }
+        let 脚本 = 目录.appendingPathComponent("empty.pini")
+        try """
+        main|func() -> ():
+            let 空表: Array<Chan<I32>> = []
+            match select(空表, 10):
+                case .ok(v,):
+                    print("ok")
+                case .err(e,):
+                    print(isCancel(e))
+            return
+        """.write(to: 脚本, atomically: true, encoding: .utf8)
+        let 解释 = try PiniTestEnvironment.runCLI(
+            cli, arguments: ["run", 脚本.path], cwd: 目录)
+        let 发射 = try PiniTestEnvironment.runCLI(
+            cli, arguments: ["run-llvm", 脚本.path], cwd: 目录)
+        #expect(解释.status == 0, "解释通道失败：\(解释.stderr.prefix(200))")
+        #expect(发射.status == 0, "LLVM 通道失败：\(发射.stderr.prefix(200))")
+        #expect(解释.stdout == "false\n")
+        #expect(发射.stdout == "false\n")
     }
 
     @Test("通道等待结束即注销取消回调")
