@@ -35,7 +35,8 @@ public final class FutureValue: @unchecked Sendable {
     /// 父节点弱引用（父强持有子，子弱引用父，避免保留环）。
     public private(set) weak var parent: FutureValue?
     private var children: [FutureValue] = []
-    private var cancelHandlers: [() -> Void] = []
+    private var cancelHandlers: [Int: () -> Void] = [:]
+    private var nextCancelHandlerId: Int = 1
 
     /// 是否已被取消（手动 `t.cancel()` / 父任务返回自动取消 / 超时归约取消）。
     public var isCancelled: Bool {
@@ -127,9 +128,9 @@ public final class FutureValue: @unchecked Sendable {
         cancelled = true
         let kids = children
         let ws = waiters
-        let handlers = cancelHandlers
+        let handlers = Array(cancelHandlers.values)
         waiters = []
-        cancelHandlers = []
+        cancelHandlers = [:]
         lock.unlock()
         // 先唤醒本节点的等待者（阻塞中的 join 立即得到 CancelError），再向下传播。
         ws.forEach { $0() }
@@ -139,17 +140,37 @@ public final class FutureValue: @unchecked Sendable {
         handlers.forEach { $0() }
     }
 
-    /// 注册取消联动回调：本节点被取消时触发（已取消则立即触发）。
+    /// 注册取消联动回调：本节点被取消时触发（已取消则立即触发并答 0）。
     /// 用于「非父子关系但需随之取消」的联动，如 `joinAll` 聚合节点 → 其成员任务。
-    public func onCancel(_ handler: @escaping () -> Void) {
+    /// 答非零注销句柄，等待正常结束时交给 `removeCancelHandler` 摘除。
+    @discardableResult
+    public func onCancel(_ handler: @escaping () -> Void) -> Int {
         lock.lock()
         if cancelled {
             lock.unlock()
             handler()
-            return
+            return 0
         }
-        cancelHandlers.append(handler)
+        let id = nextCancelHandlerId
+        nextCancelHandlerId += 1
+        cancelHandlers[id] = handler
         lock.unlock()
+        return id
+    }
+
+    /// 注销取消联动回调：等待结束即摘除，长跑任务不随操作次数累积回调。
+    public func removeCancelHandler(_ id: Int) {
+        guard id != 0 else { return }
+        lock.lock()
+        cancelHandlers.removeValue(forKey: id)
+        lock.unlock()
+    }
+
+    /// 已登记的取消联动回调数：供测试核对等待结束后没有残留。
+    var cancelHandlerCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelHandlers.count
     }
 
     public func resolve(_ value: Value) {
@@ -472,9 +493,10 @@ public final class ChanValue: @unchecked Sendable {
         return Array(observers.values)
     }
 
-    private func registerCancel(_ future: FutureValue?) {
-        guard let future else { return }
-        future.onCancel { [weak self] in
+    /// 登记阻塞等待的取消唤醒：答注销句柄，等待结束由调用方摘除，避免长跑任务累积回调。
+    private func registerCancel(_ future: FutureValue?) -> Int {
+        guard let future else { return 0 }
+        return future.onCancel { [weak self] in
             guard let self else { return }
             self.lock()
             pthread_cond_broadcast(self.cond)
@@ -484,7 +506,8 @@ public final class ChanValue: @unchecked Sendable {
 
     public func send(_ value: Value, future: FutureValue?, timeoutMs: Int32, blocking: Bool) -> SendStatus {
         let deadline: Int64? = timeoutMs < 0 ? nil : Self.nowMillis() + Int64(timeoutMs)
-        if blocking { registerCancel(future) }
+        let cancelId = blocking ? registerCancel(future) : 0
+        defer { future?.removeCancelHandler(cancelId) }
         lock()
         while true {
             if future?.isCancelled == true {
@@ -521,7 +544,8 @@ public final class ChanValue: @unchecked Sendable {
 
     public func recv(future: FutureValue?, timeoutMs: Int32, blocking: Bool) -> RecvStatus {
         let deadline: Int64? = timeoutMs < 0 ? nil : Self.nowMillis() + Int64(timeoutMs)
-        if blocking { registerCancel(future) }
+        let cancelId = blocking ? registerCancel(future) : 0
+        defer { future?.removeCancelHandler(cancelId) }
         lock()
         while true {
             if future?.isCancelled == true {
@@ -615,8 +639,9 @@ public final class ChanValue: @unchecked Sendable {
             ids.append(channel.addObserverLocked(observer))
             channel.unlock()
         }
-        future?.onCancel(observer)
+        let cancelId = future?.onCancel(observer) ?? 0
         defer {
+            future?.removeCancelHandler(cancelId)
             for (index, channel) in channels.enumerated() {
                 channel.lock()
                 channel.removeObserverLocked(ids[index])

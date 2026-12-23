@@ -101,4 +101,8 @@ public enum TypeError: Error, Equatable {
     /// 通道元素类型含引用类型（object，含嵌套于字段 / 容器 / 元组 / 泛型实参）：
     /// inert 通道句柄不得成为跨任务共享可变引用的旁路，与 E4-013 同规拒收。
     case chanElementNotShareable(type: String, element: String, location: SourceLocation)
+    /// `await` / `wait` 与所在函数体不匹配：码沿用规范 §8.2 的 E6-009，检查期即拒。
+    case joinContextMismatch(location: SourceLocation)
+    /// `await` 不在函数体那一层的四类语句根上：码沿用规范 §8.2 的 E6-010，检查期即拒。
+    case joinPositionInvalid(location: SourceLocation)
 }

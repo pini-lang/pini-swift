@@ -2531,28 +2531,6 @@ public enum IRLowerer {
 
     // MARK: - 语句
 
-    /// 一条语句根位置上被允许的可让出 `await` 的位置（`nil` = 没有这样的位置）。四类与运行时的让出计划同源
-    /// （`IRExecutor.IRYieldPlan`）：裸表达式语句 · `var` 初值 · `match` 判别式 · try-else 的 operand。`try`
-    /// 透明，剥掉包装再判；赋值与解构不放行。本函数只判句法形态，体深度由调用方合取判。
-    private static func allowedAwaitLocation(in statement: Statement) -> SourceLocation? {
-        var root: Expression?
-        switch statement {
-        case .expressionStmt(let expr, _):
-            root = expr
-        case .varDecl(_, _, let initializer, _, _):
-            root = initializer
-        case .matchStatement(let value, _, _):
-            root = value
-        default:
-            root = nil
-        }
-        while case .tryExpression(let operand, _, _, _)? = root {
-            root = operand
-        }
-        if case .join(_, let location, .awaits)? = root { return location }
-        return nil
-    }
-
     /// 降载一条源语句，返回它对应的 IR 语句。多数分支恰好产出一条；
     /// try-else 变量初始化会产出分配语句加 try 语句。
     private static func lowerStatement(
@@ -2563,7 +2541,7 @@ public enum IRLowerer {
         // 语句层而非表达式层 —— 「语句根」本就是语句的性质。且须落在体那一层：嵌在 `if` / `match` case / 循环体
         // 里的语句根不是可让出位置，续跑跳转只跳得回体那一层的块，那些值不支配续跑块。嵌套语句各自设置与恢复。
         let previousAllowedAwaitAt = context.allowedAwaitAt
-        context.allowedAwaitAt = context.bodyDepth == 1 ? allowedAwaitLocation(in: statement) : nil
+        context.allowedAwaitAt = context.bodyDepth == 1 ? statement.allowedAwaitJoinLocation : nil
         defer { context.allowedAwaitAt = previousAllowedAwaitAt }
 
         switch statement {

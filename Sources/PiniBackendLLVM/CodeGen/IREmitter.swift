@@ -3834,7 +3834,8 @@ public final class IREmitter {
     }
 
     /// `Chan<T>()` / `Chan<T>(capacity:)`：`pini_chan_create` 收元素宽度、标签与容量，
-    /// 聚合一族随后登记成员钩子（与数组同规，首次写入前登记）。
+    /// 聚合一族随后登记成员钩子（与数组同规，首次写入前登记）。显式容量须大于零，
+    /// 零与负数在运行时陷阱；无参构造才表示无界。
     private func emitChanNew(element: IRType, capacityArg: IRExpr?) -> IRValue {
         markChanRuntime("pini_chan_create")
         let (_, width, tag) = arrayElementABI(element, allowAggregate: true)
@@ -3844,6 +3845,7 @@ public final class IREmitter {
             guard cap.llvmType == "i32" else {
                 fatalError("IREmitter: Chan capacity is not I32 (IRLowerer guarantees)")
             }
+            emitPositiveCapacityGuard(cap.ssaName)
             capacity = cap.ssaName
         } else {
             capacity = "0"
@@ -3853,6 +3855,21 @@ public final class IREmitter {
             " \(handle) = call ptr @pini_chan_create(i32 \(width), i32 \(tag), i32 \(capacity))\n"
         emitChanElementHooks(handle, element: element)
         return IRValue(llvmType: "ptr", ssaName: handle)
+    }
+
+    /// 显式容量守卫：非正值走陷阱，不能落进运行时 `0 = 无界` 的口径。
+    private func emitPositiveCapacityGuard(_ capacity: String) {
+        let valid = builder.freshTemp()
+        let id = builder.freshLabel()
+        let failLabel = "chan.capacity.fail.\(id)"
+        let okLabel = "chan.capacity.ok.\(id)"
+        bodyIR += " \(valid) = icmp sgt i32 \(capacity), 0\n"
+        bodyIR += builder.fmtCondBr(cond: valid, thenLabelName: okLabel, elseLabelName: failLabel) + "\n"
+        bodyIR += "\(failLabel):\n"
+        let message = emitStringConstant("Pini runtime error: channel capacity must be positive")
+        bodyIR += " call void @pini_panic(ptr \(message.ssaName))\n"
+        bodyIR += " unreachable\n"
+        bodyIR += "\(okLabel):\n"
     }
 
     /// 聚合元素的通道要在首次写入前登记成员钩子：深拷与销毁时逐成员保留与归还，与数组同规。

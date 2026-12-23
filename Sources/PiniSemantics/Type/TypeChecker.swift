@@ -71,6 +71,12 @@ public final class TypeChecker {
     /// 不安全上下文深度：`|unsafe` 函数体或 `unsafe (...)` 消耗点内大于 0。
     /// `&` 取地址与指针解引用只在深度大于 0 时放行。
     private var unsafeContextDepth: Int = 0
+    /// 当前检查的函数体是否异步：`await` / `wait` 的上下文判据按它分，闭包体不继承外层。
+    private var currentBodyIsAsync = false
+    /// 当前语句所在块的体深度：函数体那一层是一，控制流子块逐层加一。
+    private var currentBodyDepth = 0
+    /// 当前语句根位置上被允许的 `await` 位置：只有体那一层的四类语句根给值。
+    private var currentAllowedAwaitAt: SourceLocation? = nil
     // foreign 函数名集合，调用位据此判定是否要过不安全门禁。
     // foreignDecl 进通用函数表时没有 foreign 标记，故在这里并行登记。
     private var foreignSymbolNames: Set<String> = []
@@ -2625,12 +2631,28 @@ public final class TypeChecker {
     /// 与语义分析器、IR 校验器、LLVM 后端一致，三者都是每块开一层作用域。
     private func checkInBlockScope(_ statements: [Statement]) throws {
         typeEnv.pushScope()
-        defer { typeEnv.popScope() }
+        currentBodyDepth += 1
+        defer {
+            currentBodyDepth -= 1
+            typeEnv.popScope()
+        }
         for stmt in statements { try checkStatement(stmt) }
     }
 
     private func checkFuncBody(_ funcDecl: FuncDecl, fields: [(name: String, type: TypeAnnotation)] = [], typeName: String? = nil) throws {
         guard let body = funcDecl.body else { return }
+        // 函数体自成异步上下文与体深度一；闭包体经 checkFuncBody 重入，按最近体原则各判各的。
+        let savedIsAsync = currentBodyIsAsync
+        let savedBodyDepth = currentBodyDepth
+        let savedAllowedAwaitAt = currentAllowedAwaitAt
+        currentBodyIsAsync = funcDecl.isAsync
+        currentBodyDepth = 1
+        currentAllowedAwaitAt = nil
+        defer {
+            currentBodyIsAsync = savedIsAsync
+            currentBodyDepth = savedBodyDepth
+            currentAllowedAwaitAt = savedAllowedAwaitAt
+        }
         // `|unsafe` 函数体自动处于不安全上下文。
         // foreign 块内声明的函数在声明期已注入 `unsafe` 修饰符（该路径没有 body，不进入这里）。
         let bodyUnsafe = funcDecl.modifiers.contains("unsafe")
@@ -3064,6 +3086,10 @@ public final class TypeChecker {
     }
 
     private func checkStatement(_ stmt: Statement) throws {
+        // 可让出位置只认体那一层的语句根：嵌套块里的语句根不算，续跑跳不回嵌套块。
+        let previousAllowedAwaitAt = currentAllowedAwaitAt
+        currentAllowedAwaitAt = currentBodyDepth == 1 ? stmt.allowedAwaitJoinLocation : nil
+        defer { currentAllowedAwaitAt = previousAllowedAwaitAt }
         switch stmt {
         case .varDecl(let name, let annot, let initializer, let isMutable, let location):
             // 局部声明与签名位同一道 `*T` 判据：同一份标注换个位置不该换结论。
@@ -3226,6 +3252,8 @@ public final class TypeChecker {
         case .unrollStatement(_, let table, let body, _):
             // 残模专用分支：正常路径上展开器已在类型检查前消掉本节点。
             try checkExpression(table)
+            currentBodyDepth += 1
+            defer { currentBodyDepth -= 1 }
             for s in body.statements { try checkStatement(s) }
 
         case .matchStatement(let value, let cases, _):
@@ -3233,6 +3261,8 @@ public final class TypeChecker {
             let subjectType = inference.infer(expression: value)
             for c in cases {
                 try withMatchCaseBindings(c, subjectType: subjectType) {
+                    currentBodyDepth += 1
+                    defer { currentBodyDepth -= 1 }
                     for s in c.block.statements { try checkStatement(s) }
                 }
             }
@@ -3840,7 +3870,20 @@ public final class TypeChecker {
                     ))
             }
 
-        case .join(let inner, let location, _):
+        case .join(let inner, let location, let form):
+            // 上下文与位置判据在检查期落地，check 与 run/emit 同报规范 §8.2 的 E6-009 / E6-010。
+            switch form {
+            case .awaits:
+                if !currentBodyIsAsync {
+                    try report(TypeError.joinContextMismatch(location: location))
+                } else if currentAllowedAwaitAt != location {
+                    try report(TypeError.joinPositionInvalid(location: location))
+                }
+            case .waits:
+                if currentBodyIsAsync {
+                    try report(TypeError.joinContextMismatch(location: location))
+                }
+            }
             try checkExpression(inner)
             // `await` / `wait` 的操作数必须是 Future<_,_>；`Chan` 不是可等待对象，
             // 接收只走方法调用（`recv` / `recvWithin` / `tryRecv` / `select`）。
