@@ -1366,18 +1366,7 @@ public class Parser {
     /// 裸声明函数（parseBareFuncDecl）与匿名函数（parseFuncLiteral）共用。
     private func parseFunctionSignature(loc: SourceLocation, position: UsingParamPosition) throws -> (params: [Parameter], returnTypes: [TypeAnnotation], returnLabels: [String?], isAsync: Bool, returnAnnotated: Bool) {
         // 参数元组
-        _ = try expect(.leftParen(loc))
-        var params: [Parameter] = []
-        while !check(.rightParen(loc)) {
-            let param = try parseParameter(position: position)
-            params.append(param)
-            if case .comma(_) = currentToken {
-                advance()
-            } else {
-                break
-            }
-        }
-        _ = try expect(.rightParen(loc))
+        let params = try parseParameterTuple(loc: loc, position: position)
 
         // 返回类型：`-> (返回,)` / `=> (返回,)`；空返回函数可省略整段，等价于 `-> ()`。
         let returnAnnotated = isReturnArrowStart()
@@ -1511,22 +1500,10 @@ public class Parser {
             genericParams = try parseGenericParams()
         }
 
-        // 参数元组
-        _ = try expect(.leftParen(loc))
-        var params: [Parameter] = []
-        while !check(.rightParen(loc)) {
-            //  注意  调用者只有 `parseTraitDecl` ⇒ 服务的是 trait 抽象签名的「花括号形态」
-            // `{名}(...)`，与函数名里的「类型体内」无关（名字易误导）。
-            // trait 抽象签名无体 ⇒ 取用点无处插入 ⇒ 拒。
-            let param = try parseParameter(position: .traitSignature)
-            params.append(param)
-            if case .comma(_) = currentToken {
-                advance()
-            } else {
-                break
-            }
-        }
-        _ = try expect(.rightParen(loc))
+        //  注意  调用者只有 `parseTraitDecl` ⇒ 服务的是 trait 抽象签名的「花括号形态」
+        // `{名}(...)`，与函数名里的「类型体内」无关（名字易误导）。
+        // trait 抽象签名无体 ⇒ 取用点无处插入 ⇒ 拒。
+        let params = try parseParameterTuple(loc: loc, position: .traitSignature)
 
         // 返回类型：`-> (返回,)` / `=> (返回,)`；空返回函数可省略整段，等价于 `-> ()`。
         let returnAnnotated = isReturnArrowStart()
@@ -1735,18 +1712,7 @@ public class Parser {
         }
 
         // 参数元组
-        _ = try expect(.leftParen(loc))
-        var params: [Parameter] = []
-        while !check(.rightParen(loc)) {
-            let param = try parseParameter(position: paramPosition)
-            params.append(param)
-            if case .comma(_) = currentToken {
-                advance()
-            } else {
-                break
-            }
-        }
-        _ = try expect(.rightParen(loc))
+        let params = try parseParameterTuple(loc: loc, position: paramPosition)
 
         // 返回类型：`-> (返回,)` / `=> (返回,)`；空返回函数可省略整段，等价于 `-> ()`。
         let returnAnnotated = isReturnArrowStart()
@@ -1937,18 +1903,7 @@ public class Parser {
         _ = try expect(.rightBrace(loc))
 
         // 参数元组
-        _ = try expect(.leftParen(loc))
-        var params: [Parameter] = []
-        while !check(.rightParen(loc)) {
-            let param = try parseParameter(position: .traitSignature)
-            params.append(param)
-            if case .comma(_) = currentToken {
-                advance()
-            } else {
-                break
-            }
-        }
-        _ = try expect(.rightParen(loc))
+        let params = try parseParameterTuple(loc: loc, position: .traitSignature)
 
         // 返回类型：`-> (返回,)` / `=> (返回,)`；空返回函数可省略整段，等价于 `-> ()`。
         let returnAnnotated = isReturnArrowStart()
@@ -3842,6 +3797,32 @@ public class Parser {
                 return "trait 抽象签名没有函数体，取用点无处插入"
             }
         }
+    }
+
+    /// 参数元组：括号内逐项解析，并校验 `using` 形参必须排在所有位置参数与具名参数之后。
+    /// `using` 形参由调用点按省略式补默认实例，排在中间会让省略式与位置映射失去前缀语义。
+    private func parseParameterTuple(loc: SourceLocation, position: UsingParamPosition) throws -> [Parameter] {
+        _ = try expect(.leftParen(loc))
+        var params: [Parameter] = []
+        var firstUsingLocation: SourceLocation? = nil
+        while !check(.rightParen(loc)) {
+            let paramLocation = currentLocation
+            let param = try parseParameter(position: position)
+            if param.isUsing {
+                if firstUsingLocation == nil { firstUsingLocation = paramLocation }
+            } else if let usingAt = firstUsingLocation {
+                throw ParserError.usingParameterNotAllowed(
+                    reason: "`using` 形参必须排在位置参数与具名参数之后", location: usingAt)
+            }
+            params.append(param)
+            if case .comma(_) = currentToken {
+                advance()
+            } else {
+                break
+            }
+        }
+        _ = try expect(.rightParen(loc))
+        return params
     }
 
     private func parseParameter(position: UsingParamPosition) throws -> Parameter {
