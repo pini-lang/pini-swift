@@ -1,0 +1,9 @@
+[package]
+name = "text"
+
+[require]
+core = "*"
+
+[lib]
+name = "text"
+entry = "src/api.pini"

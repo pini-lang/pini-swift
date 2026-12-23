@@ -1,0 +1,6 @@
+; 多文件包 text 的入口文件：与 helper.pini 同属一个包命名空间，跨文件直接调用加标。
+[api|import]
+_core = "../../core"
+
+前缀|func(x: I32,) -> (I32,):
+    return 加标(x = 加倍(x = x))

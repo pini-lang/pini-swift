@@ -1,0 +1,9 @@
+[package]
+name = "app"
+
+[require]
+text = "*"
+
+[[bin]]
+name = "app"
+entry = "src/main.pini"

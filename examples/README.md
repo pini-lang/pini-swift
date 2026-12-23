@@ -4,7 +4,7 @@
 > 且**必须真实可运行、真实触发它所声明的特性**（不得只 `print("X 运行成功")`）。
 >
 > 自动化护栏（`tools/examples-gate.py`，CI 与本地同一条命令）：
-> - **合规门**：全部示例零错误通过 `check`（解析+语义+类型）；四个包按包级 `check`，带 `build.pini` 的先跑 `build`。
+> - **合规门**：全部示例零错误通过 `check`（解析+语义+类型）；带 `pini.toml` 的包与工作区目录按目录 `check`，带 `build.pini` 的先跑 `build`。
 > - **运行门**：全部顶层示例经 `run` 与 `run-llvm` 跑通，退出码为 0、不超时。
 > - **黄金输出门**：`run` 的 stdout 与 `examples/golden/<示例>.out` 逐字节相同；
 >   无法逐字节比对的示例登记在 `examples/golden/EXEMPT.tsv`，其余示例缺期望文件即红。
@@ -104,6 +104,8 @@
 | `ffi_generated/`（目录） | 构建期翻译：`build.pini` 把 C 头文件翻成 `[cstr|foreign]` 块，生成物只落 `.build`，源码树不出现声明 | 先 `pini build`，再 `run`：`长度 = 9` / `数值 = 2048` / `宏值 = 3` | Provisional |
 | `multifile/`（目录） | 多文件模块（跨文件共享命名空间） | `5 / 25 / 0` | Provisional |
 | `package-demo/`（目录） | 可见性 / 模块化（4 级约定制） | 见目录 | Provisional |
+| `workspace-single/`（目录） | 工作区：成员全为单文件包（各包一个 `src` 源文件 + 显式 target，依赖链 core → text → app） | `pini check`；`pini run examples/workspace-single/app`：`40` | Provisional |
+| `workspace-mixed/`（目录） | 工作区：单文件包与多文件包混合（`text` 的 `src/` 下两个文件共享命名空间） | `pini check`；`pini run examples/workspace-mixed/app`：`120` | Provisional |
 | `own-method.pini` | `|own` 本型方法：类型名作接收者，覆盖结构体 / 对象体 / 给定体 / 枚举体 | `7 / 2 / 9 / 3` | Provisional |
 
 ## 进阶语法参考（非独立示例文件）
@@ -112,10 +114,10 @@
 
 ### 跨模块 `import` / `export`
 - 同模块（含 `pini.toml` 的目录）内符号按「文件 / 目录 `_` 前缀」4 级可见性共享，**无需 import**（见 `package-demo/`）。
-- 跨模块边界语法（草案，见 spec）：
-  - `[名称|import]` —— 绑定包路径到用例标识符（全导入）。
+- 跨模块边界语法（见 spec）：
+  - `[名称|import]` —— 文件级导入块，块头名 = 当前文件名；`_别名 = "包路径"` 注入导入，`别名 = "包路径"` 限定访问。
   - `[类型名称|export]` —— 显式覆盖默认导出：`_StructB = StructB` 提升私有为公开，`_C = StructC` 降为不导出。
-- **状态**：跨包依赖解析属 P6+ 范畴（见各 `pini.toml` 的 `# 依赖解析属 P6+ 范畴` 注释），当前 CLI 以目录为入口运行多文件模块；真正的跨包加载尚未实现，故未提供可运行示例。
+- **状态**：工作区内成员包的 `[require]` + `[名称|import]` 已可用，见 `workspace-single/`（全单文件包）与 `workspace-mixed/`（单文件包与多文件包混合）；外部依赖的版本求解（MVS / `deps/`）仍未落地。
 
 ### FFI 声明的三个来源
 

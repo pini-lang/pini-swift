@@ -1,0 +1,7 @@
+# 单文件库包：清单显式声明 [lib]，entry 指向唯一的源文件。
+[package]
+name = "core"
+
+[lib]
+name = "core"
+entry = "src/api.pini"

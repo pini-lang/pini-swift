@@ -1,0 +1,5 @@
+# 工作区：单文件包（core、app）与多文件包（text）混合，依赖图 core → text → app。
+# 检查：pini check examples/workspace-mixed
+# 运行：pini run examples/workspace-mixed/app（预期 120）
+[workspace]
+members = ["core", "text", "app"]
