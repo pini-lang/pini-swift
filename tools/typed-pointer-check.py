@@ -4,12 +4,14 @@
 
 带类型的指针拼写（`i8*` / `%pini_array*` / `%struct.X*` …）在 LLVM 里已废，clang 仍静默接受，
 故漏写一处不会有任何读数变红——本判据就是那处会红的地方。字符串字面量先剔除再找，否则常量里
-的星号会误报。退出码 0 通过，1 有泄漏，2 环境不满足。
+的星号会误报。工作区根不按单包发射：复制到临时目录 `pini build`，再扫各包生成的 `.ll`。
+退出码 0 通过，1 有泄漏，2 环境不满足。
 """
 
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,6 +52,18 @@ def entries():
     return found
 
 
+def is_workspace(directory):
+    """目录的清单含 [workspace] 表头时答真：工作区根要整树构建，不能按单包发射。"""
+    manifest = os.path.join(directory, "pini.toml")
+    if not os.path.isfile(manifest):
+        return False
+    try:
+        with open(manifest, encoding="utf-8") as handle:
+            return any(line.strip() == "[workspace]" for line in handle)
+    except OSError:
+        return False
+
+
 def self_test():
     """阳性对照：带类型的指针必报，`ptr` 与串常量里的星号必不报。"""
     cases = [
@@ -86,6 +100,29 @@ def main():
     leaked, failed = [], []
     with tempfile.TemporaryDirectory(prefix="pini-typed-pointer-") as scratch:
         for name, source in entries():
+            if is_workspace(os.path.dirname(source)):
+                workspace = os.path.join(scratch, name.replace("/", "_"))
+                shutil.copytree(os.path.dirname(source), workspace,
+                                ignore=shutil.ignore_patterns(".build"))
+                done = subprocess.run(
+                    [binary, "build", workspace],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT)
+                if done.returncode != 0:
+                    detail = (done.stderr or done.stdout).strip().splitlines()
+                    failed.append((name, detail[0] if detail else "构建失败"))
+                    continue
+                for dirpath, dirnames, filenames in os.walk(os.path.join(workspace, ".build")):
+                    dirnames.sort()
+                    for filename in sorted(filenames):
+                        if not filename.endswith(".ll"):
+                            continue
+                        full = os.path.join(dirpath, filename)
+                        rel = os.path.relpath(full, workspace)
+                        with open(full, encoding="utf-8") as handle:
+                            text = handle.read()
+                        for number, line in hits(text)[:3]:
+                            leaked.append((f"{name}/{rel}", number, line))
+                continue
             out = os.path.join(scratch, name.replace("/", "_") + ".ll")
             done = subprocess.run(
                 [binary, "emit", source, "-o", out],

@@ -1,0 +1,6 @@
+; 单文件包 text：经注入导入取用 core 的公开函数，自身只声明一个文件。
+[api|import]
+_core = "../../core"
+
+四倍|func(x: I32,) -> (I32,):
+    return 加倍(x = 加倍(x = x))

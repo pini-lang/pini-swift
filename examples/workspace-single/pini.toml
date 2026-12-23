@@ -1,0 +1,5 @@
+# 工作区：三个成员全是单文件包，各包只有一个 src 源文件与一个显式 target。
+# 检查：pini check examples/workspace-single
+# 运行：pini run examples/workspace-single/app（预期 40）
+[workspace]
+members = ["core", "text", "app"]

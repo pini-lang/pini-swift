@@ -1,0 +1,9 @@
+; 演示：工作区三个成员全为单文件包，依赖按 require 拓扑装配，入口经注入导入调用。
+; 运行：pini run examples/workspace-single/app
+; 预期：40
+[main|import]
+_text = "../../text"
+
+main|func() -> ():
+    print(四倍(x = 10))
+    return

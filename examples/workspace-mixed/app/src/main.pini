@@ -1,0 +1,9 @@
+; 演示：工作区混合单文件包（core、app）与多文件包（text，src 下两个文件共享命名空间）。
+; 运行：pini run examples/workspace-mixed/app
+; 预期：120
+[main|import]
+_text = "../../text"
+
+main|func() -> ():
+    print(前缀(x = 10))
+    return
