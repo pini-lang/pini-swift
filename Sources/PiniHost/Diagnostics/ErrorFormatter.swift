@@ -121,6 +121,7 @@ public enum ErrorFormatter {
         // 而不是通用兜底标签。
         case is IRLowerer.IRLoweringError: key = "irgen"; fallback = "IR 生成错误"
         case is IRValidator.Failure: key = "validator"; fallback = "IR 结构错误"
+        case is LoaderError: key = "loader"; fallback = "清单错误"
         case let e as PiniError:
             switch e {
             case .lexer: key = "lexer"; fallback = "词法错误"
@@ -145,6 +146,8 @@ public enum ErrorFormatter {
 
     /// 错误消息：TOML 语言资源优先（code → 模板 + 参数填充），资源未覆盖时硬编码兜底。
     public static func message(of error: Error, language: DiagnosticLanguage? = nil) -> String {
+        // 清单错误自带路径/原因文本，不走解析码模板（模板占位无对应载荷）。
+        if let loader = error as? LoaderError { return hardcodedMessage(of: loader) }
         if let d = error as? any DiagnosticProviding {
             let args = diagnosticArgs(of: error)
             return DiagnosticResources.shared.message(
@@ -240,6 +243,8 @@ public enum ErrorFormatter {
             }
         case let e as IRValidator.Failure:
             return e.report
+        case let e as LoaderError:
+            return e.errorDescription ?? "清单错误"
         case let e as PiniError:
             switch e {
             case .lexer(let d, _): return d
