@@ -227,6 +227,11 @@ public final class TypeChecker {
             name: Self.stableCodeTraitName,
             trait: TraitDecl(
                 name: Self.stableCodeTraitName, genericParams: [], signatures: [], location: loc))
+        // Raw：标记特征，无成员；遵循仍须显式 [[类型|impl Raw]]，结构校验在 verifyTraitConformance。
+        typeEnv.defineTrait(
+            name: Self.rawTraitName,
+            trait: TraitDecl(
+                name: Self.rawTraitName, genericParams: [], signatures: [], location: loc))
 
         // joinAll：[Future<T, E>] → Future<[T], Error>，`await` / `wait` 接 `joinAll([...])` 得 Result<[T], ErrorValue>。
         // 形参锚定 `Array<Future<_, _>>`：元素类型由数组字面量按元素推断给出，`_` 只定住
@@ -454,6 +459,9 @@ public final class TypeChecker {
     public static let errorTraitName = "Error"
     /// 稳定码特征的名字。标记式：只有它出现在 enum 的 `实现:` 里，用例码才走名字散列。
     public static let stableCodeTraitName = "稳定码"
+
+    /// 内置标记特征 `Raw`：C 兼容类型的结构判据，对齐 Rust `Copy`（显式 impl + 编译器字段校验）。
+    public static let rawTraitName = "Raw"
 
     /// export 块里 `|c` 条目的静态判据：引用的名字在册、形态可发布、C 名转写后不撞。
     /// 类型能否跨边界在这一层定死；降载层只按同一张表求拼写，不再改判。
@@ -1168,12 +1176,55 @@ public final class TypeChecker {
         }
     }
 
+    /// `Raw` 结构判据的上下文：字段表、枚举表、引用集合与已有 Raw 遵循均读类型检查器当前状态。
+    private func rawConformance() -> RawConformance {
+        RawConformance(context: RawConformance.Context(
+            isReferenceType: { [weak self] name in
+                self?.referenceTypeNames.contains(name) ?? false
+            },
+            namedFields: { [weak self] name in
+                guard let self else { return nil }
+                if let fields = self.typeEnv.lookupNamedFields(typeName: name) { return fields }
+                return self.typeFieldsByName[name]?.map { (name: $0.name, type: $0.type) }
+            },
+            isEnum: { [weak self] name in
+                self?.typeEnv.isEnum(name: name) ?? false
+            },
+            conformsTo: { [weak self] typeName, trait in
+                self?.typeEnv.conformsTo(typeName: typeName, traitName: trait) ?? false
+            },
+            pointerTargetAllowed: { element in
+                switch element {
+                case .pointer: return true
+                case .simple(let name, _): return CPointerTarget.scalarNames.contains(name)
+                default: return false
+                }
+            }
+        ))
+    }
+
+    /// Raw 失败项的文案片段；`path` 为空时是类型自身不成立，否则指到首个不满足的字段 / 成员。
+    private func rawFailureDetail(_ failure: RawConformance.Failure) -> String {
+        if failure.path.isEmpty {
+            return "成员类型 \(failure.typeName) 不是 Raw 类型"
+        }
+        return "字段 / 成员 \(failure.path) 的类型 \(failure.typeName) 不是 Raw 类型"
+    }
+
     /// 类型层 trait 约束求解：声明 `traits: [T]` 的类型必须满足 T 的全部抽象方法
     /// （body 为空的签名）。已提供的方法需签名匹配（参数个数/类型、返回类型，Self 替换为具体类型）。
     private func verifyTraitConformance(typeName: String, traits: [String], location: SourceLocation) throws {
         for traitName in traits {
             guard let trait = typeEnv.lookupTrait(name: traitName) else {
                 try report(TypeError.undefined(name: traitName, location: location))
+                continue
+            }
+            if traitName == Self.rawTraitName {
+                let actual = TypeAnnotation.simple(name: typeName, location: location)
+                if let failure = rawConformance().failure(for: actual) {
+                    try report(TypeError.rawConformanceViolation(
+                        typeName: typeName, detail: rawFailureDetail(failure), location: location))
+                }
                 continue
             }
             var traitBindings: [String: TypeAnnotation] = [:]
@@ -1350,6 +1401,13 @@ public final class TypeChecker {
                             expected: "Collection<\(expectedElem.describe())> 的元素类型",
                             got: "\(actual.describe())（元素 \(actualElem.describe())）",
                             location: location))
+                }
+            } else if parts.traitName == Self.rawTraitName {
+                if rawConformance().failure(for: actual) != nil {
+                    try report(
+                        TypeError.mismatch(
+                            expected: "遵循 Raw 的类型（Raw 标量闭包）",
+                            got: actual.describe(), location: location))
                 }
             } else if let base = baseTypeName(of: actual),
                 !typeEnv.conformsTo(typeName: base, traitName: parts.traitName)

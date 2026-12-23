@@ -230,6 +230,12 @@ public final class TypeEnvironment {
         return fields.sorted { $0.key < $1.key }.map { $0.value }
     }
 
+    /// 取某类型的字段名与类型（按字段名排序）。`Raw` 的结构判据按字段名报首个不满足项。
+    public func lookupNamedFields(typeName: String) -> [(name: String, type: TypeAnnotation)]? {
+        guard let fields = typeFields[typeName] else { return nil }
+        return fields.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+    }
+
     public func defineMethod(
         typeName: String,
         methodName: String,

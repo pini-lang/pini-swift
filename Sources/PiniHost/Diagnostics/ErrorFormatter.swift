@@ -346,6 +346,8 @@ public enum ErrorFormatter {
         case .genericArgumentCountMismatch(let typeName, let expected, let got, _): return "泛型 '\(typeName)' 类型实参数量不匹配：期望 \(expected)，实际 \(got)"
         case .traitRequirementNotSatisfied(let typeName, let traitName, let methodName, _): return "类型 '\(typeName)' 声明实现 trait '\(traitName)' 但未提供抽象方法 '\(methodName)'"
         case .traitMethodSignatureMismatch(let typeName, let traitName, let methodName, let detail, _): return "类型 '\(typeName)' 实现 trait '\(traitName)' 的方法 '\(methodName)' 签名不符：\(detail)"
+        case .rawConformanceViolation(let typeName, let detail, _):
+            return "类型 '\(typeName)' 声明实现 Raw，但\(detail)"
         case .unknownMember(let typeName, let memberName, _): return "类型 '\(typeName)' 没有成员 '\(memberName)'"
         case .reassignmentToImmutable(let variableName, _): return "不能对 'let' 不可变变量 '\(variableName)' 重新赋值"
         case .inaccessibleSymbol(let name, let definedIn, let level, _): return "符号 '\(name)'（\(level.label)）定义于 '\(definedIn)'，从当前文件不可见"
