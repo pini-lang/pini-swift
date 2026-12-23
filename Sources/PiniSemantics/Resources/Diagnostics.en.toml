@@ -407,3 +407,7 @@ suggestion = "bind it to a local var first, or return a new value"
 [E4-054]
 message = "channel element type '{element}' contains reference type '{type}': a channel crosses task boundaries, so its element must not carry an `object` (including nested fields, containers, tuples and generic arguments)"
 suggestion = "use a value type without `object` (scalars, String, collections, structs holding only handles) as the element"
+
+[E4-055]
+message = "type '{typeName}' declares Raw, but {detail}"
+suggestion = "Raw only accepts scalars, pointers and pure-value structs whose fields are all Raw; fix that field/member or remove [[{typeName}|impl Raw]]"
