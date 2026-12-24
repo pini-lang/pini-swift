@@ -627,6 +627,7 @@ C 后端路线的真实成本也不是「再加一个 emitter」：C 里没有 A
 | 变参 | 已落地 | `\|varargs` 标志放开函数条目的标志限制；arity 判据改为「不少于」；尾实参按 C 默认实参提升；调用点写全函数类型 | `VariadicTests` 十三条；C 夹具 `va_sum` 端到端；`run` 报 E5-019、声明处 E7-006；全量 485 条测试绿 |
 | 句柄 | 已落地 | `StringHandle` 形参与返回；运行时段五个入口 `new` / `bytes` / `len` / `retain` / `release`；头文件写不透明类型；调用点在句柄形参位包一次 `pini_str_handle_new` | `StringHandleTests` 十七条；C 调用方 `pini_str_handle_new` → `calc_len` → `release` 跑通；全量 502 条测试绿 |
 | 生成面 | 已落地 | `pini bind` 跑 clang 取 C 语义（关掉内建预声明，否则头文件里的声明会被并进 clang 自带的 `__size_t` 拼写），映射段按白名单写 `[名\|foreign]` 块；宽度取 `__SIZEOF_*`，typedef 靠 AST 表递归展开；可翻的 C 枚举生成 `[名]` 常量枚举与 `[[名\|impl Raw]]`（用例标底层标量与显式值，隐式续号展开，排在 foreign 块之前），不可翻项逐条进跳过报告 | `CHeaderTranslationTests` 三条，枚举块与普通头文本逐字节钉死，跳过项逐条带理由；产物可被两侧 `check` 收下并同 C 夹具往返 |
+| 常量枚举 | 已落地 | 枚举第三种形态：用例写 `名: 类型 = 常量`，值按底层 Raw 标量表示、无标签箱；`[[名称\|impl Raw]]` 遵循过结构校验，`match` 强制穷尽，`as` 与显式构造双向；C 边界按底层标量跨界 | 四通道 `examples/enum-constants.pini` 与 `examples/raw-constraint.pini` 逐字节一致；C 外部 / 导出往返与 `pini bind` 枚举夹具端到端通过 |
 | 构建面 | 已落地 | `build.pini` 的 `[名\|given]` 块读成翻译步；计划落构建目录且是纯数据，生成物落构建目录、不进源码树；按输入指纹只重翻变化的步；装载面单一入口，缺计划 / 过期脚本 / 缺产物各一条指向 `pini build` 的诊断 | `BuildSurfaceTests` 十一条；两次构建的生成物与计划逐字节相同；构建后源码树无新文件；`examples/ffi_generated` 两通道同结果 |
 | 作用域与库绑定 | 已落地 | 外部符号进包级符号表、可见性固定包级；解释器改为预加载 `libs`，块名退为标签；冲突在声明处裁决 | `ForeignSymbolScopeTests` 七条与 `ForeignLibraryBindingTests` 四条：跨文件正例、合并正例、五条冲突负例；`[ffi].libs` 为空时 libc 符号仍可解析；块名只是标签与缺库、缺符号各一条 |
 

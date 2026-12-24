@@ -119,3 +119,17 @@ pos = "noun"
 contexts = ["编译器实现 · 不是语言特性"]
 status = "stable"
 since = "2026-10-31"
+
+[term.constant_enum]
+en = "constant enum"
+zh = "常量枚举"
+alt_zh = ["常量枚举块"]
+status = "stable"
+since = "2026-12-24"
+
+[term.Raw]
+en = "Raw"
+zh = "Raw"
+alt_zh = ["C 兼容类型标记"]
+status = "stable"
+since = "2026-12-24"
