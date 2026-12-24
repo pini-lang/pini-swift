@@ -1,0 +1,22 @@
+; Raw 约束：标量、纯值 struct、元组与 Optional 满足 <T: Raw>，泛型函数原样往返。
+; 运行：pini run examples/raw-constraint.pini / pini run-llvm examples/raw-constraint.pini
+; 预期：7 / 5 / 3 / some(9)
+(点)
+x: I32 = 0
+y: I32 = 0
+
+[[点|impl Raw]]
+
+原样|func<T: Raw>(_值: T,) -> (T,):
+    return _值
+
+main|func() -> ():
+    print(原样<I32>(7))
+    var p: 点 = 点()
+    p.x = 5
+    print(原样<点>(p).x)
+    let t = 原样<(I32, I32,)>((3, 6,))
+    print(t.0)
+    let o = 原样<Optional<I32>>(Optional.some(9))
+    print(o)
+    return

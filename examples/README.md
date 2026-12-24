@@ -56,6 +56,7 @@
 | `enum.pini` | 枚举 enum（关联值 + `match`） | `12.56636 / 12.0` | Stable |
 | `enum-named.pini` | 枚举载荷只写类型（调用点标签实参与 `match` 具名绑定按位置对位：位置 · 标签 · `_` 占位） | `x / y / 3 / plus` | Stable |
 | `enum-constants.pini` | 常量枚举（Raw 标量常量 / 显式构造 / `as` 取值 / `match` 强制穷尽 / 打印与未知值兜底） | `绿 / 2 / 1 / true / <unknown> / blue / green` | Experimental |
+| `raw-constraint.pini` | Raw 约束：标量、纯值 struct、元组与 Optional 满足 `<T: Raw>` | `7 / 5 / 3 / some(9)` | Experimental |
 | `generic.pini` | 泛型类型 `盒<T>` | `7 / 泛型值` | Stable |
 | `generic-func.pini` | 泛型函数 | `100 / 泛型函数` | Stable |
 | `trait.pini` | 特征 `trait`（默认实现） | `旺财` | Stable |
@@ -126,11 +127,11 @@
 
 | 来源 | 写在哪 | 接得住什么 | 示例 |
 |---|---|---|---|
-| 生成物 | `build.pini` 的 `[名称\|given]` 翻译步，`pini build` 翻成 `[名称\|foreign]` | 标量、指针、`const char*` 形参、变参、回调形参、数值宏 | `ffi_generated/` |
-| 手写块 | 源码里的 `[名称\|foreign]`，块名只是标签 | 生成面跳过但签名装得下的：`unsigned int` 按 I32、枚举按底层宽度、生成器认不出的 typedef | `ffi-handwritten.pini` |
+| 生成物 | `build.pini` 的 `[名称\|given]` 翻译步，`pini build` 翻成 `[名称\|foreign]` | 标量、指针、`const char*` 形参、变参、回调形参、可翻的 C 枚举（生成常量枚举）、数值宏 | `ffi_generated/` |
+| 手写块 | 源码里的 `[名称\|foreign]`，块名只是标签 | 生成面跳过但签名装得下的：`unsigned int` 按 I32、生成器认不出的 typedef | `ffi-handwritten.pini` |
 | 给定块 | `[名称\|given]` 收字段，`[[名称]]` 挂方法 | 不透明句柄与默认实例：`FILE*` 存 `*U8`，方法包 C 调用 | `ffi-handle.pini` |
 
-- 生成面接不住的按值结构体、函数指针返回、位域、函数式宏、枚举常量一律跳过并进报告；生成物只在 `.build/<profile>/packages/<包>/generated/` 里，源码树看不到，评审看的是翻译步声明。
+- 生成面接不住的不可翻枚举（匿名无 typedef 名、底层宽度不在 IR、常量值越界）、按值结构体、函数指针返回、位域、函数式宏一律跳过并进报告；可翻的 C 枚举生成 `[名称]` 常量枚举与 `[[名称|impl Raw]]`，排在 `[块|foreign]` 之前，用例逐个标底层标量与显式值（C 隐式续号展开），C 常量名可直接引用。生成物只在 `.build/<profile>/packages/<包>/generated/` 里，源码树看不到，评审看的是翻译步声明。
 - 库由 `[ffi].libs` 决定（解释器预加载，LLVM 通道拼 `-l`）；块名不参与库解析。
 - 生成模块要先 `pini build` 才可见：`check` / `run` 遇缺计划、脚本改过、产物缺失都报「先跑 `pini build`」。
 
