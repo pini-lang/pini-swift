@@ -1,6 +1,6 @@
 # Pini Raw 标记与常量枚举计划（2026-12-23）
 
-判据一句话：让内置特征 `Raw` 成为 C 兼容类型的唯一结构判据并接到泛型约束与 C 边界，让不带载荷的枚举用例可带 Raw 标量常量、以常量值本身表示，使 C 枚举可由 `pini bind` 生成并经 foreign 声明与 `|c` 导出直接跨界。
+判据一句话：让内置特征 `Raw` 成为 C 兼容类型的唯一结构判据并接到泛型约束与 C 边界，让不带载荷的枚举用例可带 Raw 标量常量、以常量值本身表示，使 C 枚举可由 `pini bind` 生成并经 foreign 声明与 `|c` 导出直接跨界；`常量枚举` 落地后把自举源码里只当常量集用的给定块迁成常量枚举。
 
 本件是本次改造的唯一计划载体，只写现况与未来；读数、过程与教训记入提交记录与 `readings/`，本件不预填。
 
@@ -8,9 +8,9 @@
 
 | 面 | 现况 |
 |---|---|
-| Raw 规范 | `docs/spec/pini-reference.md` §3.13 有 `<Raw>` 与自动实现表、未写无手写入口；带 TODO(聚合值指针)：全仓没有 `Raw` 的注册点；表里标量范围含 I16/U16/U32/F32/CChar，与 IR 七个标量不一致 |
+| Raw 规范与判定 | `docs/spec/pini-reference.md` §3.13 已写 `<Raw>` 与结构判据；`Raw` 已登记为内置特征，`RawConformance` / `raw_type.pini` 按结构逐字段 / 成员判定，`[[类型|impl Raw]]` 校验与 `<T: Raw>` 约束已落地（E4-055）；C 边界三处白名单尚未改读该判定 |
 | 标量判据分布 | `*T` 目标、C 导入面、C 导出面各用一份白名单：`CPointerTarget.scalarWidths` / `scalarNames`、`FFIType.scalar(named:)`、`TypeChecker.cExportRejection` 与回调判据、自举 `foreign_type.pini`；运行时解码与编码宽度另在 `RuntimeOps`，`tools/scalar-set-check.py` 只对其中几处对账 |
-| 泛型约束 | 宿主 `TypeChecker.checkGenericFunctionConstraints` 只对 `Collection` 特判，其余特征按 `typeEnv.conformsTo` 查内建遵循表且 `baseTypeName` 只认裸名与泛型名，不认指针、元组、`Optional`、`Result`；自举 `expr_check.pini` 的 `checkGenericConstraints` 与 `checkGenericConstraintsInterface` 只解 `Collection` 约束。`<T: Raw>` 在两侧都没有可用的结构判定 |
+| 泛型约束 | `<T: Raw>` 已按结构判定求解；`Collection` 特判与其余特征遵循查询原样 |
 | 枚举语法 | 枚举用例只有 `名` 与 `名(类型,)` 两形（`EnumCase` 无值字段；自举 `declVariant` 节点同形），没有用例常量，也没有模块级常量声明可承载 C 的枚举常量 |
 | 枚举表示 | 普通枚举（含有载荷与无载荷）都是带四槽箱头的标签聚合：标签 Slot 为 i32、载荷槽按最宽用例占位；宿主 `IREnumDecl` / `IREnumCase` 与 `Value.enumValue`、自举 `IrDecl` 与 `backend-eval` 的 `tagged` 同形；份额类 `.retained(.enumeration)` |
 | C 边界 | `FFIType` 闭合集只收标量、指针、`String` 形参、`StringHandle`、回调；导出面 `cExportRejection` 对任何简单名枚举一律答「不是 C 兼容标量」，头文件 `CHeaderBackend` 也认不出枚举；`|c` 条目引用枚举签名即拒 |
@@ -108,19 +108,7 @@
 
 ## 三、批次与改动面
 
-### 1. Raw 判定
-
-先落语言面：登记 `Raw`、结构判定、泛型约束，不改 C 边界；后续两批都读这一份判据。
-
-- 宿主：`TypeChecker` 登记内置特征 `Raw`；新增 `RawConformance`（输入类型注解 + 类型环境，按结构逐字段 / 成员递归判）；通用实现块头 `[[类型|impl Raw]]` 的特征遵循处理调 `RawConformance` 校验，成员不全 Raw 报错并指出首个不满足项；内建类型（标量、指针、元组、`Optional`、`Result`）照内建判据成立；`checkGenericFunctionConstraints` 的 `Raw` 分支按声明 + 结构判；`BuiltinRegistry` 同步名单。
-- 自举：`builtins` / `traits` / `conformance` 登记内置特征 `Raw`，新建 `raw_type.pini`（结构判定）；通用实现块头 `[[类型|impl Raw]]` 的遵循入口调 `raw_type.pini` 校验，不合规报错；`expr_check.pini` 的两个约束求解入口补 `Raw` 分支；`register` 同步名单。
-- 规范：§3.13 去掉「本版没有判定实现」的 TODO 注记，标量行收为七个 IR 标量，写明「遵循只写 `[[类型|impl Raw]]`、按结构校验、内建类型内建遵循、用户名义类型不写不算、编译期展开后按展开形态复验」。
-- 诊断：「`[[类型|impl Raw]]` 但成员不全 Raw」新设一码，归 E4 空位，宿主两份资源与自举发码表同批登记；`tools/diagnostics-parity-check.py` 与 `tests/parity/diagnostics.tsv` 同步。
-- 测试：`Tests/PiniTests/RawConformanceTests.swift` 覆盖七个标量、指针、元组、`Optional`、`Result` 内建通过，以及 String、Char、集合、object、含 object 的 struct、WeakRef/LazyRef、句柄族被拒；显式实现覆盖成员全 Raw 的 struct 写 `[[类型|impl Raw]]` 通过、不写实现块不算 Raw、含 `String` 字段的 struct 写 `[[类型|impl Raw]]` 报错并指首个字段、普通枚举手写报错、常量枚举写 `[[颜色|impl Raw]]` 通过；`<T: Raw>` 调用点正负例；自举 semantics 测试与一致性语料同形。
-
-完成判据：`<T: Raw>` 在宿主与自举对上述类型给同一结论；`[[类型|impl Raw]]` 的通过与拒收两侧同判据同码；纯值 struct / 元组 / `Optional` / `Result` 的约束通过不引发 IR 变化；`*聚合` 仍按现状拒；不涉及 Raw 的程序行为与 IR 逐字节不变。
-
-### 2. 常量枚举
+### 1. 常量枚举
 
 把带常量值的无载荷枚举从语法做到四条执行通道，连同普通枚举的既有行为保持不变。
 
@@ -133,7 +121,7 @@
 
 完成判据：常量枚举示例在宿主 `run`、`run-llvm` 与自举 eval、LLVM 输出逐字节一致；非法写法在两编译器同码拒收；普通枚举的示例与 golden 逐字节不变；IR 契约表、能力普查与全量测试通过。
 
-### 3. 边界归一
+### 2. 边界归一
 
 让 C 面三处白名单读同一份 `Raw 判定`，并把常量枚举接到 foreign 声明、`|c` 导出与 `*T` 目标。
 
@@ -145,7 +133,7 @@
 
 完成判据：常量枚举在两条宿主通道与自举两条通道可作 foreign 声明形参/返回与 `|c` 导出形参/返回/给定块字段，值往返一致、头文件写出的 C 类型为其底层标量；`*常量枚举` 步长与读写正确；`*纯值struct` 等仍拒；三处白名单不再各写标量名；`tools/scalar-set-check.py`、`tools/builtin-inventory-check.py`、`tools/ir-contract-check.py` 通过。
 
-### 4. 生成翻译
+### 3. 生成翻译
 
 - 生成器两侧：宿主 `CHeaderTranslator` 与自举 `bind.pini` / `bind_clang.pini` 读出枚举声明、常量值、底层类型；可翻的生成 `[名称]` 常量枚举与空实现块 `[[名称|impl Raw]]`（用例逐个标底层类型与显式值，隐式续号展开）并映射签名类型；不可翻项与受牵连符号进跳过报告并写理由。
 - 规范与文档：§9.4 生成来源表与跳过清单去掉「枚举常量一律跳过」；`docs/spec/c-interop-design.md` 的导入面与分片表加「常量枚举」行并写清生成物形态（枚举声明在 foreign 块之前、用例名进模块级表面、`X.常量` 与裸常量名均可用）。
@@ -153,11 +141,25 @@
 
 完成判据：带枚举的头文件经 `pini bind` 生成的 Pini 文件通过 `check`，函数签名里的枚举类型映射正确，常量值往返与 C 取值一致，C 常量名在 Pini 侧可直接引用；不可翻项逐条进跳过报告并有理由；普通头文件生成物逐字节不变。
 
-### 5. 门禁收口
+### 4. 门禁收口
 
 - 示例与文档：`examples/raw-constraint.pini`（标量与纯值 struct / 元组 / `Optional` 满足 `<T: Raw>`）、`examples/enum-constants.pini` 与 C 互操作示例登记 `examples/README.md` 并配 golden；`docs/spec/pini-reference.md`、`docs/spec/c-interop-design.md`、`docs/spec/ir-contract.md`、`docs/spec/runtime-abi.md`（按实现核对，无新增符号则明示不改台账）、`docs/spec/pini-glossary.toml` 与实现对齐。
-- 两仓顺序：`Raw 判定`、`常量枚举`、`边界归一`、`生成翻译` 先在 `pini-swift` 按主题合入 `main`，每批改 `Sources/` 后升 `pini-bootstrap` 种子再跑自举对应测试；每批两仓各一笔主题互指对方仓名与主题。
+- 两仓顺序：`常量枚举`、`边界归一`、`生成翻译` 先在 `pini-swift` 按主题合入 `main`，每批改 `Sources/` 后升 `pini-bootstrap` 种子再跑自举对应测试；`给定迁出` 在 `常量枚举` 合入并升种子后在自举仓单独提交；每批两仓各一笔主题互指对方仓名与主题。
 - 门禁：先跑廉价前提（`seed-bin-check`、清夹具 `.build` 与锁目录、产物不旧于源码）；再跑 `swift test`、`tools/examples-gate.py`、`tools/scalar-set-check.py`、`tools/runtime-abi-check.py`、`tools/builtin-inventory-check.py`、`tools/ir-contract-check.py`、`tools/diagnostics-parity-check.py`、`tools/check-doc-links.sh`、`tools/check-comment-lint.py`；自举侧 `bash tools/build.sh`、`bash tools/test.sh .`、`python3 tools/conformance.py`、`bash tools/selfhost.sh`、`python3 tools/parity.py --check --full` 及生成器与种子清单核对。读数与新表差异记入 `readings/`。
+
+### 5. 给定迁出
+
+依赖 `常量枚举` 批落地并升种子：把自举仓源码里只当常量集用的 `|given` 块迁成常量枚举，`given` 特性本身保留给状态、大表与字符串。自举源码 18 块里 13 块是纯标量常量（201 用例；`backend-eval` 7 块、`semantics` 3 块、`backend-kit` 1 块、`driver` 1 块、`backend-llvm` 1 块），占 297 个 `using` 形参中的 283 个；`EvalSharedHolder`、`KeyCache`、`UnicodeTables`、`ReportFormats`、`EmitLiterals` 不迁。宿主仓 `examples/` 的 4 块均非常量集，不动。
+
+- 形态：块内字段搬成 `[名称]` 的常量用例（`字段: 类型 = 值`，值全是字面量，直接搬）；只在要过 C 边界或作 `<T: Raw>` 实参时补空实现块 `[[名称|impl Raw]]`。
+- 少写 `as`：热点流上的变量与形参（如反汇编的 `op`、索引类 `code` / `kind`）优先改常量枚举类型，比较与函数签名随之改枚举，直接比枚举值；仅在跨标量边界处写 `枚举.用例 as 底层标量`。按块选定「改流型」还是「就地 `as`」，不统一铺 `as`。
+- `EvalCodes` 拆两型：`fieldMask`、`opMask` 两个 I64 掩码另立 `[EvalMasks]`（2 用例，I64）；其余 69 个 I32 常量留在 `[EvalCodes]`。
+- `ShapeCodes` 是按值传 `ShapeCodes()`（2 处构造、2 个形参），迁移为删形参并改读 `ShapeCodes.用例`。
+- 用例名可见面：优先收进包内——只本包用的块把声明放 `_internal` 或 `_` 前缀文件（包可见），跨包块（`BackendCodes`、`LayoutSlots`）保持公开；公开面先改，遇到重名按诊断改名。仅本包用的 `TypeIds`、`ErrorCodeBounds`、`DebugCommands` 随迁入包内，不把泛名（`list`、`clear`、`unknown` 等）留在公开模块表面。
+- 读点：先改声明并删 `using` 形参，再改字段读取（`变量.字段` 改 `枚举.用例` 或枚举值，需标量处加 `as`）；测试里 35 处 `类型().用例` 改 `类型.用例`（按流型决定是否 `as`）。
+- 分块顺序（按包小批，每批自举构建、测试与宿主种子对照绿）：`BackendCodes`（跨 6 包，试点验证公开面）→ `semantics` 的 `TypeIds` / `ErrorCodeBounds` / `LayoutSlots` → `backend-eval` 七块（含 `EvalCodes` 拆 `EvalMasks`）→ `driver` 的 `DebugCommands` 与 `backend-llvm` 的 `ShapeCodes`。
+
+完成判据：自举源码 `|given` 块 18→5、`using` 形参 297→14（只剩 `UnicodeTables` 9、`EmitLiterals` 2、`ReportFormats` 1、`EvalSharedHolder` 1、`KeyCache` 1）；两仓构建与测试通过、示例与 golden 逐字节不变、无新增重名诊断；`backend-kit` 公开枚举用例与跨包引用可用。
 
 ## 四、验收判据
 
@@ -169,6 +171,7 @@
 - 常量枚举可作 foreign 声明的形参 / 返回 / 数据符号、`|c` 导出形参 / 返回 / 给定块字段与回调签名；头文件写底层 C 标量；C 调用方往返一致；`*常量枚举` 的步长与 `unsafe load` / `store` 正确。
 - `pini bind` 把枚举头文件翻成可 `check` 的 Pini 文件（`[名称]` 常量枚举与空实现块 `[[名称|impl Raw]]`，用例逐个标注底层类型与显式值），常量值、类型名、函数签名与模块级常量名（C 常量名直接可用）均正确；不可翻项进跳过报告且逐条有理由；普通头文件产物逐字节不变。
 - 全部示例与 golden 在四条通道一致；`docs/spec` 与实现一致；上述门禁全绿；不涉及本特性的程序 IR 与发射不变。
+- 给定迁出后：自举源码 `|given` 块 18→5、`using` 形参 297→14；示例与既有测试输出不变；公开包只保留跨包所需的枚举用例名，包内块不进公开模块表面。
 
 ## 五、风险与非目标
 
@@ -198,4 +201,5 @@
 - 「生成翻译」：保留 `pini bind` 这一批；`pini bind` 把可翻的 C 枚举（含 typedef 命名的匿名枚举与不带显式底层类型的普通 C 枚举，底层类型取 clang 给出的值）一律翻成 Pini 常量枚举：生成物含 `[名称]`、`[[名称|impl Raw]]` 空实现块、用例逐个标底层类型与显式值（隐式续号展开），用例名按可见面进模块级表面，C 常量名可直接引用；不可翻项进跳过报告写理由。
 - 「常量表示」：按 Rust newtype 实践，常量枚举以底层标量值表示（等价 `#[repr(transparent)]` newtype），不保留标签箱；`*T` 步长与给定块字段按底层标量。
 - 「未知值与转换」：底层类型全域都是合法值，未知常量值不校验、按既有未知枚举值兜底，不参与穷尽性；不做隐式转换，显式转换双向可用——枚举 `as 底层类型` 取整数、`颜色(整数)` 构造（不校验）。
+- 「给定迁出」：在 `常量枚举` 落地后作为最后一批执行；自举源码纯标量常量块迁成常量枚举（`EvalCodes` 的两个 I64 掩码拆为 `EvalMasks`），非常量 5 块留给定。迁移尽量少写 `as`：热点流上的变量与形参改枚举类型，只在标量边界写 `as`。用例名优先收进包内（`_internal` / `_` 前缀文件），跨包块保持公开；公开面先改，遇重名按诊断改名。
 - 计划落点：本件为唯一计划载体，写 `pini-swift/docs/plans/`。

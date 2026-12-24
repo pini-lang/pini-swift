@@ -2950,6 +2950,9 @@ public final class IREmitter {
         case .printCall(let argument):
             return emitPrint(argument)
 
+        case .constantEnumText(let enumName, let value):
+            return emitConstantEnumText(enumName: enumName, value: value)
+
         case .closureLiteral(let id, let paramNames, let paramTypes, let returnType, let captures, let body, let type):
             return emitClosureLiteral(
                 id: id, paramNames: paramNames, paramTypes: paramTypes,
@@ -6588,6 +6591,35 @@ public final class IREmitter {
         bodyIR += " call i32 (ptr, ...) @printf(ptr @fmt_newline)\n"
         bodyIR += " call void @pini_print_unlock()\n"
         return IRValue(llvmType: "void", ssaName: "")
+    }
+
+    /// 常量枚举展示文本：按用例常量逐项比较，命中取该用例名的字符串常量，未知值回落 `<unknown>`。
+    private func emitConstantEnumText(enumName: String, value: IRExpr) -> IRValue {
+        guard let decl = moduleEnums.first(where: { $0.name == enumName && $0.isConstant }),
+            let underlying = decl.constantUnderlying,
+            let values = decl.constantValues
+        else {
+            fatalError("IREmitter: constantEnumText references non-constant enum '\(enumName)'")
+        }
+        let raw = emitExpr(value)
+        var result = emitStringConstant("<unknown>")
+        for (index, enumCase) in decl.cases.enumerated() where values.indices.contains(index) {
+            let literal: String
+            switch values[index] {
+            case .integer(let v): literal = String(v)
+            case .unsigned(let v): literal = String(v)
+            case .float(let v): literal = doubleLiteral(v)
+            case .boolean(let v): literal = v ? "true" : "false"
+            }
+            let compared = builder.freshTemp()
+            bodyIR += " \(compared) = icmp eq \(underlying.llvmSpelling) \(raw.ssaName), \(literal)\n"
+            let candidate = emitStringConstant(enumCase.name)
+            let selected = builder.freshTemp()
+            bodyIR +=
+                " \(selected) = select i1 \(compared), ptr \(candidate.ssaName), ptr \(result.ssaName)\n"
+            result = IRValue(llvmType: "i8*", ssaName: selected)
+        }
+        return result
     }
 
     /// 表达式的静态类型；无值节点（`print`、写文件一类）取 `.i32` 垫底。

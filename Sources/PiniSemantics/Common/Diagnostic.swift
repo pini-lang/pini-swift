@@ -288,6 +288,7 @@ extension TypeError: DiagnosticProviding {
         case .traitRequirementNotSatisfied: return "\(DiagnosticDomain.type.rawValue)-007"
         case .traitMethodSignatureMismatch: return "\(DiagnosticDomain.type.rawValue)-008"
         case .rawConformanceViolation: return "\(DiagnosticDomain.type.rawValue)-055"
+        case .invalidConstantEnum: return "\(DiagnosticDomain.type.rawValue)-056"
         case .unknownMember: return "\(DiagnosticDomain.type.rawValue)-009"
         case .reassignmentToImmutable: return "\(DiagnosticDomain.type.rawValue)-010"
         case .inaccessibleSymbol: return "\(DiagnosticDomain.type.rawValue)-011"
@@ -338,6 +339,7 @@ extension TypeError: DiagnosticProviding {
             .traitRequirementNotSatisfied(_, _, _, let loc),
             .traitMethodSignatureMismatch(_, _, _, _, let loc),
             .rawConformanceViolation(_, _, let loc),
+            .invalidConstantEnum(_, _, let loc),
             .unknownMember(_, _, let loc), .reassignmentToImmutable(_, let loc),
             .inaccessibleSymbol(_, _, _, let loc), .inaccessibleField(_, _, let loc),
             .sharedReferenceAcrossTasks(_, _, _, let loc),

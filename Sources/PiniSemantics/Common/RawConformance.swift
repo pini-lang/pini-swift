@@ -18,6 +18,8 @@ public struct RawConformance {
         public let isReferenceType: (String) -> Bool
         public let namedFields: (String) -> [(name: String, type: TypeAnnotation)]?
         public let isEnum: (String) -> Bool
+        /// 常量枚举名 → 底层标量名；普通枚举与非常量枚举名返回 nil。
+        public let constantEnumUnderlying: (String) -> String?
         public let conformsTo: (String, String) -> Bool
         public let pointerTargetAllowed: (TypeAnnotation) -> Bool
 
@@ -25,12 +27,14 @@ public struct RawConformance {
             isReferenceType: @escaping (String) -> Bool,
             namedFields: @escaping (String) -> [(name: String, type: TypeAnnotation)]?,
             isEnum: @escaping (String) -> Bool,
+            constantEnumUnderlying: @escaping (String) -> String? = { _ in nil },
             conformsTo: @escaping (String, String) -> Bool,
             pointerTargetAllowed: @escaping (TypeAnnotation) -> Bool
         ) {
             self.isReferenceType = isReferenceType
             self.namedFields = namedFields
             self.isEnum = isEnum
+            self.constantEnumUnderlying = constantEnumUnderlying
             self.conformsTo = conformsTo
             self.pointerTargetAllowed = pointerTargetAllowed
         }
@@ -98,6 +102,15 @@ public struct RawConformance {
         if CPointerTarget.scalarNames.contains(name) { return nil }
         if context.isReferenceType(name) {
             return Failure(path: path, typeName: "object \(name)")
+        }
+        if let underlying = context.constantEnumUnderlying(name) {
+            if !CPointerTarget.scalarNames.contains(underlying) {
+                return Failure(path: path, typeName: "枚举 \(name)")
+            }
+            guard context.conformsTo(name, Self.traitName) else {
+                return Failure(path: path, typeName: "\(name)（未声明实现 Raw）")
+            }
+            return nil
         }
         if context.isEnum(name) {
             return Failure(path: path, typeName: "枚举 \(name)")

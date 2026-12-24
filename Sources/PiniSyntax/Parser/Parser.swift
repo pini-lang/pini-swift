@@ -1247,7 +1247,26 @@ public class Parser {
         }
 
         var associatedParams: [AssociatedParam] = []
-        if case .leftParen(_) = currentToken {
+        var constantType: TypeAnnotation? = nil
+        var constantValue: Expression? = nil
+        if case .colon(_) = currentToken {
+            // 常量枚举用例：`名: 底层标量类型 = 常量表达式`，与载荷括号互斥。
+            advance()
+            constantType = try parseTypeAnnotation()
+            guard case .assign(_) = currentToken else {
+                throw ParserError.invalidStatement(
+                    reason: "枚举用例标注类型后须写 `= 常量表达式`：`\(name): 类型 = 值`",
+                    location: currentLocation
+                )
+            }
+            advance()
+            constantValue = try parseExpression()
+        } else if case .assign(_) = currentToken {
+            throw ParserError.invalidStatement(
+                reason: "枚举常量用例须先标底层类型：`\(name): 类型 = 值`",
+                location: currentLocation
+            )
+        } else if case .leftParen(_) = currentToken {
             advance()
             if check(.rightParen(loc)) {
                 throw ParserError.invalidStatement(
@@ -1296,7 +1315,9 @@ public class Parser {
             _ = try expect(.rightParen(loc))
         }
 
-        return EnumCase(name: name, associatedParams: associatedParams, location: loc)
+        return EnumCase(
+            name: name, associatedParams: associatedParams, location: loc,
+            constantType: constantType, constantValue: constantValue)
     }
 
     /// 下一个 token 是否为 `:`（具名参数分隔符）。

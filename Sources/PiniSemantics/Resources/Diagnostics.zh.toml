@@ -410,3 +410,7 @@ suggestion = "改用不含 object 的值类型（标量 / String / 集合 / 只�
 [E4-055]
 message = "类型 '{typeName}' 声明实现 Raw，但{detail}"
 suggestion = "Raw 只接标量、指针与全字段 Raw 的纯值 struct；改掉该字段 / 成员，或去掉 [[{typeName}|impl Raw]]"
+
+[E4-056]
+message = "常量枚举 '{typeName}' 声明不合法：{detail}"
+suggestion = "用例一律写 `名: 底层标量类型 = 显式常量`，底层类型取 I8 / U8 / I32 / I64 / U64 / F64 / Bool 且全枚举一致，值不可重复"

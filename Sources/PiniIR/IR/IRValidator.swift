@@ -676,6 +676,19 @@ private struct Walker {
         case .printCall(let argument):
             walk(argument, at: location)
 
+        case .constantEnumText(let enumName, let value):
+            walk(value, at: location)
+            guard let decl = enums[enumName], let underlying = decl.constantUnderlying else {
+                report(.typeMismatch, "常量枚举文本节点引用了非常量枚举 '\(enumName)'", at: location)
+                break
+            }
+            if let valueType = effectiveType(of: value), valueType != underlying {
+                report(
+                    .typeMismatch,
+                    "常量枚举 '\(enumName)' 的文本输入类型是 \(valueType.display)，应为底层标量 \(underlying.display)",
+                    at: location)
+            }
+
         case .printMulti(let arguments):
             for argument in arguments { walk(argument, at: location) }
 

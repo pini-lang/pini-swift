@@ -135,6 +135,8 @@ public enum IRPrinter {
             return "\(function)(\(args))"
         case .printCall(let argument):
             return "print(\(exprText(argument)))"
+        case .constantEnumText(let enumName, let value):
+            return "enumText(\(enumName), \(exprText(value)))"
         case .resultConstruct(let isOk, let payload, _):
             return "\(isOk ? "ok" : "err")(\(exprText(payload)))"
         case .arrayLiteral(let elements, _):

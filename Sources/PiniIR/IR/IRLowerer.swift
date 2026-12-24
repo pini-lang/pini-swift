@@ -462,6 +462,39 @@ public enum IRLowerer {
             case .enumDecl(let ed):
                 guard ed.genericParams.isEmpty else { break }
                 enumOrder.append(ed.name)
+                let isConstantEnum = ed.cases.contains { $0.constantValue != nil }
+                if isConstantEnum,
+                    let scalarName = ed.cases.first?.constantType?.simpleName,
+                    let underlying = IRType(from: .simple(name: scalarName, location: ed.location))
+                {
+                    var values: [IRConstantEnumValue] = []
+                    for ec in ed.cases {
+                        guard let expr = ec.constantValue else { continue }
+                        let evaluated: ConstantScalarValue
+                        do {
+                            evaluated = try ConstantEnumEvaluator.evaluate(expr, as: scalarName)
+                        } catch {
+                            throw unsupported(
+                                "constant enum '\(ed.name)' case '\(ec.name)' cannot be evaluated",
+                                at: ec.location)
+                        }
+                        switch evaluated {
+                        case .signed(let v): values.append(.integer(v))
+                        case .unsigned(let v): values.append(.unsigned(v))
+                        case .float(let v): values.append(.float(v))
+                        case .bool(let v): values.append(.boolean(v))
+                        }
+                    }
+                    enums[ed.name] = IREnumDecl(
+                        name: ed.name,
+                        cases: ed.cases.enumerated().map { index, ec in
+                            IREnumCase(name: ec.name, tag: index, payloadTypes: [])
+                        },
+                        constantUnderlying: underlying,
+                        constantValues: values
+                    )
+                    userTypes[ed.name] = underlying
+                } else {
                 enums[ed.name] = IREnumDecl(
                     name: ed.name,
                     cases: ed.cases.enumerated().map { index, ec in
@@ -471,6 +504,7 @@ public enum IRLowerer {
                     }
                 )
                 userTypes[ed.name] = .enumeration(name: ed.name)
+                }
             default: break
             }
         }
@@ -493,7 +527,9 @@ public enum IRLowerer {
             userTypes[specializedName] = .enumeration(name: specializedName)
         }
         for decl in module.declarations {
-            if case .enumDecl(let ed) = decl, ed.genericParams.isEmpty {
+            if case .enumDecl(let ed) = decl, ed.genericParams.isEmpty,
+                enums[ed.name]?.isConstant != true
+            {
                 enums[ed.name] = try resolveEnumPayloads(ed, userTypes: userTypes)
             }
         }
@@ -1842,6 +1878,11 @@ public enum IRLowerer {
             traitDefaultsCollector: traitDefaultsCollector,
             builtinImplMethods: builtinImplMethods
         )
+        for param in decl.params {
+            if let annotation = param.typeAnnotation {
+                context.variableAnnotations[param.name] = annotation
+            }
+        }
         context.foreignData = foreignData
         context.errorCodeByType = errorCodeByType
         context.hashedErrorCodes = hashedErrorCodes
@@ -2468,6 +2509,11 @@ public enum IRLowerer {
             traitRegistry: traitRegistry,
             traitDefaultsCollector: traitDefaultsCollector
         )
+        for param in declaredParams {
+            if let annotation = param.typeAnnotation {
+                context.variableAnnotations[param.name] = annotation
+            }
+        }
         context.isAsync = decl.isAsync
         // 方法体内裸字段名按接收者的字段解析（trait 默认体里就写 `名字`，不带 `self.`）。
         // 发射时在标识符处走一次显式 self 装载加 fieldGet。
@@ -3034,6 +3080,7 @@ public enum IRLowerer {
         }
 
         let declaredType: IRType?
+        var declaredAnnotation: TypeAnnotation? = annotation
         if let annotation = annotation {
             guard let type = resolveAnnotationType(annotation, userTypes: context.userTypes) else {
                 throw unsupported(
@@ -3048,6 +3095,7 @@ public enum IRLowerer {
                 let type = resolveAnnotationType(inferred, userTypes: context.userTypes)
             {
                 declaredType = type
+                declaredAnnotation = inferred
             } else {
                 // 检查器推断缺失（集合字面量、检查器不跟踪的标识符）：不带期望值先降载一次初始化器来取类型。
                 // 结果丢弃；下面真正的降载会带着解析出的期望类型重做一遍。
@@ -3072,6 +3120,7 @@ public enum IRLowerer {
         }
         // 静态视图保留声明的名字（成员读取按它解析）；槽里存的是下面算出的类型。
         context.variableTypes[name] = varType
+        context.variableAnnotations[name] = declaredAnnotation
         context.declareHeld(name)
         let storedType = slotType(declared: varType, initializer: initializerType)
         return [
@@ -3677,6 +3726,9 @@ public enum IRLowerer {
                 let enumDecl = context.enums[enumTypeName],
                 let enumCase = enumDecl.cases.first(where: { $0.name == name })
             {
+                if enumDecl.isConstant {
+                    return try lowerConstantEnumCase(enumDecl: enumDecl, enumCase: enumCase, at: location)
+                }
                 guard enumCase.payloadTypes.isEmpty else {
                     throw unsupported(
                         "case '\(name)' carries associated values — construct it as '\(enumTypeName).\(name)(…)'",
@@ -3882,6 +3934,9 @@ public enum IRLowerer {
                 )
             }
             if let (enumDecl, enumCase) = try resolveEnumCase(caseName, at: location, in: context) {
+                if enumDecl.isConstant {
+                    return try lowerConstantEnumCase(enumDecl: enumDecl, enumCase: enumCase, at: location)
+                }
                 if enumCase.payloadTypes.isEmpty {
                     return LoweredExpr(
                         node: .enumConstruct(
@@ -4097,6 +4152,15 @@ public enum IRLowerer {
                 if loweredArgs.isEmpty {
                     return LoweredExpr(node: .printMulti(arguments: []), type: .i32)
                 }
+                func printedArgument(_ index: Int) -> IRExpr {
+                    let node = loweredArgs[index].node
+                    guard index < arguments.count,
+                        let annotation = context.inferType(of: arguments[index].expression),
+                        case .simple(let enumName, _) = annotation,
+                        context.enums[enumName]?.isConstant == true
+                    else { return node }
+                    return .constantEnumText(enumName: enumName, value: node)
+                }
                 if loweredArgs.count == 1 {
                     if isErrorFaced(loweredArgs[0].node, context) {
                         // err 绑定是一个字；`print` 打的是它的**消息**（与 `e.message` 同一个读口）。
@@ -4106,9 +4170,11 @@ public enum IRLowerer {
                     if case .result = loweredArgs[0].type {
                         throw unsupported("printing a Result value is outside the slice", at: location)
                     }
-                    return LoweredExpr(node: .printCall(argument: loweredArgs[0].node), type: .i32)
+                    return LoweredExpr(node: .printCall(argument: printedArgument(0)), type: .i32)
                 }
-                return LoweredExpr(node: .printMulti(arguments: loweredArgs.map { $0.node }), type: .i32)
+                return LoweredExpr(
+                    node: .printMulti(arguments: loweredArgs.indices.map(printedArgument)),
+                    type: .i32)
             }
             // 宿主环境查询内建：二者零参、由执行器按名回答，故降成同形的 `call`（与 `print` 一样不需要新节点）。
             // `argv` 取参数字符串数组，`moduleRoot` 取程序基准的绝对路径；值由运行时段给，本层不解析。
@@ -4581,6 +4647,20 @@ public enum IRLowerer {
                     type: literalReturn ?? .i32
                 )
             }
+            // 常量枚举的显式构造 `颜色(整数)`：实参按底层标量求值，结果就是该标量。
+            if case .identifier(let enumName, _) = callee,
+                let constantDecl = context.enums[enumName], constantDecl.isConstant,
+                let underlying = constantDecl.constantUnderlying
+            {
+                guard arguments.count == 1 else {
+                    throw unsupported(
+                        "constant enum '\(enumName)' explicit construction takes exactly one scalar argument",
+                        at: location)
+                }
+                let lowered = try lowerExpr(arguments[0].expression, expected: underlying, into: &context)
+                try requireAssignable(lowered.type, to: underlying, at: location)
+                return LoweredExpr(node: lowered.node, type: underlying)
+            }
             // 枚举 case 构造 `圆(2.0)` / `identifier(text= "x")`：在函数签名表之前解析 ——
             // case 名与函数共用标识符命名空间。
             if case .identifier(let caseName, _) = callee,
@@ -4970,6 +5050,9 @@ public enum IRLowerer {
         closureContext.isAsync = decl.isAsync
         for capture in captures {
             closureContext.variableTypes[capture.name] = capture.type
+            if let annotation = context.variableAnnotations[capture.name] {
+                closureContext.variableAnnotations[capture.name] = annotation
+            }
         }
         let body = try lowerBlock(decl.body!, into: &closureContext, trailingValue: returnType)
         // 闭包与外层共用一个 functionName，故它体内的调用记到外层头上。物化期是否真调到这个闭包不在此判：
@@ -5143,6 +5226,33 @@ public enum IRLowerer {
         )
     }
 
+    /// 常量枚举用例表达式：产出底层标量字面量，静态类型也是底层标量。
+    private static func lowerConstantEnumCase(
+        enumDecl: IREnumDecl,
+        enumCase: IREnumCase,
+        at location: SourceLocation
+    ) throws -> LoweredExpr {
+        guard let underlying = enumDecl.constantUnderlying,
+            let raw = enumDecl.constantValue(ofCase: enumCase.name)
+        else {
+            throw unsupported(
+                "constant enum '\(enumDecl.name)' case '\(enumCase.name)' has no scalar constant",
+                at: location)
+        }
+        let node: IRExpr
+        switch raw {
+        case .integer(let v):
+            node = .intConst(value: Int(v), type: underlying)
+        case .unsigned(let v):
+            node = .intConst(value: Int(clamping: v), type: underlying)
+        case .float(let v):
+            node = .floatConst(value: v)
+        case .boolean(let v):
+            node = .boolConst(value: v)
+        }
+        return LoweredExpr(node: node, type: underlying)
+    }
+
     private static func resolveEnumCase(
         _ caseName: String,
         at location: SourceLocation?,
@@ -5189,6 +5299,9 @@ public enum IRLowerer {
         else {
             return nil
         }
+        if enumDecl.isConstant {
+            return try lowerConstantEnumCase(enumDecl: enumDecl, enumCase: enumCase, at: location)
+        }
         return LoweredExpr(
             node: .enumConstruct(
                 enumName: enumDecl.name, caseName: enumCase.name, tag: enumCase.tag,
@@ -5207,6 +5320,11 @@ public enum IRLowerer {
         at location: SourceLocation,
         into context: inout FunctionContext
     ) throws -> LoweredExpr {
+        if enumDecl.isConstant {
+            throw unsupported(
+                "constant enum case '\(enumCase.name)' takes no associated values; construct with '\(enumDecl.name)(scalar)'",
+                at: location)
+        }
         guard arguments.count <= enumCase.payloadTypes.count else {
             throw unsupported(
                 "case '\(enumCase.name)' expects at most \(enumCase.payloadTypes.count) associated values",
@@ -6213,6 +6331,14 @@ public enum IRLowerer {
         into context: inout FunctionContext
     ) throws -> IRStmt {
         let loweredValue = try lowerExpr(value, expected: nil, into: &context)
+        // 常量枚举在 IR 里是底层标量：按 AST 侧类型识别后走字面量比较分支。
+        if let annotation = context.inferType(of: value),
+            case .simple(let enumName, _) = annotation,
+            let constantDecl = context.enums[enumName], constantDecl.isConstant
+        {
+            let irCases = try lowerConstantEnumCases(cases, enumDecl: constantDecl, into: &context)
+            return .matchStmt(scrutinee: loweredValue.node, cases: irCases, scrutineeType: loweredValue.type)
+        }
         switch loweredValue.type {
         case .optional(let wrapped):
             let irCases = try lowerOptionalCases(cases, wrapped: wrapped, into: &context)
@@ -6397,6 +6523,62 @@ public enum IRLowerer {
                     at: matchCase.location
                 )
             }
+        }
+        return irCases
+    }
+
+    /// 常量枚举 scrutinee 的分支：scrutinee 已是底层标量，用例按常量值作字面量比较；
+    /// 常量枚举用例不带载荷，绑定必须为空。
+    private static func lowerConstantEnumCases(
+        _ cases: [MatchCase],
+        enumDecl: IREnumDecl,
+        into context: inout FunctionContext
+    ) throws -> [IRMatchCase] {
+        var irCases: [IRMatchCase] = []
+        for (caseOrder, matchCase) in cases.enumerated() {
+            if case .wildcard = matchCase.pattern {
+                guard caseOrder == cases.count - 1 else {
+                    throw unsupported(
+                        "wildcard case must be the last case this grid",
+                        at: matchCase.location)
+                }
+                irCases.append(
+                    IRMatchCase(
+                        caseName: "_", bindings: [],
+                        body: try lowerBlock(matchCase.block, into: &context)))
+                continue
+            }
+            guard case .enumCase(let rawCaseName) = matchCase.pattern else {
+                throw unsupported(
+                    "match pattern '\(matchCase.pattern)' outside this grid (enum-case patterns only)",
+                    at: matchCase.location)
+            }
+            let leafName =
+                rawCaseName.contains(".")
+                ? String(rawCaseName.split(separator: ".").last!) : rawCaseName
+            guard let enumCase = enumDecl.cases.first(where: { $0.name == leafName }),
+                let constant = enumDecl.constantValue(ofCase: enumCase.name)
+            else {
+                throw unsupported(
+                    "match case '\(rawCaseName)' is not a case of '\(enumDecl.name)'",
+                    at: matchCase.location)
+            }
+            guard matchCase.bindings.isEmpty else {
+                throw unsupported(
+                    "constant enum case '\(enumCase.name)' takes no bindings",
+                    at: matchCase.location)
+            }
+            let literal: IRMatchLiteral
+            switch constant {
+            case .integer(let v): literal = .int(Int(v))
+            case .unsigned(let v): literal = .int(Int(clamping: v))
+            case .float(let v): literal = .float(v)
+            case .boolean(let v): literal = .boolean(v)
+            }
+            irCases.append(
+                IRMatchCase(
+                    caseName: constant.displayText, literal: literal, bindings: [],
+                    body: try lowerBlock(matchCase.block, into: &context)))
         }
         return irCases
     }
@@ -7402,6 +7584,8 @@ private struct FunctionContext {
     let returnType: IRType?
     let typeInference: TypeInference?
     var variableTypes: [String: IRType]
+    /// 局部变量 / 形参的原始类型标注：常量枚举在 IR 里被擦成底层标量，重推时仍需认出它。
+    var variableAnnotations: [String: TypeAnnotation] = [:]
     /// 函数体里取用过的给定块类型（见 `IRFunction.givenReferenceNames`）。
     /// 值字段即可 —— 调用点全都在**同一个**函数的 `context` 上写，不需要跨函数共享。
     var givenReferenceNames: Set<String> = []
@@ -7558,7 +7742,9 @@ private struct FunctionContext {
         // 会顶替这里的类型。降载按语句推进，故表里是「此刻已声明」的那一批 —— 与词法位置一致。
         let environment = knowledge.environment
         let previous = environment?.codegenLocals
-        environment?.codegenLocals = variableTypes.compactMapValues { $0.typeAnnotation }
+        var locals = variableTypes.compactMapValues { $0.typeAnnotation }
+        for (name, annotation) in variableAnnotations { locals[name] = annotation }
+        environment?.codegenLocals = locals
         defer {
             if let environment = environment { environment.codegenLocals = previous ?? [:] }
         }

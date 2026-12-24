@@ -561,6 +561,20 @@ public final class TypeEnvironment {
     private var enumCaseToParent: [String: String] = [:]
     /// 裸名 case 消歧（静态收敛版）：case 名 → 全部声明枚举（含歧义），与单值反查并行维护
     private var caseParentMulti: [String: [String]] = [:]
+    /// 常量枚举登记表：枚举名 → 底层标量与全部用例常量。
+    private var constantEnums: [String: ConstantEnumInfo] = [:]
+
+    public func defineConstantEnum(_ info: ConstantEnumInfo) {
+        constantEnums[info.name] = info
+    }
+
+    public func constantEnumInfo(name: String) -> ConstantEnumInfo? {
+        return constantEnums[name]
+    }
+
+    public func isConstantEnum(name: String) -> Bool {
+        return constantEnums[name] != nil
+    }
 
     public func defineEnum(
         name: String,

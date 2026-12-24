@@ -507,6 +507,8 @@ public indirect enum IRExpr: Equatable {
     case call(function: String, arguments: [IRExpr], returnType: IRType?)
     /// 内建 `print(expr)` —— 一个标量实参，无返回值。
     case printCall(argument: IRExpr)
+    /// 常量枚举值 → 用例名文本：按声明常量反查用例名，未知值走兜底文案；结果类型 `String`。
+    case constantEnumText(enumName: String, value: IRExpr)
     /// `ok(v)` / `err(e)` 的 Result 构造。载荷按 T / E 的自身拼写入槽，不再擦成一个机器字。
     case resultConstruct(isOk: Bool, payload: IRExpr, type: IRType)
     /// 数组字面量 `[e1, e2, ...]`。`type` 是 `.array(element:)`；发射器经 `pini_array_create`
@@ -701,6 +703,7 @@ extension IRExpr {
         case .unary(_, _, let type): return type
         case .call(_, _, let returnType): return returnType
         case .printCall: return nil
+        case .constantEnumText: return .string
         case .resultConstruct(_, _, let type): return type
         case .arrayLiteral(_, let type): return type
         case .subscriptGet(_, _, let type): return type

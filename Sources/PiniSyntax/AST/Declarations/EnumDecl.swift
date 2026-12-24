@@ -26,15 +26,24 @@ public struct EnumDecl: Equatable, ASTNode, Sendable {
     }
 }
 
-/// 枚举用例
+/// 枚举用例：无载荷用例可带 `: 类型 = 常量表达式` 成为常量枚举用例。
 public struct EnumCase: Equatable, ASTNode, Sendable {
     public let name: String
     public let associatedParams: [AssociatedParam]
+    /// 常量枚举用例标注的底层标量类型（`红: U8 = 1` 的 `U8`）。
+    public let constantType: TypeAnnotation?
+    /// 常量枚举用例的常量表达式（`红: U8 = 1` 的 `1`）。
+    public let constantValue: Expression?
     public let location: SourceLocation
 
-    public init(name: String, associatedParams: [AssociatedParam], location: SourceLocation) {
+    public init(
+        name: String, associatedParams: [AssociatedParam], location: SourceLocation,
+        constantType: TypeAnnotation? = nil, constantValue: Expression? = nil
+    ) {
         self.name = name
         self.associatedParams = associatedParams
+        self.constantType = constantType
+        self.constantValue = constantValue
         self.location = location
     }
 }
