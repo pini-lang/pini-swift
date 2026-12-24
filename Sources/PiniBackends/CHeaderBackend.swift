@@ -200,12 +200,11 @@ public struct CHeaderBackend: PiniBackend {
             let inner = params.map { cType($0) }.joined(separator: ", ")
             return "\(returned) (*)(\(inner.isEmpty ? "void" : inner))"
         case .pointer(let element):
-            // 指针目标只能是标量：导出面在检查期已拒掉其余形状，能走到这里说明两层判据对不上。
+            // 指针目标须为标量或嵌套指针：导出面在检查期已拒掉其余形状。
             // 不退回 `void*` —— 那会让 C 侧看到的类型与 Pini 写的类型静默分叉。
-            guard let spelling = cScalar(element) else {
-                preconditionFailure("C 头文件的指针目标只能是标量，实际 `\(element.describe())`")
-            }
-            return "\(spelling)*"
+            if let spelling = cScalar(element) { return "\(spelling)*" }
+            if case .pointer = element { return "\(cType(element))*" }
+            preconditionFailure("C 头文件的指针目标只能是标量或指针，实际 `\(element.describe())`")
         default: return "void*"
         }
     }

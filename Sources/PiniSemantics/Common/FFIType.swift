@@ -33,13 +33,19 @@ public enum FFIType: Equatable, Sendable {
     }
 
     /// 归一一条类型标注。失败时带足够的上下文，让调用方只负责套诊断码。
-    public static func resolve(_ annotation: TypeAnnotation, at position: Position) throws -> FFIType {
+    public static func resolve(
+        _ annotation: TypeAnnotation, at position: Position,
+        constantEnumUnderlying: (String) -> String? = { _ in nil }
+    ) throws -> FFIType {
         switch annotation {
         case .qualified(let owner, let name, _):
             throw FFITypeError.notRepresentable(
                 type: "\(owner).\(name)", reason: "限定类型名不进 C 面：外部符号只写裸名")
         case .simple(let name, _):
             if let scalar = scalar(named: name) { return scalar }
+            if let underlying = constantEnumUnderlying(name), let scalar = scalar(named: underlying) {
+                return scalar
+            }
             if name == "String" {
                 guard position != .data else {
                     throw FFITypeError.notRepresentable(
@@ -59,14 +65,16 @@ public enum FFIType: Equatable, Sendable {
             if CPointerTarget.widthsOutsideIR.contains(name) { throw FFITypeError.widthNotInIR(type: name) }
             throw FFITypeError.notRepresentable(type: name, reason: "不是 C 兼容标量或指针")
         case .pointer(let element, _):
-            return .pointer(try pointerTarget(element))
+            return .pointer(try pointerTarget(element, constantEnumUnderlying: constantEnumUnderlying))
         case .function(let params, let returns, let captured, let usingIndices, _):
             // 函数类型只在形参位成立：返回位需要一个可持有、可比较、可空的一等函数指针值，
             // 而当前没有这样的值类型——放行只会把「指针存进变量」的坑留给用户。
             guard position == .parameter else {
                 throw FFITypeError.callbackOutsideParameter
             }
-            return try callback(params: params, returns: returns, captured: captured, usingIndices: usingIndices)
+            return try callback(
+                params: params, returns: returns, captured: captured, usingIndices: usingIndices,
+                constantEnumUnderlying: constantEnumUnderlying)
         case .tuple, .generic:
             throw FFITypeError.notRepresentable(
                 type: annotation.describe(), reason: "C 边界只收标量、指针与借出的 String 形参")
@@ -77,7 +85,8 @@ public enum FFIType: Equatable, Sendable {
     /// `String` 与 `Bool` 在这里各有一句拒绝 —— 它们的问题不是宽度，是表示不同。
     private static func callback(
         params: [TypeAnnotation], returns: [TypeAnnotation],
-        captured: [TypeAnnotation], usingIndices: Set<Int>
+        captured: [TypeAnnotation], usingIndices: Set<Int>,
+        constantEnumUnderlying: (String) -> String?
     ) throws -> FFIType {
         guard captured.isEmpty, usingIndices.isEmpty else {
             throw FFITypeError.notRepresentable(
@@ -87,16 +96,29 @@ public enum FFIType: Equatable, Sendable {
             throw FFITypeError.notRepresentable(
                 type: "多返回", reason: "C 函数最多返回一个值")
         }
-        let paramTypes = try params.map { try callbackElement($0, position: "参数") }
-        let returnType = try returns.first.map { try callbackElement($0, position: "返回") }
+        let paramTypes = try params.map {
+            try callbackElement($0, position: "参数", constantEnumUnderlying: constantEnumUnderlying)
+        }
+        let returnType = try returns.first.map {
+            try callbackElement($0, position: "返回", constantEnumUnderlying: constantEnumUnderlying)
+        }
         return .callback(params: paramTypes, returnType: returnType)
     }
 
     /// 回调签名里的一个位置。标量与指针放行，`Bool` 与 `String` 各自有专门的拒绝理由。
-    private static func callbackElement(_ annotation: TypeAnnotation, position: String) throws -> FFIType {
+    private static func callbackElement(
+        _ annotation: TypeAnnotation, position: String,
+        constantEnumUnderlying: (String) -> String?
+    ) throws -> FFIType {
         switch annotation {
         case .simple(let name, _):
             if name == "Bool" { throw FFITypeError.booleanInCallback }
+            if let underlying = constantEnumUnderlying(name), underlying == "Bool" {
+                throw FFITypeError.booleanInCallback
+            }
+            if let underlying = constantEnumUnderlying(name), let scalar = scalar(named: underlying) {
+                return scalar
+            }
             if name == "String" {
                 throw FFITypeError.notRepresentable(
                     type: "String",
@@ -111,7 +133,7 @@ public enum FFIType: Equatable, Sendable {
             if CPointerTarget.widthsOutsideIR.contains(name) { throw FFITypeError.widthNotInIR(type: name) }
             throw FFITypeError.notRepresentable(type: name, reason: "回调\(position)只能是 C 标量或指针")
         case .pointer(let element, _):
-            return .pointer(try pointerTarget(element))
+            return .pointer(try pointerTarget(element, constantEnumUnderlying: constantEnumUnderlying))
         default:
             throw FFITypeError.notRepresentable(
                 type: annotation.describe(), reason: "回调\(position)只能是 C 标量或指针")
@@ -120,17 +142,22 @@ public enum FFIType: Equatable, Sendable {
 
     /// 指针目标：标量继续递归，指针再套一层；其余（含 `String`）都不行。
     /// 拒绝理由取自 `CPointerTarget`，与声明级、导出面同一句；宽度例外出专用的码。
-    private static func pointerTarget(_ annotation: TypeAnnotation) throws -> FFIType {
+    private static func pointerTarget(
+        _ annotation: TypeAnnotation, constantEnumUnderlying: (String) -> String?
+    ) throws -> FFIType {
         switch annotation {
         case .simple(let name, _):
             if let scalar = scalar(named: name) { return scalar }
+            if let underlying = constantEnumUnderlying(name), let scalar = scalar(named: underlying) {
+                return scalar
+            }
             if CPointerTarget.widthsOutsideIR.contains(name) {
                 throw FFITypeError.widthNotInIR(type: name)
             }
             throw FFITypeError.notRepresentable(
                 type: name, reason: CPointerTarget.sentence(for: name) ?? "不能作 `*T` 的目标")
         case .pointer(let element, _):
-            return .pointer(try pointerTarget(element))
+            return .pointer(try pointerTarget(element, constantEnumUnderlying: constantEnumUnderlying))
         default:
             throw FFITypeError.notRepresentable(
                 type: annotation.describe(), reason: "指针目标只能是 C 标量或指针")
