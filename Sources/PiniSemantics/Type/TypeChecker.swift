@@ -650,7 +650,40 @@ public final class TypeChecker {
         }
     }
 
+    /// 常量枚举作 C 面标量的判定：须实现了 Raw 且底层是七个 Raw 标量之一。
+    private func cConstantEnumScalar(_ name: String) -> String? {
+        guard let info = typeEnv.constantEnumInfo(name: name),
+            CPointerTarget.scalarNames.contains(info.underlying),
+            typeEnv.conformsTo(typeName: name, traitName: Self.rawTraitName)
+        else { return nil }
+        return info.underlying
+    }
+
+    /// C 面可当标量用的名字：裸标量或已声明实现 Raw 的常量枚举，答其底层标量名。
+    private func cScalarName(_ name: String) -> String? {
+        if CPointerTarget.scalarNames.contains(name) { return name }
+        return cConstantEnumScalar(name)
+    }
+
     /// C 导出面上标注出现的位置。三个位置各有一套成立条件，混用一处就会放行错形状。
+    /// 导出面指针目标判据：标量、已声明实现 Raw 的常量枚举或另一层指针。
+    private func cPointerTargetRejection(_ element: TypeAnnotation) -> String? {
+        switch element {
+        case .simple(let name, _):
+            if cScalarName(name) != nil { return nil }
+            if typeEnv.constantEnumInfo(name: name) != nil {
+                return "`\(name)` 不能作 `*T` 的目标：常量枚举须声明实现 Raw 且底层为 Raw 标量"
+            }
+            if let sentence = CPointerTarget.sentence(for: name) { return sentence }
+            return "`\(name)` 不是 C 标量或指针"
+        case .pointer(let inner, _):
+            if let why = cPointerTargetRejection(inner) { return why }
+            return nil
+        default:
+            return "`\(element.describe())` 不是 C 标量或指针"
+        }
+    }
+
     private enum CExportPosition { case parameter, result, field }
 
     /// 一种类型能不能写成 C 类型；`nil` 表示可以，否则给一句原因。
@@ -669,17 +702,9 @@ public final class TypeChecker {
                 return position == .parameter
                     ? nil : "`String` 只在导出函数的形参位成立，C 侧是借出的 `const char*`"
             }
-            return CPointerTarget.scalarNames.contains(name) ? nil : "`\(name)` 不是 C 兼容标量"
+            return cScalarName(name) != nil ? nil : "`\(name)` 不是 C 兼容标量"
         case .pointer(let element, _):
-            // 指针目标必须是白名单里的标量：头文件只写得出标量指针，IR 也只按标量解析元素。
-            // 其余形状在这里拒绝，理由文案取自 `CPointerTarget`，与导入面、声明级共用同一句。
-            if case .simple(let name, _) = element, CPointerTarget.scalarNames.contains(name) {
-                return nil
-            }
-            if case .simple(let name, _) = element, let sentence = CPointerTarget.sentence(for: name) {
-                return sentence
-            }
-            return "指针目标 `\(element.describe())` 不是 C 标量；导出头文件只写得出标量指针"
+            return cPointerTargetRejection(element)
         case .generic(let name, let params, _)
         where name == "Result" && (params.count == 1 || params.count == 2):
             guard position == .result else { return "`^T` 只能作返回类型" }
@@ -690,7 +715,7 @@ public final class TypeChecker {
                     return "`Result` 的错误位须是实现 `错误` 特征的类型"
                 }
             }
-            if case .simple(let scalar, _) = payload, CPointerTarget.scalarNames.contains(scalar) { return nil }
+            if case .simple(let scalar, _) = payload, cScalarName(scalar) != nil { return nil }
             return "`^T` 的载荷须是 C 兼容标量"
         case .tuple(_, let elements, _) where elements.isEmpty:
             return nil
@@ -731,10 +756,14 @@ public final class TypeChecker {
         switch t {
         case .simple(let name, _):
             if name == "Bool" { return "不能是 Bool：`i1` 与 `_Bool` 的约定不同，改用 I32" }
-            return CPointerTarget.scalarNames.contains(name) ? nil : " `\(name)` 不是 C 兼容标量"
+            if let scalar = cScalarName(name) {
+                if scalar == "Bool" { return "不能是底层 Bool：`i1` 与 `_Bool` 的约定不同，改用 I32" }
+                return nil
+            }
+            return " `\(name)` 不是 C 兼容标量"
         case .pointer(let element, _):
-            if case .simple(let name, _) = element, CPointerTarget.scalarNames.contains(name) { return nil }
-            return "的指针目标 `\(element.describe())` 不是 C 标量"
+            if let why = cPointerTargetRejection(element) { return "的指针目标\(why)" }
+            return nil
         default:
             return " `\(t.describe())` 不是 C 标量或指针"
         }
@@ -1265,10 +1294,12 @@ public final class TypeChecker {
             conformsTo: { [weak self] typeName, trait in
                 self?.typeEnv.conformsTo(typeName: typeName, traitName: trait) ?? false
             },
-            pointerTargetAllowed: { element in
+            pointerTargetAllowed: { [weak self] element in
                 switch element {
                 case .pointer: return true
-                case .simple(let name, _): return CPointerTarget.scalarNames.contains(name)
+                case .simple(let name, _):
+                    if CPointerTarget.scalarNames.contains(name) { return true }
+                    return self?.cConstantEnumScalar(name) != nil
                 default: return false
                 }
             }
@@ -2205,7 +2236,7 @@ public final class TypeChecker {
             if let failure = pointerTargetFailure(in: element) {
                 try report(
                     TypeError.mismatch(
-                        expected: "C 兼容的 `*T` 目标（标量 / 另一层指针）",
+                        expected: "C 兼容的 `*T` 目标（标量 / 常量枚举 / 另一层指针）",
                         got: pointerTargetMessage(element: element, failure: failure),
                         location: loc
                     ))
@@ -2240,6 +2271,8 @@ public final class TypeChecker {
     private enum PointerTargetFailure {
         /// 目标是 object。
         case arcObject(name: String)
+        /// Raw 成立但表示未落地：聚合值指针尚未实现。
+        case rawWithoutRepresentation(name: String)
         /// 名字本身作不了目标：未登记、宽度不在 IR、有运行时表示、已是句柄。
         case notRepresentable(name: String, reason: String)
     }
@@ -2250,7 +2283,19 @@ public final class TypeChecker {
         switch type {
         case .simple(let name, _), .qualified(_, let name, _):
             if CPointerTarget.scalarNames.contains(name) { return nil }
+            if let info = typeEnv.constantEnumInfo(name: name) {
+                if CPointerTarget.scalarNames.contains(info.underlying),
+                    typeEnv.conformsTo(typeName: name, traitName: Self.rawTraitName)
+                {
+                    return nil
+                }
+                return .notRepresentable(
+                    name: name, reason: "常量枚举 \(name) 的底层须为 Raw 标量且声明实现 Raw")
+            }
             if referenceTypeNames.contains(name) { return .arcObject(name: name) }
+            if rawConformance().failure(for: type) == nil {
+                return .rawWithoutRepresentation(name: name)
+            }
             return .notRepresentable(
                 name: name, reason: CPointerTarget.rejection(for: name) ?? "不在 C 兼容白名单里")
         case .pointer:
@@ -2258,8 +2303,11 @@ public final class TypeChecker {
         case .function:
             return .notRepresentable(name: "函数类型", reason: "C 边界没有可承载它的值布局")
         case .tuple, .generic:
+            if rawConformance().failure(for: type) == nil {
+                return .rawWithoutRepresentation(name: type.describe())
+            }
             return .notRepresentable(
-                name: type.describe(), reason: "不是标量名；`*T` 的目标只能是标量或另一层指针")
+                name: type.describe(), reason: "不是标量名；`*T` 的目标只能是标量、常量枚举或另一层指针")
         }
     }
 
@@ -2271,8 +2319,11 @@ public final class TypeChecker {
         switch failure {
         case .arcObject(let name):
             return "`\(name)` 不能作 `*T` 的目标：它是 object，受 ARC 隔离"
+        case .rawWithoutRepresentation(let name):
+            return "`\(name)` 不能作 `*T` 的目标：Raw 成立但表示未落地（聚合值指针尚未实现）"
         case .notRepresentable(let name, let reason):
-            if target == name, let sentence = CPointerTarget.sentence(for: name) { return sentence }
+            if target == name, typeEnv.constantEnumInfo(name: name) == nil,
+                let sentence = CPointerTarget.sentence(for: name) { return sentence }
             return "`\(target)` 里的 `\(name)` 不能作 `*T` 的目标：\(reason)"
         }
     }
@@ -2446,8 +2497,8 @@ public final class TypeChecker {
         try flushConstantEnumErrors()
         // `StringHandle` 只在 C 面上成立；这一条先跑，免得它在普通函数体里留下一个不可解释的类型。
         try rejectStringHandleOutsideCFace(decl)
-        // `*T` 的元素须为 C 兼容类型（标量 / 纯值结构体 / 指针），禁 object 及含 object 字段的复合类型
-        // （ARC 隔离）。此时 register 已完成，类型表完整。
+        // `*T` 目标须为 Raw 且当前有表示（标量 / 常量枚举 / 另一层指针）；禁 object 与未落地聚合。
+        // 此时 register 已完成，类型表完整。
         try validateDeclPointerTypes(decl)
         switch decl {
         case .funcDecl(let f):
@@ -2538,17 +2589,28 @@ public final class TypeChecker {
                         TypeError.foreignVarargsOnNonFunction(
                             symbol: symbol.name, location: symbol.location))
                 }
-                // 宏常量只收 C 标量：指针、字符串与句柄在 C 侧都没有「一个值」的形态。
+                // 宏常量只收 C 标量：指针、字符串、句柄与常量枚举在 C 侧都没有「一个值」的形态。
                 // 只在类型本身可表达时报，表外类型留给 E4-028，免得一处声明两条码。
-                if symbol.flags.contains("macro"),
-                    let resolved = try? FFIType.resolve(symbol.annotation, at: .data),
-                    !Self.isScalarFFIType(resolved)
-                {
-                    try report(
-                        TypeError.foreignMacroTypeNotScalar(
-                            name: symbol.name, type: symbol.annotation.describe(),
-                            location: symbol.location))
+                var reportedMacroEnum = false
+                if symbol.flags.contains("macro") {
+                    if case .simple(let name, _) = symbol.annotation,
+                        typeEnv.constantEnumInfo(name: name) != nil
+                    {
+                        try report(
+                            TypeError.foreignMacroTypeNotScalar(
+                                name: symbol.name, type: symbol.annotation.describe(),
+                                location: symbol.location))
+                        reportedMacroEnum = true
+                    } else if let resolved = try? FFIType.resolve(symbol.annotation, at: .data),
+                        !Self.isScalarFFIType(resolved)
+                    {
+                        try report(
+                            TypeError.foreignMacroTypeNotScalar(
+                                name: symbol.name, type: symbol.annotation.describe(),
+                                location: symbol.location))
+                    }
                 }
+                if reportedMacroEnum { continue }
                 try checkFFIType(symbol.annotation, at: .data, symbol: symbol)
             }
         }
@@ -2620,7 +2682,9 @@ public final class TypeChecker {
         _ annotation: TypeAnnotation, at position: FFIType.Position, symbol: ForeignSymbol
     ) throws {
         do {
-            _ = try FFIType.resolve(annotation, at: position)
+            _ = try FFIType.resolve(
+                annotation, at: position,
+                constantEnumUnderlying: { [weak self] name in self?.cConstantEnumScalar(name) })
         } catch let error as FFITypeError {
             switch error {
             case .notRepresentable(let type, let reason):
@@ -2756,7 +2820,9 @@ public final class TypeChecker {
                 continue
             }
             do {
-                _ = try FFIType.resolve(type, at: .parameter)
+                _ = try FFIType.resolve(
+                    type, at: .parameter,
+                    constantEnumUnderlying: { [weak self] name in self?.cConstantEnumScalar(name) })
             } catch let error as FFITypeError {
                 try report(
                     TypeError.foreignVariadicArgument(

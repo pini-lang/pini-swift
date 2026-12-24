@@ -531,6 +531,16 @@ public enum IRLowerer {
             }
         }
 
+        // 常量枚举的 C 面标量名表：FFI 签名按底层标量归一，枚举身份由语义层保留。
+        var constantEnumScalars: [String: String] = [:]
+        for (name, decl) in enums where decl.isConstant {
+            if let underlying = decl.constantUnderlying,
+                let scalarName = ffiScalarName(of: underlying)
+            {
+                constantEnumScalars[name] = scalarName
+            }
+        }
+
         var signatures: [String: IRLowererSignatureInfo] = [:]
 
         /// 特征默认实现的签名信息。带头的 `self` 形参（注解为 nil —— 特征体不标它）剥掉；
@@ -587,7 +597,7 @@ public enum IRLowerer {
                 // 外部函数签名并入共享签名表，调用点照常解析。数据符号不进这张表：
                 // 它不是可调用的，按名读到的是存储而不是函数。
                 for symbol in foreignDecl.symbols where symbol.isFunction {
-                    let signature = try resolveForeignSignature(symbol)
+                    let signature = try resolveForeignSignature(symbol, constantEnumScalars: constantEnumScalars)
                     signatures[symbol.name] = IRLowererSignatureInfo(
                         paramTypes: signature.params.map(\.irType),
                         returnType: signature.returnType?.irType,
@@ -673,7 +683,9 @@ public enum IRLowerer {
             guard case .foreignDecl(let block) = decl else { continue }
             for symbol in block.symbols
             where !symbol.isFunction && !symbol.flags.contains("macro") {
-                let type = try ffiType(symbol.annotation, at: .data, symbol: symbol)
+                let type = try ffiType(
+                    symbol.annotation, at: .data, symbol: symbol,
+                    constantEnumScalars: constantEnumScalars)
                 foreignData[symbol.name] = type.irType
             }
         }
@@ -848,7 +860,8 @@ public enum IRLowerer {
             var foreignFuncs: [IRForeignFunction] = []
             var foreignDataEntries: [IRForeignData] = []
             for symbol in foreignDecl.symbols where symbol.isFunction {
-                let signature = try resolveForeignSignature(symbol)
+                let signature = try resolveForeignSignature(
+                    symbol, constantEnumScalars: constantEnumScalars)
                 foreignFuncs.append(
                     IRForeignFunction(
                         name: symbol.name, params: signature.params, returnType: signature.returnType,
@@ -1916,6 +1929,11 @@ public enum IRLowerer {
             return .function(params: paramTypes, returnType: resolvedReturn, usingIndices: usingIndices)
         }
         if let builtin = IRType(from: annotation) { return builtin }
+        // `*T` 目标可为用户类型（常量枚举）：IR 指针元素递归解析到其底层标量。
+        if case .pointer(let element, _) = annotation {
+            guard let resolved = resolveAnnotationType(element, userTypes: userTypes) else { return nil }
+            return .pointer(element: resolved)
+        }
         // 限定类型名 `别名.类型`：别名只说明来源，类型恒等按末段名，与类型层 `typeName` 同一口径。
         if case .qualified(_, let name, _) = annotation {
             return userTypes[name]
@@ -2246,10 +2264,12 @@ public enum IRLowerer {
     /// 解析一条外部函数的签名：形参逐位求 FFI 类型，返回至多一项。
     /// 类型面只有 `FFIType` 一份判据，这里只搬运；多返回仍在这里拒绝，因为 IR 只有一个返回位。
     private static func resolveForeignSignature(
-        _ symbol: ForeignSymbol
+        _ symbol: ForeignSymbol, constantEnumScalars: [String: String]
     ) throws -> (params: [FFIType], returnType: FFIType?) {
         let params = try symbol.paramTypes.map { annotation in
-            try ffiType(annotation, at: .parameter, symbol: symbol)
+            try ffiType(
+                annotation, at: .parameter, symbol: symbol,
+                constantEnumScalars: constantEnumScalars)
         }
         guard symbol.returnTypes.count <= 1 else {
             throw unsupported(
@@ -2258,19 +2278,38 @@ public enum IRLowerer {
             )
         }
         let returnType = try symbol.returnTypes.first.map { annotation in
-            try ffiType(annotation, at: .result, symbol: symbol)
+            try ffiType(
+                annotation, at: .result, symbol: symbol,
+                constantEnumScalars: constantEnumScalars)
         }
         return (params, returnType)
     }
 
     /// 归一失败翻成降载期的 unsupported，措辞与语义期同一套判据、不同的出口。
     private static func ffiType(
-        _ annotation: TypeAnnotation, at position: FFIType.Position, symbol: ForeignSymbol
+        _ annotation: TypeAnnotation, at position: FFIType.Position, symbol: ForeignSymbol,
+        constantEnumScalars: [String: String]
     ) throws -> FFIType {
         do {
-            return try FFIType.resolve(annotation, at: position)
+            return try FFIType.resolve(
+                annotation, at: position,
+                constantEnumUnderlying: { name in constantEnumScalars[name] })
         } catch let error as FFITypeError {
             throw unsupported(Self.message(for: error, symbol: symbol.name), at: symbol.location)
+        }
+    }
+
+    /// IR 标量类型反向拼成 FFIType 可用的名字；非标量答 nil。
+    private static func ffiScalarName(of type: IRType) -> String? {
+        switch type {
+        case .i8: return "I8"
+        case .u8: return "U8"
+        case .i32: return "I32"
+        case .i64: return "I64"
+        case .u64: return "U64"
+        case .f64: return "F64"
+        case .boolean: return "Bool"
+        default: return nil
         }
     }
 
