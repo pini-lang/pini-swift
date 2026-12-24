@@ -11,6 +11,8 @@ public final class SemanticAnalyzer {
     /// case 名按枚举命名空间隔离，故天然是多父映射，穷尽性校验对跨枚举同名碰撞做退化处理。
     private var enumCaseParents: [String: [String]] = [:]
     private var enumAllCases: [String: [String]] = [:]
+    /// 常量枚举名：它们的 match 穷尽性不因写了 `case _:` 而豁免。
+    private var constantEnumNames: Set<String> = []
 
     /// 内建泛型枚举没有源码声明：`Result` 的用例集在此登记，供臂名与穷尽性判定共用。
     /// `Optional` 不登记——规范未定其穷尽性，只走类型层的名字与绑定检查。
@@ -108,6 +110,7 @@ public final class SemanticAnalyzer {
         installIdentityHooks()
         enumCaseParents = [:]
         enumAllCases = [:]
+        constantEnumNames = []
         installBuiltinEnums()
         usedSymbols = []  // B2：每文件独立的读取引用集（跨文件同名不互相洗白）
         registerBuiltins()
@@ -348,6 +351,9 @@ public final class SemanticAnalyzer {
                 for decl in loaded.declarations {
                     guard case .enumDecl(let e) = decl, loaded.publicSymbols.contains(e.name) else { continue }
                     enumAllCases[e.name] = e.cases.map(\.name)
+                    if e.cases.contains(where: { $0.constantType != nil || $0.constantValue != nil }) {
+                        constantEnumNames.insert(e.name)
+                    }
                     for enumCase in e.cases {
                         enumCaseParents[enumCase.name, default: []].append(e.name)
                     }
@@ -701,6 +707,9 @@ public final class SemanticAnalyzer {
                 enumCaseParents[enumCase.name, default: []].append(e.name)
             }
             enumAllCases[e.name] = e.cases.map { $0.name }
+            if e.cases.contains(where: { $0.constantType != nil || $0.constantValue != nil }) {
+                constantEnumNames.insert(e.name)
+            }
         case .funcDecl(let f):
             try defineUnique(name: f.name, kind: .function, location: f.location)
         case .traitDecl(let t):
@@ -1178,6 +1187,7 @@ public final class SemanticAnalyzer {
             {
                 return owner
             }
+            if case .identifier(let ctor, _) = callee, constantEnumNames.contains(ctor) { return ctor }
             if case .identifier(let ctor, _) = callee, isNominalTypeName(ctor) { return ctor }
             return ""
 
@@ -1296,9 +1306,9 @@ public final class SemanticAnalyzer {
         let allCases = enumAllCases[enumName] ?? []
         let covered = Set(resolved)
         let missing = allCases.filter { !covered.contains($0) }
-        if missing.isEmpty || hasWildcard {
-            return
-        }
+        if missing.isEmpty { return }
+        // 常量枚举按声明用例集强制穷尽：`case _` 只作未知值兜底，不抵缺失用例。
+        if hasWildcard && !constantEnumNames.contains(enumName) { return }
         throw SemanticError.nonExhaustiveMatch(missingCases: missing, location: location)
     }
 

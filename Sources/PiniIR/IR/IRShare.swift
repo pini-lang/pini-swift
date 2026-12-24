@@ -162,7 +162,7 @@ extension IRExpr {
             .printCall, .printMulti, .assertCall, .panicCall, .fileWrite, .fileAppend:
             return .inert
         // 全局常量与变量 / 字段 / 元素槽：份额在别处。
-        case .stringConst, .load, .fieldGet, .enumPayloadGet,
+        case .stringConst, .constantEnumText, .load, .fieldGet, .enumPayloadGet,
             .lazyRefValue, .functionValue, .cFunctionAddress,
             .givenInstance:
             return .borrowed

@@ -1,0 +1,31 @@
+; 常量枚举：用例带 Raw 标量常量，值以底层标量本身表示；`match` 按声明用例强制穷尽。
+; 运行：pini run examples/enum-constants.pini / pini run-llvm examples/enum-constants.pini
+; 预期：绿 / 2 / 1 / true / true / <unknown> / blue / green
+[颜色]
+红: I32 = 1
+绿: I32 = 2
+蓝: I32 = 4
+
+[[颜色|impl Raw]]
+
+色名|func(_色: 颜色,) -> (String,):
+    match _色:
+        case .红:
+            return "red"
+        case .绿:
+            return "green"
+        case .蓝:
+            return "blue"
+
+main|func() -> ():
+    let 选: 颜色 = .绿
+    print(选)
+    print(选 as I32)
+    print(红 as I32)
+    print(选 == 颜色.绿)
+    print(颜色(4) == 蓝)
+    print(颜色(99))
+    print(色名(颜色.蓝))
+    let 外: 颜色 = 颜色(2)
+    print(色名(外))
+    return

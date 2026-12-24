@@ -134,7 +134,7 @@ public struct JSONBackend: PiniBackend {
     private func exprKind(_ expr: IRExpr) -> String {
         switch expr {
         case .intConst, .floatConst, .boolConst, .stringConst, .load, .binary, .shortCircuit, .unary,
-            .call, .printCall, .resultConstruct, .arrayLiteral, .subscriptGet, .lenCall,
+            .call, .printCall, .constantEnumText, .resultConstruct, .arrayLiteral, .subscriptGet, .lenCall,
             .optionalGet, .optionalConstruct, .sliceCall, .construct, .enumConstruct,
             .enumTagGet, .enumPayloadGet,
             .fieldGet, .dictLiteral, .setLiteral, .tupleConstruct, .tupleIndexGet,

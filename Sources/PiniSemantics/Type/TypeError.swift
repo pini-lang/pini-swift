@@ -15,6 +15,8 @@ public enum TypeError: Error, Equatable {
     case traitMethodSignatureMismatch(typeName: String, traitName: String, methodName: String, detail: String, location: SourceLocation)
     /// 类型声明实现 `Raw` 但结构校验未过（字段 / 成员不是 Raw 类型或不是合法指针目标）。
     case rawConformanceViolation(typeName: String, detail: String, location: SourceLocation)
+    /// 常量枚举声明不合法：底层类型、用例标注、常量表达式或取值不合规。
+    case invalidConstantEnum(typeName: String, detail: String, location: SourceLocation)
     /// 已知内建类型（String / Array）上调用未注册的成员方法（内建成员方法的静态校验）。
     /// 运行时本就会对未知成员抛 undefinedVariable，此处提前到静态检查捕获（如拼写错误 `s.uppr()`）。
     case unknownMember(typeName: String, memberName: String, location: SourceLocation)

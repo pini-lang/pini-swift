@@ -129,7 +129,9 @@ public enum Desugar {
                     associatedParams: c.associatedParams.map { ap in
                         AssociatedParam(type: ap.type)
                     },
-                    location: c.location)
+                    location: c.location,
+                    constantType: c.constantType,
+                    constantValue: c.constantValue)
             },
             methods: e.methods.map(desugar),
             traits: e.traits,

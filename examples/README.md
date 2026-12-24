@@ -55,6 +55,7 @@
 | `struct.pini` | 结构块值类型（字段+方法） | `3.0 / 4.0 / 5.0` | Stable |
 | `enum.pini` | 枚举 enum（关联值 + `match`） | `12.56636 / 12.0` | Stable |
 | `enum-named.pini` | 枚举载荷只写类型（调用点标签实参与 `match` 具名绑定按位置对位：位置 · 标签 · `_` 占位） | `x / y / 3 / plus` | Stable |
+| `enum-constants.pini` | 常量枚举（Raw 标量常量 / 显式构造 / `as` 取值 / `match` 强制穷尽 / 打印与未知值兜底） | `绿 / 2 / 1 / true / <unknown> / blue / green` | Experimental |
 | `generic.pini` | 泛型类型 `盒<T>` | `7 / 泛型值` | Stable |
 | `generic-func.pini` | 泛型函数 | `100 / 泛型函数` | Stable |
 | `trait.pini` | 特征 `trait`（默认实现） | `旺财` | Stable |

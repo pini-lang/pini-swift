@@ -308,6 +308,10 @@ public final class TypeInference {
                         ],
                         location: loc)
                 }
+                // 常量枚举的显式构造 `颜色(整数)`：结果是该枚举类型。
+                if env.isConstantEnum(name: name) {
+                    return .simple(name: name, location: loc)
+                }
                 // `LazyRef(closure)`：元素类型取自初值闭包的返回，省略的类型实参在此补齐。
                 if name == "LazyRef", arguments.count == 1,
                     case .function(_, let returns, _, _, _)? = infer(expression: arguments[0].expression),
@@ -357,6 +361,12 @@ public final class TypeInference {
             // 裸 Optional.none 成员访问（无调用）→ 视为 Optional<Any> 值，与解释器对齐。
             if case .identifier(let typeName, _) = object, typeName == "Optional", name == "none" {
                 return .generic(name: "Optional", params: [.simple(name: "Any", location: loc)], location: loc)
+            }
+            if case .identifier(let typeName, _) = object,
+                environment?.isConstantEnum(name: typeName) == true,
+                environment?.constantEnumInfo(name: typeName)?.cases.contains(where: { $0.name == name }) == true
+            {
+                return .simple(name: typeName, location: loc)
             }
             // 别名限定的枚举用例 `别名.用例`（不带调用）：归属按裸名用例表查，别名只说明它在
             // 哪个模块。少了这条，以其为 scrutinee 的 match 会整臂判不可达。

@@ -39,7 +39,13 @@ public enum ConstantFolder {
         case .enumDecl(let e):
             return .enumDecl(
                 EnumDecl(
-                    name: e.name, genericParams: e.genericParams, cases: e.cases,
+                    name: e.name, genericParams: e.genericParams,
+                    cases: e.cases.map { c in
+                        EnumCase(
+                            name: c.name, associatedParams: c.associatedParams,
+                            location: c.location, constantType: c.constantType,
+                            constantValue: c.constantValue.map(fold))
+                    },
                     methods: e.methods.map(fold), traits: e.traits,
                     generalForm: e.generalForm, location: e.location))
         case .funcDecl(let f):

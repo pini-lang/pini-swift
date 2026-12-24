@@ -76,20 +76,56 @@ public struct IREnumCase: Equatable {
     }
 }
 
-/// 降载后的枚举声明：标签联合布局，发射器出
-/// `%enum.Name = type { i32, <最大元数用例的载荷类型> }`。
+/// 常量枚举的一个用例在 IR 侧的常量值。
+public enum IRConstantEnumValue: Equatable, Sendable {
+    case integer(Int64)
+    case unsigned(UInt64)
+    case float(Double)
+    case boolean(Bool)
+
+    public var displayText: String {
+        switch self {
+        case .integer(let v): return String(v)
+        case .unsigned(let v): return String(v)
+        case .float(let v): return String(v)
+        case .boolean(let v): return v ? "true" : "false"
+        }
+    }
+}
+
+/// 降载后的枚举声明：普通枚举是标签联合布局，常量枚举标记底层标量与各用例常量。
 public struct IREnumDecl: Equatable {
     public let name: String
     public let cases: [IREnumCase]
+    /// 非 nil 表示常量枚举：值以该底层标量表示，无标签箱。
+    public let constantUnderlying: IRType?
+    /// 与 `cases` 对齐的常量值表（仅常量枚举有值）。
+    public let constantValues: [IRConstantEnumValue]?
 
-    public init(name: String, cases: [IREnumCase]) {
+    public init(
+        name: String, cases: [IREnumCase],
+        constantUnderlying: IRType? = nil, constantValues: [IRConstantEnumValue]? = nil
+    ) {
         self.name = name
         self.cases = cases
+        self.constantUnderlying = constantUnderlying
+        self.constantValues = constantValues
     }
+
+    public var isConstant: Bool { constantUnderlying != nil }
 
     /// 最大元数用例的载荷类型（联合的槽布局）。
     public var slotTypes: [IRType] {
         cases.max { $0.payloadTypes.count < $1.payloadTypes.count }?.payloadTypes ?? []
+    }
+
+    /// 常量枚举用例的常量值；普通枚举返回 nil。
+    public func constantValue(ofCase caseName: String) -> IRConstantEnumValue? {
+        guard let values = constantValues,
+            let index = cases.firstIndex(where: { $0.name == caseName }),
+            values.indices.contains(index)
+        else { return nil }
+        return values[index]
     }
 }
 

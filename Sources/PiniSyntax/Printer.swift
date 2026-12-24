@@ -273,7 +273,7 @@ extension Printer.SourceWriter {
             line(node.generalForm ? "[\(name)|enum]" : "[\(name)]")
             for item in node.cases {
                 anchor = item.location
-                line(Printer.enumCase(item))
+                line(Printer.enumCase(item, indent: indent, fileName: fileName, hints: hints))
             }
             write(traits: node.traits)
             for method in node.methods { write(funcDecl: method) }
@@ -846,8 +846,12 @@ extension Printer {
         return text
     }
 
-    static func enumCase(_ node: EnumCase) -> String {
+    static func enumCase(_ node: EnumCase, indent: Indent, fileName: String, hints: PrintHints) -> String {
         let name = Printer.name(node.name)
+        if let constantType = node.constantType, let constantValue = node.constantValue {
+            let value = Printer.expr(constantValue, indent: indent, fileName: fileName, hints: hints)
+            return name + ": " + type(constantType) + " = " + value
+        }
         guard !node.associatedParams.isEmpty else { return name }
         let parts = node.associatedParams.map { param in type(param.type) }
         return name + "(" + parts.joined(separator: ", ") + ",)"

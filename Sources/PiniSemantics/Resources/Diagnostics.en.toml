@@ -411,3 +411,7 @@ suggestion = "use a value type without `object` (scalars, String, collections, s
 [E4-055]
 message = "type '{typeName}' declares Raw, but {detail}"
 suggestion = "Raw only accepts scalars, pointers and pure-value structs whose fields are all Raw; fix that field/member or remove [[{typeName}|impl Raw]]"
+
+[E4-056]
+message = "constant enum '{typeName}' declaration is invalid: {detail}"
+suggestion = "write every case as `name: underlying-scalar = explicit-constant`; the underlying type must be one of I8/U8/I32/I64/U64/F64/Bool and identical for all cases; values must be unique"

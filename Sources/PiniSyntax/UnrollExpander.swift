@@ -87,7 +87,9 @@ extension UnrollExpander {
                         associatedParams: item.associatedParams.map { param in
                             AssociatedParam(type: param.type)
                         },
-                        location: item.location)
+                        location: item.location,
+                        constantType: item.constantType,
+                        constantValue: item.constantValue)
                 }
                 return .enumDecl(
                     EnumDecl(

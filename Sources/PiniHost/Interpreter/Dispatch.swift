@@ -593,6 +593,28 @@ final class Dispatch {
             if slot >= 0 { slots.write(base + slot, .null) }
         case .print(let slot):
             emitLine(RuntimeOps.stringifyValue(slots.read(base + slot), tables: tables))
+        case .constantEnumText(let slot, let value, let enumName):
+            guard let decl = module.enums.first(where: { $0.name == enumName && $0.isConstant }),
+                let underlying = decl.constantUnderlying, let constants = decl.constantValues
+            else {
+                throw RuntimeError.invalidOperation(
+                    reason: "常量枚举文本：未登记常量枚举 \(enumName)", location: IRExecutor.noLocation)
+            }
+            let raw = slots.read(base + value)
+            var matched: String? = nil
+            for (index, item) in decl.cases.enumerated() where constants.indices.contains(index) {
+                let hit: Bool
+                switch (constants[index], raw) {
+                case (.integer(let v), .int(let got)): hit = v == Int64(got)
+                case (.unsigned(let v), .int(let got)): hit = v == UInt64(bitPattern: Int64(got))
+                case (.float(let v), .float(let got)): hit = v == got
+                case (.boolean(let v), .bool(let got)): hit = v == got
+                default: hit = false
+                }
+                if hit { matched = item.name; break }
+            }
+            _ = underlying
+            slots.write(base + slot, .string(matched ?? "<unknown>"))
         case .printMulti(let argBase, let count):
             var parts: [String] = []
             parts.reserveCapacity(count)

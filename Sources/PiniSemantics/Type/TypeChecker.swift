@@ -893,6 +893,75 @@ public final class TypeChecker {
 
     // MARK: - 跨文件类型名可见性强制
 
+    /// 待上报的常量枚举声明诊断：登记遍不抛错，由检查遍开头统一冲入。
+    private var pendingConstantEnumErrors: [TypeError] = []
+
+    /// 把登记遍攒下的常量枚举诊断按非收集 / 收集两种模式交出去。
+    private func flushConstantEnumErrors() throws {
+        guard !pendingConstantEnumErrors.isEmpty else { return }
+        let errors = pendingConstantEnumErrors
+        pendingConstantEnumErrors = []
+        for error in errors { try report(error) }
+    }
+
+    /// 常量枚举声明校验：返回元信息；不含常量用例的普通枚举返回 nil。
+    private func validateConstantEnum(_ e: EnumDecl) -> ConstantEnumInfo? {
+        let flagged = e.cases.filter { $0.constantType != nil || $0.constantValue != nil }
+        guard !flagged.isEmpty else { return nil }
+        func fail(_ detail: String, at location: SourceLocation) -> ConstantEnumInfo? {
+            pendingConstantEnumErrors.append(
+                TypeError.invalidConstantEnum(typeName: e.name, detail: detail, location: location))
+            return nil
+        }
+        if !e.genericParams.isEmpty {
+            return fail("泛型枚举不得写常量用例", at: e.location)
+        }
+        if flagged.count != e.cases.count {
+            let missing = e.cases.filter { $0.constantType == nil && $0.constantValue == nil }
+            return fail(
+                "有任一用例写常量时全部用例都要写 `名: 类型 = 常量`（缺：\(missing.map(\.name).joined(separator: "、"))）",
+                at: missing.first!.location)
+        }
+        if let payloadCase = e.cases.first(where: { !$0.associatedParams.isEmpty }) {
+            return fail("带载荷的用例不得与常量同枚举（用例 '\(payloadCase.name)' 带载荷）", at: payloadCase.location)
+        }
+        var underlying: String? = nil
+        var seen: [(name: String, value: ConstantScalarValue)] = []
+        for c in e.cases {
+            guard let typeAnnotation = c.constantType, let valueExpr = c.constantValue else {
+                return fail("用例 '\(c.name)' 缺少底层类型或常量表达式", at: c.location)
+            }
+            guard case .simple(let scalarName, _) = typeAnnotation,
+                ConstantEnumEvaluator.scalarNames.contains(scalarName)
+            else {
+                return fail(
+                    "用例 '\(c.name)' 的底层类型须是七个 Raw 标量之一，实得 `\(typeAnnotation.describe())`",
+                    at: c.location)
+            }
+            if let existing = underlying, existing != scalarName {
+                return fail(
+                    "同一枚举全部用例的底层类型须相同（已有 `\(existing)`，用例 '\(c.name)' 写 `\(scalarName)`）",
+                    at: c.location)
+            }
+            underlying = scalarName
+            let evaluated: ConstantScalarValue
+            do {
+                evaluated = try ConstantEnumEvaluator.evaluate(valueExpr, as: scalarName)
+            } catch {
+                let detail = (error as? ConstantEnumEvaluator.Failure)?.detail ?? "\(error)"
+                return fail("用例 '\(c.name)' 的常量不合法：\(detail)", at: valueExpr.location)
+            }
+            if let dup = seen.first(where: { $0.value == evaluated }) {
+                return fail(
+                    "用例 '\(c.name)' 的常量值 \(evaluated.text) 与用例 '\(dup.name)' 重复",
+                    at: valueExpr.location)
+            }
+            seen.append((c.name, evaluated))
+        }
+        let cases = zip(e.cases, seen).map { ConstantEnumCase(name: $0.name, value: $1.value) }
+        return ConstantEnumInfo(name: e.name, underlying: underlying!, cases: cases)
+    }
+
     /// 对一个「命名类型引用」执行跨文件可见性强制：若该类型（struct / object / enum / trait）
     /// 定义在另一文件且对当前文件不可见，报 `inaccessibleSymbol`。
     /// 内置类型（String / I32 / …）、泛型参数、Self 不在符号索引中，直接跳过（lookup 返回 nil）。
@@ -1189,6 +1258,9 @@ public final class TypeChecker {
             },
             isEnum: { [weak self] name in
                 self?.typeEnv.isEnum(name: name) ?? false
+            },
+            constantEnumUnderlying: { [weak self] name in
+                self?.typeEnv.constantEnumInfo(name: name)?.underlying
             },
             conformsTo: { [weak self] typeName, trait in
                 self?.typeEnv.conformsTo(typeName: typeName, traitName: trait) ?? false
@@ -1732,6 +1804,22 @@ public final class TypeChecker {
     private func checkEnumCaseConstruction(
         parent: String?, caseName: String, args: [CallArgument], location: SourceLocation
     ) throws {
+        if parent == nil, let info = typeEnv.constantEnumInfo(name: caseName) {
+            guard args.count == 1 else {
+                try report(
+                    TypeError.argumentCountMismatch(expected: 1, got: args.count, location: location))
+                return
+            }
+            let argument = args[0]
+            guard let actual = inference.infer(expression: argument.expression) else { return }
+            let expected = TypeAnnotation.simple(name: info.underlying, location: location)
+            if !isAssignable(actual: actual, expected: expected) {
+                try report(
+                    TypeError.mismatch(
+                        expected: info.underlying, got: actual.describe(), location: location))
+            }
+            return
+        }
         let resolvedParent: String?
         if let p = parent {
             resolvedParent = p
@@ -2016,6 +2104,9 @@ public final class TypeChecker {
         case .enumDecl(let e):
             // 注册判别联合：将各用例的关联参数类型存入类型环境，
             // 供 variant→union 可赋值性校验与 match 模式绑定类型注入使用。
+            if let info = validateConstantEnum(e) {
+                typeEnv.defineConstantEnum(info)
+            }
             var caseMap: [String: [TypeAnnotation]] = [:]
             for c in e.cases {
                 caseMap[c.name] = c.associatedParams.map { $0.type }
@@ -2352,6 +2443,7 @@ public final class TypeChecker {
     }
 
     private func checkTopLevelDecl(_ decl: TopLevelDecl) throws {
+        try flushConstantEnumErrors()
         // `StringHandle` 只在 C 面上成立；这一条先跑，免得它在普通函数体里留下一个不可解释的类型。
         try rejectStringHandleOutsideCFace(decl)
         // `*T` 的元素须为 C 兼容类型（标量 / 纯值结构体 / 指针），禁 object 及含 object 字段的复合类型
@@ -4027,14 +4119,28 @@ public final class TypeChecker {
                         location: location))
                 return
             }
-            if let operandType = inference.infer(expression: operand),
-                !isCastableAnnotation(operandType)
-            {
-                try report(
-                    TypeError.mismatch(
-                        expected: "数值标量（`as` 的操作数）",
-                        got: operandType.describe(),
-                        location: location))
+            if let operandType = inference.infer(expression: operand) {
+                if case .simple(let enumName, _) = operandType,
+                    let info = typeEnv.constantEnumInfo(name: enumName)
+                {
+                    // 常量枚举只许 `as 底层标量` 取整数；目标换成别的标量不是新类型转换。
+                    guard case .simple(let targetName, _) = target, targetName == info.underlying else {
+                        try report(
+                            TypeError.mismatch(
+                                expected: "\(info.underlying)（常量枚举 `\(enumName)` 的底层标量）",
+                                got: target.describe(),
+                                location: location))
+                        return
+                    }
+                    return
+                }
+                if !isCastableAnnotation(operandType) {
+                    try report(
+                        TypeError.mismatch(
+                            expected: "数值标量（`as` 的操作数）",
+                            got: operandType.describe(),
+                            location: location))
+                }
             }
         }
     }

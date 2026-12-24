@@ -181,6 +181,7 @@ public struct DiagnosticPublisher {
         case .traitRequirementNotSatisfied(_, _, _, let loc): return loc
         case .traitMethodSignatureMismatch(_, _, _, _, let loc): return loc
         case .rawConformanceViolation(_, _, let loc): return loc
+        case .invalidConstantEnum(_, _, let loc): return loc
         case .unknownMember(_, _, let loc): return loc
         case .reassignmentToImmutable(_, let loc): return loc
         case .inaccessibleSymbol(_, _, _, let loc): return loc

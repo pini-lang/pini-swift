@@ -68,6 +68,8 @@ enum Instruction {
     /// 经指针写：与读对称，目标槽只落空值。
     case pointerStore(slot: Int, pointer: Int, value: Int, type: IRType)
     case print(slot: Int)
+    /// 常量枚举值 → 用例名文本（未知值回落 `<unknown>`）。
+    case constantEnumText(slot: Int, value: Int, enumName: String)
     case printMulti(base: Int, count: Int)
     case assertCall(condition: Int, message: Int)
     /// 无条件陷阱：消息槽即 panic 的正文；测试运行器逐用例捕获。
@@ -1719,6 +1721,12 @@ private final class Emitter {
             let temp = takeTemps(1)
             emitExpr(argument, target: temp)
             append(.print(slot: temp))
+            releaseTemps(to: temp)
+
+        case .constantEnumText(let enumName, let value):
+            let temp = takeTemps(1)
+            emitExpr(value, target: temp)
+            append(.constantEnumText(slot: target, value: temp, enumName: enumName))
             releaseTemps(to: temp)
 
         case .printMulti(let arguments):
