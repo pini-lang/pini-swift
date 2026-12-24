@@ -1,5 +1,6 @@
 import Foundation
 import PiniIR
+import PiniSyntax
 
 /// 一份头文件翻译出来的一条跳过项：名字，以及**为什么**不生成。跳过不是失败，
 /// 但每条都要说得出理由，否则「少了一半符号」只能靠人对着头文件数。
@@ -104,9 +105,10 @@ public enum CHeaderTranslator {
         let ast = try runJSON(
             clang: clang,
             arguments: ["-Xclang", "-ast-dump=json", "-fsyntax-only", "-fno-builtin"] + arguments)
-        let scanned = try ASTScanner.scan(ast, header: header)
+        let scanned = try ASTScanner.scan(ast, header: header, target: target)
 
-        let mapper = TypeMapper(target: target, typedefs: scanned.typedefs)
+        let mapper = TypeMapper(
+            target: target, typedefs: scanned.typedefs, enumTypes: scanned.enumTypes)
         var entries: [String] = []
         var skipped = scanned.skipped
         var seen: Set<String> = []
@@ -137,7 +139,7 @@ public enum CHeaderTranslator {
 
         let block = options.blockName ?? defaultBlockName(header: header)
         let text = render(
-            block: block, entries: entries, skipped: skipped,
+            block: block, entries: entries, enums: scanned.enums, skipped: skipped,
             options: options, header: header, tool: clangVersion(clang: clang))
         return CHeaderTranslation(
             blockName: block, text: text, skipped: skipped,
@@ -147,7 +149,7 @@ public enum CHeaderTranslator {
     /// 生成文本：头注释只写事实（来源、工具、参数、不许手改），空行之后是块体。
     /// 排序完全由 AST 与预处理的输出顺序决定，同一输入两次生成逐字节相同。
     private static func render(
-        block: String, entries: [String], skipped: [CHeaderSkip],
+        block: String, entries: [String], enums: [String], skipped: [CHeaderSkip],
         options: Options, header: String, tool: String
     ) -> String {
         var lines: [String] = []
@@ -163,6 +165,10 @@ public enum CHeaderTranslator {
         }
         lines.append("; 跳过 \(skipped.count) 条（结构体 / 枚举 / 函数式宏 / 认不出的类型），理由见 bind 报告。")
         lines.append("")
+        for enumText in enums {
+            lines.append(contentsOf: enumText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
+            lines.append("")
+        }
         lines.append("[\(block)|foreign]")
         lines.append(contentsOf: entries)
         return lines.joined(separator: "\n") + "\n"
@@ -233,7 +239,26 @@ struct CTarget {
     }
 }
 
-/// 扫描 AST：顶级函数与数据符号全部取出（含被包含头文件的），结构体 / 枚举 / typedef 记跳过。
+/// C 枚举常量：value 为 clang 展开的十进制文本，nil 表示源码未写初值而按续号取值。
+struct RawEnumConstant {
+    let name: String
+    let value: String?
+}
+
+/// 一条待翻译的 C 枚举声明：name 为标签名或 typedef 名，缺名表示匿名且无 typedef 名。
+struct RawEnumDeclaration {
+    let name: String?
+    let underlying: String
+    let constants: [RawEnumConstant]
+}
+
+/// 枚举翻译结果：成功给生成块与枚举名，失败给跳过项名字与理由。
+enum EnumTranslationResult {
+    case translated(name: String, block: String)
+    case skipped(name: String, reason: String)
+}
+
+/// 扫描 AST：顶级函数与数据符号全部取出（含被包含头文件的），结构体 / 不可翻枚举 / typedef 记跳过。
 /// 与 Zig 的 translate-c 同口径：一个头文件的翻译结果 = 它整棵包含树的声明面。
 enum ASTScanner {
     enum Declaration {
@@ -263,25 +288,56 @@ enum ASTScanner {
         /// typedef 名 → 展开后的拼写。跨文件也收：`__size_t` 这种名字本身不在映射表里，
         /// 少了它，`unsigned long` 就会被判成「认不出的类型」。
         var typedefs: [String: String] = [:]
+        /// 已翻译枚举的块文本，按声明序排在 foreign 块之前。
+        var enums: [String] = []
+        /// 枚举拼写 → 生成的常量枚举名；`enum X`、typedef 名与枚举别名都经它映射。
+        var enumTypes: [String: String] = [:]
     }
 
-    static func scan(_ json: Any, header: String) throws -> Result {
+    static func scan(_ json: Any, header: String, target: CTarget) throws -> Result {
         guard let root = json as? [String: Any], let inner = root["inner"] as? [[String: Any]] else {
             return Result()
         }
-        var scanner = Walker(header: URL(fileURLWithPath: header).standardizedFileURL.path)
+        let anonymousNames = anonymousEnumTypeNames(inner)
+        var scanner = Walker(
+            header: URL(fileURLWithPath: header).standardizedFileURL.path,
+            target: target, anonymousEnumNames: anonymousNames)
         for node in inner { scanner.visitTopLevel(node) }
         return scanner.result
+    }
+
+    /// 匿名枚举由紧随其后的 typedef 命名：按 decl id 把 typedef 名挂回匿名枚举。
+    private static func anonymousEnumTypeNames(_ nodes: [[String: Any]]) -> [String: String] {
+        var names: [String: String] = [:]
+        for node in nodes where node["kind"] as? String == "TypedefDecl" {
+            guard let name = node["name"] as? String, !name.isEmpty else { continue }
+            for child in node["inner"] as? [[String: Any]] ?? [] {
+                guard child["kind"] as? String == "EnumType",
+                    let decl = child["decl"] as? [String: Any],
+                    decl["kind"] as? String == "EnumDecl",
+                    (decl["name"] as? String ?? "").isEmpty,
+                    let id = decl["id"] as? String, names[id] == nil
+                else { continue }
+                names[id] = name
+            }
+        }
+        return names
     }
 
     /// 位置里的 `file` 只在变化时出现，故必须按 dump 顺序走完整棵树再判归属；
     /// 只看顶级节点的 `loc` 会把「沿用上一个文件」误判成当前文件。
     private struct Walker {
         let header: String
+        let target: CTarget
+        let anonymousEnumNames: [String: String]
         var result = Result()
         var currentFile: String?
 
-        init(header: String) { self.header = header }
+        init(header: String, target: CTarget, anonymousEnumNames: [String: String]) {
+            self.header = header
+            self.target = target
+            self.anonymousEnumNames = anonymousEnumNames
+        }
 
         mutating func visitTopLevel(_ node: [String: Any]) {
             updateFile(node)
@@ -313,15 +369,57 @@ enum ASTScanner {
                 let what = node["tagUsed"] as? String == "union" ? "联合" : "结构体"
                 result.skipped.append(CHeaderSkip(name: name, reason: "按值\(what)不生成：Pini 的 ABI 面接不住"))
             case "EnumDecl":
-                guard inHeader, let name = name else { return }
-                result.skipped.append(
-                    CHeaderSkip(name: name, reason: "枚举不生成：常量不是宏，`cc -E` 展不开"))
+                guard inHeader else { return }
+                let tag = (name ?? "").isEmpty ? nil : name
+                let id = node["id"] as? String
+                let resolved = tag ?? id.flatMap { anonymousEnumNames[$0] }
+                let raw = Walker.rawEnum(node, name: resolved)
+                switch TypeMapper.translateEnum(raw, target: target) {
+                case .translated(let enumName, let block):
+                    result.enums.append(block)
+                    result.enumTypes["enum \(enumName)"] = TypeMapper.escapeName(enumName)
+                case .skipped(let skipName, let reason):
+                    result.skipped.append(CHeaderSkip(name: skipName, reason: reason))
+                }
             case "TypedefDecl":
                 guard inHeader, let name = name else { return }
+                guard !Walker.isEnumTypedef(node) else { return }
                 result.skipped.append(CHeaderSkip(name: name, reason: "typedef 不生成：它是 C 侧的名字，不是符号"))
             default:
                 return
             }
+        }
+
+        private static func rawEnum(_ node: [String: Any], name: String?) -> RawEnumDeclaration {
+            let children = node["inner"] as? [[String: Any]] ?? []
+            var constants: [RawEnumConstant] = []
+            for child in children where child["kind"] as? String == "EnumConstantDecl" {
+                guard let constantName = child["name"] as? String else { continue }
+                constants.append(RawEnumConstant(name: constantName, value: constantValue(child)))
+            }
+            var underlying = ""
+            if let fixed = node["fixedUnderlyingType"] as? [String: Any] {
+                underlying = typeSpelling(fixed)
+            } else if let first = children.first(where: { $0["kind"] as? String == "EnumConstantDecl" }) {
+                underlying = typeSpelling(first["type"] as? [String: Any])
+            }
+            return RawEnumDeclaration(name: name, underlying: underlying, constants: constants)
+        }
+
+        /// 常量值取 ConstantExpr 的 `value`；未写初值的用例没有该节点，按续号算。
+        private static func constantValue(_ node: [String: Any]) -> String? {
+            if let value = node["value"] as? String { return value }
+            for child in node["inner"] as? [[String: Any]] ?? [] {
+                if let value = constantValue(child) { return value }
+            }
+            return nil
+        }
+
+        private static func isEnumTypedef(_ node: [String: Any]) -> Bool {
+            for child in node["inner"] as? [[String: Any]] ?? [] {
+                if child["kind"] as? String == "EnumType" { return true }
+            }
+            return false
         }
 
         private mutating func updateFile(_ node: [String: Any]) {
@@ -367,6 +465,95 @@ struct TypeMapper {
     /// typedef 名 → 展开拼写。clang 对某些内置声明只给 `__size_t` 这样的名字，
     /// 宽度与符号性得靠这张表回到 `unsigned long`。
     let typedefs: [String: String]
+    /// `enum X` → 生成的常量枚举名（已按关键字规则转义）；未翻译的枚举不在表里。
+    let enumTypes: [String: String]
+
+    init(target: CTarget, typedefs: [String: String], enumTypes: [String: String] = [:]) {
+        self.target = target
+        self.typedefs = typedefs
+        self.enumTypes = enumTypes
+    }
+
+    /// 名字按关键字规则加反引号；生成的枚举名与用例名都经它写出。
+    static func escapeName(_ name: String) -> String {
+        if Keyword(rawValue: name) != nil || name == "true" || name == "false" {
+            return "`\(name)`"
+        }
+        return name
+    }
+
+    /// 枚举翻译：判名、底层标量与每个常量值；成功给 `[名]` 与 `[[名|impl Raw]]` 块文本。
+    static func translateEnum(_ raw: RawEnumDeclaration, target: CTarget) -> EnumTranslationResult {
+        guard let name = raw.name, !name.isEmpty else {
+            let skipName = raw.constants.first?.name ?? "(anonymous enum)"
+            return .skipped(name: skipName, reason: "枚举不生成：匿名且无 typedef 名")
+        }
+        guard !raw.constants.isEmpty else {
+            return .skipped(name: name, reason: "枚举不生成：没有常量用例")
+        }
+        let scalarMapper = TypeMapper(target: target, typedefs: [:])
+        guard let scalar = scalarMapper.piniValue(raw.underlying), scalar != "F64" else {
+            return .skipped(name: name, reason: "枚举不生成：底层宽度不在 IR（`\(raw.underlying)`）")
+        }
+        var formatted: [(String, String)] = []
+        var previous: Int64?
+        for constant in raw.constants {
+            var value: Int64
+            if let text = constant.value {
+                guard let parsed = Int64(text) else {
+                    return .skipped(
+                        name: name,
+                        reason: "枚举不生成：常量 `\(constant.name)` 的值超出 `\(scalar)` 的可表示范围")
+                }
+                value = parsed
+            } else if let prev = previous {
+                guard prev < Int64.max else {
+                    return .skipped(
+                        name: name,
+                        reason: "枚举不生成：常量 `\(constant.name)` 的值超出 `\(scalar)` 的可表示范围")
+                }
+                value = prev + 1
+            } else {
+                value = 0
+            }
+            guard enumValueFits(value, scalar: scalar) else {
+                return .skipped(
+                    name: name,
+                    reason: "枚举不生成：常量 `\(constant.name)` 的值超出 `\(scalar)` 的可表示范围")
+            }
+            let literal: String
+            if scalar == "Bool" {
+                literal = value == 0 ? "false" : "true"
+            } else if scalar == "I64" && value == Int64.min {
+                literal = "-9223372036854775807 - 1"
+            } else {
+                literal = String(value)
+            }
+            formatted.append((constant.name, literal))
+            previous = value
+        }
+        let escaped = escapeName(name)
+        var lines = ["[\(escaped)]"]
+        for (caseName, literal) in formatted {
+            lines.append("\(escapeName(caseName)): \(scalar) = \(literal)")
+        }
+        lines.append("")
+        lines.append("[[\(escaped)|impl Raw]]")
+        return .translated(name: name, block: lines.joined(separator: "\n"))
+    }
+
+    /// 常量值能否落到目标标量：布尔只收真假两值，整数按各自值域判。
+    static func enumValueFits(_ value: Int64, scalar: String) -> Bool {
+        switch scalar {
+        case "I8": return value >= -128 && value <= 127
+        case "U8": return value >= 0 && value <= 255
+        case "I32": return value >= -2147483648 && value <= 2147483647
+        case "I64": return true
+        case "U64": return value >= 0
+        case "Bool": return value == 0 || value == 1
+        default: return false
+        }
+    }
 
     private static let qualifiers: Set<String> = [
         "const", "volatile", "restrict", "__restrict", "__restrict__",
@@ -444,6 +631,9 @@ struct TypeMapper {
         let trimmed = Self.stripAttributes(spelling).trimmingCharacters(in: .whitespaces)
         if Self.isFunctionPointer(trimmed) || Self.pointerDepth(trimmed) > 0 { return nil }
         let words = Self.tokens(trimmed)
+        if words.count == 2 && words[0] == "enum" {
+            return enumTypes["enum \(words[1])"]
+        }
         switch words {
         case ["void"]: return nil
         case ["_Bool"], ["bool"]: return "Bool"
