@@ -23,7 +23,7 @@
 
 ### 0.3 量具口径
 
-**184 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
+**177 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
 两者相差 2：正文有两处注释提到 `@_cdecl` 却不导出符号。数出来差 1 或 2 时，先分清数的是哪一个。
 器械是 `tools/runtime-abi-check.py`。
 
@@ -34,7 +34,7 @@
 - 集合、并发、LazyRef、FFI 共用同一个运行时段，不另设独立 shim。
 - 新增符号同批登记本件，等式「清单数 = 导出数」是它唯一的自检方式。
 
-## 2. 符号清单（184 个）
+## 2. 符号清单（177 个）
 
 | 族 | 符号 | 数 |
 |---|---|---|
@@ -56,7 +56,7 @@
 | 行输入 | `pini_stdin_read_line` | 1 |
 | 标准流 | `pini_stdin_read_line_wait` `pini_stdin_read_bytes_wait` `pini_stdin_eof` `pini_stdout_write` | 4 |
 | 进程 | `pini_process_release` `pini_process_spawn` `pini_process_stderr` `pini_process_stdout` `pini_process_wait` | 5 |
-| 任务 / 并发 | `pini_capabilities` `pini_scope_close` `pini_task_cancel` `pini_task_detach` `pini_task_is_cancelled` `pini_task_join` `pini_task_join_all` `pini_task_join_all_box` `pini_task_join_within` `pini_task_spawn` `pini_task_yield` `pini_trap_run` | 12 |
+| 任务 / 并发 | `pini_capabilities` `pini_scope_close` `pini_task_cancel` `pini_task_detach` `pini_task_is_cancelled` `pini_task_yield` `pini_trap_run` | 7 |
 | 线程 | `pini_thread_join` `pini_thread_release` `pini_thread_self` `pini_thread_spawn` | 4 |
 | 同步 | `pini_cond_broadcast` `pini_cond_new` `pini_cond_signal` `pini_cond_timedwait` `pini_cond_wait` `pini_mutex_free` `pini_mutex_guard` `pini_mutex_lock` `pini_mutex_new` `pini_mutex_unlock` | 10 |
 | 原子 | `pini_atomic_add_i64` `pini_atomic_cas_i64` `pini_atomic_free` `pini_atomic_load_i64` `pini_atomic_new` `pini_atomic_store_i64` | 6 |
@@ -64,11 +64,11 @@
 | 取消令牌 | `pini_cancel_token_bind` `pini_cancel_token_free` `pini_cancel_token_is_cancelled` `pini_cancel_token_new` `pini_cancel_token_trigger` | 5 |
 | 阻塞内建 | `pini_sleep` | 1 |
 | 时钟 | `pini_monotonic_millis` | 1 |
-| 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
+| 让出族 | `pini_task_frame` | 1 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
 | 类型化任务结果 | `pini_task_await_typed` `pini_task_join_all_box_typed` `pini_task_join_all_typed` `pini_task_join_typed` `pini_task_join_within_typed` `pini_task_spawn_typed` | 6 |
 | 错误载荷 | `pini_error_code` `pini_error_lookup` `pini_error_message` | 3 |
-| **合计** | | **184** |
+| **合计** | | **177** |
 
 注意 常量枚举以底层标量表示（份额类 `inert`），`Raw` 是编译期标记特征；两者都不新增运行时段入口，本节符号清单与计数不改。
 
@@ -116,12 +116,13 @@
 - 任务族按能力位自述：不能真让出的宿主把 `pini_task_yield` 报为不可用，`await` 合规降级为占用，
   不报错。
 - 取消是协作式的，在让出 / 恢复边界生效。
-- 类型化结果协议（`*_typed` 六条）：派发点传结果布局（整块字节数、ok / err 载荷偏移与字节数、
+- 结果协议（`*_typed` 六条，另有 `pini_task_is_cancelled`）：派发点传结果布局（整块字节数、ok / err 载荷偏移与字节数、
   ok 载荷的元素标签与成员钩子、整块 Result 的成员钩子）；运行时持有结果缓冲并只按布局搬运与回调钩子。
   写入方交一份份额给结果缓冲；等待方取走时拷贝一份并保留一份；无人取走或句柄释放时由盒销毁按钩子归还。
 - 取消或超时归约的错误结果由运行时合成：整块清零、判别式置一、错误箱指针落错误槽（错误槽须八字）。
-- 类型化任务在挂起态被取消时帧不直接交还：运行时把任务入队续跑，由续跑入口的离场块清理后退场；
-  旧三槽任务的挂起态取消仍直接交还帧，两者分流至发射器全部切换后收口。
+- 任务在挂起态被取消时帧不直接交还：运行时唤醒等待者并把任务入队续跑，由续跑入口的离场块清理后退场并交还帧。
+- 可恢复体的局部槽按 IR 帧槽表在整帧（`pini_task_frame`）里按偏移寻址；被闭包捕获的槽在首次进入时建堆格，
+  帧字段持堆格指针，堆格随帧块一并归还。
 - 一次 `print` 的输出是**一段不可分割的字节**：发射层用 `pini_print_lock` / `pini_print_unlock` 包住整行拼装，
   并发程序的两行不会互相插入。这个是进程内的锁，跨进程输出不在此保证内。
 
@@ -204,8 +205,8 @@
 | `pini_error_code` | 1 | 导出桩已按静态错误类型在边界算码；该符号保留给 C 侧与工具面 |
 | `pini_memory_relieve` | 1 | 构建收尾归还空闲页；自举 LSP 经外部块调用，发射器不产出 |
 
-本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 137 条，本表列出其余 47 条，
-两者合计即第 2 节的 184。互补关系由 `tools/builtin-inventory-check.py` 校验。
+本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 130 条，本表列出其余 47 条，
+两者合计即第 2 节的 177。互补关系由 `tools/builtin-inventory-check.py` 校验。
 
 ## 5. 维护条款
 

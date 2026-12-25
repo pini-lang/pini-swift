@@ -579,27 +579,6 @@ public enum Builtins {
             family: .task, lowerings: ["detachStmt"]
         ),
         BuiltinSpec(
-            symbol: "pini_task_join", signature: .init(result: "i32", parameters: ["ptr", "ptr"]),
-            family: .task, lowerings: ["join"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_task_join_within", signature: .init(result: "i32", parameters: ["ptr", "i32", "ptr"]),
-            family: .task, lowerings: ["call"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_task_join_all", signature: .init(result: "i32", parameters: ["ptr", "i32", "ptr"]),
-            family: .task, lowerings: ["call"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_task_join_all_box", signature: .init(result: "i32", parameters: ["ptr", "ptr"]),
-            family: .task, lowerings: ["call"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_task_spawn",
-            signature: .init(result: "ptr", parameters: ["ptr", "ptr", "ptr", "i32", "i32"]),
-            family: .task, lowerings: ["call"]
-        ),
-        BuiltinSpec(
             symbol: "pini_task_spawn_typed",
             signature: .init(
                 result: "ptr",
@@ -651,16 +630,8 @@ public enum Builtins {
 
         // MARK: 让出
         BuiltinSpec(
-            symbol: "pini_task_await", signature: .init(result: "i32", parameters: ["ptr", "ptr"]),
-            family: .yielding, lowerings: ["<yield>"]
-        ),
-        BuiltinSpec(
             symbol: "pini_task_frame", signature: .init(result: "ptr", parameters: ["i64"]),
             family: .yielding, lowerings: ["<frame>", "call"]
-        ),
-        BuiltinSpec(
-            symbol: "pini_task_slot", signature: .init(result: "ptr", parameters: ["i64"]),
-            family: .yielding, lowerings: ["<frame>"]
         ),
 
         // MARK: 调度器
