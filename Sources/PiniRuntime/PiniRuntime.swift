@@ -4079,7 +4079,10 @@ private func _piniJoinAllTyped(
             out.storeBytes(of: Int64(1), toByteOffset: 0, as: Int64.self)
             if layout.errBytes == MemoryLayout<UnsafeMutableRawPointer>.size {
                 memcpy(out.advanced(by: errOffset), buffer.advanced(by: layout.errOffset), layout.errBytes)
-                _piniRetainIfHandle(out.advanced(by: errOffset), _PiniTag.handle.rawValue)
+                // 错误载荷是名义箱指针：按名义头格留份；按句柄表留份会把裸箱当 Swift 对象解。
+                if let errBox = out.advanced(by: errOffset).load(as: UnsafeMutableRawPointer?.self) {
+                    pini_nominal_retain(errBox)
+                }
             } else {
                 memcpy(
                     out.advanced(by: errOffset), buffer.advanced(by: layout.errOffset),
