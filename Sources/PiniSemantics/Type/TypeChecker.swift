@@ -79,7 +79,6 @@ public final class TypeChecker {
     /// 当前语句所在块的体深度：函数体那一层是一，控制流子块逐层加一。
     private var currentBodyDepth = 0
     /// 当前语句根位置上被允许的 `await` 位置：只有体那一层的四类语句根给值。
-    private var currentAllowedAwaitAt: SourceLocation? = nil
     // foreign 函数名集合，调用位据此判定是否要过不安全门禁。
     // foreignDecl 进通用函数表时没有 foreign 标记，故在这里并行登记。
     private var foreignSymbolNames: Set<String> = []
@@ -2867,14 +2866,11 @@ public final class TypeChecker {
         // 函数体自成异步上下文与体深度一；闭包体经 checkFuncBody 重入，按最近体原则各判各的。
         let savedIsAsync = currentBodyIsAsync
         let savedBodyDepth = currentBodyDepth
-        let savedAllowedAwaitAt = currentAllowedAwaitAt
         currentBodyIsAsync = funcDecl.isAsync
         currentBodyDepth = 1
-        currentAllowedAwaitAt = nil
         defer {
             currentBodyIsAsync = savedIsAsync
             currentBodyDepth = savedBodyDepth
-            currentAllowedAwaitAt = savedAllowedAwaitAt
         }
         // `|unsafe` 函数体自动处于不安全上下文。
         // foreign 块内声明的函数在声明期已注入 `unsafe` 修饰符（该路径没有 body，不进入这里）。
@@ -3309,10 +3305,6 @@ public final class TypeChecker {
     }
 
     private func checkStatement(_ stmt: Statement) throws {
-        // 可让出位置只认体那一层的语句根：嵌套块里的语句根不算，续跑跳不回嵌套块。
-        let previousAllowedAwaitAt = currentAllowedAwaitAt
-        currentAllowedAwaitAt = currentBodyDepth == 1 ? stmt.allowedAwaitJoinLocation : nil
-        defer { currentAllowedAwaitAt = previousAllowedAwaitAt }
         switch stmt {
         case .varDecl(let name, let annot, let initializer, let isMutable, let location):
             // 局部声明与签名位同一道 `*T` 判据：同一份标注换个位置不该换结论。
@@ -4094,13 +4086,11 @@ public final class TypeChecker {
             }
 
         case .join(let inner, let location, let form):
-            // 上下文与位置判据在检查期落地，check 与 run/emit 同报规范 §8.2 的 E6-009 / E6-010。
+            // 上下文判据在检查期落地，check 与 run/emit 同报规范 §8.2 的 E6-009。
             switch form {
             case .awaits:
                 if !currentBodyIsAsync {
                     try report(TypeError.joinContextMismatch(location: location))
-                } else if currentAllowedAwaitAt != location {
-                    try report(TypeError.joinPositionInvalid(location: location))
                 }
             case .waits:
                 if currentBodyIsAsync {

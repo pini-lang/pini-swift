@@ -188,6 +188,7 @@ public final class DAPServer: @unchecked Sendable {
                     try checker.check(package: pkg, foreignConstantFailures: [:])
                     checker.typeInference.environment?.persistAcrossScopesForCodegen = true
                     let ir = try IRLowerer.lower(package: pkg, typeInference: checker.typeInference)
+                    try IRValidator.check(ir)
                     try exec.run(module: ir)
                 } else if let mod = launchModule {
                     let checker = TypeChecker()
@@ -200,6 +201,7 @@ public final class DAPServer: @unchecked Sendable {
                     }
                     checker.typeInference.environment?.persistAcrossScopesForCodegen = true
                     let ir = try IRLowerer.lower(module: mod, typeInference: checker.typeInference)
+                    try IRValidator.check(ir)
                     try exec.run(module: ir)
                 }
             }

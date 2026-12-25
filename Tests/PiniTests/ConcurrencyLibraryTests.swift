@@ -396,7 +396,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
             .filter { $0 == "E6-009" || $0 == "E6-010" }
     }
 
-    @Test("await/wait 的上下文与位置在检查期即报 E6-009 / E6-010")
+    @Test("await/wait 的上下文在检查期即报 E6-009，嵌套位置已放开")
     func 位置诊断检查期拦截() throws {
         let 同步体await = try 位置诊断码(
             """
@@ -448,7 +448,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
             main|func() -> ():
                 return
             """)
-        #expect(嵌套await == ["E6-010"])
+        #expect(嵌套await.isEmpty)
         let 闭包不继承 = try 位置诊断码(
             """
             f|func() => (I32,):
@@ -492,8 +492,8 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         #expect(合法形态.isEmpty)
     }
 
-    @Test("check 命令对越界 await 报 E6-010 并非零退出")
-    func 检查命令拦截位置诊断() throws {
+    @Test("check 命令接受嵌套位置的 await")
+    func 检查命令接受嵌套位置() throws {
         let cli = PiniTestEnvironment.cliPath()
         guard PiniTestEnvironment.requireToolchain(
             available: cli != nil, missing: "PINI_CLI_BIN"
@@ -521,9 +521,8 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         """.write(to: 脚本, atomically: true, encoding: .utf8)
         let 结果 = try PiniTestEnvironment.runCLI(
             cli, arguments: ["check", 脚本.path], cwd: 目录)
-        #expect(结果.status != 0, "check 应拒绝越界 await")
-        #expect(结果.stderr.contains("E6-010"), "应报 E6-010：\(结果.stderr.prefix(200))")
-        #expect(!结果.stdout.contains("检查通过"))
+        #expect(结果.status == 0, "check 应接受嵌套 await：\(结果.stderr.prefix(200))")
+        #expect(结果.stdout.contains("检查通过"))
     }
 
     @Test("显式零或负容量在宿主两通道都走陷阱")

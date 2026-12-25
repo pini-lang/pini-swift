@@ -1,0 +1,30 @@
+; 嵌套位置的 await：循环体、条件分支与实参位置都能等待；defer 在返回前按物化清理执行。
+f|func(_n: I32,) => (I32,):
+    sleep(2)
+    return ok(_n)
+
+sum|func(_r: ^I32, _k: I32,) -> (I32,):
+    match _r:
+        case .ok(v,):
+            return v + _k
+        case .err(e,):
+            return _k
+
+g|func(_n: I32,) => (I32,):
+    defer:
+        print("done")
+    var total = 0
+    if _n > 0:
+        total = sum(await f(_n), 1)
+    for (i,) in [1, 2]:
+        total = total + sum(await f(i), 0)
+    return ok(total)
+
+main|func() -> ():
+    let r = wait g(4)
+    match r:
+        case .ok(v,):
+            print(v)
+        case .err(e,):
+            print(e)
+    return

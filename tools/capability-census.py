@@ -57,10 +57,17 @@ SECTION_FAMILY = {
     "2.19": "calls",
     # 2.20 常量枚举文本：读的是枚举值的常量表，与标签值读取同族。
     "2.20": "resultAndOptional",
+    # 2.21 取消查询：与并发族同源，只由异步成形在可恢复体内使用。
+    "2.21": "concurrency",
 }
 # 契约按「符号」把小节合并，族却按产物分：§2.14 一节两族，按节点拆开。
 # 取函数地址归 calls（它是给调用准备的地址），取数据符号地址归 pointers（产物就是 `*T`）。
-NODE_FAMILY = {"foreignDataAddress": "pointers"}
+# 语句段默认 controlFlow；挂起与续跑取回归并发族。
+NODE_FAMILY = {
+    "foreignDataAddress": "pointers",
+    "suspend": "concurrency",
+    "resumeBind": "concurrency",
+}
 FAMILY_ORDER = ["controlFlow"] + list(dict.fromkeys(SECTION_FAMILY.values()))
 ROW = re.compile(r"^\|\s*(\d+)\s*\|\s*`([A-Za-z_][A-Za-z0-9_]*)", re.M)
 HEAD = re.compile(r"^### (2\.\d+)\s+", re.M)
@@ -85,7 +92,7 @@ def contract_nodes():
         for _, node in ROW.findall(expr[start:end]):
             out[NODE_FAMILY.get(node, family)].append((node, mark.group(1)))
     for _, node in ROW.findall(stmt):
-        out["controlFlow"].append((node, "3"))
+        out[NODE_FAMILY.get(node, "controlFlow")].append((node, "3"))
     total = sum(len(nodes) for nodes in out.values())
     if total == 0:
         raise SystemExit("能力普查：契约里没读到节点表（docs/spec/ir-contract.md 变了？）")

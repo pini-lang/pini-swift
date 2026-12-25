@@ -323,7 +323,6 @@ extension TypeError: DiagnosticProviding {
         case .chanElementNotShareable: return "\(DiagnosticDomain.type.rawValue)-054"
         // await/wait 的位置与上下文诊断沿用规范 §8.2 的 E6 码，避免 check 与降载两层各给一种说法。
         case .joinContextMismatch: return "\(DiagnosticDomain.irgen.rawValue)-009"
-        case .joinPositionInvalid: return "\(DiagnosticDomain.irgen.rawValue)-010"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
@@ -363,7 +362,7 @@ extension TypeError: DiagnosticProviding {
         case .readonlyParameterReassignment(_, let loc), .readonlyParameterWrite(_, let loc),
             .readonlyReceiverMethodCall(_, _, _, let loc), .chanElementNotShareable(_, _, let loc):
             return loc
-        case .joinContextMismatch(let loc), .joinPositionInvalid(let loc):
+        case .joinContextMismatch(let loc):
             return loc
         }
     }

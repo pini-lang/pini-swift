@@ -85,6 +85,7 @@ public final class ReplEvaluator {
         if tolerateMissingMain, !Self.hasMainFunction(module) { return }
         checker.typeInference.environment?.persistAcrossScopesForCodegen = true
         let ir = try IRLowerer.lower(module: module, typeInference: checker.typeInference)
+        try IRValidator.check(ir)
         let executor = IRExecutor()
         executor.outputSink = output
         do {

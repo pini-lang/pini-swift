@@ -107,6 +107,4 @@ public enum TypeError: Error, Equatable {
     case chanElementNotShareable(type: String, element: String, location: SourceLocation)
     /// `await` / `wait` 与所在函数体不匹配：码沿用规范 §8.2 的 E6-009，检查期即拒。
     case joinContextMismatch(location: SourceLocation)
-    /// `await` 不在函数体那一层的四类语句根上：码沿用规范 §8.2 的 E6-010，检查期即拒。
-    case joinPositionInvalid(location: SourceLocation)
 }

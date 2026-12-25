@@ -1,6 +1,31 @@
 import Foundation
 import PiniSemantics
 
+/// 帧槽表的一条：槽号、变量名与类型。槽号从 1 起，0 留给帧首字的续跑站点号。
+/// 只由异步成形填写；同步函数为空表。
+public struct IRFrameSlot: Equatable {
+    public let slot: Int
+    public let name: String
+    public let type: IRType
+
+    public init(slot: Int, name: String, type: IRType) {
+        self.slot = slot
+        self.name = name
+        self.type = type
+    }
+}
+
+/// 续跑表的一条：挂起点编号到续跑块号。按站点编号升序，与 `suspend` / `resumeBind` 一一对应。
+public struct IRResumeEntry: Equatable {
+    public let site: Int
+    public let block: Int
+
+    public init(site: Int, block: Int) {
+        self.site = site
+        self.block = block
+    }
+}
+
 /// 降载后的函数。`returnType` 为 nil 表示 void；切片集合至多允许一个标量返回类型
 /// （元组返回尚未纳入）。
 public struct IRFunction: Equatable {
@@ -12,6 +37,10 @@ public struct IRFunction: Equatable {
     /// 该标记留在被调方而不从 `returnType` 反推：调用节点带的是函数体协议而非签名，
     /// 且未标注形参根本没有类型 —— 类型答不出这个问题。
     public let isAsync: Bool
+    /// 可恢复体的帧槽表：槽号、名字与类型；异步成形后才有，空表表示不是可恢复体。
+    public let frameSlots: [IRFrameSlot]
+    /// 可恢复体的续跑表：挂起点编号到续跑块号，按站点升序。
+    public let resumeEntries: [IRResumeEntry]
     /// `|test`：这个块是语言级测试用例而非被调函数，`pini test` 只收集它、也只收集它。
     /// 该事实必须进 IR，因为收集规则长在 `FuncDecl.modifiers` 上而它在 IR 没有对应物；
     /// 名字不能替代 —— 程序完全可以写一个叫 `测试` 的正式函数。
@@ -48,13 +77,16 @@ public struct IRFunction: Equatable {
         name: String, params: [IRParam], returnType: IRType?, body: IRBlock,
         isAsync: Bool = false, isTest: Bool = false, sourceFile: String = "",
         givenReferenceNames: Set<String> = [], calledFunctionNames: Set<String> = [],
-        displayName: String = ""
+        displayName: String = "",
+        frameSlots: [IRFrameSlot] = [], resumeEntries: [IRResumeEntry] = []
     ) {
         self.name = name
         self.params = params
         self.returnType = returnType
         self.body = body
         self.isAsync = isAsync
+        self.frameSlots = frameSlots
+        self.resumeEntries = resumeEntries
         self.isTest = isTest
         self.givenReferenceNames = givenReferenceNames
         self.calledFunctionNames = calledFunctionNames

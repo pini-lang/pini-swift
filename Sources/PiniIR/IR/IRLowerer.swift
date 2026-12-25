@@ -918,7 +918,7 @@ public enum IRLowerer {
                 errorCodeByType: errorCodePlan.byType,
                 hashedErrorCodes: errorCodePlan.hashedTables)
         }
-        return IRModule(
+        let loweredModule = IRModule(
             functions: functions, types: typeDecls,
             enums: enumOrder.compactMap { enums[$0] },
             foreigns: foreigns,
@@ -926,6 +926,7 @@ public enum IRLowerer {
             // 物化依赖留痕：这里**不产诊断**。环检测是后置的，此表只保证后置检测
             // 加一条遍历即可，不必重扫降载结果。
             givenReferences: references, callReferences: calls)
+        return AsyncStateMachine.form(module: loweredModule)
     }
 
     /// 导出桩的错误码来源：按返回位的错误类型取基址、是否带标签与码表。
@@ -2593,13 +2594,6 @@ public enum IRLowerer {
         _ statement: Statement,
         into context: inout FunctionContext
     ) throws -> [IRStmt] {
-        // `await` 的位置判定：本次语句降载里，只有语句根表达式本身（剥掉 `try` 包装之后）算可让出位置。判定放在
-        // 语句层而非表达式层 —— 「语句根」本就是语句的性质。且须落在体那一层：嵌在 `if` / `match` case / 循环体
-        // 里的语句根不是可让出位置，续跑跳转只跳得回体那一层的块，那些值不支配续跑块。嵌套语句各自设置与恢复。
-        let previousAllowedAwaitAt = context.allowedAwaitAt
-        context.allowedAwaitAt = context.bodyDepth == 1 ? statement.allowedAwaitJoinLocation : nil
-        defer { context.allowedAwaitAt = previousAllowedAwaitAt }
-
         switch statement {
         case .varDecl(let name, let annotation, let initializer, let isMutable, let location):
             return try lowerVarDecl(
@@ -4104,16 +4098,6 @@ public enum IRLowerer {
                         "`await` 只能写在异步函数体（`=>`）里：这里不在异步体内。"
                             + "同步上下文里等待请写 `wait`",
                         code: Self.awaitOutsideAsyncBodyCode, at: joinLocation
-                    )
-                }
-                guard let allowed = context.allowedAwaitAt, allowed == joinLocation else {
-                    throw rejected(
-                        "`await` 不能写在这个位置：它会让出当前任务，而这里没有可恢复的续跑点。"
-                            + "把这次等待挪到**函数体那一层**的一条语句根部：`await f()` 独占一行 · "
-                            + "`var x = await f()` · `try await f() else …` · `match await f():`；"
-                            + "嵌在 `if` / 循环体 / `match` 的 case 体里的那几形同样不行 —— "
-                            + "续跑跳不回嵌套块。",
-                        code: Self.awaitUnrecoverablePositionCode, at: joinLocation
                     )
                 }
             case .waits:
@@ -7268,9 +7252,6 @@ public enum IRLowerer {
     /// 签名或换关键字，位置越界要改写法。
     private static let awaitOutsideAsyncBodyCode = "\(DiagnosticDomain.irgen.rawValue)-009"
 
-    /// `await` 落在没有可恢复续跑点的位置。
-    private static let awaitUnrecoverablePositionCode = "\(DiagnosticDomain.irgen.rawValue)-010"
-
     private static func rejected(
         _ message: String, code: String, at location: SourceLocation
     ) -> IRLoweringError {
@@ -7827,11 +7808,6 @@ private struct FunctionContext {
     /// 本体的声明是 `=> ()`（异步且无载荷）。`returnType` 已被占位成 `Result<i32>`，
     /// 单看它分不出「真返回 i32」与「void 占位」⇒ 裸 `return` 的合法性只能靠这一位。
     var isAsyncVoid: Bool = false
-
-    /// 本次语句降载里唯一被允许出现可让出 `await` 的位置（`nil` = 这条语句不允许）。用位置而非布尔标志：
-    /// 标志要么在表达式入口一次性消费（`try` 包装位会被误伤），要么得改遍每个表达式分支才能正确传播（漏
-    /// 一个就静默放行）。位置比较不必碰任何分支 —— 子表达式里的 `await` 位置天然不同。
-    var allowedAwaitAt: SourceLocation?
 
     /// 体嵌套深度：函数 / 闭包体的那一层是 1，每进一层控制流的体加一。它只用于与 `allowedAwaitLocation` 的
     /// 句法判定合取，把可让出位置收到体那一层。与发射层的同名计数同一含义但不是同一个变量：两者是独立实现，

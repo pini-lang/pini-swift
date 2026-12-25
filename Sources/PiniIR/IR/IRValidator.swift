@@ -30,6 +30,11 @@ public enum IRValidator {
         case joinShape = "join-shape"
         case typeMismatch = "type-mismatch"
         case asyncBody = "async-body"
+        case frameSlotTable = "frame-slot-table"
+        case resumeEntry = "resume-entry"
+        case blockShape = "block-shape"
+        case asyncForm = "async-form"
+        case suspendSite = "suspend-site"
 
         /// 这条规则守的是什么，一句话。
         public var summary: String {
@@ -49,6 +54,11 @@ public enum IRValidator {
             case .joinShape: return "等待与剪枝的操作数是任务句柄，站点类型是 Result"
             case .typeMismatch: return "值位的类型与接收位的类型可赋值"
             case .asyncBody: return "异步函数的返回类型是 Result"
+            case .frameSlotTable: return "帧槽号唯一连续、覆盖全部局部与形参且类型与读写一致"
+            case .resumeEntry: return "续跑表与挂起点一一对应且续跑块首条为匹配的 resumeBind"
+            case .blockShape: return "块号唯一、跳转目标存在、块有终结语句且终结后无同块语句"
+            case .asyncForm: return "成形后的可恢复体只含块节点与简单语句，同步体不含可恢复节点"
+            case .suspendSite: return "挂起点的 future、句柄槽与结果槽类型相容且都在帧槽表内"
             }
         }
     }
@@ -141,6 +151,14 @@ private struct Walker {
     var scopes: [[String: IRType]] = []
     var breakableFrames = 0
     var loopFrames = 0
+    /// 当前函数是不是成形后的可恢复体：只有它允许块节点与挂起节点，且启函数级帧槽作用域。
+    var formedAsync = false
+    /// 帧槽表按变量名的类型索引；只在 `formedAsync` 时有效。
+    var frameSlotTypes: [String: IRType] = [:]
+    /// 续跑表：站点编号到续跑块号。
+    var resumeBlocks: [Int: Int] = [:]
+    /// 正在遍历未展开结构化语句的子块：可恢复节点不得出现在这里。
+    var structuredNesting = 0
 
     init(module: IRModule) {
         self.module = module
@@ -215,15 +233,196 @@ private struct Walker {
         returnType = function.returnType
         breakableFrames = 0
         loopFrames = 0
+        formedAsync = false
+        frameSlotTypes = [:]
+        resumeBlocks = [:]
         scopes = [[:]]
-        for parameter in function.params { scopes[0][parameter.name] = parameter.type }
         if function.isAsync, function.returnType?.resultOkType == nil {
             report(
                 .asyncBody,
                 "异步函数的返回类型是 \(function.returnType.map(\.display) ?? "空")，不是 Result",
                 at: nil)
         }
+        let recoverable =
+            function.isAsync
+            && (!function.frameSlots.isEmpty || !function.resumeEntries.isEmpty
+                || Self.containsRecoverableNode(function.body))
+        if recoverable {
+            formedAsync = true
+            for (index, slot) in function.frameSlots.enumerated() {
+                if slot.slot != index + 1 {
+                    report(
+                        .frameSlotTable,
+                        "帧槽号应从 1 起连续，第 \(index + 1) 条是 '\(slot.name)' 的槽 \(slot.slot)",
+                        at: nil)
+                }
+                if frameSlotTypes[slot.name] != nil {
+                    report(.frameSlotTable, "帧槽表重复登记了变量 '\(slot.name)'", at: nil)
+                }
+                frameSlotTypes[slot.name] = slot.type
+            }
+            for parameter in function.params {
+                guard let slotType = frameSlotTypes[parameter.name] else {
+                    report(.frameSlotTable, "帧槽表缺形参 '\(parameter.name)'", at: nil)
+                    continue
+                }
+                if !slotType.isAssignable(to: parameter.type), !parameter.type.isAssignable(to: slotType) {
+                    report(
+                        .frameSlotTable,
+                        "形参 '\(parameter.name)' 的类型是 \(parameter.type.display)，帧槽是 \(slotType.display)",
+                        at: nil)
+                }
+            }
+            for (index, entry) in function.resumeEntries.enumerated() {
+                if entry.site < 1 || resumeBlocks[entry.site] != nil {
+                    report(.resumeEntry, "续跑表的站点 \(entry.site) 不是唯一正整数", at: nil)
+                }
+                if index > 0, entry.site <= function.resumeEntries[index - 1].site {
+                    report(.resumeEntry, "续跑表的站点未按升序排列：\(entry.site)", at: nil)
+                }
+                resumeBlocks[entry.site] = entry.block
+            }
+            // 成形后的变量可见域是函数级：帧槽表就是声明表，形参已并入其中。
+            for slot in function.frameSlots { scopes[0][slot.name] = slot.type }
+            validateFormedBody(function)
+        } else {
+            for parameter in function.params { scopes[0][parameter.name] = parameter.type }
+        }
         walkStatements(function.body, inherited: nil)
+    }
+
+    // MARK: 可恢复体结构
+
+    /// 体外层是否出现只属于成形可恢复体的语句节点（块标号、跳转、挂起、续跑取回）。
+    /// 只看语句与子块，不看表达式：表达式里的取消查询由遍历表达式时按 `formedAsync` 判定。
+    static func containsRecoverableNode(_ block: IRBlock) -> Bool {
+        for statement in block.statements {
+            switch statement {
+            case .markBlock, .jumpBlock, .branchBlock, .suspend, .resumeBind:
+                return true
+            case .ifStmt(_, _, let thenBody, let elseBody):
+                if containsRecoverableNode(thenBody) { return true }
+                if let elseBody, containsRecoverableNode(elseBody) { return true }
+            case .whileStmt(_, let body, let step):
+                if containsRecoverableNode(body) { return true }
+                if let step, containsRecoverableNode(step) { return true }
+            case .forInStmt(_, _, _, _, let body, let step):
+                if containsRecoverableNode(body) { return true }
+                if let step, containsRecoverableNode(step) { return true }
+            case .deferStmt(let body):
+                if containsRecoverableNode(body) { return true }
+            case .tryStmt(_, _, let handler, _, _):
+                if containsRecoverableNode(handler) { return true }
+            case .matchStmt(_, let cases, _):
+                if cases.contains(where: { containsRecoverableNode($0.body) }) { return true }
+            default:
+                break
+            }
+        }
+        return false
+    }
+
+    /// 成形后可恢复体的结构规则：块表、终结语句、续跑表与挂起点配对。
+    mutating func validateFormedBody(_ function: IRFunction) {
+        let statements = function.body.statements
+        guard case .markBlock(let head)? = statements.first, head == 0 else {
+            report(.blockShape, "成形后的体须以 markBlock(0) 开头", at: nil)
+            return
+        }
+        var blockRanges: [Int: Range<Int>] = [:]
+        var currentBlock: Int?
+        var currentStart = 0
+        for (index, statement) in statements.enumerated() {
+            guard case .markBlock(let id) = statement else { continue }
+            if let previous = currentBlock {
+                blockRanges[previous] = (currentStart + 1)..<index
+            } else if id != 0 || index != 0 {
+                report(.blockShape, "入口块必须是首条 markBlock(0)", at: nil)
+            }
+            if blockRanges[id] != nil || currentBlock == id {
+                report(.blockShape, "块号 \(id) 重复出现", at: nil)
+            }
+            if index != 0, id == 0 {
+                report(.blockShape, "块号 0 重复出现", at: nil)
+            }
+            currentBlock = id
+            currentStart = index
+        }
+        if let last = currentBlock {
+            blockRanges[last] = (currentStart + 1)..<statements.count
+        }
+        let blockIds = Set(blockRanges.keys)
+        var suspendSites: Set<Int> = []
+        var resumeBindBlocks: [Int: Int] = [:]
+        for blockId in blockRanges.keys.sorted() {
+            guard let range = blockRanges[blockId] else { continue }
+            var terminated = false
+            for index in range {
+                let statement = statements[index]
+                switch statement {
+                case .jumpBlock(let target):
+                    if !blockIds.contains(target) {
+                        report(.blockShape, "块 \(blockId) 的 jumpBlock 目标 \(target) 不存在", at: nil)
+                    }
+                    terminated = true
+                case .branchBlock(_, let thenBlock, let elseBlock):
+                    if !blockIds.contains(thenBlock) {
+                        report(.blockShape, "块 \(blockId) 的 branchBlock 真支目标 \(thenBlock) 不存在", at: nil)
+                    }
+                    if !blockIds.contains(elseBlock) {
+                        report(.blockShape, "块 \(blockId) 的 branchBlock 假支目标 \(elseBlock) 不存在", at: nil)
+                    }
+                    terminated = true
+                case .returnStmt, .panicStmt:
+                    terminated = true
+                case .suspend(let site, _, _, _, _):
+                    if site < 1 || !suspendSites.insert(site).inserted {
+                        report(.resumeEntry, "挂起站点 \(site) 不是唯一正整数", at: nil)
+                    }
+                case .resumeBind(let site, _, _, _):
+                    if resumeBindBlocks[site] != nil {
+                        report(.resumeEntry, "续跑取回站点 \(site) 重复出现", at: nil)
+                    }
+                    resumeBindBlocks[site] = blockId
+                    if index != range.lowerBound {
+                        report(.resumeEntry, "resumeBind #\(site) 不是所在块 \(blockId) 的首条语句", at: nil)
+                    }
+                default:
+                    break
+                }
+                if terminated {
+                    if index + 1 < range.upperBound {
+                        report(.blockShape, "块 \(blockId) 的终结语句之后仍有同块语句", at: nil)
+                    }
+                    break
+                }
+            }
+            if !terminated {
+                report(.blockShape, "块 \(blockId) 没有终结语句", at: nil)
+            }
+        }
+        for entry in function.resumeEntries {
+            guard blockIds.contains(entry.block) else {
+                report(.resumeEntry, "续跑表站点 #\(entry.site) 指向不存在的块 \(entry.block)", at: nil)
+                continue
+            }
+            if !suspendSites.contains(entry.site) {
+                report(.resumeEntry, "续跑表站点 #\(entry.site) 没有对应的 suspend", at: nil)
+            }
+            if resumeBindBlocks[entry.site] != entry.block {
+                let actual = resumeBindBlocks[entry.site].map(String.init) ?? "无"
+                report(
+                    .resumeEntry,
+                    "续跑表站点 #\(entry.site) 的续跑块是 \(entry.block)，实际 resumeBind 在 \(actual)",
+                    at: nil)
+            }
+        }
+        for site in suspendSites.sorted() where resumeBlocks[site] == nil {
+            report(.resumeEntry, "挂起点 #\(site) 不在续跑表里", at: nil)
+        }
+        for site in resumeBindBlocks.keys.sorted() where resumeBlocks[site] == nil {
+            report(.resumeEntry, "resumeBind #\(site) 不在续跑表里", at: nil)
+        }
     }
 
     // MARK: 作用域
@@ -288,10 +487,12 @@ private struct Walker {
         }
     }
 
-    /// 子块：自身一帧，退出即弹。
+    /// 子块：自身一帧，退出即弹；成形体内它只从结构化语句抵达，故计入嵌套层数。
     mutating func walk(_ block: IRBlock, at location: SourceLocation?) {
         scopes.append([:])
+        structuredNesting += 1
         walkStatements(block, inherited: location)
+        structuredNesting -= 1
         scopes.removeLast()
     }
 
@@ -485,6 +686,126 @@ private struct Walker {
                     at: location)
             }
             walk(inner, at: location)
+
+        case .markBlock, .jumpBlock:
+            if !formedAsync || structuredNesting > 0 {
+                report(.asyncForm, "块节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
+            }
+
+        case .branchBlock(let condition, _, _):
+            if !formedAsync || structuredNesting > 0 {
+                report(.asyncForm, "块节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
+            }
+            if let conditionType = effectiveType(of: condition), conditionType != .boolean {
+                report(.typeMismatch, "branchBlock 的条件是 \(conditionType.display)，不是 Boolean", at: location)
+            }
+            walk(condition, at: location)
+
+        case .suspend(_, let future, let handleVar, let resultVar, let resultType):
+            walk(future, at: location)
+            if !formedAsync || structuredNesting > 0 {
+                report(.asyncForm, "挂起节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
+                break
+            }
+            checkSuspendSite(
+                future: future, handleVar: handleVar, resultVar: resultVar, resultType: resultType,
+                at: location)
+
+        case .resumeBind(_, let handleVar, let resultVar, let resultType):
+            if !formedAsync || structuredNesting > 0 {
+                report(.asyncForm, "续跑取回节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
+                break
+            }
+            checkResumeBind(
+                handleVar: handleVar, resultVar: resultVar, resultType: resultType, at: location)
+        }
+    }
+
+    /// 挂起点的类型相容：future 是任务句柄，句柄槽与结果槽都在帧槽表内且与站点类型一致。
+    mutating func checkSuspendSite(
+        future: IRExpr, handleVar: String, resultVar: String, resultType: IRType,
+        at location: SourceLocation?
+    ) {
+        if resultType.resultOkType == nil {
+            report(.suspendSite, "suspend 的 resultType 是 \(resultType.display)，不是 Result", at: location)
+        }
+        let handleSlotType = frameSlotTypes[handleVar]
+        if handleSlotType == nil {
+            report(.suspendSite, "句柄变量 '\(handleVar)' 不在帧槽表里", at: location)
+        }
+        if let resultSlotType = frameSlotTypes[resultVar] {
+            if !resultSlotType.isAssignable(to: resultType), !resultType.isAssignable(to: resultSlotType) {
+                report(
+                    .suspendSite,
+                    "结果槽 '\(resultVar)' 的类型是 \(resultSlotType.display)，站点类型是 \(resultType.display)",
+                    at: location)
+            }
+        } else {
+            report(.suspendSite, "结果变量 '\(resultVar)' 不在帧槽表里", at: location)
+        }
+        if let handleSlotType {
+            if case .future(let ok) = handleSlotType {
+                if let settled = resultType.resultOkType, !ok.isAssignable(to: settled) {
+                    report(
+                        .suspendSite,
+                        "句柄槽 '\(handleVar)' 的载荷是 \(ok.display)，站点 ok 是 \(settled.display)",
+                        at: location)
+                }
+            } else {
+                report(
+                    .suspendSite,
+                    "句柄槽 '\(handleVar)' 的类型是 \(handleSlotType.display)，不是任务句柄",
+                    at: location)
+            }
+        }
+        if let futureType = effectiveType(of: future) {
+            if case .future(let ok) = futureType {
+                if let settled = resultType.resultOkType, !ok.isAssignable(to: settled) {
+                    report(
+                        .suspendSite,
+                        "future 的载荷是 \(ok.display)，站点 ok 是 \(settled.display)",
+                        at: location)
+                }
+                if let handleSlotType, !handleSlotType.isAssignable(to: futureType),
+                    !futureType.isAssignable(to: handleSlotType)
+                {
+                    report(
+                        .suspendSite,
+                        "句柄槽类型 \(handleSlotType.display) 与 future 的 \(futureType.display) 不一致",
+                        at: location)
+                }
+            } else {
+                report(.suspendSite, "suspend 的 future 是 \(futureType.display)，不是任务句柄", at: location)
+            }
+        }
+    }
+
+    /// 续跑取回的类型相容：句柄槽是任务句柄、结果槽是站点 Result，两者都在帧槽表内。
+    mutating func checkResumeBind(
+        handleVar: String, resultVar: String, resultType: IRType, at location: SourceLocation?
+    ) {
+        if resultType.resultOkType == nil {
+            report(.resumeEntry, "resumeBind 的 resultType 是 \(resultType.display)，不是 Result", at: location)
+        }
+        if let handleSlotType = frameSlotTypes[handleVar] {
+            if case .future = handleSlotType {} else {
+                report(
+                    .resumeEntry,
+                    "resumeBind 的句柄槽 '\(handleVar)' 类型是 \(handleSlotType.display)，不是任务句柄",
+                    at: location)
+            }
+        } else {
+            report(.resumeEntry, "resumeBind 的句柄变量 '\(handleVar)' 不在帧槽表里", at: location)
+        }
+        if let resultSlotType = frameSlotTypes[resultVar] {
+            if !resultSlotType.isAssignable(to: resultType), !resultType.isAssignable(to: resultSlotType) {
+                report(
+                    .resumeEntry,
+                    "resumeBind 的结果槽 '\(resultVar)' 类型是 \(resultSlotType.display)，站点类型是 \(resultType.display)",
+                    at: location)
+            }
+        } else {
+            report(.resumeEntry, "resumeBind 的结果变量 '\(resultVar)' 不在帧槽表里", at: location)
         }
     }
 
@@ -493,7 +814,9 @@ private struct Walker {
         for (index, name) in pattern.enumerated() where index < elementTypes.count {
             if name != "_" { declare(name, elementTypes[index]) }
         }
+        structuredNesting += 1
         walkStatements(block, inherited: location)
+        structuredNesting -= 1
         scopes.removeLast()
     }
 
@@ -578,7 +901,9 @@ private struct Walker {
         for (index, name) in matchCase.bindings.enumerated() where index < payloadTypes.count {
             if let name { declare(name, payloadTypes[index]) }
         }
+        structuredNesting += 1
         walkStatements(matchCase.body, inherited: location)
+        structuredNesting -= 1
         scopes.removeLast()
     }
 
@@ -1228,6 +1553,19 @@ private struct Walker {
                 }
             }
             walk(future, at: location)
+            if formedAsync {
+                report(
+                    .asyncForm,
+                    form == .awaits
+                        ? "成形后的可恢复体内不得出现 await 形态的 join"
+                        : "异步体内不得出现 wait 形态的 join",
+                    at: location)
+            }
+
+        case .taskCancelled:
+            if !formedAsync || structuredNesting > 0 {
+                report(.asyncForm, "taskCancelled 只出现在成形后的可恢复体顶层平铺序列里", at: location)
+            }
 
         case .givenInstance(let type):
             requireNominal(type, node: "默认实例取用", at: location)
@@ -1287,6 +1625,10 @@ private struct Walker {
         let savedBreakable = breakableFrames
         let savedLoops = loopFrames
         let savedReturn = returnType
+        let savedFormed = formedAsync
+        let savedNesting = structuredNesting
+        formedAsync = false
+        structuredNesting = 0
         scopes = [[:]]
         breakableFrames = 0
         loopFrames = 0
@@ -1300,6 +1642,8 @@ private struct Walker {
         breakableFrames = savedBreakable
         loopFrames = savedLoops
         returnType = savedReturn
+        formedAsync = savedFormed
+        structuredNesting = savedNesting
     }
 }
 

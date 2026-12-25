@@ -3122,6 +3122,27 @@ public func pini_string_split(
 // 语义对齐解释器后端（`joinFuture` 三态归一化、`makeJoinAllFuture` fail-fast、`closeScope` 有界
 // override、`checkCancellation`）。`status`：0 = `out` 已写；1 = 未取得 `Result`（取消/超时）；空句柄/越界一律 panic。
 
+/// 类型化任务结果布局描述：整块 Result 的字节数、ok / err 载荷偏移与成员钩子。
+/// 运行时只按字节搬运并回调钩子，不解释具体类型；描述由发射层在派发点给出。
+private struct _PiniResultLayout {
+    let bytes: Int
+    let okOffset: Int
+    let okBytes: Int
+    let okTag: Int32
+    let errOffset: Int
+    let errBytes: Int
+    let retain: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
+    let release: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
+    let okRetain: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
+    let okRelease: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
+}
+
+/// 裸指针 → 聚合成员钩子函数指针；空指针答 nil（不握份额的布局不需要钩子）。
+private func _piniHook(_ raw: UnsafeMutableRawPointer?) -> (@convention(c) (UnsafeMutableRawPointer) -> Void)? {
+    guard let raw else { return nil }
+    return unsafeBitCast(raw, to: (@convention(c) (UnsafeMutableRawPointer) -> Void).self)
+}
+
 /// 任务盒 —— 解释器后端 `FutureValue` 在 C ABI 面的对应物。
 /// 继承 `_PiniBox` 是刻意复用：`_piniRegister` / `_piniReleaseShare` 那套份额计数与释放
 /// 对任务句柄同样成立，故不另造第二套生命周期。 注意  不参与 COW，谁也不该对它发 ensure_unique。
@@ -3162,6 +3183,13 @@ private final class _PiniTaskBox: _PiniBox {
     /// 与三槽同理：只搬运，解释权在发射层。
     var elemBytes: Int32 = 0
     var elemTag: Int32 = 0
+
+    /// 类型化结果布局；nil 表示旧三槽协议（`pini_task_spawn` 派出）。
+    var resultLayout: _PiniResultLayout?
+    /// 运行时持有的结果缓冲：spawn 时按布局整块分配并清零，体直接写入；盒销毁或交还时释放。
+    var resultBuffer: UnsafeMutableRawPointer?
+    /// 缓冲里是否已写入合法 Result：体跑完置真；取消后未跑完为假，归还时跳过钩子。
+    var resultValid = false
 
     /// 体是否已让出（wrapper 返回非 `0`）。
     ///  行不通  它不是结束状态：让出后 `future` 仍未决，由续跑方决出。记它只为让「体让出过」可被外部观测，
@@ -3209,6 +3237,14 @@ private final class _PiniTaskBox: _PiniBox {
 
     /// 帧是否已交还。幂等守卫 —— 「跑完」与「让出态被取消」两条路径都会来收，而**只能收一次**。
     var frameReleased = false
+
+    /// 盒销毁：归还结果缓冲持有的份额并释放内存；没写入过合法结果时只释放内存。
+    deinit {
+        if let layout = resultLayout, let buffer = resultBuffer, resultValid {
+            layout.release?(buffer)
+        }
+        resultBuffer?.deallocate()
+    }
 }
 
 /// 句柄 → 任务盒。
@@ -3226,6 +3262,37 @@ private func _piniWriteResult(_ out: UnsafeMutableRawPointer?, tag: Int64, ok: I
     out.storeBytes(of: tag, toByteOffset: 0, as: Int64.self)
     out.storeBytes(of: ok, toByteOffset: 8, as: Int64.self)
     out.storeBytes(of: err, toByteOffset: 16, as: Int64.self)
+}
+
+/// 按标签与钩子给一段内联载荷加一份份额：聚合走成员钩子，其余走标签表。
+private func _piniRetainPayload(
+    _ bytes: UnsafeRawPointer, tag: Int32, hooks: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
+) {
+    if _PiniTag(rawValue: tag) == .aggregate {
+        hooks?(UnsafeMutableRawPointer(mutating: bytes))
+        return
+    }
+    _piniRetainIfHandle(bytes, tag)
+}
+
+/// 把合成错误 `err(ErrorValue)` 写进类型化结果缓冲：整块清零、标签置一、错误箱指针落错误槽。
+private func _piniWriteTypedError(
+    _ layout: _PiniResultLayout, to out: UnsafeMutableRawPointer, message: String, isCancel: Bool
+) {
+    memset(out, 0, layout.bytes)
+    out.storeBytes(of: Int64(1), toByteOffset: 0, as: Int64.self)
+    guard layout.errBytes == MemoryLayout<UnsafeMutableRawPointer>.size else {
+        pini_panic(
+            "Pini runtime error: typed task error slot is \(layout.errBytes) bytes; error values must be pointer-sized")
+    }
+    out.storeBytes(
+        of: _piniMakeErrorValue(message, isCancel: isCancel),
+        toByteOffset: layout.errOffset, as: UnsafeMutableRawPointer.self)
+}
+
+/// 类型化结果的一处视图：不装箱、不改份额，只按已决结果读判别式与载荷。
+private func _piniTypedResultTag(_ buffer: UnsafeMutableRawPointer) -> Int64 {
+    buffer.load(fromByteOffset: 0, as: Int64.self)
 }
 
 /// 指针 → 不透明 i64 字（三槽的载荷宽度是 i64，句柄要按位型搬进去）。
@@ -3346,17 +3413,23 @@ private func _piniTaskCancelBox(_ box: _PiniTaskBox) {
     box.cancelled = true
     let kids = box.children
     let wasSuspended = box.suspended
+    let typed = box.resultLayout != nil
+    if typed && !wasSuspended { box.resumePending = true }
     box.cond.broadcast()   // 唤醒阻塞中的 join —— 它读到标志后归一为 err(CancelError)
     box.cond.unlock()
     // 阻塞在通道上的体收不到 `cond` 广播（等的是通道自己的条件变量），经令牌单独唤醒。
     box.cancelToken.trigger()
-    // **让出态被取消 ⇒ 体不会再被进入** ⇒ 帧必须由运行时交还。
-    //  行不通  落地顺序有讲究：先把取消位置起（上面的锁内），再交还帧 —— 反过来的话，一条已经在
-    // 「续跑」路上的线程会带着已释放的帧进入体，而那是**静默内存错**，不是崩溃。
-    if wasSuspended { _piniTaskReleaseFrame(box) }
+    // **让出态被取消 ⇒ 体不会再被进入** ⇒ 帧必须由运行时交还；但类型化任务走取消离场，
+    // 帧留给续跑入口的离场块清理。 行不通  置位与交还的次序不能反：已经在续跑路上的线程
+    // 会带着已释放的帧进入体，那是静默内存错；所以先锁内置位，再决定交还或入队。
+    if wasSuspended && !typed { _piniTaskReleaseFrame(box) }
     // 等我的那些任务：我已经被取消 ⇒ 它们的等待应当**现在**归约为 `err(CancelError)`，
     // 而不是等我（永不）决出。它们醒来后走的是 `pini_task_await` 的「已决 ⇒ 直线取值」那条路。
     _piniTaskResumeAwaiters(box)
+    // 类型化任务走取消离场：唤醒等待者之后再把挂起的任务交回队列续跑，由体在续跑入口查取消位并清理后退场。
+    if wasSuspended && typed && !box.frameReleased {
+        if _piniTaskOffer(box) { _piniTaskScheduleDrain() }
+    }
     for k in kids { _piniTaskCancelBox(k) }
 }
 
@@ -3507,6 +3580,133 @@ public func pini_task_spawn(
     return h
 }
 
+/// 类型化结果的任务派发：布局描述随派发点传入，运行时按字节持有结果缓冲与成员钩子。
+/// 与旧 `pini_task_spawn` 的唯一差别是结果缓冲与描述；调度、取消树与句柄生命周期同一条路。
+@_cdecl("pini_task_spawn_typed")
+public func pini_task_spawn_typed(
+    _ wrapper: UnsafeMutableRawPointer?, _ code: UnsafeMutableRawPointer?,
+    _ env: UnsafeMutableRawPointer?,
+    _ resultBytes: Int32, _ okOffset: Int32, _ okBytes: Int32, _ okTag: Int32,
+    _ errOffset: Int32, _ errBytes: Int32,
+    _ retain: UnsafeMutableRawPointer?, _ release: UnsafeMutableRawPointer?,
+    _ okRetain: UnsafeMutableRawPointer?, _ okRelease: UnsafeMutableRawPointer?
+) -> UnsafeMutableRawPointer {
+    guard let wrapper else {
+        pini_panic("Pini runtime error: task spawn got a null body wrapper")
+    }
+    _piniEnsureProcessExitHook()
+    let total = Int(resultBytes)
+    guard total >= 16, okOffset >= 0, errOffset >= 0,
+        Int(okOffset) + Int(okBytes) <= total, Int(errOffset) + Int(errBytes) <= total
+    else {
+        pini_panic("Pini runtime error: typed task result layout does not fit its buffer")
+    }
+    let layout = _PiniResultLayout(
+        bytes: total, okOffset: Int(okOffset), okBytes: Int(okBytes), okTag: okTag,
+        errOffset: Int(errOffset), errBytes: Int(errBytes),
+        retain: _piniHook(retain), release: _piniHook(release),
+        okRetain: _piniHook(okRetain), okRelease: _piniHook(okRelease))
+    let buffer = UnsafeMutableRawPointer.allocate(byteCount: total, alignment: 8)
+    _ = buffer.initializeMemory(as: UInt8.self, repeating: 0, count: total)
+    let box = _PiniTaskBox()
+    box.wrapper = wrapper
+    box.code = code
+    box.env = env
+    box.resultLayout = layout
+    box.resultBuffer = buffer
+    let h = _piniRegister(box)
+    box.selfHandle = h
+    if let parent = _piniTaskCurrent {
+        _piniTaskAdopt(Unmanaged.passUnretained(parent).toOpaque(), h)
+    }
+    _piniSpawnTaskThread(h)
+    return h
+}
+
+/// 类型化单任务 join：归一化同旧单任务 join，成功时把结果按布局拷贝给调用方并保留一份份额。
+private func _piniTaskJoinOneTyped(
+    _ box: _PiniTaskBox, timeoutMs: Int32?, out: UnsafeMutableRawPointer?
+) -> Int32 {
+    guard let layout = box.resultLayout else {
+        pini_panic("Pini runtime error: typed join called on a legacy three-slot task")
+    }
+    let completed = _piniTaskWait(box, timeoutMs: timeoutMs)
+    defer { _piniTaskDetachFromParent(box) }
+    if !completed {
+        _piniTaskCancelBox(box)
+        _piniTaskWaitQuiescent(box)
+        if let out {
+            _piniWriteTypedError(layout, to: out, message: _piniTimeoutText(timeoutMs), isCancel: true)
+        }
+        return 1
+    }
+    box.cond.lock()
+    let cancelled = box.cancelled
+    let resolved = box.resolved
+    let valid = box.resultValid
+    let buffer = box.resultBuffer
+    box.cond.unlock()
+    if cancelled {
+        _piniTaskWaitQuiescent(box)
+        if let out { _piniWriteTypedError(layout, to: out, message: "任务已取消", isCancel: true) }
+        return 1
+    }
+    guard resolved, valid, let buffer else {
+        pini_panic("Pini runtime error: typed task join returned with neither an outcome nor a cancelling")
+    }
+    if let out {
+        out.copyMemory(from: buffer, byteCount: layout.bytes)
+        layout.retain?(out)
+    }
+    return 0
+}
+
+/// 阻塞取回类型化结果：`out` 是调用方按同一布局准备的 Result 槽。
+@_cdecl("pini_task_join_typed")
+public func pini_task_join_typed(
+    _ h: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?
+) -> Int32 {
+    guard let box = _piniTaskBox(h) else {
+        pini_panic("Pini runtime error: task join got a null task handle")
+    }
+    return _piniTaskJoinOneTyped(box, timeoutMs: nil, out: out)
+}
+
+/// 带超时的类型化 join：超时归约为取消，错误结果按布局写进 `out`。
+@_cdecl("pini_task_join_within_typed")
+public func pini_task_join_within_typed(
+    _ h: UnsafeMutableRawPointer?, _ ms: Int32, _ out: UnsafeMutableRawPointer?
+) -> Int32 {
+    guard let box = _piniTaskBox(h) else {
+        pini_panic("Pini runtime error: task joinWithin got a null task handle")
+    }
+    return _piniTaskJoinOneTyped(box, timeoutMs: ms, out: out)
+}
+
+/// 可让出的类型化等待：`2` = 本次会让出（`out` 不写）；其余沿用单任务 join 的状态码。
+@_cdecl("pini_task_await_typed")
+public func pini_task_await_typed(
+    _ handle: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?
+) -> Int32 {
+    guard let target = _piniTaskBox(handle), target.resultLayout != nil else {
+        pini_panic("Pini runtime error: typed await got a null or legacy task handle")
+    }
+    guard let current = _piniTaskCurrent,
+        (_piniCapabilities & ConcurrencyTierBits.yield) != 0
+    else {
+        return _piniTaskJoinOneTyped(target, timeoutMs: nil, out: out)
+    }
+    target.cond.lock()
+    let settled = target.resolved || target.cancelled
+    if !settled {
+        current.awaiting = target
+        target.awaiters.append(current)
+    }
+    target.cond.unlock()
+    if settled { return _piniTaskJoinOneTyped(target, timeoutMs: nil, out: out) }
+    return 2
+}
+
 /// 起一条线程跑任务体。`Thread` 的闭包按 `@Sendable` 检查，裸指针不 Sendable ⇒ 以位模式过界。
 /// 进程内地址不变，出界即重建指针；这样「指针归这条新线程独有」不必写成对类型系统的断言。
 private func _piniSpawnTaskThread(_ h: UnsafeMutableRawPointer) {
@@ -3545,8 +3745,17 @@ private func _piniTaskRunBody(_ h: UnsafeMutableRawPointer) {
     box.cond.unlock()
     guard admitted, !concurrent else { return }
 
-    let out = UnsafeMutableRawPointer.allocate(byteCount: _piniResultSlotsBytes, alignment: 8)
-    defer { out.deallocate() }
+    let typedLayout = box.resultLayout
+    var stackOut: UnsafeMutableRawPointer? = nil
+    let out: UnsafeMutableRawPointer
+    if typedLayout != nil, let buffer = box.resultBuffer {
+        out = buffer
+    } else {
+        let temp = UnsafeMutableRawPointer.allocate(byteCount: _piniResultSlotsBytes, alignment: 8)
+        stackOut = temp
+        out = temp
+    }
+    defer { stackOut?.deallocate() }
     let body = unsafeBitCast(wrapper, to: _PiniTaskBody.self)
     let status = body(box.code, box.env, out)
 
@@ -3555,6 +3764,19 @@ private func _piniTaskRunBody(_ h: UnsafeMutableRawPointer) {
     box.cond.unlock()
 
     if status == 0 {
+        if typedLayout != nil {
+            box.cond.lock()
+            box.resultValid = true
+            box.cond.unlock()
+            let tag = _piniTypedResultTag(out)
+            _piniTaskReleaseFrame(box)
+            if tag == 0 {
+                _piniTaskResolveOk(h, 0)
+            } else {
+                _piniTaskResolveErr(h, 0)
+            }
+            return
+        }
         let tag = out.load(fromByteOffset: 0, as: Int64.self)
         let ok = out.load(fromByteOffset: 8, as: Int64.self)
         let err = out.load(fromByteOffset: 16, as: Int64.self)
@@ -3785,6 +4007,143 @@ public func pini_task_join_all_box(
         handles.append(cell.load(as: UnsafeMutableRawPointer?.self))
     }
     return _piniJoinAll(handles, out)
+}
+
+/// 往调用方结果缓冲写一个合成错误：整块清零、标签置一、错误箱指针落错误槽（错误槽须八字）。
+private func _piniWriteRawTypedError(
+    _ out: UnsafeMutableRawPointer, bytes: Int, errOffset: Int, message: String, isCancel: Bool
+) {
+    memset(out, 0, bytes)
+    out.storeBytes(of: Int64(1), toByteOffset: 0, as: Int64.self)
+    out.storeBytes(
+        of: _piniMakeErrorValue(message, isCancel: isCancel),
+        toByteOffset: errOffset, as: UnsafeMutableRawPointer.self)
+}
+
+/// 类型化聚合 join：fail-fast 与旧聚合同规；成员 ok 载荷按各自布局取出、保留份额后装进新数组。
+private func _piniJoinAllTyped(
+    _ handles: [UnsafeMutableRawPointer?], _ out: UnsafeMutableRawPointer?,
+    resultBytes: Int, okOffset: Int, errOffset: Int,
+    elemTag: Int32, elemRetain: (@convention(c) (UnsafeMutableRawPointer) -> Void)?,
+    elemRelease: (@convention(c) (UnsafeMutableRawPointer) -> Void)?
+) -> Int32 {
+    guard let out else {
+        pini_panic("Pini runtime error: typed joinAll got a null output buffer")
+    }
+    let n = handles.count
+    var arr = pini_array_create(Int32(n))
+    if elemTag == _PiniTag.aggregate.rawValue {
+        pini_array_set_element_hooks(arr, elemRetain, elemRelease)
+    }
+    guard n > 0 else {
+        memset(out, 0, resultBytes)
+        out.storeBytes(of: Int64(0), toByteOffset: 0, as: Int64.self)
+        out.storeBytes(of: arr, toByteOffset: okOffset, as: UnsafeMutableRawPointer.self)
+        return 0
+    }
+    var boxes: [_PiniTaskBox] = []
+    boxes.reserveCapacity(n)
+    for i in 0..<n {
+        guard let b = _piniTaskBox(handles[i]) else {
+            pini_panic("Pini runtime error: task joinAll got a null member handle at \(i)")
+        }
+        guard b.resultLayout != nil else {
+            pini_panic("Pini runtime error: typed joinAll got a legacy member handle at \(i)")
+        }
+        boxes.append(b)
+    }
+    for (i, box) in boxes.enumerated() {
+        let layout = box.resultLayout!
+        _ = _piniTaskWait(box, timeoutMs: nil)
+        _piniTaskDetachFromParent(box)
+        box.cond.lock()
+        let cancelled = box.cancelled
+        let resolved = box.resolved
+        let valid = box.resultValid
+        let buffer = box.resultBuffer
+        box.cond.unlock()
+        if cancelled {
+            _piniTaskWaitQuiescent(box)
+            for rest in boxes.dropFirst(i + 1) { _piniTaskCancelBox(rest) }
+            pini_array_destroy(arr)
+            _piniWriteRawTypedError(out, bytes: resultBytes, errOffset: errOffset, message: "任务已取消", isCancel: true)
+            return 1
+        }
+        guard resolved, valid, let buffer else {
+            pini_panic("Pini runtime error: typed joinAll member ended without an outcome")
+        }
+        if _piniTypedResultTag(buffer) != 0 {
+            for rest in boxes.dropFirst(i + 1) { _piniTaskCancelBox(rest) }
+            pini_array_destroy(arr)
+            memset(out, 0, resultBytes)
+            out.storeBytes(of: Int64(1), toByteOffset: 0, as: Int64.self)
+            if layout.errBytes == MemoryLayout<UnsafeMutableRawPointer>.size {
+                memcpy(out.advanced(by: errOffset), buffer.advanced(by: layout.errOffset), layout.errBytes)
+                _piniRetainIfHandle(out.advanced(by: errOffset), _PiniTag.handle.rawValue)
+            } else {
+                memcpy(
+                    out.advanced(by: errOffset), buffer.advanced(by: layout.errOffset),
+                    min(layout.errBytes, resultBytes - errOffset))
+            }
+            return 0
+        }
+        let width = max(1, layout.okBytes)
+        let payload = UnsafeMutableRawPointer.allocate(byteCount: width, alignment: 8)
+        memset(payload, 0, width)
+        if layout.okBytes > 0 {
+            memcpy(payload, buffer.advanced(by: layout.okOffset), layout.okBytes)
+            _piniRetainPayload(payload, tag: layout.okTag, hooks: layout.okRetain)
+        }
+        arr = pini_array_set_unsafe(arr, Int32(i), payload, Int32(layout.okBytes), layout.okTag) ?? arr
+        payload.deallocate()
+    }
+    memset(out, 0, resultBytes)
+    out.storeBytes(of: Int64(0), toByteOffset: 0, as: Int64.self)
+    out.storeBytes(of: arr, toByteOffset: okOffset, as: UnsafeMutableRawPointer.self)
+    return 0
+}
+
+/// 类型化 joinAll 的字面量入口：成员句柄已排成连续区。
+@_cdecl("pini_task_join_all_typed")
+public func pini_task_join_all_typed(
+    _ handles: UnsafeMutableRawPointer?, _ count: Int32, _ out: UnsafeMutableRawPointer?,
+    _ resultBytes: Int32, _ okOffset: Int32, _ errOffset: Int32,
+    _ elemTag: Int32, _ elemRetain: UnsafeMutableRawPointer?, _ elemRelease: UnsafeMutableRawPointer?
+) -> Int32 {
+    let n = Int(count)
+    var list: [UnsafeMutableRawPointer?] = []
+    if n > 0, let handles {
+        let base = handles.assumingMemoryBound(to: UnsafeMutableRawPointer?.self)
+        list = Array(UnsafeBufferPointer(start: base, count: n))
+    }
+    return _piniJoinAllTyped(
+        list, out, resultBytes: Int(resultBytes), okOffset: Int(okOffset), errOffset: Int(errOffset),
+        elemTag: elemTag, elemRetain: _piniHook(elemRetain), elemRelease: _piniHook(elemRelease))
+}
+
+/// 类型化 joinAll 的变量数组入口：句柄还在数组盒里，逐槽取出再走同一段聚合。
+@_cdecl("pini_task_join_all_box_typed")
+public func pini_task_join_all_box_typed(
+    _ array: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?,
+    _ resultBytes: Int32, _ okOffset: Int32, _ errOffset: Int32,
+    _ elemTag: Int32, _ elemRetain: UnsafeMutableRawPointer?, _ elemRelease: UnsafeMutableRawPointer?
+) -> Int32 {
+    var handles: [UnsafeMutableRawPointer?] = []
+    if let array {
+        let box = Unmanaged<_PiniArrayBox>.fromOpaque(array).takeUnretainedValue()
+        handles.reserveCapacity(box.count)
+        for index in 0..<box.count {
+            let slot = box.offset + index
+            guard box.storage.isInitialized(slot) else {
+                pini_panic("Pini runtime error: task joinAll got an uninitialized member at \(index)")
+            }
+            let cell = box.storage.slotPointer(slot)
+            handles.append(cell.load(as: UnsafeMutableRawPointer?.self))
+        }
+    }
+    return _piniJoinAllTyped(
+        handles, out, resultBytes: Int(resultBytes), okOffset: Int(okOffset), errOffset: Int(errOffset),
+        elemTag: elemTag, elemRetain: _piniHook(elemRetain), elemRelease: _piniHook(elemRelease))
 }
 
 // MARK: scope 收口

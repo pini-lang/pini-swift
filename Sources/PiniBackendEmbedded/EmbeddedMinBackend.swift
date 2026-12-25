@@ -264,6 +264,16 @@ private struct Builder {
             throw BackendError(
                 node: "releaseVar", family: .controlFlow,
                 reason: "提前归还属引用计数 profile；本 profile 无计数，也没有合成临时局部")
+
+        case .markBlock, .jumpBlock, .branchBlock:
+            throw BackendError(
+                node: "块节点", family: .controlFlow,
+                reason: "块标号与跳转只由可恢复体成形生成，属并发 profile")
+
+        case .suspend, .resumeBind:
+            throw BackendError(
+                node: "挂起节点", family: .concurrency,
+                reason: "可恢复体的挂起与续跑属并发 profile")
         }
     }
 
@@ -443,6 +453,8 @@ private struct Builder {
             throw unsupported("引用句柄节点", .lazyRef, "弱引用、无主引用与延迟求值句柄不在本 profile")
         case .join:
             throw unsupported("join", .concurrency, "Future 不在本 profile")
+        case .taskCancelled:
+            throw unsupported("taskCancelled", .concurrency, "取消查询属并发 profile")
         case .givenInstance:
             throw unsupported("givenInstance", .givenInstances, "默认实例物化不在本 profile")
         }

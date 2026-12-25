@@ -23,7 +23,7 @@
 
 ### 0.3 量具口径
 
-**178 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
+**184 = `@_cdecl("pini_…")` 的匹配数**，即导出符号数，不是 `@_cdecl` 的字样出现数。
 两者相差 2：正文有两处注释提到 `@_cdecl` 却不导出符号。数出来差 1 或 2 时，先分清数的是哪一个。
 器械是 `tools/runtime-abi-check.py`。
 
@@ -34,7 +34,7 @@
 - 集合、并发、LazyRef、FFI 共用同一个运行时段，不另设独立 shim。
 - 新增符号同批登记本件，等式「清单数 = 导出数」是它唯一的自检方式。
 
-## 2. 符号清单（178 个）
+## 2. 符号清单（184 个）
 
 | 族 | 符号 | 数 |
 |---|---|---|
@@ -66,8 +66,9 @@
 | 时钟 | `pini_monotonic_millis` | 1 |
 | 让出族 | `pini_task_await` `pini_task_frame` `pini_task_slot` | 3 |
 | 调度驱动面 | `pini_task_bind_sched` `pini_task_state` | 2 |
+| 类型化任务结果 | `pini_task_await_typed` `pini_task_join_all_box_typed` `pini_task_join_all_typed` `pini_task_join_typed` `pini_task_join_within_typed` `pini_task_spawn_typed` | 6 |
 | 错误载荷 | `pini_error_code` `pini_error_lookup` `pini_error_message` | 3 |
-| **合计** | | **178** |
+| **合计** | | **184** |
 
 注意 常量枚举以底层标量表示（份额类 `inert`），`Raw` 是编译期标记特征；两者都不新增运行时段入口，本节符号清单与计数不改。
 
@@ -115,6 +116,12 @@
 - 任务族按能力位自述：不能真让出的宿主把 `pini_task_yield` 报为不可用，`await` 合规降级为占用，
   不报错。
 - 取消是协作式的，在让出 / 恢复边界生效。
+- 类型化结果协议（`*_typed` 六条）：派发点传结果布局（整块字节数、ok / err 载荷偏移与字节数、
+  ok 载荷的元素标签与成员钩子、整块 Result 的成员钩子）；运行时持有结果缓冲并只按布局搬运与回调钩子。
+  写入方交一份份额给结果缓冲；等待方取走时拷贝一份并保留一份；无人取走或句柄释放时由盒销毁按钩子归还。
+- 取消或超时归约的错误结果由运行时合成：整块清零、判别式置一、错误箱指针落错误槽（错误槽须八字）。
+- 类型化任务在挂起态被取消时帧不直接交还：运行时把任务入队续跑，由续跑入口的离场块清理后退场；
+  旧三槽任务的挂起态取消仍直接交还帧，两者分流至发射器全部切换后收口。
 - 一次 `print` 的输出是**一段不可分割的字节**：发射层用 `pini_print_lock` / `pini_print_unlock` 包住整行拼装，
   并发程序的两行不会互相插入。这个是进程内的锁，跨进程输出不在此保证内。
 
@@ -186,7 +193,7 @@
 |---|---|---|
 | `pini_process_*` | 5 | 待接编译命令：`compile` / `run-llvm` / `test-llvm` 的进程入口，发射器不产出 |
 | `pini_ptr_*` | 6 | 保留。LLVM FFI 的预留面，删掉后接 FFI 时无处接线 |
-| `pini_task_is_cancelled` `pini_capabilities` `pini_task_yield` `pini_task_state` | 4 | 解释器与宿主观测面，发射器不产出 |
+| `pini_capabilities` `pini_task_yield` `pini_task_state` | 3 | 解释器与宿主观测面，发射器不产出 |
 | `pini_str_alloc` `pini_str_header_bytes` `pini_str_refcount` `pini_str_table_min_cap` `pini_handle_shares` `pini_scope_close` | 6 | 只被 ABI 测试或宿主直接调用；`pini_str_alloc` 的拼接调用点已并入 `pini_str_concat` |
 | `pini_str_handle_bytes` `pini_str_handle_len` `pini_str_handle_retain` `pini_str_handle_release` | 4 | C 侧读字节与收账的入口；发射器只发 `pini_str_handle_new` |
 | `pini_double_bits` `pini_parse_double` | 2 | 只由自举编译器在编译期调用，发射器不产出 |
@@ -197,8 +204,8 @@
 | `pini_error_code` | 1 | 导出桩已按静态错误类型在边界算码；该符号保留给 C 侧与工具面 |
 | `pini_memory_relieve` | 1 | 构建收尾归还空闲页；自举 LSP 经外部块调用，发射器不产出 |
 
-本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 130 条，本表列出其余 48 条，
-两者合计即第 2 节的 178。互补关系由 `tools/builtin-inventory-check.py` 校验。
+本表与编译器侧清单互补：`BuiltinInventory.swift` 列出已接线的 137 条，本表列出其余 47 条，
+两者合计即第 2 节的 184。互补关系由 `tools/builtin-inventory-check.py` 校验。
 
 ## 5. 维护条款
 

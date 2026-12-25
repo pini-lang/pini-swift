@@ -74,6 +74,7 @@ FAMILY = {
     "yielding": "让出族",
     "scheduler": "调度驱动面",
     "error": "错误载荷",
+    "typedTask": "类型化任务结果",
 }
 
 PSEUDO_SITES = {"cleanup", "retain", "entry", "print", "panic", "closure", "frame", "yield"}
