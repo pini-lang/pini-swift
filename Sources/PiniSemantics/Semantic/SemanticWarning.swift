@@ -29,6 +29,8 @@ public enum SemanticWarning: Error, Equatable {
     case unusedInjectedAlias(alias: String, targetName: String, location: SourceLocation)
     /// `using` 形参写给定默认实例：实例跨调用点共享，多处写入存在数据竞争风险。
     case usingParameterWrite(parameterName: String, location: SourceLocation)
+    /// `as` 两侧类型相同：转换不改变值，提示作者去掉无作用的写法。
+    case sameTypeCast(typeName: String, location: SourceLocation)
 }
 
 extension SemanticWarning {
@@ -52,6 +54,7 @@ extension SemanticWarning: DiagnosticProviding {
         case .confusableIdentifier: return "\(DiagnosticDomain.warning.rawValue)-008"
         case .unusedInjectedAlias: return "\(DiagnosticDomain.warning.rawValue)-010"
         case .usingParameterWrite: return "\(DiagnosticDomain.warning.rawValue)-011"
+        case .sameTypeCast: return "\(DiagnosticDomain.warning.rawValue)-012"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .warning }
@@ -61,6 +64,8 @@ extension SemanticWarning: DiagnosticProviding {
             return "两个名字看起来一样；若是有意为之可忽略，否则改名以示区别"
         case .unusedInjectedAlias(let alias, _, _):
             return "删掉 `\(alias) = ...` 这行：它把目标包的公开名灌进本文件裸名空间，本文件一处未引用"
+        case .sameTypeCast(let typeName, _):
+            return "去掉 `as \(typeName)`：操作数已是该类型，转换没有作用"
         default:
             return nil
         }
@@ -77,6 +82,7 @@ extension SemanticWarning: DiagnosticProviding {
         case .confusableIdentifier(_, _, let loc): return loc
         case .unusedInjectedAlias(_, _, let loc): return loc
         case .usingParameterWrite(_, let loc): return loc
+        case .sameTypeCast(_, let loc): return loc
         }
     }
 }

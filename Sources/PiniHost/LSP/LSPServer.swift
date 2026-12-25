@@ -233,6 +233,7 @@ public final class LSPServer {
             let checker = TypeChecker()
             typeErrors = checker.checkCollecting(
                 module: module, foreignConstantFailures: [:])
+            semanticWarnings += checker.warnings
 
             // 保存 scope 供补全/跳转使用
             documentScopes[uri] = analyzer.symbolTable.current

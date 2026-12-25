@@ -19,6 +19,9 @@ public final class TypeChecker {
     private var diagnostics: [TypeError] = []
     private var collecting = false
 
+    /// 检查期警告（当前仅同型 `as`）：每次公开检查入口从空表起累积，调用方按需取走。
+    public private(set) var warnings: [SemanticWarning] = []
+
     public init() {
         self.typeEnv = TypeEnvironment()
         self.inference = TypeInference(environment: typeEnv)
@@ -771,6 +774,7 @@ public final class TypeChecker {
 
     public func check(module: Module, foreignConstantFailures: [String: ForeignConstantFailure]) throws {
         applyForeignConstantFailures(foreignConstantFailures)
+        warnings = []
         setImportAliases(Set(module.imports.map { $0.alias }))
         collectGivenBlockTypeNames(module)
         collectExportCContext(module.declarations)
@@ -797,6 +801,7 @@ public final class TypeChecker {
     /// 调用点据此 enforce 可见性。跨文件重声明由语义层 `PackageSymbolIndex.build` 先行拦截。
     public func check(package: Package, foreignConstantFailures: [String: ForeignConstantFailure]) throws {
         applyForeignConstantFailures(foreignConstantFailures)
+        warnings = []
         if package.fileUnits.count <= 1 {
             let module =
                 package.fileUnits.first?.module
@@ -848,6 +853,7 @@ public final class TypeChecker {
         package: Package, foreignConstantFailures: [String: ForeignConstantFailure]
     ) -> [TypeError] {
         applyForeignConstantFailures(foreignConstantFailures)
+        warnings = []
         if package.fileUnits.count <= 1 {
             let module =
                 package.fileUnits.first?.module
@@ -1153,6 +1159,7 @@ public final class TypeChecker {
         module: Module, foreignConstantFailures: [String: ForeignConstantFailure]
     ) -> [TypeError] {
         applyForeignConstantFailures(foreignConstantFailures)
+        warnings = []
         setImportAliases(Set(module.imports.map { $0.alias }))
         collectGivenBlockTypeNames(module)
         collectExportCContext(module.declarations)
@@ -4206,6 +4213,11 @@ public final class TypeChecker {
                             expected: "数值标量（`as` 的操作数）",
                             got: operandType.describe(),
                             location: location))
+                } else if case .simple(let operandName, _) = operandType,
+                    case .simple(let targetName, _) = target, operandName == targetName
+                {
+                    // 同型转换不改变值；只告警不阻断，去掉多余的 `as`。
+                    warnings.append(.sameTypeCast(typeName: targetName, location: location))
                 }
             }
         }

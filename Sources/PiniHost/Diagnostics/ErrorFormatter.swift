@@ -246,6 +246,8 @@ public enum ErrorFormatter {
                 return "injected alias '\(alias)' is unused: none of the '\(target)' public names are referenced here"
             case .usingParameterWrite(let name, _):
                 return "write through `using` parameter '\(name)': the given default instance is shared across call sites, so writes from multiple places (especially concurrent tasks) risk data races"
+            case .sameTypeCast(let typeName, _):
+                return "both sides of `as` have the same type (\(typeName)): the cast changes nothing"
             }
         case let e as IRValidator.Failure:
             return e.report

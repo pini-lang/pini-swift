@@ -60,6 +60,10 @@ suggestion = "删掉这行 import；包内其它文件若仍需要注入，requi
 message = "`using` 形参 '{parameterName}' 写入给定默认实例：该实例跨调用点共享，多处（尤其并发任务）写入存在数据竞争风险"
 suggestion = "确认无需并发写；需要独立状态时先复制到局部变量，或改用 object 显式共享"
 
+[E7-012]
+message = "`as` 两侧类型相同（{typeName}）：这次转换不改变值"
+suggestion = "去掉 `as {typeName}`；操作数已是该类型，只有跨标量转换才需要写"
+
 [E1-004]
 message = "源码含不可见字符 '{label}'"
 suggestion = "删除它；标识符只用字母、数字、下划线与组合附加符号"
