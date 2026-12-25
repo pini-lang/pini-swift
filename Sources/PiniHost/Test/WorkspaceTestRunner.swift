@@ -171,6 +171,7 @@ public enum WorkspaceTestRunner {
                 try analyzer.analyze(package: loaded.package)
                 let checker = TypeChecker()
                 try checker.check(package: loaded.package, foreignConstantFailures: [:])
+                let warnings: [SemanticWarning] = analyzer.warnings + checker.warnings
 
                 let runner = ProgramRunner(
                     ffiConfig: package.manifest.ffi ?? .default,
@@ -205,7 +206,7 @@ public enum WorkspaceTestRunner {
                     guard skip.isEmpty else {
                         executed.append(
                             WorkspaceTestSuiteResult(
-                                suite: suite, warnings: analyzer.warnings, results: [],
+                                suite: suite, warnings: warnings, results: [],
                                 fullySkipped: fullySkipped))
                         continue
                     }
@@ -214,7 +215,7 @@ public enum WorkspaceTestRunner {
                 }
                 executed.append(
                     WorkspaceTestSuiteResult(
-                        suite: suite, warnings: analyzer.warnings, results: outcomes,
+                        suite: suite, warnings: warnings, results: outcomes,
                         fullySkipped: fullySkipped))
             }
         }

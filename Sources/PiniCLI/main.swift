@@ -943,6 +943,8 @@ func semanticWarningMessage(_ warning: SemanticWarning) -> String {
         return
             "注入别名 '\(alias)' 未被使用：它把 '\(target)' 的公开名灌进本文件裸名空间，"
             + "本文件一处未引用；删掉这行 import 即可"
+    case .sameTypeCast(let typeName, _):
+        return "`as` 两侧类型相同（\(typeName)）：这次转换不改变值"
     }
 }
 
@@ -962,6 +964,11 @@ func emitSemanticWarnings(_ analyzer: SemanticAnalyzer) {
 
 func emitSemanticWarning(_ warning: SemanticWarning) {
     FileHandle.standardError.write(Data((renderedWarning(warning, source: sourceFor(warning)) + "\n").utf8))
+}
+
+/// 类型检查期警告（同型 `as`）：与语义警告同一出口，走 stderr，不阻断。
+func emitCheckerWarnings(_ checker: TypeChecker) {
+    for warning in checker.warnings { emitSemanticWarning(warning) }
 }
 
 /// 词法警告：不阻断编译，走 stderr 与语义警告同一出口。文案由资源表给出，这里只补源码片段。
@@ -1082,6 +1089,7 @@ private func runIREngine(
         }
         exit(1)
     }
+    emitCheckerWarnings(checker)
     // 与 emit / compile / run-llvm 同款：lowering 会在 checker 弹出作用域之后重推
     // match scrutinee 的类型，需持久表兜底。
     checker.typeInference.environment?.persistAcrossScopesForCodegen = true
@@ -1183,6 +1191,7 @@ func runRunPath(_ path: String, argv: [String] = []) {
             symbols: pkg.fileUnits.flatMap { foreignSymbols(in: $0.module) }, config: config)
         let checker = TypeChecker()
         try checker.check(package: pkg, foreignConstantFailures: macros.failures)
+        emitCheckerWarnings(checker)
         // 降载会在 checker 弹出作用域之后重推 match scrutinee 的类型，
         // 需持久表兜底（与单文件、emit、compile 三条路径同款）。
         checker.typeInference.environment?.persistAcrossScopesForCodegen = true
@@ -1281,6 +1290,7 @@ private func runDebugFile(_ path: String) {
                 .joined(separator: "\n"))
         exit(1)
     }
+    emitCheckerWarnings(checker)
     checker.typeInference.environment?.persistAcrossScopesForCodegen = true
     let executor = IRExecutor(programBase: absoluteProgramBase(path))
     startDebugger(
@@ -1311,6 +1321,7 @@ private func runDebugDirectory(_ path: String) {
             config: config)
         let checker = TypeChecker()
         try checker.check(package: pkg, foreignConstantFailures: macros.failures)
+        emitCheckerWarnings(checker)
         checker.typeInference.environment?.persistAcrossScopesForCodegen = true
         let executor = IRExecutor(
             programBase: absoluteProgramBase(path),
@@ -1410,6 +1421,9 @@ func checkSingleFileDiagnostics(source: String, fileName: String, withStdlib: Bo
             module: module, foreignConstantFailures: macros.failures)
         result.diagnostics += typeErrors.map {
             ErrorFormatter.formatTypeError($0, source: source)
+        }
+        for w in checker.warnings {
+            result.diagnostics.append(renderedWarning(w, source: source))
         }
         if typeErrors.isEmpty {
             result.diagnostics += foreignMacroHintLines(macros.failures)
@@ -1672,6 +1686,7 @@ private func gateAndRunTests(
             config: ffiConfig)
         let checker = TypeChecker()
         try checker.check(package: pkg, foreignConstantFailures: macros.failures)
+        emitCheckerWarnings(checker)
     } catch let err as SemanticError {
         handleSemanticError(err); exit(1)
     } catch let err as TypeError {
@@ -1955,6 +1970,7 @@ func runCheckPath(_ path: String, withStdlib: Bool = true) {
                 config: foreignConfigFor(root: path, manifest: manifest))
             let checker = TypeChecker()
             try checker.check(package: pkg, foreignConstantFailures: macros.failures)
+            emitCheckerWarnings(checker)
             for warning in givenCycleWarnings(package: pkg, checker: checker) {
                 emitSemanticWarning(warning)
             }
@@ -2086,6 +2102,7 @@ private func lowerSingleFile(
         }
         exit(1)
     }
+    emitCheckerWarnings(checker)
     // 开启持久表兜底：codegen 重推 match scrutinee 类型时不受 check 后作用域 pop 影响。
     checker.typeInference.environment?.persistAcrossScopesForCodegen = true
     let irModule = try IRLowerer.lower(
@@ -2164,6 +2181,7 @@ private func lowerPackage(
         symbols: package.fileUnits.flatMap { foreignSymbols(in: $0.module) }, config: config)
     let checker = TypeChecker()
     try checker.check(package: package, foreignConstantFailures: macros.failures)
+    emitCheckerWarnings(checker)
     // 与单文件管线同一份持久表兜底。
     checker.typeInference.environment?.persistAcrossScopesForCodegen = true
     let irModule = try IRLowerer.lower(
@@ -2563,6 +2581,7 @@ private func checkWorkspace(_ plan: WorkspaceBuildPlan, withStdlib: Bool) {
             let checker = TypeChecker()
             // 接口面只收公开名：宏是否求值不影响这份文本，失败表传空。
             try checker.check(package: loaded.package, foreignConstantFailures: [:])
+            emitCheckerWarnings(checker)
             texts[package.name] = loaded.publicInterface
             hashes[package.name] = WorkspaceInterfaceLedger.digest(loaded.publicInterface)
         } catch let err as SemanticError {

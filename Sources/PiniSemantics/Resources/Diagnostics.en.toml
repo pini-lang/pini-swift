@@ -60,6 +60,10 @@ suggestion = "delete this import line; if another file in the package still need
 message = "write through `using` parameter '{parameterName}': the given default instance is shared across call sites, so writes from multiple places (especially concurrent tasks) risk data races"
 suggestion = "confirm concurrent writes are not intended; copy to a local first, or share explicitly through an object"
 
+[E7-012]
+message = "both sides of `as` have the same type ({typeName}): the cast changes nothing"
+suggestion = "drop `as {typeName}`; the operand already has that type, so only cross-scalar casts need it"
+
 [E1-004]
 message = "source contains an invisible character '{label}'"
 suggestion = "remove it; identifiers may only use letters, numbers, underscores, and combining marks"
