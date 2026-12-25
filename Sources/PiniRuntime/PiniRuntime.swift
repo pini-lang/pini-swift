@@ -2876,11 +2876,6 @@ public func pini_nominal_alloc(_ size: Int64, _ typeID: Int32) -> UnsafeMutableR
 @_cdecl("pini_slot_alloc")
 public func pini_slot_alloc(_ size: Int64) -> UnsafeMutableRawPointer? {
     guard size > 0 else { pini_panic("Pini runtime error: captured slot size must be positive") }
-    // 任务体内必须可重放：体每次进入都重跑序言，续跑靠「第 n 次进入的第 k 次取槽得同一地址」。
-    //  行不通  裸 malloc 每次给新块 ⇒ 续跑的写落进新块，而闭包 env 仍指旧块，捕获量读回旧值。
-    if _piniTaskCurrent != nil {
-        return pini_task_slot(size)
-    }
     guard let raw = malloc(Int(size)) else {
         pini_panic("Pini runtime error: captured slot allocation failed")
     }
@@ -3179,12 +3174,7 @@ private final class _PiniTaskBox: _PiniBox {
     var code: UnsafeMutableRawPointer?
     var env: UnsafeMutableRawPointer?
 
-    /// 载荷类型描述（`elemBytes` / `elemTag`）—— 本层**不解释**它们，
-    /// 与三槽同理：只搬运，解释权在发射层。
-    var elemBytes: Int32 = 0
-    var elemTag: Int32 = 0
-
-    /// 类型化结果布局；nil 表示旧三槽协议（`pini_task_spawn` 派出）。
+    /// 类型化结果布局：派发点传入、运行时按字节搬运。
     var resultLayout: _PiniResultLayout?
     /// 运行时持有的结果缓冲：spawn 时按布局整块分配并清零，体直接写入；盒销毁或交还时释放。
     var resultBuffer: UnsafeMutableRawPointer?
@@ -3204,16 +3194,6 @@ private final class _PiniTaskBox: _PiniBox {
     /// 指向自己的句柄。 重要  只为**续跑**存在：决出方手里是「等待者盒子」，而起一条线程重入体需要
     /// 的是**句柄**（`_piniTaskRunBody` 的实参）⇒ 没有它就得反查登记表。
     var selfHandle: UnsafeMutableRawPointer?
-
-    /// 帧里局部槽的块表 —— `pini_task_slot` 每次取槽追加一块，体真跑完（或让出态被取消）时一次性交还。
-    ///  行不通  不一次性算好整块：发射层没有「类型 → 字节数」的通用能力，在 Swift 侧另算一套布局就会两处各算
-    /// 一次，一旦不一致就是静默错位的帧。⇒ 尺寸由 IR 侧常量表达式算，本层只管搬运。
-    var frameChunks: [UnsafeMutableRawPointer] = []
-
-    /// `pini_task_slot` 的重放游标：每次进入体都归零（见 `_piniTaskRunBody`）。
-    /// 这不是优化，是续跑正确性的前提：让出时体从栈返回、槽指针全部丢失，续跑靠重新执行同一段取槽代码
-    /// 拿回来 ⇒ 只有「第 n 次进入的第 k 次取槽必得同一地址」，续跑才拿得到上次那些槽。
-    var frameCursor = 0
 
     /// 我已经把控制流交还出去、正等 `awaiting` 决出。 行不通  它**不是**结束状态 —— `future` 仍**未决**。
     ///
@@ -3413,21 +3393,17 @@ private func _piniTaskCancelBox(_ box: _PiniTaskBox) {
     box.cancelled = true
     let kids = box.children
     let wasSuspended = box.suspended
-    let typed = box.resultLayout != nil
-    if typed && !wasSuspended { box.resumePending = true }
+    if !wasSuspended { box.resumePending = true }
     box.cond.broadcast()   // 唤醒阻塞中的 join —— 它读到标志后归一为 err(CancelError)
     box.cond.unlock()
     // 阻塞在通道上的体收不到 `cond` 广播（等的是通道自己的条件变量），经令牌单独唤醒。
     box.cancelToken.trigger()
-    // **让出态被取消 ⇒ 体不会再被进入** ⇒ 帧必须由运行时交还；但类型化任务走取消离场，
-    // 帧留给续跑入口的离场块清理。 行不通  置位与交还的次序不能反：已经在续跑路上的线程
-    // 会带着已释放的帧进入体，那是静默内存错；所以先锁内置位，再决定交还或入队。
-    if wasSuspended && !typed { _piniTaskReleaseFrame(box) }
     // 等我的那些任务：我已经被取消 ⇒ 它们的等待应当**现在**归约为 `err(CancelError)`，
-    // 而不是等我（永不）决出。它们醒来后走的是 `pini_task_await` 的「已决 ⇒ 直线取值」那条路。
+    // 而不是等我（永不）决出。它们醒来后走的是 `pini_task_await_typed` 的「已决 ⇒ 直线取值」那条路。
     _piniTaskResumeAwaiters(box)
-    // 类型化任务走取消离场：唤醒等待者之后再把挂起的任务交回队列续跑，由体在续跑入口查取消位并清理后退场。
-    if wasSuspended && typed && !box.frameReleased {
+    // 挂起中的任务走取消离场：唤醒等待者之后把挂起的任务交回队列续跑，由体在续跑入口查取消位并清理后退场；
+    // 帧由离场体跑到终点后交还。置位与入队同在本锁区内，避免续跑线程带着半截状态进入体。
+    if wasSuspended && !box.frameReleased {
         if _piniTaskOffer(box) { _piniTaskScheduleDrain() }
     }
     for k in kids { _piniTaskCancelBox(k) }
@@ -3458,39 +3434,6 @@ private func _piniTaskDetachFromParent(_ box: _PiniTaskBox) {
     p.cond.lock()
     p.children.removeAll { $0 === box }
     p.cond.unlock()
-}
-
-/// 单任务 join（`pini_task_join` 与 `pini_task_join_within` 的唯一实现体），归一化照 `RuntimeOps.joinFuture`：
-/// 已决 → 直通三槽；超时 → 取消该任务并归约为 `err(CancelError)`；被取消 → 同样归约为 `err(CancelError)`
-/// （取消优先于结果）。 注意  无论成败都剪枝：生命周期已被显式消费，父返回时不该再取消它。
-private func _piniTaskJoinOne(
-    _ box: _PiniTaskBox, timeoutMs: Int32?, out: UnsafeMutableRawPointer?
-) -> Int32 {
-    let completed = _piniTaskWait(box, timeoutMs: timeoutMs)
-    defer { _piniTaskDetachFromParent(box) }
-    if !completed {
-        _piniTaskCancelBox(box)
-        _piniTaskWaitQuiescent(box)
-        _piniWriteResult(out, tag: 1, ok: 0, err: _piniErrorWord(_piniTimeoutText(timeoutMs), isCancel: true))
-        return 1
-    }
-    box.cond.lock()
-    let cancelled = box.cancelled
-    let resolved = box.resolved
-    let tag = box.resultTag
-    let ok = box.okPayload
-    let err = box.errPayload
-    box.cond.unlock()
-    if cancelled {
-        _piniTaskWaitQuiescent(box)
-        _piniWriteResult(out, tag: 1, ok: 0, err: _piniErrorWord("任务已取消", isCancel: true))
-        return 1
-    }
-    guard resolved else {
-        pini_panic("Pini runtime error: task join returned with neither an outcome nor a cancelling")
-    }
-    _piniWriteResult(out, tag: tag, ok: ok, err: err)
-    return 0
 }
 
 // MARK: 进程级能力自述
@@ -3547,38 +3490,6 @@ public func pini_task_detach(_ h: UnsafeMutableRawPointer?) {
 private typealias _PiniTaskBody = @convention(c) (
     UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
 ) -> Int32
-
-/// `Result` 三槽的字节数（tag + ok + err，载荷一律擦除为 i64 宽度）。
-private let _piniResultSlotsBytes = 24
-
-/// 派发任务体：调用即派发，实参就是该次异步调用的实参，故它自己没有待定的形状。
-/// 三件事按序做完再返回，调用方立刻拿到句柄（急切派发）：建盒 · 认父（父已取消 ⇒ 新子立即取消）· 起线程跑体。
-///  注意  线程归原语层；策略层（队列/优先级/归约阈值/选下一个）不住在这里，本函数只回答「体在哪条线程上开始跑」。
-@_cdecl("pini_task_spawn")
-public func pini_task_spawn(
-    _ wrapper: UnsafeMutableRawPointer?, _ code: UnsafeMutableRawPointer?,
-    _ env: UnsafeMutableRawPointer?, _ elemBytes: Int32, _ elemTag: Int32
-) -> UnsafeMutableRawPointer {
-    guard let wrapper else {
-        pini_panic("Pini runtime error: task spawn got a null body wrapper")
-    }
-    // 并发的首个真实入口 —— 进程退出钩子在此登记（见 `_piniEnsureProcessExitHook`：惰性全局，
-    // 没有读者就等于没登记）。
-    _piniEnsureProcessExitHook()
-    let box = _PiniTaskBox()
-    box.wrapper = wrapper
-    box.code = code
-    box.env = env
-    box.elemBytes = elemBytes
-    box.elemTag = elemTag
-    let h = _piniRegister(box)
-    box.selfHandle = h
-    if let parent = _piniTaskCurrent {
-        _piniTaskAdopt(Unmanaged.passUnretained(parent).toOpaque(), h)
-    }
-    _piniSpawnTaskThread(h)
-    return h
-}
 
 /// 类型化结果的任务派发：布局描述随派发点传入，运行时按字节持有结果缓冲与成员钩子。
 /// 与旧 `pini_task_spawn` 的唯一差别是结果缓冲与描述；调度、取消树与句柄生命周期同一条路。
@@ -3739,23 +3650,13 @@ private func _piniTaskRunBody(_ h: UnsafeMutableRawPointer) {
     box.bodyStarted = true
     box.suspended = false
     if admitted && !concurrent { box.running = true }
-    //  重要  取槽游标归零 ⇒ 帧槽地址可重放（见 `frameCursor` 的注释）。
-    box.frameCursor = 0
     box.awaiting = nil
     box.cond.unlock()
     guard admitted, !concurrent else { return }
 
-    let typedLayout = box.resultLayout
-    var stackOut: UnsafeMutableRawPointer? = nil
-    let out: UnsafeMutableRawPointer
-    if typedLayout != nil, let buffer = box.resultBuffer {
-        out = buffer
-    } else {
-        let temp = UnsafeMutableRawPointer.allocate(byteCount: _piniResultSlotsBytes, alignment: 8)
-        stackOut = temp
-        out = temp
+    guard let out = box.resultBuffer else {
+        pini_panic("Pini runtime error: task body entered without a result buffer")
     }
-    defer { stackOut?.deallocate() }
     let body = unsafeBitCast(wrapper, to: _PiniTaskBody.self)
     let status = body(box.code, box.env, out)
 
@@ -3764,28 +3665,15 @@ private func _piniTaskRunBody(_ h: UnsafeMutableRawPointer) {
     box.cond.unlock()
 
     if status == 0 {
-        if typedLayout != nil {
-            box.cond.lock()
-            box.resultValid = true
-            box.cond.unlock()
-            let tag = _piniTypedResultTag(out)
-            _piniTaskReleaseFrame(box)
-            if tag == 0 {
-                _piniTaskResolveOk(h, 0)
-            } else {
-                _piniTaskResolveErr(h, 0)
-            }
-            return
-        }
-        let tag = out.load(fromByteOffset: 0, as: Int64.self)
-        let ok = out.load(fromByteOffset: 8, as: Int64.self)
-        let err = out.load(fromByteOffset: 16, as: Int64.self)
-        // 真跑完才交还帧；先读三槽再交还，免得交还后又去读它。
+        box.cond.lock()
+        box.resultValid = true
+        box.cond.unlock()
+        let tag = _piniTypedResultTag(out)
         _piniTaskReleaseFrame(box)
         if tag == 0 {
-            _piniTaskResolveOk(h, ok)
+            _piniTaskResolveOk(h, 0)
         } else {
-            _piniTaskResolveErr(h, err)
+            _piniTaskResolveErr(h, 0)
         }
         return
     }
@@ -3828,60 +3716,6 @@ public func pini_task_frame(_ bytes: Int64) -> UnsafeMutableRawPointer? {
     return p
 }
 
-/// 帧内取一个局部槽：可重放是全部要点。
-/// 让出时槽指针全丢，续跑靠重执行同一段取槽代码 ⇒ 必须保证「同一体第 n 次进入的第 k 次调用得到同一
-/// 地址」（游标每次进入体时归零，命中已发的块原样返回）。尺寸由发射层给；对齐按 8 字节，超 8 无通道。
-@_cdecl("pini_task_slot")
-public func pini_task_slot(_ bytes: Int64) -> UnsafeMutableRawPointer {
-    let size = max(1, Int(bytes))
-    guard let box = _piniTaskCurrent else {
-        pini_panic("Pini runtime error: pini_task_slot called outside a task body")
-    }
-    box.cond.lock()
-    let index = box.frameCursor
-    if index < box.frameChunks.count {
-        box.frameCursor = index + 1
-        let reused = box.frameChunks[index]
-        box.cond.unlock()
-        return reused
-    }
-    let fresh = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 8)
-    box.frameChunks.append(fresh)
-    box.frameCursor = index + 1
-    box.cond.unlock()
-    return fresh
-}
-
-/// 可让出的等待：与 `pini_task_join` 的区别是它可以拒绝阻塞。`0` / `1` 的归一化与 join 同一套；
-/// `2` = 本次会让出：`out` 一个字节都不许写，控制流交还驱动器，调用方据此返回非 `0` 且不得交还帧。
-///  行不通  「这次会让出」是编译期事实（运行时刻判不出调用方是不是异步体）；登记在 `target.awaiters`，与已决判定同锁。
-@_cdecl("pini_task_await")
-public func pini_task_await(
-    _ handle: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?
-) -> Int32 {
-    guard let target = _piniTaskBox(handle) else {
-        pini_panic("Pini runtime error: task await got a null handle")
-    }
-    //  行不通  两处**合规降级**（都不是错误）：不在任何任务里 ⇒ 没有「当前任务」可让出；
-    // L1 位缺席 ⇒ 后端不能真让出（降级，不失败）。
-    guard let current = _piniTaskCurrent,
-        (_piniCapabilities & ConcurrencyTierBits.yield) != 0
-    else {
-        return _piniTaskJoinOne(target, timeoutMs: nil, out: out)
-    }
-    target.cond.lock()
-    let settled = target.resolved || target.cancelled
-    if !settled {
-        current.awaiting = target
-        target.awaiters.append(current)
-    }
-    target.cond.unlock()
-    // 已决的对象不值得交出控制流：直接取值（解释器后端同一条规则 —— 「已决的 future 不是
-    // 放弃任务的理由」，那里也走直线）。
-    if settled { return _piniTaskJoinOne(target, timeoutMs: nil, out: out) }
-    return 2
-}
-
 /// `sleep(ms)` 的原语层落点：按片睡，每片醒来查一次取消位。
 ///  行不通  不做成直通的 libc 睡眠：解释器后端把长睡拆片，取消在「一片之内」生效；直通会让各后端在取消时机
 /// 上分岔。 注意  C ABI 面没有异常通道 ⇒ 发现取消只能提前结束睡眠，体仍会跑完；等待侧归约是同一套。
@@ -3896,117 +3730,6 @@ public func pini_sleep(_ ms: Int32) {
         Thread.sleep(forTimeInterval: step)
         remaining -= step
     }
-}
-
-// MARK: 等待任务（join）
-
-/// 阻塞 join（现行唯一形态）。`out` 收 `Result`（三槽，见 `_piniWriteResult`）。
-/// - Returns: 见段首 `status` 取值表。
-@_cdecl("pini_task_join")
-public func pini_task_join(
-    _ h: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?
-) -> Int32 {
-    guard let box = _piniTaskBox(h) else {
-        pini_panic("Pini runtime error: task join got a null task handle")
-    }
-    return _piniTaskJoinOne(box, timeoutMs: nil, out: out)
-}
-
-/// 带超时的阻塞 join。超时**归约为取消**（与解释器后端 `joinFuture(timeoutMs:)`
-/// 同构：取消该任务 + `err(CancelError)`）⇒ 超时时返回 `status = 1`。
-@_cdecl("pini_task_join_within")
-public func pini_task_join_within(
-    _ h: UnsafeMutableRawPointer?, _ ms: Int32, _ out: UnsafeMutableRawPointer?
-) -> Int32 {
-    guard let box = _piniTaskBox(h) else {
-        pini_panic("Pini runtime error: task joinWithin got a null task handle")
-    }
-    return _piniTaskJoinOne(box, timeoutMs: ms, out: out)
-}
-
-/// 聚合 join，fail-fast：任一成员的 `err` 即决定聚合，其余成员被取消（没人在等它们，就不该继续占线程）。
-///  注意  成员的父链不动：只对成员调取消，不 `adopt` —— 改写父链会让调用方的返回取消掉它从未拥有过的任务。
-///  注意  全 `ok` 时聚合载荷是数组句柄，元素是各成员 ok 载荷（8 字节不透明字、tag = `.i64`），类型身份不在本层。
-private func _piniJoinAll(
-    _ handles: [UnsafeMutableRawPointer?], _ out: UnsafeMutableRawPointer?
-) -> Int32 {
-    let n = handles.count
-    guard n > 0 else {
-        // 空集合的聚合是**空数组**，不是错误：`joinAll([])` 在解释器后端返回 ok([])。
-        let arr = pini_array_create(0)
-        _piniWriteResult(out, tag: 0, ok: _piniWord(arr), err: 0)
-        return 0
-    }
-    // 先把**全部**句柄解出来再动手：fail-fast 会在中途返回，若那时才发现某个成员句柄是空的，
-    // 报错点就落在「已经取消了一半」之后，调用方拿到的是半成品世界的解释。
-    var boxes: [_PiniTaskBox] = []
-    boxes.reserveCapacity(n)
-    for i in 0..<n {
-        guard let b = _piniTaskBox(handles[i]) else {
-            pini_panic("Pini runtime error: task joinAll got a null member handle at \(i)")
-        }
-        boxes.append(b)
-    }
-
-    var okWords: [Int64] = []
-    for (i, box) in boxes.enumerated() {
-        // 复用单任务 join：它已含「取消 → err(CancelError)」的归一化，这里不重写一遍。
-        if _piniTaskJoinOne(box, timeoutMs: nil, out: out) != 0 {
-            for rest in boxes.dropFirst(i + 1) { _piniTaskCancelBox(rest) }
-            _piniWriteResult(out, tag: 1, ok: 0, err: _piniErrorWord("任务已取消", isCancel: true))
-            return 1
-        }
-        let tag = out?.load(fromByteOffset: 0, as: Int64.self) ?? 0
-        if tag == 1 {
-            // fail-fast：首个 err 决定聚合，其余取消。`out` 已是该成员的 err 三槽。
-            for rest in boxes.dropFirst(i + 1) { _piniTaskCancelBox(rest) }
-            return 0
-        }
-        okWords.append(out?.load(fromByteOffset: 8, as: Int64.self) ?? 0)
-    }
-
-    let arr = pini_array_create(Int32(okWords.count))
-    for (i, w) in okWords.enumerated() {
-        var word = w
-        _ = withUnsafePointer(to: &word) { pini_array_set_unsafe(arr, Int32(i), $0, 8, _PiniTag.i64.rawValue) }
-    }
-    _piniWriteResult(out, tag: 0, ok: _piniWord(arr), err: 0)
-    return 0
-}
-
-/// 字面量形态的入口：codegen 已把各成员的句柄排进一块连续区，这里只管解地址。
-@_cdecl("pini_task_join_all")
-public func pini_task_join_all(
-    _ handles: UnsafeMutableRawPointer?, _ count: Int32, _ out: UnsafeMutableRawPointer?
-) -> Int32 {
-    let n = Int(count)
-    guard n > 0 else { return _piniJoinAll([], out) }
-    guard let handles else {
-        pini_panic("Pini runtime error: task joinAll got null handles")
-    }
-    let base = handles.assumingMemoryBound(to: UnsafeMutableRawPointer?.self)
-    return _piniJoinAll(Array(UnsafeBufferPointer(start: base, count: n)), out)
-}
-
-/// 变量数组的入口：句柄还在数组盒里，逐槽取出再走同一段聚合。
-///  注意  元素槽直接存 8 字节句柄字，读出前先验初始化位。
-@_cdecl("pini_task_join_all_box")
-public func pini_task_join_all_box(
-    _ array: UnsafeMutableRawPointer?, _ out: UnsafeMutableRawPointer?
-) -> Int32 {
-    guard let array else { return _piniJoinAll([], out) }
-    let box = Unmanaged<_PiniArrayBox>.fromOpaque(array).takeUnretainedValue()
-    var handles: [UnsafeMutableRawPointer?] = []
-    handles.reserveCapacity(box.count)
-    for index in 0..<box.count {
-        let slot = box.offset + index
-        guard box.storage.isInitialized(slot) else {
-            pini_panic("Pini runtime error: task joinAll got an uninitialized member at \(index)")
-        }
-        let cell = box.storage.slotPointer(slot)
-        handles.append(cell.load(as: UnsafeMutableRawPointer?.self))
-    }
-    return _piniJoinAll(handles, out)
 }
 
 /// 往调用方结果缓冲写一个合成错误：整块清零、标签置一、错误箱指针落错误槽（错误槽须八字）。
@@ -4225,7 +3948,7 @@ func _piniTaskMake() -> UnsafeMutableRawPointer {
     return h
 }
 
-/// 把任务标记为已决（`ok`）。写入方是任务体。
+/// 把任务标记为已决（`ok`）。写入方是任务体；类型化结果已在 `resultBuffer`，这里只翻状态与唤醒等待者。
 func _piniTaskResolveOk(_ h: UnsafeMutableRawPointer?, _ payload: Int64) {
     guard let box = _piniTaskBox(h) else { return }
     box.cond.lock()
@@ -4238,7 +3961,7 @@ func _piniTaskResolveOk(_ h: UnsafeMutableRawPointer?, _ payload: Int64) {
     }
     box.cond.unlock()
     // 决出方**续跑**在等我的那些任务 —— 这是 L1 的驱动侧（「决出方触发」）。
-    // 放在锁外：续跑会起线程，不该持锁做。
+    // 放在锁外：续跑会入队，不该持锁做。
     _piniTaskResumeAwaiters(box)
 }
 
@@ -4271,8 +3994,8 @@ private func _piniAdoptFrame(_ p: UnsafeMutableRawPointer) {
     _piniAllocatedFramesLock.unlock()
 }
 
-/// 交还一个任务的全部帧内存（`env` 那一块 + `pini_task_slot` 发出的各块），幂等。
-///  重要  两条路径都来这里：真跑完（`status == 0` 分支）与让出态被取消（`_piniTaskCancelBox`）。
+/// 交还任务的帧内存（`env` 那一块），幂等。
+///  重要  真跑完（`status == 0`）与取消离场体跑完都来这里；帧槽与堆格指针都在帧块内，随整块归还。
 private func _piniTaskReleaseFrame(_ box: _PiniTaskBox) {
     box.cond.lock()
     guard !box.frameReleased else {
@@ -4280,13 +4003,9 @@ private func _piniTaskReleaseFrame(_ box: _PiniTaskBox) {
         return
     }
     box.frameReleased = true
-    let chunks = box.frameChunks
-    box.frameChunks.removeAll()
-    box.frameCursor = 0
     let env = box.env
     box.env = nil
     box.cond.unlock()
-    for chunk in chunks { chunk.deallocate() }
     guard let env else { return }
     _piniAllocatedFramesLock.lock()
     let allocated = _piniAllocatedFrames.remove(UInt(bitPattern: env)) != nil
