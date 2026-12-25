@@ -1778,6 +1778,9 @@ public final class IREmitter {
                 fatalError("IREmitter: detach operand is not a task handle (IRLowerer gates the operand)")
             }
             bodyIR += " call void @pini_task_detach(ptr \(handle.ssaName))\n"
+
+        case .markBlock, .jumpBlock, .branchBlock, .suspend, .resumeBind:
+            fatalError("IREmitter: recoverable-body nodes are not wired yet; the async formation pass lands first")
         }
     }
 
@@ -3355,6 +3358,9 @@ public final class IREmitter {
 
         case .join(let future, let type, let form):
             return emitJoin(future: future, type: type, form: form)
+
+        case .taskCancelled:
+            fatalError("IREmitter: taskCancelled is not wired yet; the async formation pass lands first")
 
         case .givenInstance(let type):
             // 隐式 `using` 位交出的是默认实例本身（同一地址），不是它的副本。

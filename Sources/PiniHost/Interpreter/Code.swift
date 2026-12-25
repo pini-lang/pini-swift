@@ -710,6 +710,9 @@ private final class Emitter {
             append(.detach(slot: temp))
             releaseTemps(to: temp)
 
+        case .markBlock, .jumpBlock, .branchBlock, .suspend, .resumeBind:
+            markGap("可恢复体节点：挂起与续跑尚未接线")
+
         case .ifStmt(_, let condition, let thenBody, let elseBody):
             let slot = takeTemps(1)
             emitExpr(condition, target: slot)
@@ -1277,6 +1280,9 @@ private final class Emitter {
             emitExpr(future, target: temp)
             append(.join(slot: target, future: temp))
             releaseTemps(to: temp)
+
+        case .taskCancelled:
+            markGap("取消查询：可恢复体尚未接线")
 
         case .call(let name, let arguments, _):
             // 带锁调用：取锁、调闭包、释锁三段；闭包正常出口回到这里后才释锁。

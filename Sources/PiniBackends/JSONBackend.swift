@@ -35,6 +35,16 @@ public struct JSONBackend: PiniBackend {
         out += ",\"params\":" + array(params)
         out += ",\"returnType\":\(function.returnType.map { "\"\(escape(spell($0)))\"" } ?? "null")"
         out += ",\"async\":\(function.isAsync),\"test\":\(function.isTest)"
+        if !function.frameSlots.isEmpty {
+            let slots = function.frameSlots.map {
+                "{\"slot\":\($0.slot),\"name\":\"\(escape($0.name))\",\"type\":\"\(escape(spell($0.type)))\"}"
+            }
+            out += ",\"frameSlots\":" + array(slots)
+        }
+        if !function.resumeEntries.isEmpty {
+            let entries = function.resumeEntries.map { "{\"site\":\($0.site),\"block\":\($0.block)}" }
+            out += ",\"resumeEntries\":" + array(entries)
+        }
         out += ",\"body\":" + array(rows(of: function.body, depth: 0))
         out += "}"
         return out
@@ -72,7 +82,8 @@ public struct JSONBackend: PiniBackend {
         case .matchStmt(_, let cases, _):
             return cases.map(\.body)
         case .allocVar, .storeVar, .returnStmt, .exprStmt, .subscriptStore, .breakStmt,
-            .continueStmt, .panicStmt, .fieldStore, .captureMarker, .detachStmt, .releaseVar:
+            .continueStmt, .panicStmt, .fieldStore, .captureMarker, .detachStmt, .releaseVar,
+            .markBlock, .jumpBlock, .branchBlock, .suspend, .resumeBind:
             return []
         }
     }
@@ -125,6 +136,17 @@ public struct JSONBackend: PiniBackend {
             return ("detachStmt", "inner=\(exprKind(inner))")
         case .releaseVar(let name, let type):
             return ("releaseVar", "\(name): \(spell(type))")
+        case .markBlock(let id):
+            return ("markBlock", "id=\(id)")
+        case .jumpBlock(let target):
+            return ("jumpBlock", "target=\(target)")
+        case .branchBlock(let condition, let thenBlock, let elseBlock):
+            return ("branchBlock", "cond=\(exprKind(condition)) then=\(thenBlock) else=\(elseBlock)")
+        case .suspend(let site, let future, let handleVar, let resultVar, let resultType):
+            return ("suspend", "site=\(site) \(handleVar)->\(resultVar): \(spell(resultType)) "
+                + "future=\(exprKind(future))")
+        case .resumeBind(let site, let handleVar, let resultVar, let resultType):
+            return ("resumeBind", "site=\(site) \(handleVar)->\(resultVar): \(spell(resultType))")
         }
     }
 
@@ -144,7 +166,7 @@ public struct JSONBackend: PiniBackend {
             .stringCase, .stringContains, .stringSubstring, .stringSplit, .stringTrimLeft,
             .stringTrimRight, .stringIndexOf, .arrayJoin, .stringConcat, .interpString,
             .lazyRefConstruct, .lazyRefValue, .weakRefConstruct, .weakRefValue,
-            .unownedRefConstruct, .unownedRefValue, .join, .givenInstance:
+            .unownedRefConstruct, .unownedRefValue, .join, .taskCancelled, .givenInstance:
             break
         }
         return String(String(describing: expr).prefix(while: { $0 != "(" }))

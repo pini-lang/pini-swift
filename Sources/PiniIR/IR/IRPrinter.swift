@@ -8,6 +8,18 @@ public enum IRPrinter {
         var out: [String] = []
         for function in module.functions {
             out.append(signatureLine(of: function))
+            if !function.frameSlots.isEmpty {
+                let slots = function.frameSlots
+                    .map { "\($0.slot):\($0.name):\($0.type.llvmSpelling)" }
+                    .joined(separator: ", ")
+                out.append("  frameSlots[\(slots)]")
+            }
+            if !function.resumeEntries.isEmpty {
+                let entries = function.resumeEntries
+                    .map { "\($0.site)->\($0.block)" }
+                    .joined(separator: ", ")
+                out.append("  resumeEntries[\(entries)]")
+            }
             out.append(contentsOf: dumpBody(function.body, indent: 1))
             out.append("")
         }
@@ -112,6 +124,20 @@ public enum IRPrinter {
         case .detachStmt(let inner):
             // 原样照抄源码写法 `detach <expr>`。
             return ["\(pad)detach \(exprText(inner))"]
+        case .markBlock(let id):
+            return ["\(pad)block \(id):"]
+        case .jumpBlock(let id):
+            return ["\(pad)jump \(id)"]
+        case .branchBlock(let condition, let thenBlock, let elseBlock):
+            return ["\(pad)branch \(exprText(condition)) ? \(thenBlock) : \(elseBlock)"]
+        case .suspend(let site, let future, let handleVar, let resultVar, let resultType):
+            return [
+                "\(pad)suspend #\(site) \(exprText(future)) -> \(handleVar), \(resultVar): \(resultType.llvmSpelling)"
+            ]
+        case .resumeBind(let site, let handleVar, let resultVar, let resultType):
+            return [
+                "\(pad)resume #\(site) \(handleVar) -> \(resultVar): \(resultType.llvmSpelling)"
+            ]
         }
     }
 
@@ -262,6 +288,8 @@ public enum IRPrinter {
             // 打关键字本身，而不是笼统的 `join` 节点 —— 语料里写下的是哪个词，
             // dump 就得回显哪个词，否则两种形态在唯一能看见降载结果的地方又混成一样。
             return "\(form.keyword)(\(exprText(future)))"
+        case .taskCancelled:
+            return "taskCancelled"
         case .givenInstance(let type):
             // 内部节点，**无源形态**（默认实例在源语言里由 `using` 参数省略实参时
             // **隐式**取用）⇒ 打印成内部名 + 类型，供 `--dump-ir` 读。

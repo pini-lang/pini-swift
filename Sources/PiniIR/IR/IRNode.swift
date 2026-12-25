@@ -678,6 +678,8 @@ public indirect enum IRExpr: Equatable {
     /// `await f` / `wait f`：挂起语义所依附的节点。`future` 求值得 `Future`；结算后汇合点拆出携带的 ok / err，
     /// 故 `type` 是它产出的 Result。`form` 记录源码写的是哪个关键字 —— 这是区分两者的唯一依据，后端必须读它。
     case join(future: IRExpr, type: IRType, form: JoinForm)
+    /// `taskCancelled`：当前正在执行的任务的取消位，结果类型 `Bool`；只由异步成形在可恢复体内生成。
+    case taskCancelled
 
     // MARK: - 默认实例取用
 
@@ -756,6 +758,7 @@ extension IRExpr {
         case .readLine: return .string
         case .isAsciiDigit: return .boolean
         case .join(_, let type, _): return type
+        case .taskCancelled: return .boolean
         case .givenInstance(let type): return type
         }
     }
@@ -953,4 +956,15 @@ public indirect enum IRStmt: Equatable {
     /// 归还并作废一个函数内槽：释放旧值后该槽不再由出口归还。降载用它给合成的临时局部
     /// 提前失效（匹配主语用完即弃），否则可选 / 结果里的计数载荷会拖到函数出口才松手。
     case releaseVar(name: String, type: IRType)
+    /// 块入口标号：跳转与续跑表的目标落点；块号在函数内唯一，入口块为 0。只在可恢复体内。
+    case markBlock(id: Int)
+    /// 无条件跳到块 `id` 的第一条语句；本语句所在路径就此终结。
+    case jumpBlock(id: Int)
+    /// 求值布尔 `condition`：真跳 `thenBlock`，假跳 `elseBlock`；没有顺序下落。
+    case branchBlock(condition: IRExpr, thenBlock: Int, elseBlock: Int)
+    /// 可让出等待：求值 `future` 存进 `handleVar`；已决或不让出时结果写 `resultVar` 并继续，
+    /// 未决且可让出时把 `site` 写进帧续跑字并从体返回「已挂起」。
+    case suspend(site: Int, future: IRExpr, handleVar: String, resultVar: String, resultType: IRType)
+    /// 续跑取回：续跑块首条；从 `handleVar` 所存句柄取回已决结果写进 `resultVar`，不再阻塞。
+    case resumeBind(site: Int, handleVar: String, resultVar: String, resultType: IRType)
 }

@@ -35,7 +35,7 @@
 
 ### 0.4 计数基线
 
-**64 个表达式节点 + 18 个语句节点 = 82**。表内编号即条目号，与节点数严格相等。
+**65 个表达式节点 + 23 个语句节点 = 88**。表内编号即条目号，与节点数严格相等。
 语句位的两个指针（`tryStmt`、`matchStmt`）不占表达式编号。
 
 ## 1. 类型层（IRType，32 case）
@@ -93,7 +93,7 @@
 写时复制被排除。写权限由前端静态规则约束：形参默认只读绑定，`object` 引用根与 `using` 形参可写，
 值类型与集合形参只读；不存在 `var` 形参，修改值类型走局部副本或返回新值。
 
-## 2. 表达式节点（64 条）
+## 2. 表达式节点（65 条）
 
 ### 2.1 标量常量
 
@@ -263,7 +263,13 @@
 |---|---|---|---|
 | 64 | `constantEnumText(enumName:value:)` | 常量枚举值按常量反查用例名并展示，结果类型为 `String` | `value` 是枚举底层标量；命中用例常量给该用例名，未知值给固定兜底文本 `<unknown>`，验证期核对值类型 |
 
-## 3. 语句节点（18 条）
+### 2.21 取消查询
+
+| # | 节点 | 语义 | 注记 |
+|---|---|---|---|
+| 65 | `taskCancelled` | 当前正在执行的任务的取消位，结果类型 `Bool`；只由异步成形在可恢复体内使用，用户源码不直接构造 | 不读参数、不携带子节点 |
+
+## 3. 语句节点（23 条）
 
 | # | 节点 | 语义 | 注记 |
 |---|---|---|---|
@@ -285,6 +291,11 @@
 | 16 | `captureMarker(name:)` | 闭包体内的 `capture` 标记；捕获在闭包创建点解析，本节点降级为无操作 | 存在意义是让该语句种类在闭包体内被接受 |
 | 17 | `detachStmt(inner:)` | 求值操作数（须为 `Future`），把它从父任务剪枝，父返回时不再取消它 | 剪枝在各后端都没有可观测的输出差异，判据只能是结构级 |
 | 18 | `releaseVar(name:type:)` | 归还并清空一个函数内槽：释放旧值后把槽置空，同一份份额不会在出口被再还一次 | 供临时局部提前失效（匹配主语用完即弃），避免它拖住计数对象直到函数出口 |
+| 19 | `markBlock(id:)` | 块入口标号：`jumpBlock`、`branchBlock` 与 `resumeEntries` 的目标落点 | 只在可恢复体内；块号在函数内唯一；入口块的块号为 0 |
+| 20 | `jumpBlock(id:)` | 无条件跳到块 `id` 的第一条语句；本语句是所在路径的终结语句 | 同块内其后的语句不可达，验证器拒绝 |
+| 21 | `branchBlock(condition:thenId:elseId:)` | 求值布尔 `condition`：真跳 `thenId` 块，假跳 `elseId` 块；没有顺序下落 | 本语句是所在路径的终结语句；只由异步成形生成 |
+| 22 | `suspend(site:future:handleVar:resultVar:resultType:)` | 可让出等待：求值 `future` 并把句柄存入 `handleVar`；目标已决或后端不让出时把 `Result` 写入 `resultVar` 并继续执行下一条语句；目标未决且后端具备让出能力时把 `site` 写入帧续跑字并从体返回「已挂起」——不写结果、不跑清理、不结算目标 | `site` 在函数内唯一；`handleVar` 与 `resultVar` 都是帧槽表内的变量；`resultType` 是站点所得的 `Result<T>`；本节点不是终结语句 |
+| 23 | `resumeBind(site:handleVar:resultVar:resultType:)` | 续跑取回：只作续跑块的首条语句；从 `handleVar` 所存的句柄取回已决结果写入 `resultVar`，不阻塞、不再让出（目标被取消归约为 `err(CancelError)` 也属已决） | 与 `suspend` 的 `site` 一一对应；不携带子节点 |
 
 ## 4. 待办与已知偏离
 
@@ -532,3 +543,35 @@ Pini 的闭包是一等值，默认按逃逸处理。
 换表示时拼写会变，而分类一变，失效的形态是某一族悄悄不再释放。
 
 `LazyRef` 与本表同规：保留走通用句柄入口（它与容器共用同一个计数头），释放走自己的销毁符号。
+
+## 8. 可恢复体（异步成形）
+
+异步函数（`isAsync`）在降载漏斗最后一步经「异步成形」道次改写为显式状态机；成形只改异步函数，同步函数与不含异步函数的模块逐字节不变。成形后的异步函数体仍由第 2、3 节节点组成，另用本节约定的函数级字段与第 3 节第 19–23 号语句节点。
+
+### 8.1 函数级字段
+
+- `frameSlots`：帧槽表（槽号、变量名、类型）。槽号从 1 起连续；`0` 保留给帧首字的续跑站点号。表覆盖函数体内全部局部变量（含形参、临时量与跨挂起值）；同一变量只有一条槽，其类型与全部读写点一致。成形后变量的可见域是函数级：读写按帧槽表解析，`allocVar` 只承载初始化动作，不再改变可见域。
+- `resumeEntries`：挂起点编号到续跑块号的表，按站点编号升序；与函数体内 `suspend` / `resumeBind` 的站点一一对应。
+- 帧首字是续跑站点号：`0` 表示首次进入，非零时按 `resumeEntries` 进入对应续跑块；其后是 `frameSlots` 按槽号排布的槽。槽偏移由帧槽表决定，后端不得另算布局。
+
+### 8.2 成形后的体形态
+
+- 体以 `markBlock(0)` 开头；每个块以 `markBlock(id)` 开头，块内语句顺次执行。
+- 控制流只经 `jumpBlock` / `branchBlock` 转移：`if`、`while`、`for`、`match`、`try`、`break`、`continue` 都已展开为块与跳转；每条路径以 `returnStmt`、`panicStmt`、`jumpBlock`、`branchBlock` 之一终结，终结语句之后同一块内不得有语句。
+- 挂起只在 `suspend`：出现在表达式位置的 `await` 经 A-normal 化提升为块内语句——求值序上的前缀（实参、二元左操作数、短路左操作数、`match` 主语、循环条件等）先落入帧临时量，再以 `suspend` 等待；求值序、短路与陷阱次序按语言语义保留，表达式求值本身不跨挂起。
+- 不可变式：跨挂起不保留任何 SSA 中间值；凡活过挂起点的值都在帧槽表内，续跑块按帧槽重取。
+- 清理物化：`defer` 体与局部归还在每条离开作用域的边上按 7.4 的次序物化为普通语句；挂起边不执行清理；成形后的体内不再出现 `deferStmt`，也不出现 `ifStmt`、`whileStmt`、`forInStmt`、`matchStmt`、`tryStmt`。
+- 取消离场块：每个挂起点成对生成，入口以 `taskCancelled` 分支判定；取消位为真时走离场块，按作用域逆序执行该挂起点作用域链的物化清理后以 `err(CancelError)` 返回。
+- 成形后的异步体内不得出现 `join(form: awaits)`；`join(form: waits)` 只在同步体；`taskCancelled` 只在可恢复体。
+
+### 8.3 校验规则
+
+`IRValidator` 以 `E6-011` 报告并按规则键区分，本节新增的规则至少覆盖：
+
+- `frame-slot-table`：槽号唯一连续（自 1 起）、表覆盖体内全部变量与形参、读写类型与槽类型一致。
+- `resume-entry`：站点编号唯一；`resumeEntries` 与 `suspend` / `resumeBind` 一一对应；续跑块首条是同一站点的 `resumeBind`；目标块存在。
+- `block-shape`：块号唯一且含入口块 0；`jumpBlock` / `branchBlock` 的目标存在；块有终结语句且终结语句之后无同块语句。
+- `async-form`：成形后的异步体内无 `join(form: awaits)`、无结构化语句（`ifStmt`、`whileStmt`、`forInStmt`、`matchStmt`、`tryStmt`、`deferStmt`）；同步体内无 `markBlock` / `jumpBlock` / `branchBlock` / `suspend` / `resumeBind` / `taskCancelled`；`wait` 不在异步体。
+- `suspend-site`：`suspend` 的 `future` 是任务句柄且其载荷与 `resultType` 的 ok 类型一致；`handleVar` 的类型是该句柄类型、`resultVar` 的类型是 `resultType`，两者都在帧槽表内。
+
+每条规则配阴性夹具；语料巡检（`examples/` 全量降载）证明真程序不被误伤。
