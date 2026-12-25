@@ -114,6 +114,39 @@ struct IRValidatorFormedTests: Sendable {
         #expect(规则集(IRModule(functions: [函数])).contains(.asyncForm))
     }
 
+    @Test("无挂起的结构化语句允许留在成形体里")
+    func 无挂起结构化语句保留() {
+        let 语句: [IRStmt] = [
+            .markBlock(id: 0),
+            .ifStmt(
+                label: nil, condition: .boolConst(value: true),
+                thenBody: IRBlock([
+                    .returnStmt(value: .load(name: "结果", type: 结果类型), adopt: .none)
+                ]),
+                elseBody: nil),
+            .returnStmt(value: .load(name: "结果", type: 结果类型), adopt: .none),
+        ]
+        let issues = IRValidator.validate(成形模块(语句: 语句, 续跑表: []))
+        #expect(issues.isEmpty, "\(issues)")
+    }
+
+    @Test("结构化语句子块里出现挂起报 async-form")
+    func 结构化子块含挂起() {
+        let 语句: [IRStmt] = [
+            .markBlock(id: 0),
+            .ifStmt(
+                label: nil, condition: .boolConst(value: true),
+                thenBody: IRBlock([
+                    .suspend(
+                        site: 1, future: .load(name: "句柄", type: 句柄类型),
+                        handleVar: "句柄", resultVar: "结果", resultType: 结果类型)
+                ]),
+                elseBody: nil),
+            .returnStmt(value: .load(name: "结果", type: 结果类型), adopt: .none),
+        ]
+        #expect(规则集(成形模块(语句: 语句)).contains(.asyncForm))
+    }
+
     @Test("句柄槽不是任务句柄报 suspend-site")
     func 句柄槽类型不符() {
         let 槽表 = [

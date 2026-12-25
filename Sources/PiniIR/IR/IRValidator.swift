@@ -157,6 +157,8 @@ private struct Walker {
     var frameSlotTypes: [String: IRType] = [:]
     /// 续跑表：站点编号到续跑块号。
     var resumeBlocks: [Int: Int] = [:]
+    /// 正在遍历未展开结构化语句的子块：可恢复节点不得出现在这里。
+    var structuredNesting = 0
 
     init(module: IRModule) {
         self.module = module
@@ -485,24 +487,18 @@ private struct Walker {
         }
     }
 
-    /// 子块：自身一帧，退出即弹。
+    /// 子块：自身一帧，退出即弹；成形体内它只从结构化语句抵达，故计入嵌套层数。
     mutating func walk(_ block: IRBlock, at location: SourceLocation?) {
         scopes.append([:])
+        structuredNesting += 1
         walkStatements(block, inherited: location)
+        structuredNesting -= 1
         scopes.removeLast()
     }
 
     // MARK: 语句
 
     mutating func walk(_ statement: IRStmt, at location: SourceLocation?) {
-        if formedAsync {
-            switch statement {
-            case .ifStmt, .whileStmt, .forInStmt, .matchStmt, .tryStmt, .deferStmt, .breakStmt, .continueStmt:
-                report(.asyncForm, "成形后的可恢复体不得出现结构化语句", at: location)
-            default:
-                break
-            }
-        }
         switch statement {
         case .allocVar(let name, let type, _, let initializer, _):
             // 登记排在初值求值之后：`var x = x` 的右边取的是外层那个 x，不是刚分配的空槽。
@@ -692,13 +688,13 @@ private struct Walker {
             walk(inner, at: location)
 
         case .markBlock, .jumpBlock:
-            if !formedAsync {
-                report(.asyncForm, "块节点只出现在成形后的可恢复体里", at: location)
+            if !formedAsync || structuredNesting > 0 {
+                report(.asyncForm, "块节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
             }
 
         case .branchBlock(let condition, _, _):
-            if !formedAsync {
-                report(.asyncForm, "块节点只出现在成形后的可恢复体里", at: location)
+            if !formedAsync || structuredNesting > 0 {
+                report(.asyncForm, "块节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
             }
             if let conditionType = effectiveType(of: condition), conditionType != .boolean {
                 report(.typeMismatch, "branchBlock 的条件是 \(conditionType.display)，不是 Boolean", at: location)
@@ -707,8 +703,8 @@ private struct Walker {
 
         case .suspend(_, let future, let handleVar, let resultVar, let resultType):
             walk(future, at: location)
-            if !formedAsync {
-                report(.asyncForm, "挂起节点只出现在成形后的可恢复体里", at: location)
+            if !formedAsync || structuredNesting > 0 {
+                report(.asyncForm, "挂起节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
                 break
             }
             checkSuspendSite(
@@ -716,8 +712,8 @@ private struct Walker {
                 at: location)
 
         case .resumeBind(_, let handleVar, let resultVar, let resultType):
-            if !formedAsync {
-                report(.asyncForm, "续跑取回节点只出现在成形后的可恢复体里", at: location)
+            if !formedAsync || structuredNesting > 0 {
+                report(.asyncForm, "续跑取回节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
                 break
             }
             checkResumeBind(
@@ -818,7 +814,9 @@ private struct Walker {
         for (index, name) in pattern.enumerated() where index < elementTypes.count {
             if name != "_" { declare(name, elementTypes[index]) }
         }
+        structuredNesting += 1
         walkStatements(block, inherited: location)
+        structuredNesting -= 1
         scopes.removeLast()
     }
 
@@ -903,7 +901,9 @@ private struct Walker {
         for (index, name) in matchCase.bindings.enumerated() where index < payloadTypes.count {
             if let name { declare(name, payloadTypes[index]) }
         }
+        structuredNesting += 1
         walkStatements(matchCase.body, inherited: location)
+        structuredNesting -= 1
         scopes.removeLast()
     }
 
@@ -1563,8 +1563,8 @@ private struct Walker {
             }
 
         case .taskCancelled:
-            if !formedAsync {
-                report(.asyncForm, "taskCancelled 只出现在成形后的可恢复体里", at: location)
+            if !formedAsync || structuredNesting > 0 {
+                report(.asyncForm, "taskCancelled 只出现在成形后的可恢复体顶层平铺序列里", at: location)
             }
 
         case .givenInstance(let type):
@@ -1626,7 +1626,9 @@ private struct Walker {
         let savedLoops = loopFrames
         let savedReturn = returnType
         let savedFormed = formedAsync
+        let savedNesting = structuredNesting
         formedAsync = false
+        structuredNesting = 0
         scopes = [[:]]
         breakableFrames = 0
         loopFrames = 0
@@ -1641,6 +1643,7 @@ private struct Walker {
         loopFrames = savedLoops
         returnType = savedReturn
         formedAsync = savedFormed
+        structuredNesting = savedNesting
     }
 }
 

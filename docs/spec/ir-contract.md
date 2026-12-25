@@ -557,10 +557,11 @@ Pini 的闭包是一等值，默认按逃逸处理。
 ### 8.2 成形后的体形态
 
 - 体以 `markBlock(0)` 开头；每个块以 `markBlock(id)` 开头，块内语句顺次执行。
-- 控制流只经 `jumpBlock` / `branchBlock` 转移：`if`、`while`、`for`、`match`、`try`、`break`、`continue` 都已展开为块与跳转；每条路径以 `returnStmt`、`panicStmt`、`jumpBlock`、`branchBlock` 之一终结，终结语句之后同一块内不得有语句。
+- 按需展开：只把跨挂起点（直接或嵌套含 `suspend`、块节点或 `taskCancelled`）的语句链展开为块与跳转。体内不含挂起节点的结构化语句（`ifStmt`、`whileStmt`、`forInStmt`、`matchStmt`、`tryStmt`、`deferStmt`、`breakStmt`、`continueStmt`）允许原样留在成形体里，由后端既有的结构化发射路径执行；这些语句的子块里不得出现块节点、`suspend`、`resumeBind` 或 `taskCancelled`。
+- 展开区：控制流只经 `jumpBlock` / `branchBlock` 转移；`if`、`while`、`for`、`match`、`try`、`break`、`continue` 只在跨挂起时展开为块与跳转；每条路径以 `returnStmt`、`panicStmt`、`jumpBlock`、`branchBlock` 之一终结，终结语句之后同一块内不得有语句。
 - 挂起只在 `suspend`：出现在表达式位置的 `await` 经 A-normal 化提升为块内语句——求值序上的前缀（实参、二元左操作数、短路左操作数、`match` 主语、循环条件等）先落入帧临时量，再以 `suspend` 等待；求值序、短路与陷阱次序按语言语义保留，表达式求值本身不跨挂起。
 - 不可变式：跨挂起不保留任何 SSA 中间值；凡活过挂起点的值都在帧槽表内，续跑块按帧槽重取。
-- 清理物化：`defer` 体与局部归还在每条离开作用域的边上按 7.4 的次序物化为普通语句；挂起边不执行清理；成形后的体内不再出现 `deferStmt`，也不出现 `ifStmt`、`whileStmt`、`forInStmt`、`matchStmt`、`tryStmt`。
+- 清理物化：展开区里 `defer` 体与局部归还在每条离开作用域的边上按 7.4 的次序物化为普通语句；挂起边不执行清理；展开区不把 `deferStmt` 当清理载体。未展开的结构化语句仍由后端的结构化清理路径负责其自身作用域。成形后的体内不再出现 `join(form: awaits)`。
 - 取消离场块：每个挂起点成对生成，入口以 `taskCancelled` 分支判定；取消位为真时走离场块，按作用域逆序执行该挂起点作用域链的物化清理后以 `err(CancelError)` 返回。
 - 成形后的异步体内不得出现 `join(form: awaits)`；`join(form: waits)` 只在同步体；`taskCancelled` 只在可恢复体。
 
@@ -571,7 +572,7 @@ Pini 的闭包是一等值，默认按逃逸处理。
 - `frame-slot-table`：槽号唯一连续（自 1 起）、表覆盖体内全部变量与形参、读写类型与槽类型一致。
 - `resume-entry`：站点编号唯一；`resumeEntries` 与 `suspend` / `resumeBind` 一一对应；续跑块首条是同一站点的 `resumeBind`；目标块存在。
 - `block-shape`：块号唯一且含入口块 0；`jumpBlock` / `branchBlock` 的目标存在；块有终结语句且终结语句之后无同块语句。
-- `async-form`：成形后的异步体内无 `join(form: awaits)`、无结构化语句（`ifStmt`、`whileStmt`、`forInStmt`、`matchStmt`、`tryStmt`、`deferStmt`）；同步体内无 `markBlock` / `jumpBlock` / `branchBlock` / `suspend` / `resumeBind` / `taskCancelled`；`wait` 不在异步体。
+- `async-form`：成形后的异步体内无 `join(form: awaits)`；`wait` 不在异步体；块节点、`suspend`、`resumeBind` 与 `taskCancelled` 只出现在成形体的顶层平铺序列，未展开的结构化语句子块里不得出现；同步体内无上述可恢复节点。
 - `suspend-site`：`suspend` 的 `future` 是任务句柄且其载荷与 `resultType` 的 ok 类型一致；`handleVar` 的类型是该句柄类型、`resultVar` 的类型是 `resultType`，两者都在帧槽表内。
 
 每条规则配阴性夹具；语料巡检（`examples/` 全量降载）证明真程序不被误伤。
