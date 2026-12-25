@@ -186,6 +186,12 @@ enum Instruction {
     /// 语句边界：调试回调挂在这里，份额排空后续也落在这里。
     case stmtEnd
     case panic(message: String)
+    /// 可恢复体挂起：站点、future 槽与结果槽；runtime 未决时退出执行循环，续跑从 resumeTargets 跳入。
+    case suspend(site: Int, future: Int, result: Int)
+    /// 续跑取回：把挂起等待交回的 Result 写进结果槽。
+    case resumeBind(site: Int, slot: Int)
+    /// 当前任务取消位：读当前 Future 的取消标志。
+    case taskCancelled(slot: Int)
     /// 未覆盖的节点：翻译期记下，执行到即报缺口，不静默返回空值。
     case gap(String)
 }
@@ -209,6 +215,8 @@ struct FunctionCode {
     var boxedParams: [Int] = []
     /// 翻译期记下的缺口；非空即表示本函数不可执行。
     var gapMessage: String? = nil
+    /// 挂起点编号到续跑入口指令下标（续跑块首条 resumeBind）。
+    var resumeTargets: [Int: Int] = [:]
 
     func position(at index: Int) -> SourceLocation? {
         guard positions.indices.contains(index) else { return nil }
@@ -321,7 +329,13 @@ final class Translator {
         bindParameters(function, on: emitter)
         emitter.emitBlock(function.body)
         emitter.append(.returnValue(slot: -1, adopt: .none))
+        emitter.resolveBlockJumps()
         var code = emitter.code
+        for entry in function.resumeEntries {
+            if let target = emitter.blockLabels[entry.block] {
+                code.resumeTargets[entry.site] = target
+            }
+        }
         code.name = function.displayName.isEmpty ? function.name : function.displayName
         code.frameSize = max(emitter.nextDecl, emitter.peakTemp)
         code.paramCount = function.params.count
@@ -465,6 +479,8 @@ private final class Emitter {
     /// 默认实例构造体的取号：由翻译器注入，Emitter 只负责发指令。
     var givenInitializer: ((String) -> Int?)? = nil
 
+    var blockLabels: [Int: Int] = [:]
+    var pendingBlockPatches: [(index: Int, block: Int)] = []
     private var scopes: [[String: Int]] = [[:]]
     private var loops: [LoopContext] = []
     /// 每层块的延迟体：块入口登记，出口按登记逆序展开；跳出与继续只展开不截断。
@@ -589,6 +605,18 @@ private final class Emitter {
         }
     }
 
+    /// 回填块间跳转：目标标号可能出现在跳转之后。
+    func resolveBlockJumps() {
+        for (index, blockId) in pendingBlockPatches {
+            if let target = blockLabels[blockId] {
+                patch(index, to: target)
+            } else {
+                markGap("块 \(blockId) 没有标号")
+            }
+        }
+        pendingBlockPatches.removeAll()
+    }
+
     // MARK: - 语句
 
     /// 块：进入即开一层作用域与一张延迟体表，退出时先展开本层延迟体，再收作用域。
@@ -600,6 +628,11 @@ private final class Emitter {
             let saved = currentPosition
             if block.positions.indices.contains(index) {
                 currentPosition = block.positions[index]
+            }
+            if case .markBlock(let id) = statement {
+                blockLabels[id] = here
+                currentPosition = saved
+                continue
             }
             emitStmt(statement)
             append(.stmtEnd)
@@ -687,6 +720,39 @@ private final class Emitter {
         case .captureMarker:
             // 捕获在闭包字面量的创建点解析；标记语句本身什么也不做。
             break
+
+        case .markBlock(let id):
+            blockLabels[id] = here
+
+        case .jumpBlock(let id):
+            append(.jump(target: 0))
+            pendingBlockPatches.append((here - 1, id))
+
+        case .branchBlock(let condition, let thenBlock, let elseBlock):
+            let slot = takeTemps(1)
+            emitExpr(condition, target: slot)
+            append(.jumpIfFalse(slot: slot, target: 0))
+            pendingBlockPatches.append((here - 1, elseBlock))
+            append(.jump(target: 0))
+            pendingBlockPatches.append((here - 1, thenBlock))
+            releaseTemps(to: slot)
+
+        case .suspend(let site, let future, _, let resultVar, _):
+            guard case .slot(let resultSlot)? = place(resultVar) else {
+                markGap("挂起：结果变量 \(resultVar) 未找到槽")
+                return
+            }
+            let temp = takeTemps(1)
+            emitExpr(future, target: temp)
+            append(.suspend(site: site, future: temp, result: resultSlot))
+            releaseTemps(to: temp)
+
+        case .resumeBind(let site, _, let resultVar, _):
+            guard case .slot(let resultSlot)? = place(resultVar) else {
+                markGap("续跑取回：结果变量 \(resultVar) 未找到槽")
+                return
+            }
+            append(.resumeBind(site: site, slot: resultSlot))
 
         case .releaseVar(let name, _):
             switch place(name) {
@@ -1282,7 +1348,7 @@ private final class Emitter {
             releaseTemps(to: temp)
 
         case .taskCancelled:
-            markGap("取消查询：可恢复体尚未接线")
+            append(.taskCancelled(slot: target))
 
         case .call(let name, let arguments, _):
             // 带锁调用：取锁、调闭包、释锁三段；闭包正常出口回到这里后才释锁。

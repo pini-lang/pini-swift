@@ -9,8 +9,10 @@ import PiniIR
 private enum FunctionFrameMode {
     /// 普通体：局部槽落栈（今天的形状）。
     case none
-    /// 可恢复体：局部槽落帧，允许在顶层语句处让出。
+    /// 旧的可恢复体：发射期自成的帧与让出点。成形后的可恢复体不再走这条。
     case resumable
+    /// 成形后的可恢复体：局部槽按 IR 帧槽表落帧，控制流按 IR 块与跳转发射。
+    case formed
 }
 
 /// 把已定型的 IR 翻译成 LLVM IR 文本：类型决策全由 `IRLowerer` 做完，此处不做推断、
@@ -281,6 +283,12 @@ public final class IREmitter {
     /// 是否发射过帧的取用 —— `pini_task_frame` / `pini_task_slot` 的 declare 随之条件出现。
     private var usesTaskFrame = false
 
+    /// 成形后的可恢复体帧类型与槽指针名：槽名来自 IR 帧槽表，指针名 `%fs_<槽号>`。
+    private var formedFrameType: String? = nil
+    private var frameSlotPointers: [String: String] = [:]
+    /// 是否发出过类型化任务结果协议（新声明的条件开关）。
+    private var usesTypedTaskRuntime = false
+
     /// 是否发射过 `cancel` —— 落点是运行时的取消入口，声明与派发族分开：不取消的模块不多一行。
     private var usesTaskCancel = false
 
@@ -517,6 +525,7 @@ public final class IREmitter {
         usesErrorShims = false
         usesStringShims = false
         usesTaskFrame = false
+        usesTypedTaskRuntime = false
         usesSchedBinding = false
         usesMutexNew = false
         usesMutexLock = false
@@ -602,6 +611,9 @@ public final class IREmitter {
         }
         if !module.types.isEmpty || !module.enums.isEmpty {
             bodyIR += "\n"
+        }
+        for function in module.functions + module.types.flatMap(\.methods) where Self.isFormedBody(function) {
+            bodyIR += Self.frameStructDefinition(function) + "\n"
         }
         for function in module.functions {
             // 测试模式不发射程序入口，兑现「`pini test` 不执行 main」。
@@ -714,6 +726,15 @@ public final class IREmitter {
         }
         if usesTaskJoinWithin {
             tail += runtimeDeclaration(for: "pini_task_join_within")
+        }
+        if usesTypedTaskRuntime {
+            tail += runtimeDeclaration(for: "pini_task_spawn_typed")
+            tail += runtimeDeclaration(for: "pini_task_join_typed")
+            tail += runtimeDeclaration(for: "pini_task_join_within_typed")
+            tail += runtimeDeclaration(for: "pini_task_await_typed")
+            tail += runtimeDeclaration(for: "pini_task_join_all_typed")
+            tail += runtimeDeclaration(for: "pini_task_join_all_box_typed")
+            tail += runtimeDeclaration(for: "pini_task_is_cancelled")
         }
         // 整除检查：除数过这一关，零即陷阱；模块里没除法就不带这两行。
         if usesDivisorCheck {
@@ -912,6 +933,8 @@ public final class IREmitter {
     private func emitFunction(_ function: IRFunction) {
         builder.reset()
         scopes = [[:]]
+        formedFrameType = nil
+        frameSlotPointers = [:]
         slotCounters = [:]
         controlStack = []
         breakMergeLabels = []
@@ -945,7 +968,18 @@ public final class IREmitter {
         // 只有会被派发的异步体走帧式：判据 `isAsync` 且返回 `Result`，与 `emitTaskSpawn` 的进入条件同源。
         // 若不同源，`=> ()` 的异步函数会被一起帧式，而帧式要求进体时必有当前任务 ——
         // 那条路就从静默同步执行变成响亮拒绝。
-        frameMode = (function.isAsync && isResultReturning(function)) ? .resumable : .none
+        let formed = Self.isFormedBody(function)
+        frameMode = formed ? .formed : ((function.isAsync && isResultReturning(function)) ? .resumable : .none)
+        if formed {
+            formedFrameType = Self.frameStructName(function)
+            var frameScope: [String: String] = [:]
+            for slot in function.frameSlots {
+                let pointer = "%fs_\(slot.slot)"
+                frameSlotPointers[slot.name] = pointer
+                frameScope[slot.name] = pointer
+            }
+            scopes = [frameScope]
+        }
         // 片 D：本函数里被闭包捕获的名字 —— 捕获槽由此改走堆分配（`declareValueSlot`）。
         //  注意  收集范围是整个函数体（含嵌套闭包）⇒ **宁可宽**：同名局部会多上一次堆，
         // 无害；漏收才会让某个槽留在栈上，而那正是跨帧才炸的那一类。
@@ -978,7 +1012,7 @@ public final class IREmitter {
             bodyIR += programBaseSetterIR()
         }
 
-        for (index, param) in function.params.enumerated() {
+        for (index, param) in function.params.enumerated() where !formed {
             let spelling = param.type.llvmSpelling
             // 形参槽走 `freshSlot` 的同一计数器，不手工拼 `%<名字>_slot`：形参与体内同名局部
             // （如 `var span = span`）各要一个槽，手工命名会让两者都取到 `%span_slot`。
@@ -1022,16 +1056,78 @@ public final class IREmitter {
         }
 
         let statements = bodyIR
-        if frameMode == .resumable {
+        if frameMode == .formed {
+            bodyIR =
+                emittedFunctions + header + slotAllocas + emitFormedPrologue(function) + statements + "}\n\n"
+        } else if frameMode == .resumable {
             bodyIR = emittedFunctions + header + emitFramePrologue() + "de6b.body:\n" + slotAllocas + statements + "}\n\n"
         } else {
             bodyIR = emittedFunctions + header + slotAllocas + statements + "}\n\n"
         }
         frameMode = .none
+        formedFrameType = nil
+        frameSlotPointers = [:]
         // 还原上一个函数的字符串账本（与函数头的压栈配对）。
         heldStrings = heldStringsStack.popLast() ?? []
         heldBoxes = heldBoxesStack.popLast() ?? [:]
         heldAggregates = heldAggregatesStack.popLast() ?? [:]
+    }
+
+    /// 成形后的可恢复体判据：异步、返回 Result、体首条是块标号 0。
+    static func isFormedBody(_ function: IRFunction) -> Bool {
+        guard function.isAsync, let returnType = function.returnType, case .result = returnType else {
+            return false
+        }
+        if case .markBlock(let id)? = function.body.statements.first {
+            return id == 0
+        }
+        return false
+    }
+
+    /// 帧结构的 LLVM 命名类型：字段 0 是续跑站点字，其后按帧槽表顺序排槽。
+    static func frameStructName(_ function: IRFunction) -> String {
+        "%pini.frame.\(Self.mangle(function.name))"
+    }
+
+    static func frameStructDefinition(_ function: IRFunction) -> String {
+        let fields = ["i64"] + function.frameSlots.map { $0.type.llvmSpelling }
+        return "\(frameStructName(function)) = type { \(fields.joined(separator: ", ")) }"
+    }
+
+    /// 成形体的入口帧序：取帧、按帧槽表取槽指针、读并清续跑站点字、按续跑表分派到续跑块。
+    private func emitFormedPrologue(_ function: IRFunction) -> String {
+        usesTaskFrame = true
+        guard let frameType = formedFrameType else { return "" }
+        var ir = ""
+        let frame = "%de6b.frame"
+        ir += " \(frame) = call ptr @pini_task_frame(i64 0)\n"
+        ir += " \(frame)_is_null = icmp eq ptr \(frame), null\n"
+        ir += " br i1 \(frame)_is_null, label %de6b.frameless, label %de6b.formed.entry\n"
+        ir += "de6b.frameless:\n"
+        let message = registerStringConstant(
+            "Pini runtime error: an async body was entered without a task — dispatch it instead of calling it")
+        ir +=
+            " "
+            + builder.fmtGEP(
+                name: "%de6b.panic.msg", aggregate: "[\(message.length) x i8]", base: message.name,
+                indices: [0, Self.stringHeaderBytes]) + "\n"
+        ir += " call void @pini_panic(ptr %de6b.panic.msg)\n"
+        ir += " unreachable\n"
+        ir += "de6b.formed.entry:\n"
+        for slot in function.frameSlots {
+            ir += " %fs_\(slot.slot) = getelementptr \(frameType), ptr \(frame), i64 0, i32 \(slot.slot)\n"
+        }
+        ir += " %de6b.resume = load i64, ptr \(frame)\n"
+        ir += builder.fmtStore(value: "0", type: "i64", ptr: frame) + "\n"
+        if function.resumeEntries.isEmpty {
+            ir += builder.fmtBr(labelName: "formed.block.0") + "\n"
+        } else {
+            let cases = function.resumeEntries
+                .map { "i64 \($0.site), label %formed.block.\($0.block)" }
+                .joined(separator: " ")
+            ir += " switch i64 %de6b.resume, label %formed.block.0 [ \(cases) ]\n"
+        }
+        return ir
     }
 
     /// 该函数会不会被 `emitTaskSpawn` 接住（`isAsync` 且返回 `Result`）。
@@ -1405,7 +1501,11 @@ public final class IREmitter {
         let outerLocation = currentStatementLocation
         defer { currentStatementLocation = outerLocation }
         for (index, statement) in block.enumerated() {
-            if terminated { break }
+            if terminated {
+                var isMarker = false
+                if case .markBlock = statement { isMarker = true }
+                if !isMarker { break }
+            }
             if let location = block.position(at: index) { currentStatementLocation = location }
             emitStatement(statement)
         }
@@ -1486,6 +1586,7 @@ public final class IREmitter {
     ///  注意  这是翻译，不是决策 —— 「这个槽持有份额」由 `allocVar` 的类型与 `IRType.shareClass` 给出。
     /// 同帧同槽只登记一次：遮蔽后的重声明会让名字重复，双释放会多扣一份（use-after-free）。
     private func ownSlot(_ slot: String, type: IRType) {
+        if frameMode == .formed && blockDepth <= 1 { return }
         guard !pendingCleanup.isEmpty else { return }
         let frame = pendingCleanup.count - 1
         guard !pendingCleanup[frame].contains(where: { entry in
@@ -1591,6 +1692,18 @@ public final class IREmitter {
     private func emitStatement(_ statement: IRStmt) {
         switch statement {
         case .allocVar(let name, let type, _, let initializer, let adopt):
+            if frameMode == .formed, let address = frameSlotPointers[name] {
+                if let initializer = initializer {
+                    let value = emitExpr(initializer)
+                    let stored = applyAdopt(adopt, value, type: type)
+                    bodyIR += builder.fmtStore(value: stored.ssaName, type: type.llvmSpelling, ptr: address) + "\n"
+                } else if releaseSymbol(for: type) != nil {
+                    bodyIR += builder.fmtStore(value: zeroConst(for: type), type: type.llvmSpelling, ptr: address) + "\n"
+                }
+                scopes[scopes.count - 1][name] = address
+                if blockDepth > 1 { ownSlot(address, type: type) }
+                return
+            }
             let slot = freshSlot(for: name)
             // 片 D：被闭包捕获的变量走**堆槽**（闭包与帧共享同一个盒）。
             let address = declareValueSlot(
@@ -1656,6 +1769,12 @@ public final class IREmitter {
         case .releaseVar(let name, let type):
             guard let slot = lookupSlot(name) else {
                 fatalError("IREmitter: release of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
+            }
+            if frameMode == .formed {
+                releaseSlotValue(address: slot, type: type)
+                forgetCleanupSlot(slot)
+                bodyIR += builder.fmtStore(value: clearedConst(for: type), type: type.llvmSpelling, ptr: slot) + "\n"
+                return
             }
             // 与退出清理同一条通道：先按类型还掉当前那一份，再把槽清零，最后从清理帧摘掉。
             // 三步缺一不可 —— 少了摘除，出口会再还一次（双释放）；少了清零，槽里留着已释放的指针。
@@ -1779,8 +1898,58 @@ public final class IREmitter {
             }
             bodyIR += " call void @pini_task_detach(ptr \(handle.ssaName))\n"
 
-        case .markBlock, .jumpBlock, .branchBlock, .suspend, .resumeBind:
-            fatalError("IREmitter: recoverable-body nodes are not wired yet; the async formation pass lands first")
+        case .markBlock(let id):
+            bodyIR += "formed.block.\(id):\n"
+            terminated = false
+
+        case .jumpBlock(let id):
+            bodyIR += builder.fmtBr(labelName: "formed.block.\(id)") + "\n"
+            terminated = true
+
+        case .branchBlock(let condition, let thenBlock, let elseBlock):
+            let condValue = emitExpr(condition)
+            bodyIR +=
+                builder.fmtCondBr(
+                    cond: condValue.ssaName, thenLabelName: "formed.block.\(thenBlock)",
+                    elseLabelName: "formed.block.\(elseBlock)") + "\n"
+            terminated = true
+
+        case .suspend(let site, let future, let handleVar, let resultVar, let resultType):
+            usesTypedTaskRuntime = true
+            usesTaskFrame = true
+            guard let handleSlot = lookupSlot(handleVar), let resultSlot = lookupSlot(resultVar) else {
+                fatalError("IREmitter: suspend refers to variables outside the frame slot table")
+            }
+            _ = resultType
+            let handleValue = emitExpr(future)
+            bodyIR += builder.fmtStore(value: handleValue.ssaName, type: "ptr", ptr: handleSlot) + "\n"
+            let status = builder.freshTemp()
+            bodyIR +=
+                " \(status) = call i32 @pini_task_await_typed(ptr \(handleValue.ssaName), ptr \(resultSlot))\n"
+            let yields = builder.freshTemp()
+            bodyIR += " \(yields) = icmp eq i32 \(status), 2\n"
+            bodyIR +=
+                builder.fmtCondBr(
+                    cond: yields, thenLabelName: "formed.suspend.yield.\(site)",
+                    elseLabelName: "formed.suspend.go.\(site)") + "\n"
+            bodyIR += "formed.suspend.yield.\(site):\n"
+            bodyIR += builder.fmtStore(value: "\(site)", type: "i64", ptr: "%de6b.frame") + "\n"
+            let returnSpelling = currentReturnType?.llvmSpelling ?? "void"
+            bodyIR += " ret \(returnSpelling) undef\n"
+            bodyIR += "formed.suspend.go.\(site):\n"
+
+        case .resumeBind(let site, let handleVar, let resultVar, let resultType):
+            usesTypedTaskRuntime = true
+            guard let handleSlot = lookupSlot(handleVar), let resultSlot = lookupSlot(resultVar) else {
+                fatalError("IREmitter: resumeBind refers to variables outside the frame slot table")
+            }
+            _ = resultType
+            _ = site
+            let handleValue = builder.freshTemp()
+            bodyIR += builder.fmtLoad(name: handleValue, type: "ptr", ptr: handleSlot) + "\n"
+            let ignored = builder.freshTemp()
+            bodyIR +=
+                " \(ignored) = call i32 @pini_task_await_typed(ptr \(handleValue), ptr \(resultSlot))\n"
         }
     }
 
@@ -3360,7 +3529,12 @@ public final class IREmitter {
             return emitJoin(future: future, type: type, form: form)
 
         case .taskCancelled:
-            fatalError("IREmitter: taskCancelled is not wired yet; the async formation pass lands first")
+            usesTypedTaskRuntime = true
+            let raw = builder.freshTemp()
+            bodyIR += " \(raw) = call i32 @pini_task_is_cancelled()\n"
+            let flag = builder.freshTemp()
+            bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
+            return IRValue(llvmType: "i1", ssaName: flag)
 
         case .givenInstance(let type):
             // 隐式 `using` 位交出的是默认实例本身（同一地址），不是它的副本。
@@ -7150,6 +7324,7 @@ public final class IREmitter {
     }
 
     private func lookupSlot(_ name: String) -> String? {
+        if frameMode == .formed, let pointer = frameSlotPointers[name] { return pointer }
         for scope in scopes.reversed() {
             if let slot = scope[name] { return slot }
         }
@@ -7456,6 +7631,39 @@ public final class IREmitter {
         callee: IRFunction, mangled: String, args: [IRValue], argEffects: [IRShareEffect]
     ) -> IRValue {
         usesTaskRuntime = true
+        if Self.isFormedBody(callee) {
+            emitFormedTaskBodyWrapper(callee: callee, mangled: mangled)
+            usesTaskFrame = true
+            usesTypedTaskRuntime = true
+            let envRaw = builder.freshTemp()
+            let frameType = Self.frameStructName(callee)
+            let frameBytes = "ptrtoint (ptr getelementptr (\(frameType), ptr null, i32 1) to i64)"
+            bodyIR += " \(envRaw) = call ptr @pini_task_frame(i64 \(frameBytes))\n"
+            for (index, arg) in args.enumerated() where index < callee.params.count {
+                let param = callee.params[index]
+                guard let slot = callee.frameSlots.first(where: { $0.name == param.name }) else {
+                    fatalError("IREmitter: formed task param '\(param.name)' has no frame slot")
+                }
+                let slotPtr = builder.freshTemp()
+                bodyIR +=
+                    " \(slotPtr) = getelementptr \(frameType), ptr \(envRaw), i64 0, i32 \(slot.slot)\n"
+                bodyIR += builder.fmtStore(value: arg.ssaName, type: param.type.llvmSpelling, ptr: slotPtr) + "\n"
+                handTaskArgument(arg, type: param.type, effect: argEffects[index])
+            }
+            guard case .result(let okType, let errorType)? = callee.returnType else {
+                fatalError("IREmitter: formed task body must return Result")
+            }
+            let resultType = IRType.result(ok: okType, error: errorType)
+            let layout = resultLayoutArguments(for: resultType)
+            let handle = builder.freshTemp()
+            bodyIR +=
+                " \(handle) = call ptr @pini_task_spawn_typed(ptr @__task_body_\(mangled), ptr null, ptr \(envRaw), "
+                + "i32 \(layout.bytes), i32 \(layout.okOffset), i32 \(layout.okBytes), i32 \(layout.okTag), "
+                + "i32 \(layout.errOffset), i32 \(layout.errBytes), ptr \(layout.retain), ptr \(layout.release), "
+                + "ptr \(layout.okRetain), ptr \(layout.okRelease))\n"
+            emitSchedulerBinding(handle: handle)
+            return IRValue(llvmType: "ptr", ssaName: handle)
+        }
         emitTaskBodyWrapper(callee: callee, mangled: mangled)
         let envRaw = builder.freshTemp()
         usesTaskFrame = true
@@ -7465,20 +7673,107 @@ public final class IREmitter {
             bodyIR += builder.fmtGEPByteOffset(name: slot, base: envRaw, offset: "\(8 + index * 8)") + "\n"
             let word = widenToWord(arg)
             bodyIR += builder.fmtStore(value: word.ssaName, type: "i64", ptr: slot) + "\n"
-            // 容器形参的份额由 wrapper 在体**真跑完**时还回（配对点见该函数；让出时不还 ——
-            // 体还在用它们）。借用实参要留一份，临时实参直接把这一份交过去。
             handTaskArgument(arg, type: callee.params[index].type, effect: argEffects[index])
         }
-        // `code` 按空指针传：体的入口是**每函数一个**的 wrapper，调用点不需要再指定一份。
-        // 末尾两个实参是 ok 载荷描述（`elemBytes` / `elemTag`）——
-        //  行不通  此处**刻意留 0**：本段接线的两个符号都不读它们（消费者是聚合 join）。
         let handle = builder.freshTemp()
         bodyIR +=
             " \(handle) = call ptr @pini_task_spawn(ptr @__task_body_\(mangled), ptr null, ptr \(envRaw), i32 0, i32 0)\n"
-        // 把调度器绑定交给运行时。 重要  派发点是「这个任务属于哪个调度器」的
-        // **唯一知情处** —— 设计里「派发点把调度器写进盒子」那句话的落点就在这一行。
         emitSchedulerBinding(handle: handle)
         return IRValue(llvmType: "ptr", ssaName: handle)
+    }
+
+    /// 结果布局参数：整块字节数、ok / err 载荷偏移与字节数、载荷标签与成员钩子。
+    private func resultLayoutArguments(
+        for resultType: IRType
+    ) -> (bytes: String, okOffset: String, okBytes: String, okTag: Int32, errOffset: String,
+        errBytes: String, retain: String, release: String, okRetain: String, okRelease: String)
+    {
+        guard case .result(let okType, let errorType) = resultType else {
+            fatalError("IREmitter: task result type is not a Result")
+        }
+        let spelling = resultType.llvmSpelling
+        func offset(_ field: Int) -> String {
+            "trunc (i64 ptrtoint (ptr getelementptr (\(spelling), ptr null, i32 0, i32 \(field)) to i64) to i32)"
+        }
+        let okABI = arrayElementABI(okType, allowAggregate: true)
+        var retain = "null"
+        var release = "null"
+        var okRetain = "null"
+        var okRelease = "null"
+        if resultType.holdsAShare {
+            let hooks = ensureAggregateHooks(for: resultType)
+            retain = "@\(hooks.retain)"
+            release = "@\(hooks.release)"
+        }
+        if okABI.tag == 8, okType.holdsAShare {
+            let hooks = ensureAggregateHooks(for: okType)
+            okRetain = "@\(hooks.retain)"
+            okRelease = "@\(hooks.release)"
+        }
+        return (
+            Self.byteSize(of: resultType), offset(1), Self.byteSize(of: okType), okABI.tag, offset(2),
+            Self.byteSize(of: errorType), retain, release, okRetain, okRelease
+        )
+    }
+
+    /// 成形任务体的 wrapper：体以帧作参数（形参位传 undef，实参已写进帧槽），
+    /// 返回后读帧首续跑字区分两态，跑完把 Result 整块写进运行时结果缓冲，再归还容器形参的份额。
+    private func emitFormedTaskBodyWrapper(callee: IRFunction, mangled: String) {
+        let name = "__task_body_\(mangled)"
+        guard taskBodyNames.insert(name).inserted else { return }
+        let trapName = "__task_trap_\(mangled)"
+        guard case .result(let okType, let errorType)? = callee.returnType else {
+            fatalError("IREmitter: task body wrapper needs a Result-returning body")
+        }
+        let resultType = IRType.result(ok: okType, error: errorType)
+        let resultSpelling = resultType.llvmSpelling
+        let frameType = Self.frameStructName(callee)
+        let undefArgs = callee.params.map { "\($0.type.llvmSpelling) undef" }.joined(separator: ", ")
+        var body = "define i32 @\(trapName)(ptr %code, ptr %env, ptr %out) {\n"
+        let result = builder.freshTemp()
+        body += " \(result) = call \(resultSpelling) @\(mangled)(\(undefArgs))\n"
+        let resumePoint = builder.freshTemp()
+        body += builder.fmtLoad(name: resumePoint, type: "i64", ptr: "%env") + "\n"
+        let yielded = builder.freshTemp()
+        body += " \(yielded) = icmp ne i64 \(resumePoint), 0\n"
+        body += builder.fmtCondBr(cond: yielded, thenLabelName: "yielded", elseLabelName: "finished") + "\n"
+        body += "yielded:\n"
+        body += " ret i32 2\n"
+        body += "finished:\n"
+        body += " store \(resultSpelling) \(result), ptr %out\n"
+        for param in callee.params where isOwningContainer(param.type) {
+            guard let slot = callee.frameSlots.first(where: { $0.name == param.name }) else { continue }
+            let slotPtr = builder.freshTemp()
+            body += " \(slotPtr) = getelementptr \(frameType), ptr %env, i64 0, i32 \(slot.slot)\n"
+            let loaded = builder.freshTemp()
+            body += builder.fmtLoad(name: loaded, type: param.type.llvmSpelling, ptr: slotPtr) + "\n"
+            let raw = builder.freshTemp()
+            body += " \(raw) = bitcast \(param.type.llvmSpelling) \(loaded) to ptr\n"
+            body += " call void @pini_handle_release(ptr \(raw))\n"
+        }
+        body += " ret i32 0\n}\n\n"
+        taskBodyDefs.append(body)
+        var shell = "define i32 @\(name)(ptr %code, ptr %env, ptr %out) {\n"
+        if testMode {
+            let status = builder.freshTemp()
+            shell += " \(status) = call i32 @pini_trap_run(ptr @\(trapName), ptr %code, ptr %env, ptr %out)\n"
+            let caught = builder.freshTemp()
+            shell += " \(caught) = call i32 @_pini_trap_caught()\n"
+            let tripped = builder.freshTemp()
+            shell += " \(tripped) = icmp eq i32 \(caught), 1\n"
+            shell += " br i1 \(tripped), label %trap.note, label %trap.done\n"
+            shell += "trap.note:\n"
+            shell += " store ptr null, ptr @\(Self.testMsgGlobal)\n"
+            shell += " store ptr null, ptr @\(Self.testLocGlobal)\n"
+            shell += " store i32 1, ptr @\(Self.testFailedGlobal)\n"
+            shell += " br label %trap.done\n"
+            shell += "trap.done:\n"
+            shell += " ret i32 \(status)\n}\n\n"
+        } else {
+            shell += " %s.status = call i32 @\(trapName)(ptr %code, ptr %env, ptr %out)\n"
+            shell += " ret i32 %s.status\n}\n\n"
+        }
+        taskBodyDefs.append(shell)
     }
 
     /// 每个异步函数一份的体 wrapper（`i32 (code, env, out)` 形态）：运行时要「一个 C 函数指针 + 一段
@@ -7586,29 +7881,20 @@ public final class IREmitter {
     private func emitJoin(future: IRExpr, type: IRType, form: JoinForm) -> IRValue {
         if form == .awaits {
             fatalError(
-                "IREmitter: a resumable `await` needs a frame — this body has none"
-                    + " (an async body with no declared Result return, or a closure body)."
-                    + " Nested and in-expression positions are refused earlier, in lowering")
-        }
-        guard case .result(let okType, let errorType) = type else {
-            fatalError("IREmitter: join site type is not a Result (IRLowerer guarantees)")
-        }
-        // 载荷宽度：三槽把载荷**擦除为 i64** ⇒ 只有单字载荷能原样往返。聚合载荷
-        // （元组 / optional / 嵌套 Result 的值形态）没有搬运通道，故在这里响亮拒绝，
-        // 而不是搬一个错的值回来。
-        guard isSingleWordPayload(okType) else {
-            fatalError(
-                "IREmitter: task ok payload '\(okType.llvmSpelling)' is an aggregate — the three-slot task ABI carries one word")
+                "IREmitter: a resumable `await` must be lowered to a suspend node by the formation pass")
         }
         let handle = emitExpr(future)
-        // 已在结算值上 `wait`（`wait joinAll(...)` 这类）：没有句柄可等，原样透传。
         if handle.llvmType != "ptr" { return handle }
-        usesTaskRuntime = true
+        guard case .result = type else {
+            fatalError("IREmitter: join site type is not a Result (IRLowerer guarantees)")
+        }
+        usesTypedTaskRuntime = true
         let out = builder.freshTemp()
-        bodyIR += " \(out) = alloca { i64, i64, i64 }, align 8\n"
-        bodyIR += " call i32 @pini_task_join(ptr \(handle.ssaName), ptr \(out))\n"
-        // 三槽 → `Result` 的装配与让出路径**共用一份**实现：这条约定只该有一处解释。
-        return collectResult(from: out, type: type, okType: okType, errorType: errorType)
+        bodyIR += " \(out) = alloca \(type.llvmSpelling), align 8\n"
+        bodyIR += " call i32 @pini_task_join_typed(ptr \(handle.ssaName), ptr \(out))\n"
+        let loaded = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: loaded, type: type.llvmSpelling, ptr: out) + "\n"
+        return IRValue(llvmType: type.llvmSpelling, ssaName: loaded)
     }
 
     /// `joinWithin(future, ms)`：与 `pini_task_join` 共用三槽装配与 `Result` 收尾，
@@ -7616,36 +7902,49 @@ public final class IREmitter {
     private func emitJoinWithin(
         handle: IRValue, timeout: IRValue, type: IRType, okType: IRType
     ) -> IRValue {
-        usesTaskJoinWithin = true
-        guard case .result(_, let errorType) = type else {
+        usesTypedTaskRuntime = true
+        guard case .result = type else {
             fatalError("IREmitter: joinWithin type is not a Result (IRLowerer guarantees)")
         }
         guard handle.llvmType == "ptr" else {
             fatalError("IREmitter: joinWithin operand is not a task handle (IRLowerer guarantees)")
         }
-        guard isSingleWordPayload(okType) else {
-            fatalError(
-                "IREmitter: task ok payload '\(okType.llvmSpelling)' is an aggregate — the three-slot task ABI carries one word")
-        }
         let out = builder.freshTemp()
-        bodyIR += " \(out) = alloca { i64, i64, i64 }, align 8\n"
-        bodyIR += " call i32 @pini_task_join_within(ptr \(handle.ssaName), i32 \(timeout.ssaName), ptr \(out))\n"
-        return collectResult(from: out, type: type, okType: okType, errorType: errorType)
+        bodyIR += " \(out) = alloca \(type.llvmSpelling), align 8\n"
+        bodyIR += " call i32 @pini_task_join_within_typed(ptr \(handle.ssaName), i32 \(timeout.ssaName), ptr \(out))\n"
+        let loaded = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: loaded, type: type.llvmSpelling, ptr: out) + "\n"
+        return IRValue(llvmType: type.llvmSpelling, ssaName: loaded)
     }
 
     /// `joinAll`：字面量形态把成员句柄排进连续区，变量形态把数组盒交给运行时逐槽取。
     private func emitJoinAll(arguments: [IRExpr], returnType: IRType?) -> IRValue {
-        guard let type = returnType, case .result(let okType, let errorType) = type, case .array = okType else {
+        guard let type = returnType, case .result(let okType, let errorType) = type, case .array(let elementType) = okType else {
             fatalError(
                 "IREmitter: joinAll needs a Result<Array<...>> return type (IRLowerer guarantees)")
         }
         guard arguments.count == 1 else {
             fatalError("IREmitter: joinAll takes exactly one array (IRLowerer guarantees)")
         }
+        usesTypedTaskRuntime = true
+        let resultType = IRType.result(ok: okType, error: errorType)
+        let okABI = arrayElementABI(elementType, allowAggregate: true)
+        var elemRetain = "null"
+        var elemRelease = "null"
+        if okABI.tag == 8, elementType.holdsAShare {
+            let hooks = ensureAggregateHooks(for: elementType)
+            elemRetain = "@\(hooks.retain)"
+            elemRelease = "@\(hooks.release)"
+        }
+        let spelling = resultType.llvmSpelling
+        let bytes = Self.byteSize(of: resultType)
+        let okOffset =
+            "trunc (i64 ptrtoint (ptr getelementptr (\(spelling), ptr null, i32 0, i32 1) to i64) to i32)"
+        let errOffset =
+            "trunc (i64 ptrtoint (ptr getelementptr (\(spelling), ptr null, i32 0, i32 2) to i64) to i32)"
         let out = builder.freshTemp()
-        bodyIR += " \(out) = alloca { i64, i64, i64 }, align 8\n"
+        bodyIR += " \(out) = alloca \(spelling), align 8\n"
         if case .arrayLiteral(let elements, _) = arguments[0], !elements.isEmpty {
-            usesTaskJoinAll = true
             let handles = builder.freshTemp()
             bodyIR += " \(handles) = alloca [\(elements.count) x ptr], align 8\n"
             for (index, element) in elements.enumerated() {
@@ -7657,17 +7956,20 @@ public final class IREmitter {
                 bodyIR += " \(slot) = getelementptr inbounds [\(elements.count) x ptr], ptr \(handles), i64 0, i64 \(index)\n"
                 bodyIR += " store ptr \(value.ssaName), ptr \(slot)\n"
             }
-            bodyIR += " call i32 @pini_task_join_all(ptr \(handles), i32 \(elements.count), ptr \(out))\n"
+            bodyIR +=
+                " call i32 @pini_task_join_all_typed(ptr \(handles), i32 \(elements.count), ptr \(out), "
+                + "i32 \(bytes), i32 \(okOffset), i32 \(errOffset), i32 \(okABI.tag), ptr \(elemRetain), ptr \(elemRelease))\n"
         } else {
-            usesTaskJoinAllBox = true
             let box = emitExpr(arguments[0])
-            bodyIR += " call i32 @pini_task_join_all_box(ptr \(box.ssaName), ptr \(out))\n"
+            bodyIR +=
+                " call i32 @pini_task_join_all_box_typed(ptr \(box.ssaName), ptr \(out), "
+                + "i32 \(bytes), i32 \(okOffset), i32 \(errOffset), i32 \(okABI.tag), ptr \(elemRetain), ptr \(elemRelease))\n"
         }
-        return collectResult(from: out, type: type, okType: okType, errorType: errorType)
+        let loaded = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: loaded, type: spelling, ptr: out) + "\n"
+        return IRValue(llvmType: spelling, ssaName: loaded)
     }
 
-    /// 需要**份额**的句柄类型（容器）：它们的生命周期由运行时的份额计数管，
-    /// 跨线程借用必须自己留一份。字符串是裸 C 串、标量是值，都不在此列。
     private func isOwningContainer(_ type: IRType) -> Bool {
         switch type.shareClass {
         case .retained(.array), .retained(.slice), .retained(.dict), .retained(.set): return true

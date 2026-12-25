@@ -62,4 +62,138 @@ struct AsyncStateMachineFormationTests: Sendable, PiniSourceLowering {
         #expect(g?.body.statements.contains { if case .ifStmt = $0 { return true }; return false } == true)
         #expect(g?.body.statements.contains { if case .suspend = $0 { return true }; return false } == false)
     }
+
+    @Test("嵌套位置的 await 成形后零违约")
+    func 嵌套位置成形() throws {
+        let module = try 成形(
+            """
+            f|func(_n: I32,) => (I32,):
+                sleep(1)
+                return ok(_n)
+
+            g|func(_n: I32,) => (I32,):
+                var total = 0
+                if _n > 0:
+                    let r = await f(_n)
+                    match r:
+                        case .ok(v,):
+                            total = total + v
+                        case .err(e,):
+                            return err(e)
+                var i = 0
+                while i < 2:
+                    i = i + 1
+                return ok(total)
+
+            main|func() -> ():
+                return
+            """)
+        let g = 找函数(module, "g")
+        #expect(g?.resumeEntries.count == 1)
+    }
+
+    @Test("表达式位置与循环/匹配/错误处理里的 await 成形后零违约")
+    func 表达式与结构化位置成形() throws {
+        let module = try 成形(
+            """
+            f|func(_n: I32,) => (I32,):
+                sleep(1)
+                return ok(_n)
+
+            flip|func(_n: I32,) => (Bool,):
+                sleep(1)
+                return ok(_n > 0)
+
+            isOk|func(_r: Result<I32, ErrorValue>,) -> (Bool,):
+                match _r:
+                    case .ok(v,):
+                        return true
+                    case .err(e,):
+                        return false
+
+            mix|func(_a: I32, _b: Result<I32, ErrorValue>,) -> (I32,):
+                match _b:
+                    case .ok(v,):
+                        return _a + v
+                    case .err(e,):
+                        return _a
+
+            side|func(_n: I32,) -> (I32,):
+                return _n + 1
+
+            g|func(_xs: Array<I32>,) => (I32,):
+                defer:
+                    print("done")
+                var total = 0
+                for (x,) in _xs:
+                    let r = await f(x)
+                    match r:
+                        case .ok(v,):
+                            total = total + v
+                        case .err(e,):
+                            return err(e)
+                let b = true && isOk(await f(total))
+                if b:
+                    let v = mix(side(total), await f(total))
+                    total = total + v
+                try await f(total) else e:
+                    return err(e)
+                return ok(total)
+
+            main|func() -> ():
+                return
+            """)
+        let g = 找函数(module, "g")
+        #expect((g?.resumeEntries.count ?? 0) == 4)
+    }
+
+    @Test("嵌套位置 await 在宿主两通道输出一致")
+    func 宿主两通道输出一致() throws {
+        let cli = PiniTestEnvironment.cliPath()
+        guard PiniTestEnvironment.requireToolchain(available: cli != nil, missing: "PINI_CLI_BIN") else { return }
+        guard let cli else { return }
+        let 目录 = try PiniTestEnvironment.makeTemporaryDirectory(tag: "await-nested")
+        defer { try? FileManager.default.removeItem(at: 目录) }
+        let 脚本 = 目录.appendingPathComponent("nested.pini")
+        try """
+        f|func(_n: I32,) => (I32,):
+            sleep(2)
+            return ok(_n)
+
+        g|func(_n: I32,) => (I32,):
+            defer:
+                print("done")
+            var total = 0
+            if _n > 0:
+                let r = await f(_n)
+                match r:
+                    case .ok(v,):
+                        total = total + v
+                    case .err(e,):
+                        return err(e)
+            for (i,) in [1, 2]:
+                let r = await f(i)
+                match r:
+                    case .ok(v,):
+                        total = total + v
+                    case .err(e,):
+                        return err(e)
+            return ok(total)
+
+        main|func() -> ():
+            let r = wait g(4)
+            match r:
+                case .ok(v,):
+                    print(v)
+                case .err(e,):
+                    print(e)
+            return
+        """.write(to: 脚本, atomically: true, encoding: .utf8)
+        let 解释 = try PiniTestEnvironment.runCLI(cli, arguments: ["run", 脚本.path], cwd: 目录)
+        let 发射 = try PiniTestEnvironment.runCLI(cli, arguments: ["run-llvm", 脚本.path], cwd: 目录)
+        #expect(解释.status == 0, "解释通道失败：\(解释.stderr.prefix(200))")
+        #expect(发射.status == 0, "LLVM 通道失败：\(发射.stderr.prefix(200))")
+        #expect(解释.stdout == 发射.stdout)
+        #expect(发射.stdout == "done\n7\n")
+    }
 }

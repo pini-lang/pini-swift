@@ -5,9 +5,15 @@ import PiniSyntax
 /// 按需展开：只把跨挂起点（或含 return/break/continue）的语句链展开为块；其余结构化语句原样保留。
 public enum AsyncStateMachine {
 
+    /// 已成形判据：体首条是块标号 0；再调一次成形不再改写。
+    static func isFormed(_ function: IRFunction) -> Bool {
+        if case .markBlock(let id)? = function.body.statements.first { return id == 0 }
+        return false
+    }
+
     public static func form(module: IRModule) -> IRModule {
         let formedFunctions = module.functions.map { function -> IRFunction in
-            guard function.isAsync else { return function }
+            guard function.isAsync, !Self.isFormed(function) else { return function }
             return Former(module: module, function: function).form()
         }
         let formedTypes = module.types.map { decl -> IRTypeDecl in
@@ -15,7 +21,7 @@ public enum AsyncStateMachine {
             return IRTypeDecl(
                 name: decl.name, isObject: decl.isObject, fields: decl.fields,
                 methods: decl.methods.map { method -> IRFunction in
-                    guard method.isAsync else { return method }
+                    guard method.isAsync, !Self.isFormed(method) else { return method }
                     return Former(module: module, function: method).form()
                 })
         }

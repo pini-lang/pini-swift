@@ -42,6 +42,8 @@ extension BuiltinSpec {
         case stringHandle
         /// 行输入：读标准输入的一行。拼写只此一条，平台差异收在运行时的 Swift 实现里。
         case stdin
+        /// 类型化任务结果协议：整块 Result 缓冲的派发、等待与结果归还。
+        case typedTask
     }
 }
 
@@ -596,6 +598,43 @@ public enum Builtins {
             symbol: "pini_task_spawn",
             signature: .init(result: "ptr", parameters: ["ptr", "ptr", "ptr", "i32", "i32"]),
             family: .task, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_task_spawn_typed",
+            signature: .init(
+                result: "ptr",
+                parameters: ["ptr", "ptr", "ptr", "i32", "i32", "i32", "i32", "i32", "i32", "ptr", "ptr", "ptr", "ptr"]),
+            family: .typedTask, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_task_join_typed",
+            signature: .init(result: "i32", parameters: ["ptr", "ptr"]),
+            family: .typedTask, lowerings: ["join"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_task_join_within_typed",
+            signature: .init(result: "i32", parameters: ["ptr", "i32", "ptr"]),
+            family: .typedTask, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_task_await_typed",
+            signature: .init(result: "i32", parameters: ["ptr", "ptr"]),
+            family: .typedTask, lowerings: ["suspend"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_task_join_all_typed",
+            signature: .init(result: "i32", parameters: ["ptr", "i32", "ptr", "i32", "i32", "i32", "i32", "ptr", "ptr"]),
+            family: .typedTask, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_task_join_all_box_typed",
+            signature: .init(result: "i32", parameters: ["ptr", "ptr", "i32", "i32", "i32", "i32", "ptr", "ptr"]),
+            family: .typedTask, lowerings: ["call"]
+        ),
+        BuiltinSpec(
+            symbol: "pini_task_is_cancelled",
+            signature: .init(result: "i32", parameters: []),
+            family: .task, lowerings: ["taskCancelled"]
         ),
         // 体包装的壳：体内陷阱经它长跳回出口，收成该任务的 err。
         BuiltinSpec(

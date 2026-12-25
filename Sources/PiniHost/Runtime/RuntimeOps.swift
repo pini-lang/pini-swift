@@ -1073,6 +1073,20 @@ public enum RuntimeOps {
         return name == "ok" || name == "err"
     }
 
+    /// 把异步等待的已决结局归一成 `Result` 值：成功且已是 Result 原样透传，否则包 `ok`；取消归 `CancelError`，其余归 `ErrorValue`。
+    static func joinOutcome(_ outcome: Result<Value, RuntimeError>, tables: ValueTables) -> Value {
+        switch outcome {
+        case .success(let value):
+            if isResultValue(value) { return value }
+            return .tagged(tag: 0, payloads: [value], name: "ok")
+        case .failure(let error):
+            if case RuntimeError.taskCancelled(let reason, _) = error {
+                return errValue(typeName: "CancelError", message: reason, tables: tables)
+            }
+            return errValue(typeName: "ErrorValue", message: error.message, tables: tables)
+        }
+    }
+
     /// 阻塞到任务落定，把结果归一成 `Result` —— 错误变成数据，不穿过 join 抛出。
     /// 已是 `Result` 的原样透传，普通值装箱成 `ok(v)`，取消交 `CancelError`，其余交 `Error`。
     static func joinFuture(_ fut: FutureValue, tables: ValueTables) -> Value {

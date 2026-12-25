@@ -400,8 +400,6 @@ public enum ErrorFormatter {
             return "通道元素类型 '\(element)' 含引用类型 '\(type)'：通道可跨任务传递，元素不得携带 object（含嵌套）"
         case .joinContextMismatch:
             return "`await`/`wait` 与所在函数体不匹配：`await` 只能用于异步体（`=>`），`wait` 只能用于同步体（`->`）"
-        case .joinPositionInvalid:
-            return "`await` 落在没有可恢复续跑点的位置：它会让出当前任务，而这里回不到精确的续跑点"
         }
     }
 

@@ -3414,6 +3414,7 @@ private func _piniTaskCancelBox(_ box: _PiniTaskBox) {
     let kids = box.children
     let wasSuspended = box.suspended
     let typed = box.resultLayout != nil
+    if typed && !wasSuspended { box.resumePending = true }
     box.cond.broadcast()   // 唤醒阻塞中的 join —— 它读到标志后归一为 err(CancelError)
     box.cond.unlock()
     // 阻塞在通道上的体收不到 `cond` 广播（等的是通道自己的条件变量），经令牌单独唤醒。

@@ -2,6 +2,74 @@ import Foundation
 import PiniIR
 import PiniSyntax
 
+/// 解释通道的让出观测：与运行时同环境变量、同汇总行口径，只在真从执行循环退出时计数。
+private let 解释让出报告开启: Bool = {
+    guard let raw = ProcessInfo.processInfo.environment["PINI_YIELD_REPORT"] else { return false }
+    return !(raw.isEmpty || raw == "0")
+}()
+nonisolated(unsafe) private var 解释让出计数 = 0
+private let 解释让出锁 = NSLock()
+
+private func 记一次解释让出() {
+    guard 解释让出报告开启 else { return }
+    解释让出锁.lock()
+    解释让出计数 += 1
+    解释让出锁.unlock()
+}
+
+private func 报解释让出汇总() {
+    guard 解释让出报告开启 else { return }
+    解释让出锁.lock()
+    let n = 解释让出计数
+    解释让出锁.unlock()
+    if let data = "pini-yield-report: bodies-suspended=\(n)\n".data(using: .utf8) {
+        FileHandle.standardError.write(data)
+    }
+}
+
+private let 解释让出钩子: Int32 = atexit(报解释让出汇总)
+private func 确保解释让出钩子() { _ = 解释让出钩子 }
+
+/// 一次挂起等待的交接门：回调线程投结局，任务线程决定是当场续跑还是真正挂起。
+/// 两条路径只允许赢一次；已决立即回环在任务线程内完成，避免同一任务被两条线程同时推进。
+private final class AwaitGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var outcome: Result<Value, RuntimeError>?
+    private var armed = false
+    private var scheduled = false
+
+    func deliver(_ result: Result<Value, RuntimeError>) -> Bool {
+        lock.lock()
+        guard outcome == nil else { lock.unlock(); return false }
+        outcome = result
+        let shouldSchedule = armed && !scheduled
+        if shouldSchedule { scheduled = true }
+        lock.unlock()
+        return shouldSchedule
+    }
+
+    /// 挂起退出循环时调用：已有结局则交回任务线程直线续跑，否则置武装等回调安排续跑。
+    func arm() -> (immediate: Result<Value, RuntimeError>?, armed: Bool) {
+        lock.lock()
+        if let ready = outcome {
+            outcome = nil
+            lock.unlock()
+            return (ready, true)
+        }
+        armed = true
+        lock.unlock()
+        return (nil, false)
+    }
+
+    func take() -> Result<Value, RuntimeError>? {
+        lock.lock()
+        let ready = outcome
+        outcome = nil
+        lock.unlock()
+        return ready
+    }
+}
+
 /// 执行机：翻译产物、槽表、帧栈与输出口。
 /// 循环只有四步 —— 取指、拆字段、分派、写回；不设兜底分支：
 /// 遇到未实现的指令即报缺口并中止，不静默返回空值。
@@ -14,6 +82,11 @@ final class Dispatch {
     private var frames: [Frame] = []
     private var halted = false
     private var result: Value = .null
+    private var suspendedForAwait = false
+    private var pendingAwaitGate: AwaitGate?
+    private var pendingAwaitSite = 0
+    private var pendingAwaitValue: Value?
+    private var pendingAwaitCancelId = 0
 
     /// 值表：计数族的下标、份额与析构队列都在这里。一次运行一份，任务之间共用。
     private let tables: ValueTables
@@ -156,23 +229,72 @@ final class Dispatch {
         }
     }
 
-    /// 任务体：在自己的槽表与帧栈上跑完，把结果交给 future。
-    /// 取消在入口查一次；`await` 的挂起与恢复留给帧序列化那一批。
+    /// 任务体：在自己的槽表与帧栈上跑到底，或在 await 挂起处交出工作线程，结局写进 future。
     func runAsync(function: Int, args: [Value], future: FutureValue) {
         do {
             try RuntimeOps.checkCancellation(future)
-            let value = try runCall(index: function, args: args)
-            future.cancelUnjoinedChildren()
-            future.resolve(value)
+            slots.reset()
+            frames.removeAll()
+            freshShares.removeAll()
+            nestedResults.removeAll()
+            halted = false
+            result = .null
+            try pushFrame(function: function, args: args, returnSlot: -1)
+            try loop()
+            if suspendedForAwait { return }
+            finishAsync(future)
         } catch let error as RuntimeError {
-            future.cancelUnjoinedChildren()
-            future.reject(error)
+            finishReject(future, error)
         } catch {
-            future.cancelUnjoinedChildren()
-            future.reject(
+            finishReject(
+                future,
                 RuntimeError.invalidOperation(
                     reason: "任务失败：\(error)", location: IRExecutor.noLocation))
         }
+    }
+
+    private func finishAsync(_ future: FutureValue) {
+        future.cancelUnjoinedChildren()
+        future.resolve(result)
+    }
+
+    private func finishReject(_ future: FutureValue, _ error: RuntimeError) {
+        future.cancelUnjoinedChildren()
+        future.reject(error)
+    }
+
+    /// 续跑入口：把挂起等待的结局写进结果槽并跳到续跑块首条，重入主循环。
+    private func resumeAwaitTask(gate: AwaitGate) {
+        guard let outcome = gate.take() else { return }
+        do {
+            let value = RuntimeOps.joinOutcome(outcome, tables: tables)
+            suspendedForAwait = false
+            applyAwaitResume(value: value)
+            try loop()
+            if suspendedForAwait { return }
+            if let future = currentFuture { finishAsync(future) }
+        } catch let error as RuntimeError {
+            if let future = currentFuture { finishReject(future, error) }
+        } catch {
+            if let future = currentFuture {
+                finishReject(
+                    future,
+                    RuntimeError.invalidOperation(
+                        reason: "任务失败：\(error)", location: IRExecutor.noLocation))
+            }
+        }
+    }
+
+    private func applyAwaitResume(value: Value) {
+        if pendingAwaitCancelId != 0, let future = currentFuture {
+            future.removeCancelHandler(pendingAwaitCancelId)
+        }
+        pendingAwaitCancelId = 0
+        pendingAwaitValue = value
+        guard let frame = frames.last, let target = program[frame.function].resumeTargets[pendingAwaitSite] else {
+            return
+        }
+        frames[frames.count - 1].pc = target
     }
 
     /// err 字的消息：解释器把错误建模成值 —— 串直接用，记录读 `message`，其余按展示文本兜底。
@@ -421,6 +543,17 @@ final class Dispatch {
                 guard let location = code.position(at: at) else { throw error }
                 throw error.fillingLocation(location)
             }
+            if suspendedForAwait {
+                if let gate = pendingAwaitGate, let immediate = gate.arm().immediate {
+                    suspendedForAwait = false
+                    let value = RuntimeOps.joinOutcome(immediate, tables: tables)
+                    applyAwaitResume(value: value)
+                    continue
+                }
+                确保解释让出钩子()
+                记一次解释让出()
+                return
+            }
         }
     }
 
@@ -499,6 +632,42 @@ final class Dispatch {
                     location: IRExecutor.noLocation)
             }
             slots.write(base + slot, RuntimeOps.joinFuture(fut, tables: tables))
+        case .suspend(let site, let futureSlot, let resultSlot):
+            let operand = slots.read(base + futureSlot)
+            guard case .future(let fut) = operand else {
+                throw RuntimeError.typeMismatch(
+                    expected: "Future<T, Error>", got: RuntimeOps.describeValueKind(operand),
+                    location: IRExecutor.noLocation)
+            }
+            if let owner = currentFuture, !fut.isFinished, !fut.isCancelled {
+                let gate = AwaitGate()
+                pendingAwaitGate = gate
+                pendingAwaitSite = site
+                suspendedForAwait = true
+                pendingAwaitCancelId = owner.onCancel { [weak self] in
+                    guard let self else { return }
+                    if gate.deliver(.failure(FutureValue.cancelError())) {
+                        let handoff = TaskHandoff { self.resumeAwaitTask(gate: gate) }
+                        self.scheduler.spawn { handoff.run() }
+                    }
+                }
+                fut.whenResolved { [weak self] outcome in
+                    guard let self else { return }
+                    if gate.deliver(outcome) {
+                        let handoff = TaskHandoff { self.resumeAwaitTask(gate: gate) }
+                        self.scheduler.spawn { handoff.run() }
+                    }
+                }
+            } else {
+                slots.write(base + resultSlot, RuntimeOps.joinFuture(fut, tables: tables))
+            }
+        case .resumeBind(_, let slot):
+            if let value = pendingAwaitValue {
+                slots.write(base + slot, value)
+                pendingAwaitValue = nil
+            }
+        case .taskCancelled(let slot):
+            slots.write(base + slot, .bool(currentFuture?.isCancelled ?? false))
         case .detach(let slot):
             if case .future(let fut) = slots.read(base + slot) { fut.detachFromParent() }
         case .foreignCall(let slot, let name, let argBase, let count):

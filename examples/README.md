@@ -87,6 +87,7 @@
 | `concurrency-arrow-dual.pini` | 语法点：`=>`（异步声明）、`wait`（等待）与 `<=`（纯比较） | `true / 7` | Provisional |
 | `concurrency-future-handle.pini` | 语法点：Future 句柄即普通值（cancel / joinWithin / detach / isCancel） | `已被取消 / 已超时` | Provisional |
 | `concurrency-async-contagion-end.pini` | 语法点：异步传染性终点（同步函数也可 `wait` 落地） | `10` | Provisional |
+| `concurrency-await-nested.pini` | 嵌套与实参位置的 `await`：循环体、条件分支内等待与物化清理 | `done / 8` | Provisional |
 | `concurrency-channel.pini` | 通道收发：有界 `Chan<I32>(capacity = 2)` 的生产者—消费者 | `0 / 1 / 2 / 收到关闭` | Experimental |
 | `concurrency-channel-close.pini` | 通道关闭与排空（`close` 幂等、残留先取完、发送被拒） | `false / 1 / 2 / 已关闭 / true / 0` | Experimental |
 | `concurrency-channel-element.pini` | 通道元素：`String` 与含计数成员的结构体跨任务传递 | `问候 / 7 / 名: 阿平` | Experimental |

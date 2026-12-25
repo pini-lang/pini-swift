@@ -86,6 +86,7 @@ public final class ProgramRunner: DebugHookHost {
     }
 
     private func execute(_ module: IRModule) throws {
+        try IRValidator.check(module)
         let executor = IRExecutor(programBase: programBase, ffiConfig: ffiConfig)
         executor.outputSink = outputSink
         executor.processArguments = processArguments
