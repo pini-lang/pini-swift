@@ -181,4 +181,80 @@ struct QualifiedReferenceTests: Sendable {
         #expect(结果.status == 0, "\(结果.输出)")
         #expect(结果.输出.contains("1"))
     }
+
+    /// 传递并入：mid 经别名引用 dep 的常量枚举用例，top 只 import mid；
+    /// 合并降载时 mid 的函数体也要能解析 dep.红，不能依赖 top 直接登记 dep 的枚举表。
+    @Test func 传递并入包按别名引用常量枚举用例() throws {
+        let 根 = try PiniTestEnvironment.makeTemporaryDirectory(tag: "qualified-transitive")
+        try 写(
+            根.appendingPathComponent("dep/pini.toml"),
+            """
+            [package]
+            name = "dep"
+
+            [lib]
+            name = "dep"
+            entry = "src/api/dep.pini"
+            """)
+        try 写(
+            根.appendingPathComponent("dep/src/api/dep.pini"),
+            """
+            [色调]
+            红: I32 = 1
+            绿: I32 = 2
+
+            [[色调|impl Raw]]
+            """)
+        try 写(
+            根.appendingPathComponent("mid/pini.toml"),
+            """
+            [package]
+            name = "mid"
+
+            [require]
+            dep = "*"
+
+            [lib]
+            name = "mid"
+            entry = "src/api/mid.pini"
+            """)
+        try 写(
+            根.appendingPathComponent("mid/src/api/mid.pini"),
+            """
+            [mid|import]
+            dep = "../../../dep"
+
+            取数|func() -> (I32,):
+                return dep.红 as I32
+            """)
+        try 写(
+            根.appendingPathComponent("top/pini.toml"),
+            """
+            [package]
+            name = "top"
+
+            [require]
+            mid = "*"
+
+            [main]
+            entry = "src/api/top.pini"
+            """)
+        try 写(
+            根.appendingPathComponent("top/src/api/top.pini"),
+            """
+            [top|import]
+            mid = "../../../mid"
+
+            main|func() -> ():
+                print(mid.取数())
+                return
+            """)
+        defer { try? FileManager.default.removeItem(at: 根) }
+        let 产物 = try #require(
+            PiniTestEnvironment.cliPath(), "缺 pini 产物；设 PINI_CLI_BIN 或先构建")
+        let 结果 = try PiniTestEnvironment.runCLI(
+            产物, arguments: ["run", "top"], cwd: 根)
+        #expect(结果.status == 0, "\(结果.stdout)\(结果.stderr)")
+        #expect(结果.stdout.contains("1"))
+    }
 }

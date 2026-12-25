@@ -647,7 +647,8 @@ public enum IRLowerer {
                     method, typeName: ext.targetType, selfType: selfType,
                     typeInference: typeInference, moduleSignatures: signatures,
                     nominalTypes: nominals, userTypes: userTypes, enums: enums,
-                    genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
+                    aliasSymbols: moduleAliases, genericEnums: genericEnums,
+                    genericFuncTemplates: genericFuncTemplates,
                     closureIds: closureIds, traitRegistry: traitRegistry,
                     traitDefaultsCollector: traitDefaultsCollector
                 )
@@ -667,7 +668,8 @@ public enum IRLowerer {
                         method, typeName: ext.targetType, selfType: .i32, isOwn: true,
                         typeInference: typeInference, moduleSignatures: signatures,
                         nominalTypes: nominals, userTypes: userTypes, enums: enums,
-                        genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
+                        aliasSymbols: moduleAliases, genericEnums: genericEnums,
+                        genericFuncTemplates: genericFuncTemplates,
                         closureIds: closureIds, traitRegistry: traitRegistry,
                         traitDefaultsCollector: traitDefaultsCollector
                     ))
@@ -707,7 +709,8 @@ public enum IRLowerer {
                 functions.append(
                     try lowerFunction(
                         funcDecl, typeInference: typeInference, moduleSignatures: signatures,
-                        nominalTypes: nominals, userTypes: userTypes, enums: enums, genericEnums: genericEnums,
+                        nominalTypes: nominals, userTypes: userTypes, enums: enums,
+                        aliasSymbols: moduleAliases, genericEnums: genericEnums,
                         genericFuncTemplates: genericFuncTemplates, closureIds: closureIds,
                         traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector,
                         builtinImplMethods: builtinImplMethods,
@@ -746,7 +749,8 @@ public enum IRLowerer {
             functions.append(
                 try lowerFunction(
                     specialized, typeInference: typeInference, moduleSignatures: signatures,
-                    nominalTypes: nominals, userTypes: userTypes, enums: enums, genericEnums: genericEnums,
+                    nominalTypes: nominals, userTypes: userTypes, enums: enums,
+                    aliasSymbols: moduleAliases, genericEnums: genericEnums,
                     genericFuncTemplates: genericFuncTemplates, closureIds: closureIds,
                     traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector,
                     builtinImplMethods: builtinImplMethods,
@@ -782,7 +786,7 @@ public enum IRLowerer {
                         name: sd.name, isObject: false, fields: info.fields,
                         methods: info.methods,
                         typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                        userTypes: userTypes, enums: enums, edges: &edges,
+                        userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges,
                         genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
                         closureIds: closureIds,
                         traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector
@@ -794,7 +798,7 @@ public enum IRLowerer {
                         name: od.name, isObject: true, fields: info.fields,
                         methods: info.methods,
                         typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                        userTypes: userTypes, enums: enums, edges: &edges,
+                        userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges,
                         genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
                         closureIds: closureIds,
                         traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector
@@ -809,7 +813,7 @@ public enum IRLowerer {
                         name: gd.name, isObject: false, fields: info.fields,
                         methods: info.methods,
                         typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                        userTypes: userTypes, enums: enums, edges: &edges, recordsDependencyEdges: true,
+                        userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges, recordsDependencyEdges: true,
                         genericEnums: genericEnums,
                         genericFuncTemplates: genericFuncTemplates,
                         closureIds: closureIds,
@@ -829,7 +833,7 @@ public enum IRLowerer {
                     name: specializedName, isObject: false, fields: info.fields,
                     methods: info.methods,
                     typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                    userTypes: userTypes, enums: enums, edges: &edges, recordsDependencyEdges: true,
+                    userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges, recordsDependencyEdges: true,
                     genericEnums: genericEnums,
                     genericFuncTemplates: genericFuncTemplates,
                     closureIds: closureIds
@@ -845,7 +849,7 @@ public enum IRLowerer {
                     name: specializedName, isObject: false, fields: sd.fields,
                     methods: info.methods,
                     typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                    userTypes: userTypes, enums: enums, edges: &edges,
+                    userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges,
                     genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
                     closureIds: closureIds
                 ))
@@ -1796,6 +1800,7 @@ public enum IRLowerer {
         nominalTypes: [String: NominalInfo],
         userTypes: [String: IRType],
         enums: [String: IREnumDecl],
+        aliasSymbols: [String: Set<String>],
         genericEnums: IRGenericEnumIndex = .empty,
         genericFuncTemplates: [String: FuncDecl] = [:],
         closureIds: [String: Int] = [:],
@@ -1841,6 +1846,7 @@ public enum IRLowerer {
             nominalTypes: nominalTypes,
             userTypes: userTypes,
             enums: enums,
+            aliasSymbols: aliasSymbols,
             genericEnums: genericEnums,
             genericFuncTemplates: genericFuncTemplates,
             closureIds: closureIds,
@@ -2387,6 +2393,7 @@ public enum IRLowerer {
         nominalTypes: [String: NominalInfo],
         userTypes: [String: IRType],
         enums: [String: IREnumDecl],
+        aliasSymbols: [String: Set<String>],
         edges: inout DependencyEdges,
         recordsDependencyEdges: Bool = false,
         genericEnums: IRGenericEnumIndex = .empty,
@@ -2399,7 +2406,8 @@ public enum IRLowerer {
         var scratch = FunctionContext(
             functionName: "<field-default:\(name)>", returnType: nil, paramTypes: [:],
             typeInference: typeInference, moduleSignatures: moduleSignatures, nominalTypes: nominalTypes,
-            userTypes: userTypes, enums: enums, genericEnums: genericEnums, closureIds: closureIds
+            userTypes: userTypes, enums: enums, aliasSymbols: aliasSymbols,
+            genericEnums: genericEnums, closureIds: closureIds
         )
         var loweredFields: [IRTypeDecl.Field] = []
         for field in fields {
@@ -2423,7 +2431,8 @@ public enum IRLowerer {
                 try lowerMethod(
                     method, typeName: name, selfType: selfType,
                     typeInference: typeInference, moduleSignatures: moduleSignatures, nominalTypes: nominalTypes,
-                    userTypes: userTypes, enums: enums, genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
+                    userTypes: userTypes, enums: enums, aliasSymbols: aliasSymbols,
+                    genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
                     closureIds: closureIds, traitRegistry: traitRegistry,
                     traitDefaultsCollector: traitDefaultsCollector
                 ))
@@ -2452,6 +2461,7 @@ public enum IRLowerer {
         nominalTypes: [String: NominalInfo],
         userTypes: [String: IRType],
         enums: [String: IREnumDecl],
+        aliasSymbols: [String: Set<String>],
         genericEnums: IRGenericEnumIndex = .empty,
         genericFuncTemplates: [String: FuncDecl] = [:],
         closureIds: [String: Int] = [:],
@@ -2506,6 +2516,7 @@ public enum IRLowerer {
             nominalTypes: nominalTypes,
             userTypes: userTypes,
             enums: enums,
+            aliasSymbols: aliasSymbols,
             genericEnums: genericEnums,
             genericFuncTemplates: genericFuncTemplates,
             closureIds: closureIds,
@@ -3705,18 +3716,23 @@ public enum IRLowerer {
                 )
             }
             // 别名限定的零参用例 `别名.用例`：别名不是值，同下面那条一样必须在降载 receiver
-            // 之前拦截。先按裸名用例找到唯一父枚举，再走 `枚举名.用例` 的既有路径。
+            // 之前拦截。在别名目标包的公开枚举里找唯一拥有该用例的枚举，再走既有路径；
+            // 按别名目标筛，传递并入的依赖包也能解析，且不依赖检查器的父枚举表。
             if case .identifier(let aliasName, _) = object,
                 context.variableTypes[aliasName] == nil,
-                isModuleAlias(aliasName, context: context),
-                let parents = context.typeInference?.environment?.parentEnums(of: name),
-                parents.count == 1
+                let aliasSymbols = context.aliasSymbols[aliasName]
             {
-                return try lowerExpr(
-                    .member(
-                        object: .identifier(name: parents[0], location: location),
-                        name: name, location: location),
-                    expected: expected, into: &context)
+                let owners = context.enums.values.filter { enumDecl in
+                    aliasSymbols.contains(enumDecl.name)
+                        && enumDecl.cases.contains(where: { $0.name == name })
+                }
+                if owners.count == 1 {
+                    return try lowerExpr(
+                        .member(
+                            object: .identifier(name: owners[0].name, location: location),
+                            name: name, location: location),
+                        expected: expected, into: &context)
+                }
             }
             // 枚举型名限定的零参用例 `色彩.绿`：接收者是类型名、不是值，故必须在降载 receiver 之前拦截（否则按变量
             // 解析 ⇒ `reference to undeclared variable '色彩'`）。与限定构造支（`Enum.Case(实参)`）同一决议次序：
@@ -4307,6 +4323,7 @@ public enum IRLowerer {
             nominalTypes: context.nominalTypes,
             userTypes: context.userTypes,
             enums: context.enums,
+            aliasSymbols: context.aliasSymbols,
             genericFuncTemplates: context.genericFuncTemplates,
             closureIds: context.closureIds
         )
@@ -7154,7 +7171,8 @@ public enum IRLowerer {
                 method, typeName: typeName, selfType: receiverType,
                 typeInference: context.typeInference, moduleSignatures: context.moduleSignatures,
                 nominalTypes: context.nominalTypes, userTypes: context.userTypes,
-                enums: context.enums, genericFuncTemplates: context.genericFuncTemplates,
+                enums: context.enums, aliasSymbols: context.aliasSymbols,
+                genericFuncTemplates: context.genericFuncTemplates,
                 closureIds: context.closureIds
             ))
         context.recordCall(irName)
@@ -7730,6 +7748,8 @@ private struct FunctionContext {
     let nominalTypes: [String: IRLowerer.NominalInfo]
     let userTypes: [String: IRType]
     let enums: [String: IREnumDecl]
+    /// 导入别名 → 目标包 public 符号名集；跨包常量枚举用例按它限定归属。
+    let aliasSymbols: [String: Set<String>]
     /// 模块的泛型枚举模板 + case → 属主索引：给泛型枚举构造定形，
     /// 并找到前处理登记的专用体。
     let genericEnums: IRGenericEnumIndex
@@ -7830,6 +7850,7 @@ private struct FunctionContext {
         nominalTypes: [String: IRLowerer.NominalInfo] = [:],
         userTypes: [String: IRType] = [:],
         enums: [String: IREnumDecl] = [:],
+        aliasSymbols: [String: Set<String>] = [:],
         genericEnums: IRGenericEnumIndex = .empty,
         genericFuncTemplates: [String: FuncDecl] = [:],
         closureIds: [String: Int] = [:],
@@ -7846,6 +7867,7 @@ private struct FunctionContext {
         self.nominalTypes = nominalTypes
         self.userTypes = userTypes
         self.enums = enums
+        self.aliasSymbols = aliasSymbols
         self.genericEnums = genericEnums
         self.genericFuncTemplates = genericFuncTemplates
         self.closureIds = closureIds
