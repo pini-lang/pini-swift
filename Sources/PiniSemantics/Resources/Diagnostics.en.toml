@@ -1964,3 +1964,387 @@ message = "[{a0}] {a1}: {a2}"
 
 [E6-011_t08]
 message = "; "
+
+[E5-003_t01]
+message = "argument mismatch"
+
+[E5-003_t02]
+message = "pointer"
+
+[E5-003_t03]
+message = "integer"
+
+[E5-003_t04]
+message = "tuple of equal length"
+
+[E5-003_t05]
+message = "{a0} and {a1}"
+
+[E5-003_t06]
+message = "*U8 pointer"
+
+[E5-006_r01]
+message = "undeclared foreign function: {a0}"
+
+[E5-006_r02]
+message = "foreign data symbol `{a0}` resolved to no address"
+
+[E5-006_r03]
+message = "call depth exceeded the limit ({a0} frames); suspected infinite recursion"
+
+[E5-006_r04]
+message = "interpreter backend gap: {a0}"
+
+[E5-006_r05]
+message = "slot table budget exceeded: this frame needs {a0} slots, {a1} left"
+
+[E5-006_r06]
+message = "task failed: {a0}"
+
+[E5-006_r07]
+message = "dangling pointer: the executor has been released"
+
+[E5-006_r08]
+message = "callback: closure index {a0} is stale"
+
+[E5-006_r09]
+message = "function address: node type is not a C function pointer"
+
+[E5-006_r10]
+message = "function address: no trampoline exists for a callback signature mixing integers and floats ({a0})"
+
+[E5-006_r100]
+message = "toCString: argument 1 must be String"
+
+[E5-006_r101]
+message = "toCString: malloc failed"
+
+[E5-006_r102]
+message = "{a0}: argument 1 must be a `*T` pointer"
+
+[E5-006_r103]
+message = "{a0}: `&variable` has no externally usable address in the interpreter channel"
+
+[E5-006_r104]
+message = "IO error: cannot write file {a0}: {a1}"
+
+[E5-006_r105]
+message = "IO error: cannot open file for append {a0}: {a1}"
+
+[E5-006_r106]
+message = "IO error: cannot append to file {a0}: {a1}"
+
+[E5-006_r107]
+message = "IO error: cannot rename file {a0} -> {a1}: {a2}"
+
+[E5-006_r108]
+message = "IO error: cannot read file {a0}: {a1}"
+
+[E5-006_r109]
+message = "{a0} arguments must be numeric"
+
+[E5-006_r11]
+message = "callback: the executor has been released"
+
+[E5-006_r110]
+message = "tuple index out of range: index {a0}, tuple size {a1}"
+
+[E5-006_r111]
+message = "store: expected `{a0}`, got {a1}"
+
+[E5-006_r112]
+message = "invalid unary operation"
+
+[E5-006_r113]
+message = "tempByteToInt argument must be U8"
+
+[E5-006_r114]
+message = "tempIntToByte argument must be I32"
+
+[E5-006_r115]
+message = "chr argument must be an integer"
+
+[E5-006_r116]
+message = "ord argument must be a character"
+
+[E5-006_r117]
+message = "is_letter argument must be a character"
+
+[E5-006_r118]
+message = "is_number argument must be a character"
+
+[E5-006_r119]
+message = "sleep argument must be an integer (milliseconds)"
+
+[E5-006_r12]
+message = "resident callbacks reached {a0} ({a1})"
+
+[E5-006_r120]
+message = "Pini callback trampoline: slot {a0} is not registered. C called this address from another thread, or the address outlived this call."
+
+[E5-006_r13]
+message = "unowned reference comparison: handle is not a record"
+
+[E5-006_r14]
+message = "pointer read: operand is not *T"
+
+[E5-006_r15]
+message = "pointer write: operand is not *T"
+
+[E5-006_r16]
+message = "constant enum text: unregistered constant enum {a0}"
+
+[E5-006_r17]
+message = "tuple member read: index {a0} out of range"
+
+[E5-006_r18]
+message = "closure capture: position {a0} is not in this frame's capture table"
+
+[E5-006_r19]
+message = "closure capture: slot does not hold a box"
+
+[E5-006_r20]
+message = "box read: slot does not hold a box"
+
+[E5-006_r21]
+message = "box write: slot does not hold a box"
+
+[E5-006_r22]
+message = "capture box read: position {a0} is not in this frame's capture table"
+
+[E5-006_r23]
+message = "capture box write: position {a0} is not in this frame's capture table"
+
+[E5-006_r24]
+message = "indirect call: callee value is not a closure"
+
+[E5-006_r25]
+message = "lazy reference: initializer is not a closure"
+
+[E5-006_r26]
+message = "lazy reference read: value is not a lazy reference"
+
+[E5-006_r27]
+message = "lazy reference read: initializer closure is missing"
+
+[E5-006_r28]
+message = "toArray: receiver is not a container"
+
+[E5-006_r29]
+message = "substring: start and end must be integers"
+
+[E5-006_r30]
+message = "weak reference read: value is not a weak reference"
+
+[E5-006_r31]
+message = "lock: slot does not hold a Mutex handle"
+
+[E5-006_r32]
+message = "unlock: slot does not hold a Mutex handle"
+
+[E5-006_r33]
+message = "moduleRoot takes no arguments"
+
+[E5-006_r34]
+message = "unregistered builtin: {a0}"
+
+[E5-006_r35]
+message = "field read: {a0} is not in the record"
+
+[E5-006_r36]
+message = "field write: receiver is not a record"
+
+[E5-006_r37]
+message = "tag read: value is not a tagged value"
+
+[E5-006_r38]
+message = "payload read: value is not a tagged value"
+
+[E5-006_r39]
+message = "payload read: index {a0} out of range"
+
+[E5-006_r40]
+message = "string operation: receiver is not a string"
+
+[E5-006_r41]
+message = "nested subscript write: a layer in the chain is not a container"
+
+[E5-006_r42]
+message = "nested subscript write: subscript chain is empty"
+
+[E5-006_r43]
+message = "nested subscript write: dictionary has no key {a0}"
+
+[E5-006_r44]
+message = "subscript must be an integer"
+
+[E5-006_r45]
+message = "array member: receiver is not an array"
+
+[E5-006_r46]
+message = "slice: receiver must be an array or string"
+
+[E5-006_r47]
+message = "dictionary missing key: {a0}"
+
+[E5-006_r48]
+message = "subscript read receiver must be an array, dictionary, set or string"
+
+[E5-006_r49]
+message = "subscript write receiver must be an array"
+
+[E5-006_r50]
+message = "lenient read receiver must be an array or string"
+
+[E5-006_r51]
+message = "len does not support type: {a0}"
+
+[E5-006_r52]
+message = "condition bit is not Bool: {a0}"
+
+[E5-006_r53]
+message = "no interpreter mapping for binary operator: {a0}"
+
+[E5-006_r54]
+message = "no interpreter mapping for unary operator: {a0}"
+
+[E5-006_r55]
+message = "Chan capacity must be greater than zero (got {a0})"
+
+[E5-006_r56]
+message = "sendWithin needs an integer millisecond timeout"
+
+[E5-006_r57]
+message = "recvWithin needs an integer millisecond timeout"
+
+[E5-006_r58]
+message = "waitWithin needs an integer millisecond timeout"
+
+[E5-006_r59]
+message = "select needs a channel array and an integer millisecond timeout"
+
+[E5-006_r60]
+message = "the executor has not bound a module yet; cannot invoke {a0} by key"
+
+[E5-006_r61]
+message = "call to unknown function: {a0}"
+
+[E5-006_r62]
+message = "the executor has not bound a module yet"
+
+[E5-006_r63]
+message = "the interpreter does not support callback signatures mixing integers and floats: argument {a0} ({a1})"
+
+[E5-006_r64]
+message = "FFI raw binding parameter type cannot be a top-level C parameter type: argument {a0} ({a1})"
+
+[E5-006_r65]
+message = "FFI raw binding does not support this return type yet: `{a0}` ({a1})"
+
+[E5-006_r66]
+message = "the interpreter does not support callback signatures mixing integers and floats ({a0})"
+
+[E5-006_r67]
+message = "at most {a0} callbacks of one kind in a single call ({a1}); the C side has no context to distinguish two same-kind pointers"
+
+[E5-006_r68]
+message = "FFI borrow: failed to allocate C string"
+
+[E5-006_r69]
+message = "float argument must not enter the GPR path"
+
+[E5-006_r70]
+message = "borrowed String should be converted to a temporary buffer first"
+
+[E5-006_r71]
+message = "callback should be converted to a trampoline address first"
+
+[E5-006_r72]
+message = "float return must not enter the GPR path"
+
+[E5-006_r73]
+message = "borrowed String does not appear in the return position"
+
+[E5-006_r74]
+message = "foreign function does not return a function pointer"
+
+[E5-006_r75]
+message = "Pini callback trampoline only accepts integer and pointer arguments: argument {a0} is {a1}"
+
+[E5-006_r76]
+message = "Pini callback trampoline only accepts integer and pointer returns: declared as {a0}"
+
+[E5-006_r77]
+message = "Pini float callback trampoline only accepts F64 arguments: argument {a0} is {a1}"
+
+[E5-006_r78]
+message = "Pini callback trampoline: the value at position {a0} is not of the expected kind ({a1})"
+
+[E5-006_r79]
+message = "abs integer overflow: {a0} is out of Int range"
+
+[E5-006_r80]
+message = "abs argument must be numeric"
+
+[E5-006_r81]
+message = "F64 argument must be numeric (int/float)"
+
+[E5-006_r82]
+message = "min/max arguments must be numeric of the same type"
+
+[E5-006_r83]
+message = "sqrt argument must be numeric"
+
+[E5-006_r84]
+message = "load: pointer element type unknown (`&` snapshot / malloc without annotated `*T` element)"
+
+[E5-006_r85]
+message = "load: unsupported pointer element type `{a0}`"
+
+[E5-006_r86]
+message = "load: `{a0}` is in the scalar table, but its decode branch is missing"
+
+[E5-006_r87]
+message = "store: pointer element type unknown"
+
+[E5-006_r88]
+message = "store: unsupported pointer element type `{a0}`"
+
+[E5-006_r89]
+message = "store: `{a0}` is in the scalar table, but its encode branch is missing"
+
+[E5-006_r90]
+message = "{a0}: argument {a1} must be an integer"
+
+[E5-006_r91]
+message = "malloc failed: out of memory"
+
+[E5-006_r92]
+message = "pini_parse_double argument must be a string"
+
+[E5-006_r93]
+message = "pini_parse_double cannot parse `{a0}`"
+
+[E5-006_r94]
+message = "pini_double_bits argument must be a float"
+
+[E5-006_r95]
+message = "memcpy argument 1 must be a pointer"
+
+[E5-006_r96]
+message = "memcpy argument 2 must be a pointer"
+
+[E5-006_r97]
+message = "memset argument 1 must be a pointer"
+
+[E5-006_r98]
+message = "strcmp argument 1 must be a pointer"
+
+[E5-006_r99]
+message = "strcmp argument 2 must be a pointer"
+
+[E5-006_t01]
+message = "other"
+
+[E5-011_r01]
+message = "the task has been cancelled"

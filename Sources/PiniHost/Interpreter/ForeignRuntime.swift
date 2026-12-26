@@ -53,7 +53,7 @@ final class ForeignRuntime {
         invokeCallback: @escaping (Int, [Value]) throws -> Value
     ) throws -> Value {
         guard let function = functions[name] else {
-            throw RuntimeError.invalidOperation(reason: "未声明的外来函数：\(name)", location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r01", ["a0": String(describing: name)]), location: location)
         }
         if function.isVariadic {
             throw RuntimeError.variadicCallUnsupported(name: name, location: location)
@@ -80,7 +80,7 @@ final class ForeignRuntime {
     func dataAddress(name: String, location: SourceLocation) throws -> RawPointerValue {
         guard let address = dataValues[name] else {
             throw RuntimeError.invalidOperation(
-                reason: "外部数据符号 `\(name)` 没有解析到地址", location: location)
+                reason: DiagnosticText("E5-006_r02", ["a0": String(describing: name)]), location: location)
         }
         return address
     }

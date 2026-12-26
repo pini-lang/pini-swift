@@ -167,13 +167,7 @@ public enum ErrorFormatter {
 
     /// 把内嵌句按键取词并填参；嵌套内嵌句先按同一语言解析，再进外层模板。
     private static func resolveText(_ text: DiagnosticText, language: DiagnosticLanguage?) -> String {
-        if let literal = text.literal { return literal }
-        var args = text.args
-        for (name, inner) in text.nested {
-            args[name] = resolveText(inner, language: language)
-        }
-        return DiagnosticResources.shared.message(
-            code: text.key, args: args, language: language, fallback: text.key)
+        DiagnosticResources.shared.render(text, language: language)
     }
 
     /// 从错误 case 关联值提取模板参数（label → String）。位置参数不入参。

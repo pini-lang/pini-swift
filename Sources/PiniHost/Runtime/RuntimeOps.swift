@@ -56,7 +56,7 @@ public enum RuntimeOps {
     private static func comparisonBool(_ value: Value) throws -> Bool {
         guard case .bool(let flag) = value else {
             throw RuntimeError.typeMismatch(
-                expected: "Bool", got: "\(value)",
+                expected: "Bool", got: .raw("\(value)"),
                 location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
         return flag
@@ -72,7 +72,7 @@ public enum RuntimeOps {
         guard isEquality || isOrdering else { return nil }
         guard left.count == right.count else {
             throw RuntimeError.typeMismatch(
-                expected: "同长度元组", got: "\(left.count) 与 \(right.count)",
+                expected: DiagnosticText("E5-003_t04"), got: DiagnosticText("E5-003_t05", ["a0": String(describing: left.count), "a1": String(describing: right.count)]),
                 location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
         if isEquality {
@@ -180,7 +180,7 @@ public enum RuntimeOps {
         case (.int(let a), .int(let b), .rightShift): return .int(a >> b)
         default:
             throw RuntimeError.typeMismatch(
-                expected: "compatible", got: "\(l), \(r)",
+                expected: "compatible", got: .raw("\(l), \(r)"),
                 location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
     }
@@ -191,7 +191,7 @@ public enum RuntimeOps {
             // `Int.min` 没有可表示的绝对值：不先挡住，`abs(Int.min)` 会因整数溢出触发陷阱。
             if v == .min {
                 throw RuntimeError.invalidOperation(
-                    reason: "abs 整数溢出: \(v) 超出 Int 表示范围",
+                    reason: DiagnosticText("E5-006_r79", ["a0": String(describing: v)]),
                     location: SourceLocation(line: 0, column: 0, fileName: "")
                 )
             }
@@ -199,7 +199,7 @@ public enum RuntimeOps {
         case .float(let v): return .float(abs(v))
         default:
             throw RuntimeError.invalidOperation(
-                reason: "abs 的参数必须是数值",
+                reason: DiagnosticText("E5-006_r80"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -213,7 +213,7 @@ public enum RuntimeOps {
         case .int(let i): return .float(Double(i))
         default:
             throw RuntimeError.invalidOperation(
-                reason: "F64 的参数必须是数值（int/float）",
+                reason: DiagnosticText("E5-006_r81"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -229,7 +229,7 @@ public enum RuntimeOps {
         case (.float(let x), .float(let y)): return .float(Swift.max(x, y))
         default:
             throw RuntimeError.invalidOperation(
-                reason: "min/max 的参数必须是同类型数值",
+                reason: DiagnosticText("E5-006_r82"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -241,7 +241,7 @@ public enum RuntimeOps {
         case (.float(let x), .float(let y)): return .float(Swift.min(x, y))
         default:
             throw RuntimeError.invalidOperation(
-                reason: "min/max 的参数必须是同类型数值",
+                reason: DiagnosticText("E5-006_r82"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -257,7 +257,7 @@ public enum RuntimeOps {
         case .float(let v): return .float(sqrt(v))
         default:
             throw RuntimeError.invalidOperation(
-                reason: "sqrt 的参数必须是数值",
+                reason: DiagnosticText("E5-006_r83"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -269,7 +269,7 @@ public enum RuntimeOps {
         if case .null = value { return .string("") }
         guard case .rawPointer(let rp) = value else {
             throw RuntimeError.typeMismatch(
-                expected: "*U8 指针", got: String(describing: value),
+                expected: DiagnosticText("E5-003_t06"), got: .raw(String(describing: value)),
                 location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
         let length = strlen(rp.pointer.assumingMemoryBound(to: CChar.self))
@@ -282,14 +282,14 @@ public enum RuntimeOps {
         let loc = SourceLocation(line: 0, column: 0, fileName: "<builtin>")
         guard let elem = rp.elemType else {
             throw RuntimeError.invalidOperation(
-                reason: "load：指针元素类型未知（`&` 快照 / malloc 未标注 `*T` 元素）", location: loc)
+                reason: DiagnosticText("E5-006_r84"), location: loc)
         }
         switch elem {
         case .simple(let name, _):
             // 元素类型只能来自 `CPointerTarget` 的标量表：检查期已挡住表外名字，
             // 这里再挡一次，让「表里有、解码没写」在运行时立刻显形，而不是按错宽度读。
             guard CPointerTarget.width(of: name) != nil else {
-                throw RuntimeError.invalidOperation(reason: "load：不支持的指针元素类型 `\(name)`", location: loc)
+                throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r85", ["a0": String(describing: name)]), location: loc)
             }
             switch name {
             case "I8", "U8": return .int(Int(rp.pointer.load(as: Int8.self)))
@@ -299,13 +299,13 @@ public enum RuntimeOps {
             case "Bool": return .bool(rp.pointer.load(as: Bool.self))
             default:
                 throw RuntimeError.invalidOperation(
-                    reason: "load：`\(name)` 在标量表里，但解码分支没写", location: loc)
+                    reason: DiagnosticText("E5-006_r86", ["a0": String(describing: name)]), location: loc)
             }
         case .pointer:
             let p = rp.pointer.load(as: UnsafeMutableRawPointer.self)
             return .rawPointer(RawPointerValue(pointer: p, elemType: elem, freesMemory: false))
         default:
-            throw RuntimeError.invalidOperation(reason: "load：不支持的指针元素类型 `\(elem.describe())`", location: loc)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r85", ["a0": String(describing: elem.describe())]), location: loc)
         }
     }
 
@@ -328,14 +328,14 @@ public enum RuntimeOps {
     static func encode(_ value: Value, to ptr: UnsafeMutableRawPointer, type: TypeAnnotation?) throws {
         let loc = SourceLocation(line: 0, column: 0, fileName: "<builtin>")
         guard let elem = type else {
-            throw RuntimeError.invalidOperation(reason: "store：指针元素类型未知", location: loc)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r87"), location: loc)
         }
         switch elem {
         case .simple(let name, _):
             // 与 `decodePointer` 同一道表检查：写入宽度必须是表里登记的那个，
             // 表外名字在检查期就该被拒，走到这里说明判据有漏。
             guard CPointerTarget.width(of: name) != nil else {
-                throw RuntimeError.invalidOperation(reason: "store：不支持的指针元素类型 `\(name)`", location: loc)
+                throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r88", ["a0": String(describing: name)]), location: loc)
             }
             switch name {
             case "I8", "U8":
@@ -355,13 +355,13 @@ public enum RuntimeOps {
                 ptr.storeBytes(of: b, as: Bool.self)
             default:
                 throw RuntimeError.invalidOperation(
-                    reason: "store：`\(name)` 在标量表里，但编码分支没写", location: loc)
+                    reason: DiagnosticText("E5-006_r89", ["a0": String(describing: name)]), location: loc)
             }
         case .pointer:
             guard case .rawPointer(let rp) = value else { throw Self.typeMismatch(name: "*\(elem.describe())", value: value, loc: loc) }
             ptr.storeBytes(of: rp.pointer, as: UnsafeMutableRawPointer.self)
         default:
-            throw RuntimeError.invalidOperation(reason: "store：不支持的指针元素类型 `\(elem.describe())`", location: loc)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r88", ["a0": String(describing: elem.describe())]), location: loc)
         }
     }
 
@@ -373,7 +373,7 @@ public enum RuntimeOps {
         }
         guard case .int(let v) = args[offset] else {
             throw RuntimeError.invalidOperation(
-                reason: "\(name)：第 \(offset + 1) 个参数须为整型",
+                reason: DiagnosticText("E5-006_r90", ["a0": String(describing: name), "a1": String(describing: offset + 1)]),
                 location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
         return v
@@ -421,7 +421,7 @@ public enum RuntimeOps {
             shims["malloc"] = LibcShim(shape: [.integer]) { args in
                 let n = try RuntimeOps.intArg(args, name: "malloc")
                 guard let p = malloc(n) else {
-                    throw RuntimeError.invalidOperation(reason: "malloc 失败：内存不足", location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r91"), location: loc)
                 }
                 return .rawPointer(
                     RawPointerValue(
@@ -441,10 +441,10 @@ public enum RuntimeOps {
             // pini_parse_double(text: String) -> F64：编译期浮点字面量取值，与宿主 `Double(text)` 同舍入。
             shims["pini_parse_double"] = LibcShim(shape: [.string]) { args in
                 guard case .string(let text) = args[0] else {
-                    throw RuntimeError.invalidOperation(reason: "pini_parse_double 的参数须为字符串", location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r92"), location: loc)
                 }
                 guard let value = Double(text) else {
-                    throw RuntimeError.invalidOperation(reason: "pini_parse_double 无法解析 `\(text)`", location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r93", ["a0": String(describing: text)]), location: loc)
                 }
                 return .float(value)
             }
@@ -452,7 +452,7 @@ public enum RuntimeOps {
             // pini_double_bits(value: F64) -> I64：位模式，发射侧据此写十六进制常量。
             shims["pini_double_bits"] = LibcShim(shape: [.floating]) { args in
                 guard case .float(let value) = args[0] else {
-                    throw RuntimeError.invalidOperation(reason: "pini_double_bits 的参数须为浮点", location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r94"), location: loc)
                 }
                 return .int(Int(bitPattern: UInt(value.bitPattern)))
             }
@@ -460,8 +460,8 @@ public enum RuntimeOps {
             // memcpy(dst: *U8, src: *U8, n: U64) -> *U8：复制 n 个字节，返回 dst。
             shims["memcpy"] = LibcShim(shape: [.pointer, .pointer, .integer]) { args in
                 guard args.count >= 3 else { throw RuntimeError.argumentCountMismatch(name: "memcpy", expected: 3, got: args.count, location: loc) }
-                guard case .rawPointer(let dst) = args[0] else { throw RuntimeError.invalidOperation(reason: "memcpy 第 1 参须为指针", location: loc) }
-                guard case .rawPointer(let src) = args[1] else { throw RuntimeError.invalidOperation(reason: "memcpy 第 2 参须为指针", location: loc) }
+                guard case .rawPointer(let dst) = args[0] else { throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r95"), location: loc) }
+                guard case .rawPointer(let src) = args[1] else { throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r96"), location: loc) }
                 let n = try RuntimeOps.intArg(args, name: "memcpy", offset: 2)
                 memcpy(dst.pointer, src.pointer, n)
                 return args[0]
@@ -470,7 +470,7 @@ public enum RuntimeOps {
             // memset(p: *U8, v: I32, n: U64) -> *U8：把 n 个字节置为 v 的低 8 位，返回 p。
             shims["memset"] = LibcShim(shape: [.pointer, .integer, .integer]) { args in
                 guard args.count >= 3 else { throw RuntimeError.argumentCountMismatch(name: "memset", expected: 3, got: args.count, location: loc) }
-                guard case .rawPointer(let p) = args[0] else { throw RuntimeError.invalidOperation(reason: "memset 第 1 参须为指针", location: loc) }
+                guard case .rawPointer(let p) = args[0] else { throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r97"), location: loc) }
                 let v = try RuntimeOps.intArg(args, name: "memset", offset: 1)
                 let n = try RuntimeOps.intArg(args, name: "memset", offset: 2)
                 memset(p.pointer, Int32(truncatingIfNeeded: v), n)
@@ -495,8 +495,8 @@ public enum RuntimeOps {
             // strcmp(a: *U8, b: *U8) -> I32：按字节序比较，返回负、零或正。
             shims["strcmp"] = LibcShim(shape: [.pointer, .pointer]) { args in
                 guard args.count >= 2 else { throw RuntimeError.argumentCountMismatch(name: "strcmp", expected: 2, got: args.count, location: loc) }
-                guard case .rawPointer(let a) = args[0] else { throw RuntimeError.invalidOperation(reason: "strcmp 第 1 参须为指针", location: loc) }
-                guard case .rawPointer(let b) = args[1] else { throw RuntimeError.invalidOperation(reason: "strcmp 第 2 参须为指针", location: loc) }
+                guard case .rawPointer(let a) = args[0] else { throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r98"), location: loc) }
+                guard case .rawPointer(let b) = args[1] else { throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r99"), location: loc) }
                 let r = strcmp(
                     a.pointer.assumingMemoryBound(to: CChar.self),
                     b.pointer.assumingMemoryBound(to: CChar.self))
@@ -507,11 +507,11 @@ public enum RuntimeOps {
             shims["toCString"] = LibcShim(shape: [.string]) { args in
                 guard args.count >= 1 else { throw RuntimeError.argumentCountMismatch(name: "toCString", expected: 1, got: args.count, location: loc) }
                 guard case .string(let s) = args[0] else {
-                    throw RuntimeError.invalidOperation(reason: "toCString：第 1 个参数须为 String", location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r100"), location: loc)
                 }
                 let bytes = Array(s.utf8)
                 guard let ptr = malloc(bytes.count + 1) else {
-                    throw RuntimeError.invalidOperation(reason: "toCString：malloc 失败", location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r101"), location: loc)
                 }
                 if bytes.count > 0 { memcpy(ptr, bytes, bytes.count) }
                 ptr.advanced(by: bytes.count).storeBytes(of: 0, as: UInt8.self)  // null terminator
@@ -534,13 +534,13 @@ public enum RuntimeOps {
         }
         guard case .rawPointer(let rp) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: "\(name)：第 1 个参数须为 `*T` 指针",
+                reason: DiagnosticText("E5-006_r102", ["a0": String(describing: name)]),
                 location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
         // 槽指针的地址只是占位：交给 C 会让外部读到垃圾，宁可在这里拒绝。
         if rp.slot != nil {
             throw RuntimeError.invalidOperation(
-                reason: "\(name)：`&变量` 在解释通道里没有可供外部使用的地址",
+                reason: DiagnosticText("E5-006_r103", ["a0": String(describing: name)]),
                 location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
         return rp
@@ -592,7 +592,7 @@ public enum RuntimeOps {
             try content.write(toFile: target, atomically: false, encoding: .utf8)
         } catch {
             throw RuntimeError.invalidOperation(
-                reason: "IO 错误: 无法写入文件 \(target): \(error.localizedDescription)",
+                reason: DiagnosticText("E5-006_r104", ["a0": String(describing: target), "a1": String(describing: error.localizedDescription)]),
                 location: location)
         }
     }
@@ -605,7 +605,7 @@ public enum RuntimeOps {
         let target = resolveIOPath(path, programBase: programBase)
         guard let handle = fopen(target, "a") else {
             throw RuntimeError.invalidOperation(
-                reason: "IO 错误: 无法打开文件以追加 \(target): \(String(cString: strerror(errno)))",
+                reason: DiagnosticText("E5-006_r105", ["a0": String(describing: target), "a1": String(describing: String(cString: strerror(errno)))]),
                 location: location)
         }
         defer { fclose(handle) }
@@ -616,7 +616,7 @@ public enum RuntimeOps {
             }
             if written != bytes.count {
                 throw RuntimeError.invalidOperation(
-                    reason: "IO 错误: 无法追加到文件 \(target): \(String(cString: strerror(errno)))",
+                    reason: DiagnosticText("E5-006_r106", ["a0": String(describing: target), "a1": String(describing: String(cString: strerror(errno)))]),
                     location: location)
             }
         }
@@ -638,7 +638,7 @@ public enum RuntimeOps {
         if result != 0 {
             throw RuntimeError.invalidOperation(
                 reason:
-                    "IO 错误: 无法重命名文件 \(source) -> \(target): \(String(cString: strerror(errno)))",
+                    DiagnosticText("E5-006_r107", ["a0": String(describing: source), "a1": String(describing: target), "a2": String(describing: String(cString: strerror(errno)))]),
                 location: location)
         }
     }
@@ -653,7 +653,7 @@ public enum RuntimeOps {
             return try String(contentsOfFile: target, encoding: .utf8)
         } catch {
             throw RuntimeError.invalidOperation(
-                reason: "IO 错误: 无法读取文件 \(target): \(error.localizedDescription)",
+                reason: DiagnosticText("E5-006_r108", ["a0": String(describing: target), "a1": String(describing: error.localizedDescription)]),
                 location: location)
         }
     }
@@ -825,7 +825,7 @@ public enum RuntimeOps {
         case .float(let f): return f
         default:
             throw RuntimeError.invalidOperation(
-                reason: "\(name) 的参数必须是数值",
+                reason: DiagnosticText("E5-006_r109", ["a0": String(describing: name)]),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -834,11 +834,11 @@ public enum RuntimeOps {
     static func tupleElement(_ value: Value, index: Int, location: SourceLocation) throws -> Value {
         guard case .tuple(_, let elements) = value else {
             throw RuntimeError.typeMismatch(
-                expected: "tuple", got: RuntimeOps.describeValueKind(value), location: location)
+                expected: "tuple", got: .raw(RuntimeOps.describeValueKind(value)), location: location)
         }
         guard index >= 0 && index < elements.count else {
             throw RuntimeError.invalidOperation(
-                reason: "元组索引越界：index \(index)，元组大小 \(elements.count)",
+                reason: DiagnosticText("E5-006_r110", ["a0": String(describing: index), "a1": String(describing: elements.count)]),
                 location: location
             )
         }
@@ -847,7 +847,7 @@ public enum RuntimeOps {
 
     static func typeMismatch(name: String, value: Value, loc: SourceLocation) -> RuntimeError {
         RuntimeError.invalidOperation(
-            reason: "store：期望 `\(name)`，实际 \(Self.valueKindName(value))", location: loc)
+            reason: DiagnosticText("E5-006_r111", ["a0": String(describing: name)], nested: ["a1": Self.valueKindName(value)]), location: loc)
     }
 
     static func unaryValue(_ op: UnaryOperator, _ v: Value) throws -> Value {
@@ -862,19 +862,19 @@ public enum RuntimeOps {
         case (.plus, .float(let a)): return .float(a)
         default:
             throw RuntimeError.invalidOperation(
-                reason: "无效的一元运算", location: SourceLocation(line: 0, column: 0, fileName: ""))
+                reason: DiagnosticText("E5-006_r112"), location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
     }
 
-    static func valueKindName(_ v: Value) -> String {
+    static func valueKindName(_ v: Value) -> DiagnosticText {
         switch v {
-        case .int: return "int"
-        case .float: return "float"
-        case .bool: return "bool"
-        case .string: return "string"
-        case .char: return "char"
-        case .rawPointer: return "指针"
-        default: return "其它"
+        case .int: return .raw("int")
+        case .float: return .raw("float")
+        case .bool: return .raw("bool")
+        case .string: return .raw("string")
+        case .char: return .raw("char")
+        case .rawPointer: return DiagnosticText("E5-003_t02")
+        default: return DiagnosticText("E5-006_t01")
         }
     }
 
@@ -882,7 +882,7 @@ public enum RuntimeOps {
     static func builtinTempByteToInt(_ args: [Value]) throws -> Value {
         guard case .int(let value) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: "tempByteToInt 的参数必须是 U8",
+                reason: DiagnosticText("E5-006_r113"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -893,7 +893,7 @@ public enum RuntimeOps {
     static func builtinTempIntToByte(_ args: [Value]) throws -> Value {
         guard case .int(let value) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: "tempIntToByte 的参数必须是 I32",
+                reason: DiagnosticText("E5-006_r114"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -906,7 +906,7 @@ public enum RuntimeOps {
     static func builtinChr(_ args: [Value]) throws -> Value {
         guard case .int(let code) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: "chr 的参数必须是整数",
+                reason: DiagnosticText("E5-006_r115"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -926,7 +926,7 @@ public enum RuntimeOps {
     static func builtinOrd(_ args: [Value]) throws -> Value {
         guard case .char(let c) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: "ord 的参数必须是字符",
+                reason: DiagnosticText("E5-006_r116"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -939,7 +939,7 @@ public enum RuntimeOps {
     static func builtinIsLetter(_ args: [Value]) throws -> Value {
         guard case .char(let c) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: "is_letter 的参数必须是字符",
+                reason: DiagnosticText("E5-006_r117"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -952,7 +952,7 @@ public enum RuntimeOps {
     static func builtinIsNumber(_ args: [Value]) throws -> Value {
         guard case .char(let c) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: "is_number 的参数必须是字符",
+                reason: DiagnosticText("E5-006_r118"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -1081,7 +1081,9 @@ public enum RuntimeOps {
             return .tagged(tag: 0, payloads: [value], name: "ok")
         case .failure(let error):
             if case RuntimeError.taskCancelled(let reason, _) = error {
-                return errValue(typeName: "CancelError", message: reason, tables: tables)
+                return errValue(
+                    typeName: "CancelError",
+                    message: DiagnosticResources.shared.render(reason, language: .zh), tables: tables)
             }
             return errValue(typeName: "ErrorValue", message: error.message, tables: tables)
         }
@@ -1096,7 +1098,9 @@ public enum RuntimeOps {
             if isResultValue(value) { return value }
             return .tagged(tag: 0, payloads: [value], name: "ok")
         } catch RuntimeError.taskCancelled(let reason, _) {
-            return errValue(typeName: "CancelError", message: reason, tables: tables)
+            return errValue(
+                typeName: "CancelError",
+                message: DiagnosticResources.shared.render(reason, language: .zh), tables: tables)
         } catch let error as RuntimeError {
             return errValue(typeName: "ErrorValue", message: error.message, tables: tables)
         } catch {
@@ -1119,7 +1123,7 @@ public enum RuntimeOps {
     static func builtinSleep(_ args: [Value]) throws -> Value {
         guard args.count == 1, case .int(let ms) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: "sleep 的参数必须是整数（毫秒）", location: taskLocation)
+                reason: DiagnosticText("E5-006_r119"), location: taskLocation)
         }
         var remaining = max(0, Double(ms)) / 1000.0
         while remaining > 0 {

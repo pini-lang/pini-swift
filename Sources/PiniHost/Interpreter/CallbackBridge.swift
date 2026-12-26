@@ -1,5 +1,7 @@
 import Foundation
+import PiniSyntax
 import PiniIR
+import PiniSemantics
 
 /// 解释器侧的回调桥：C 拿到的地址必须真的能执行，这里备一组固定签名的桩。
 /// 四个槽位按线程局部登记「槽位 → Pini 可调用体」；调用前压入、返回即弹出，嵌套自然成栈。
@@ -174,9 +176,8 @@ enum CallbackBridge {
         }
     }
 
-    private static func missing(_ slot: Int) -> String {
-        "Pini 回调桩：槽位 \(slot) 没有登记。C 在另一个线程调用了这个地址，"
-            + "或地址在本次调用之外被保存了下来。"
+    private static func missing(_ slot: Int) -> DiagnosticText {
+        DiagnosticText("E5-006_r120", ["a0": String(describing: slot)])
     }
 
     /// 错误先记下：C 没有错误通道，等外层调用返回后由 thunk 抛出，只留第一条。
@@ -186,8 +187,9 @@ enum CallbackBridge {
     }
 
     /// 桥接层无法继续时只能终止：C 的栈帧没法 unwind 回解释器，静默返回会让 C 把失败当结果。
-    private static func fail(_ message: String) -> Never {
-        FileHandle.standardError.write(Data((message + "\n").utf8))
+    private static func fail(_ message: DiagnosticText) -> Never {
+        let line = DiagnosticResources.shared.render(message) + "\n"
+        FileHandle.standardError.write(Data(line.utf8))
         exit(70)
     }
 
@@ -213,7 +215,7 @@ enum CallbackBridge {
                             freesMemory: false)))
             default:
                 throw RuntimeError.invalidOperation(
-                    reason: "Pini 回调桩只接整数与指针参数：第 \(index + 1) 个是 \(type.describe())",
+                    reason: DiagnosticText("E5-006_r75", ["a0": String(describing: index + 1), "a1": String(describing: type.describe())]),
                     location: IRExecutor.noLocation)
             }
         }
@@ -237,7 +239,7 @@ enum CallbackBridge {
             return UInt64(UInt(bitPattern: pointer.pointer))
         default:
             throw RuntimeError.invalidOperation(
-                reason: "Pini 回调桩只接整数与指针返回：声明为 \(type.describe())",
+                reason: DiagnosticText("E5-006_r76", ["a0": String(describing: type.describe())]),
                 location: IRExecutor.noLocation)
         }
     }
@@ -249,7 +251,7 @@ enum CallbackBridge {
         for (index, type) in types.enumerated() {
             guard type == .f64 else {
                 throw RuntimeError.invalidOperation(
-                    reason: "Pini 浮点回调桩只接 F64 参数：第 \(index + 1) 个是 \(type.describe())",
+                    reason: DiagnosticText("E5-006_r77", ["a0": String(describing: index + 1), "a1": String(describing: type.describe())]),
                     location: IRExecutor.noLocation)
             }
             values.append(.float(bits[index]))
@@ -266,7 +268,7 @@ enum CallbackBridge {
 
     private static func mismatch(_ value: Value, _ type: IRType) -> RuntimeError {
         RuntimeError.invalidOperation(
-            reason: "Pini 回调桩：\(type.describe()) 位置拿到的不是同类值（\(value))",
+            reason: DiagnosticText("E5-006_r78", ["a0": String(describing: type.describe()), "a1": String(describing: value)]),
             location: IRExecutor.noLocation)
     }
 }

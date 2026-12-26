@@ -21,13 +21,13 @@ enum ForeignThunk {
             if case .callback(let callbackParams, let callbackReturn) = type {
                 if callbackConvention(params: callbackParams, returnType: callbackReturn) == nil {
                     throw RuntimeError.invalidOperation(
-                        reason: "解释器不支持整数与浮点混编的回调签名：第 \(index + 1) 个（\(name)）",
+                        reason: DiagnosticText("E5-006_r63", ["a0": String(describing: index + 1), "a1": String(describing: name)]),
                         location: location)
                 }
             }
             guard let kind = kind(of: type) else {
                 throw RuntimeError.invalidOperation(
-                    reason: "FFI 裸绑定参数类型不可作为 C 顶层类型：第 \(index + 1) 个（\(name)）",
+                    reason: DiagnosticText("E5-006_r64", ["a0": String(describing: index + 1), "a1": String(describing: name)]),
                     location: location)
             }
             return kind
@@ -36,7 +36,7 @@ enum ForeignThunk {
         // 声明了返回却说不出宽度 ⇒ 报错，不退化成「无返回」：静默降级会让调用点读到垃圾。
         if returnType != nil, retKind == nil, let declared = returnType {
             throw RuntimeError.invalidOperation(
-                reason: "FFI 裸绑定暂不支持这个返回类型：`\(declared.describe())`（\(name)）",
+                reason: DiagnosticText("E5-006_r65", ["a0": String(describing: declared.describe()), "a1": String(describing: name)]),
                 location: location)
         }
         // 指针返回：把 `*T` 的元素类型回填到运行时指针值，store/load 才有读写宽度。
@@ -127,7 +127,7 @@ enum ForeignThunk {
                 for arg in args {
                     guard case .float(let d) = arg else {
                         throw RuntimeError.typeMismatch(
-                            expected: "F32", got: String(describing: arg), location: location)
+                            expected: "F32", got: .raw(String(describing: arg)), location: location)
                     }
                     dargs.append(Float(d))
                 }
@@ -147,7 +147,7 @@ enum ForeignThunk {
                 for arg in args {
                     guard case .float(let d) = arg else {
                         throw RuntimeError.typeMismatch(
-                            expected: "F64", got: String(describing: arg), location: location)
+                            expected: "F64", got: .raw(String(describing: arg)), location: location)
                     }
                     dargs.append(d)
                 }
@@ -259,11 +259,11 @@ enum ForeignThunk {
         }
         guard case .closure(let closureIndex) = argument else {
             throw RuntimeError.typeMismatch(
-                expected: declared.describe(), got: String(describing: argument), location: location)
+                expected: .raw(declared.describe()), got: .raw(String(describing: argument)), location: location)
         }
         guard let convention = callbackConvention(params: params, returnType: returnType) else {
             throw RuntimeError.invalidOperation(
-                reason: "解释器不支持整数与浮点混编的回调签名（\(name)）", location: location)
+                reason: DiagnosticText("E5-006_r66", ["a0": String(describing: name)]), location: location)
         }
         guard
             let boundSlot = CallbackBridge.bind(
@@ -272,8 +272,7 @@ enum ForeignThunk {
                 body: { values in try invokeCallback(closureIndex, values) })
         else {
             throw RuntimeError.invalidOperation(
-                reason: "同一次调用里同类回调最多 \(CallbackBridge.slotCount) 路（\(name)）；"
-                    + "C 侧没有上下文区分两个同类指针",
+                reason: DiagnosticText("E5-006_r67", ["a0": String(describing: CallbackBridge.slotCount), "a1": String(describing: name)]),
                 location: location)
         }
         bound.append((slot: boundSlot.slot, convention: convention))
@@ -284,7 +283,7 @@ enum ForeignThunk {
     private static func doubleValue(_ value: Value, location: SourceLocation) throws -> Double {
         guard case .float(let number) = value else {
             throw RuntimeError.typeMismatch(
-                expected: "F64", got: String(describing: value), location: location)
+                expected: "F64", got: .raw(String(describing: value)), location: location)
         }
         return number
     }
@@ -338,12 +337,12 @@ enum ForeignThunk {
     ) throws -> UInt64 {
         guard case .string(let s) = v else {
             throw RuntimeError.typeMismatch(
-                expected: "String", got: String(describing: v), location: location)
+                expected: "String", got: .raw(String(describing: v)), location: location)
         }
         let bytes = Array(s.utf8)
         guard let buffer = malloc(bytes.count + 1) else {
             throw RuntimeError.invalidOperation(
-                reason: "FFI 借出：分配 C 字符串失败", location: location)
+                reason: DiagnosticText("E5-006_r68"), location: location)
         }
         if !bytes.isEmpty { memcpy(buffer, bytes, bytes.count) }
         buffer.advanced(by: bytes.count).storeBytes(of: 0, as: UInt8.self)
@@ -376,12 +375,12 @@ enum ForeignThunk {
         switch kind {
         case .ptr:
             guard case .rawPointer(let rp) = v else {
-                throw RuntimeError.typeMismatch(expected: "指针", got: String(describing: v), location: location)
+                throw RuntimeError.typeMismatch(expected: DiagnosticText("E5-003_t02"), got: .raw(String(describing: v)), location: location)
             }
             return UInt64(UInt(bitPattern: rp.pointer))
         case .bool:
             guard case .bool(let b) = v else {
-                throw RuntimeError.typeMismatch(expected: "Bool", got: String(describing: v), location: location)
+                throw RuntimeError.typeMismatch(expected: "Bool", got: .raw(String(describing: v)), location: location)
             }
             return b ? 1 : 0
         case .i8: return UInt64(UInt8(truncatingIfNeeded: try intVal(v, location: location)))
@@ -390,17 +389,17 @@ enum ForeignThunk {
         case .i64: return UInt64(bitPattern: Int64(try intVal(v, location: location)))
         case .u64: return UInt64(bitPattern: Int64(try intVal(v, location: location)))
         case .f32, .f64:
-            throw RuntimeError.invalidOperation(reason: "浮点参数不应进入 GPR 路径", location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r69"), location: location)
         case .cString:
-            throw RuntimeError.invalidOperation(reason: "借出的 String 应先换成临时缓冲", location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r70"), location: location)
         case .callback:
-            throw RuntimeError.invalidOperation(reason: "回调应先换成桩地址", location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r71"), location: location)
         }
     }
 
     private static func intVal(_ v: Value, location: SourceLocation) throws -> Int {
         guard case .int(let i) = v else {
-            throw RuntimeError.typeMismatch(expected: "整数", got: String(describing: v), location: location)
+            throw RuntimeError.typeMismatch(expected: DiagnosticText("E5-003_t03"), got: .raw(String(describing: v)), location: location)
         }
         return i
     }
@@ -423,11 +422,11 @@ enum ForeignThunk {
         case .i64: return .int(Int(Int64(bitPattern: bits)))
         case .u64: return .int(Int(Int64(bitPattern: bits)))
         case .f32, .f64:
-            throw RuntimeError.invalidOperation(reason: "浮点返回不应进入 GPR 路径", location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r72"), location: location)
         case .cString:
-            throw RuntimeError.invalidOperation(reason: "借出的 String 不出现在返回位", location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r73"), location: location)
         case .callback:
-            throw RuntimeError.invalidOperation(reason: "外部函数不返回函数指针", location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r74"), location: location)
         }
     }
 }

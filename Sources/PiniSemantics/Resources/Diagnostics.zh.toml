@@ -1963,3 +1963,387 @@ message = "[{a0}] {a1}: {a2}"
 
 [E6-011_t08]
 message = "；"
+
+[E5-003_t01]
+message = "实参不符"
+
+[E5-003_t02]
+message = "指针"
+
+[E5-003_t03]
+message = "整数"
+
+[E5-003_t04]
+message = "同长度元组"
+
+[E5-003_t05]
+message = "{a0} 与 {a1}"
+
+[E5-003_t06]
+message = "*U8 指针"
+
+[E5-006_r01]
+message = "未声明的外来函数：{a0}"
+
+[E5-006_r02]
+message = "外部数据符号 `{a0}` 没有解析到地址"
+
+[E5-006_r03]
+message = "调用深度超过上限（{a0} 帧），疑似无限递归"
+
+[E5-006_r04]
+message = "解释后端缺口：{a0}"
+
+[E5-006_r05]
+message = "槽表预算不足：本帧需 {a0} 槽，余 {a1} 槽"
+
+[E5-006_r06]
+message = "任务失败：{a0}"
+
+[E5-006_r07]
+message = "悬垂指针：执行器已释放"
+
+[E5-006_r08]
+message = "回调：闭包下标 {a0} 已失效"
+
+[E5-006_r09]
+message = "函数地址：节点类型不是 C 函数指针"
+
+[E5-006_r10]
+message = "函数地址：整数与浮点混编的回调签名没有对应的桩（{a0}）"
+
+[E5-006_r100]
+message = "toCString：第 1 个参数须为 String"
+
+[E5-006_r101]
+message = "toCString：malloc 失败"
+
+[E5-006_r102]
+message = "{a0}：第 1 个参数须为 `*T` 指针"
+
+[E5-006_r103]
+message = "{a0}：`&变量` 在解释通道里没有可供外部使用的地址"
+
+[E5-006_r104]
+message = "IO 错误: 无法写入文件 {a0}: {a1}"
+
+[E5-006_r105]
+message = "IO 错误: 无法打开文件以追加 {a0}: {a1}"
+
+[E5-006_r106]
+message = "IO 错误: 无法追加到文件 {a0}: {a1}"
+
+[E5-006_r107]
+message = "IO 错误: 无法重命名文件 {a0} -> {a1}: {a2}"
+
+[E5-006_r108]
+message = "IO 错误: 无法读取文件 {a0}: {a1}"
+
+[E5-006_r109]
+message = "{a0} 的参数必须是数值"
+
+[E5-006_r11]
+message = "回调：执行器已释放"
+
+[E5-006_r110]
+message = "元组索引越界：index {a0}，元组大小 {a1}"
+
+[E5-006_r111]
+message = "store：期望 `{a0}`，实际 {a1}"
+
+[E5-006_r112]
+message = "无效的一元运算"
+
+[E5-006_r113]
+message = "tempByteToInt 的参数必须是 U8"
+
+[E5-006_r114]
+message = "tempIntToByte 的参数必须是 I32"
+
+[E5-006_r115]
+message = "chr 的参数必须是整数"
+
+[E5-006_r116]
+message = "ord 的参数必须是字符"
+
+[E5-006_r117]
+message = "is_letter 的参数必须是字符"
+
+[E5-006_r118]
+message = "is_number 的参数必须是字符"
+
+[E5-006_r119]
+message = "sleep 的参数必须是整数（毫秒）"
+
+[E5-006_r12]
+message = "常驻回调已达到 {a0} 路（{a1}）"
+
+[E5-006_r120]
+message = "Pini 回调桩：槽位 {a0} 没有登记。C 在另一个线程调用了这个地址，或地址在本次调用之外被保存了下来。"
+
+[E5-006_r13]
+message = "无主引用比较：句柄不是记录"
+
+[E5-006_r14]
+message = "经指针读：操作数不是 *T"
+
+[E5-006_r15]
+message = "经指针写：操作数不是 *T"
+
+[E5-006_r16]
+message = "常量枚举文本：未登记常量枚举 {a0}"
+
+[E5-006_r17]
+message = "元组成员读：序号 {a0} 越界"
+
+[E5-006_r18]
+message = "闭包捕获：位次 {a0} 不在本帧捕获表里"
+
+[E5-006_r19]
+message = "闭包捕获：槽里不是盒"
+
+[E5-006_r20]
+message = "读盒：槽里不是盒"
+
+[E5-006_r21]
+message = "写盒：槽里不是盒"
+
+[E5-006_r22]
+message = "捕获盒读：位次 {a0} 不在本帧捕获表里"
+
+[E5-006_r23]
+message = "捕获盒写：位次 {a0} 不在本帧捕获表里"
+
+[E5-006_r24]
+message = "间接调用：被调值不是闭包"
+
+[E5-006_r25]
+message = "惰性引用：初始化器不是闭包"
+
+[E5-006_r26]
+message = "惰性引用读：值不是惰性引用"
+
+[E5-006_r27]
+message = "惰性引用读：初始化闭包缺失"
+
+[E5-006_r28]
+message = "toArray：接收者不是容器"
+
+[E5-006_r29]
+message = "取子串：起止必须是整数"
+
+[E5-006_r30]
+message = "弱引用读：值不是弱引用"
+
+[E5-006_r31]
+message = "取锁：槽里不是 Mutex 句柄"
+
+[E5-006_r32]
+message = "释锁：槽里不是 Mutex 句柄"
+
+[E5-006_r33]
+message = "moduleRoot 不带参数"
+
+[E5-006_r34]
+message = "内建未登记：{a0}"
+
+[E5-006_r35]
+message = "字段读：{a0} 不在记录里"
+
+[E5-006_r36]
+message = "字段写：接收者不是记录"
+
+[E5-006_r37]
+message = "标签读：值不是带标签值"
+
+[E5-006_r38]
+message = "载荷读：值不是带标签值"
+
+[E5-006_r39]
+message = "载荷读：序号 {a0} 越界"
+
+[E5-006_r40]
+message = "字符串操作：接收者不是字符串"
+
+[E5-006_r41]
+message = "嵌套下标写：链上某一层不是容器"
+
+[E5-006_r42]
+message = "嵌套下标写：下标链为空"
+
+[E5-006_r43]
+message = "嵌套下标写：字典缺键 {a0}"
+
+[E5-006_r44]
+message = "下标必须是整数"
+
+[E5-006_r45]
+message = "数组成员：接收者不是数组"
+
+[E5-006_r46]
+message = "切片：接收者必须是数组或字符串"
+
+[E5-006_r47]
+message = "字典缺键：{a0}"
+
+[E5-006_r48]
+message = "下标读的接收者必须是数组、字典、集合或字符串"
+
+[E5-006_r49]
+message = "下标写的接收者必须是数组"
+
+[E5-006_r50]
+message = "宽容读的接收者必须是数组或字符串"
+
+[E5-006_r51]
+message = "len 不支持的类型：{a0}"
+
+[E5-006_r52]
+message = "条件位不是 Bool：{a0}"
+
+[E5-006_r53]
+message = "二元运算符无解释器对应：{a0}"
+
+[E5-006_r54]
+message = "一元运算符无解释器对应：{a0}"
+
+[E5-006_r55]
+message = "Chan 容量必须大于零（得到 {a0}）"
+
+[E5-006_r56]
+message = "sendWithin 需要整型毫秒时限"
+
+[E5-006_r57]
+message = "recvWithin 需要整型毫秒时限"
+
+[E5-006_r58]
+message = "waitWithin 需要整型毫秒时限"
+
+[E5-006_r59]
+message = "select 需要通道数组与整型毫秒时限"
+
+[E5-006_r60]
+message = "执行器尚未装配模块，无法按键调用 {a0}"
+
+[E5-006_r61]
+message = "调用未知函数：{a0}"
+
+[E5-006_r62]
+message = "执行器尚未装配模块"
+
+[E5-006_r63]
+message = "解释器不支持整数与浮点混编的回调签名：第 {a0} 个（{a1}）"
+
+[E5-006_r64]
+message = "FFI 裸绑定参数类型不可作为 C 顶层类型：第 {a0} 个（{a1}）"
+
+[E5-006_r65]
+message = "FFI 裸绑定暂不支持这个返回类型：`{a0}`（{a1}）"
+
+[E5-006_r66]
+message = "解释器不支持整数与浮点混编的回调签名（{a0}）"
+
+[E5-006_r67]
+message = "同一次调用里同类回调最多 {a0} 路（{a1}）；C 侧没有上下文区分两个同类指针"
+
+[E5-006_r68]
+message = "FFI 借出：分配 C 字符串失败"
+
+[E5-006_r69]
+message = "浮点参数不应进入 GPR 路径"
+
+[E5-006_r70]
+message = "借出的 String 应先换成临时缓冲"
+
+[E5-006_r71]
+message = "回调应先换成桩地址"
+
+[E5-006_r72]
+message = "浮点返回不应进入 GPR 路径"
+
+[E5-006_r73]
+message = "借出的 String 不出现在返回位"
+
+[E5-006_r74]
+message = "外部函数不返回函数指针"
+
+[E5-006_r75]
+message = "Pini 回调桩只接整数与指针参数：第 {a0} 个是 {a1}"
+
+[E5-006_r76]
+message = "Pini 回调桩只接整数与指针返回：声明为 {a0}"
+
+[E5-006_r77]
+message = "Pini 浮点回调桩只接 F64 参数：第 {a0} 个是 {a1}"
+
+[E5-006_r78]
+message = "Pini 回调桩：{a0} 位置拿到的不是同类值（{a1})"
+
+[E5-006_r79]
+message = "abs 整数溢出: {a0} 超出 Int 表示范围"
+
+[E5-006_r80]
+message = "abs 的参数必须是数值"
+
+[E5-006_r81]
+message = "F64 的参数必须是数值（int/float）"
+
+[E5-006_r82]
+message = "min/max 的参数必须是同类型数值"
+
+[E5-006_r83]
+message = "sqrt 的参数必须是数值"
+
+[E5-006_r84]
+message = "load：指针元素类型未知（`&` 快照 / malloc 未标注 `*T` 元素）"
+
+[E5-006_r85]
+message = "load：不支持的指针元素类型 `{a0}`"
+
+[E5-006_r86]
+message = "load：`{a0}` 在标量表里，但解码分支没写"
+
+[E5-006_r87]
+message = "store：指针元素类型未知"
+
+[E5-006_r88]
+message = "store：不支持的指针元素类型 `{a0}`"
+
+[E5-006_r89]
+message = "store：`{a0}` 在标量表里，但编码分支没写"
+
+[E5-006_r90]
+message = "{a0}：第 {a1} 个参数须为整型"
+
+[E5-006_r91]
+message = "malloc 失败：内存不足"
+
+[E5-006_r92]
+message = "pini_parse_double 的参数须为字符串"
+
+[E5-006_r93]
+message = "pini_parse_double 无法解析 `{a0}`"
+
+[E5-006_r94]
+message = "pini_double_bits 的参数须为浮点"
+
+[E5-006_r95]
+message = "memcpy 第 1 参须为指针"
+
+[E5-006_r96]
+message = "memcpy 第 2 参须为指针"
+
+[E5-006_r97]
+message = "memset 第 1 参须为指针"
+
+[E5-006_r98]
+message = "strcmp 第 1 参须为指针"
+
+[E5-006_r99]
+message = "strcmp 第 2 参须为指针"
+
+[E5-006_t01]
+message = "其它"
+
+[E5-011_r01]
+message = "任务已被取消"

@@ -1,4 +1,5 @@
 import Foundation
+import PiniSyntax
 
 /// TOML 资源驱动的诊断消息：`Resources/Diagnostics.{en,zh}.toml` 经 `Bundle.module` 加载，
 /// 模板占位 `{param}` 取错误 case 关联值 label 或格式化器的显式映射。默认 en；所选语言缺条目时
@@ -51,6 +52,16 @@ public final class DiagnosticResources: @unchecked Sendable {
         let filled = fill(tpl, args: args)
         guard !filled.contains("{") else { return nil }
         return filled
+    }
+
+    /// 渲染一条内嵌句：原样文本直接返回；键句先解析嵌套内嵌句再填参查表，缺条目退回键。
+    public func render(_ text: DiagnosticText, language: DiagnosticLanguage? = nil) -> String {
+        if let literal = text.literal { return literal }
+        var args = text.args
+        for (name, inner) in text.nested {
+            args[name] = render(inner, language: language)
+        }
+        return message(code: text.key, args: args, language: language, fallback: text.key)
     }
 
     /// 错误类型标签（`language` 缺省用全局当前语言；缺条目返回 fallback）。

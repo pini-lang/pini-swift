@@ -292,7 +292,7 @@ public final class FutureValue: @unchecked Sendable {
         return r ?? .null
     }
 
-    static func cancelError(reason: String = "任务已被取消") -> RuntimeError {
+    static func cancelError(reason: DiagnosticText = DiagnosticText("E5-011_r01")) -> RuntimeError {
         return .taskCancelled(reason: reason, location: SourceLocation(line: 0, column: 0, fileName: "<builtin>"))
     }
 }
