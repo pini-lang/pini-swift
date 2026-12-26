@@ -190,6 +190,9 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
             sleep(2)
             return ok(_n * 2)
 
+        失败|func() => (I32,):
+            return err(MessageError("坏了"))
+
         main|func() -> ():
             var 空 = joinAll([])
             match 空:
@@ -205,6 +208,13 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
                     print(v)
                 case .err(e,):
                     print(e)
+            var 坏 = 失败()
+            var 折 = joinAll([a, 坏, b])
+            match 折:
+                case .ok(v,):
+                    print(v)
+                case .err(e,):
+                    print(e)
             return
         """.write(to: 脚本, atomically: true, encoding: .utf8)
         let 解释 = try PiniTestEnvironment.runCLI(cli, arguments: ["run", 脚本.path], cwd: 目录)
@@ -212,6 +222,6 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
         #expect(解释.status == 0, "解释通道失败：\(解释.stderr.prefix(200))")
         #expect(发射.status == 0, "LLVM 通道失败：\(发射.stderr.prefix(200))")
         #expect(解释.stdout == 发射.stdout)
-        #expect(发射.stdout == "0\n[2, 4]\n")
+        #expect(发射.stdout == "0\n[2, 4]\n坏了\n")
     }
 }
