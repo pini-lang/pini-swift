@@ -235,7 +235,7 @@ public final class TypeChecker {
             trait: TraitDecl(
                 name: Self.rawTraitName, genericParams: [], signatures: [], location: loc))
 
-        // joinAll：[Future<T, E>] → Future<[T], Error>，`await` / `wait` 接 `joinAll([...])` 得 Result<[T], ErrorValue>。
+        // joinAll：[Future<T, E>] → Result<Array<T>, ErrorValue>，结果为已结算值，直接消费。
         // 形参锚定 `Array<Future<_, _>>`：元素类型由数组字面量按元素推断给出，`_` 只定住
         // Future 的构造子与元数。写成裸 `Array` 会把推断出的 `Array<Future<...>>` 判成不匹配。
         let wildcard = TypeAnnotation.simple(name: "_", location: loc)
@@ -250,9 +250,9 @@ public final class TypeChecker {
             ],
             returns: [
                 .generic(
-                    name: "Future",
+                    name: "Result",
                     params: [
-                        .simple(name: "Array", location: loc),
+                        .generic(name: "Array", params: [wildcard], location: loc),
                         .simple(name: "ErrorValue", location: loc),
                     ],
                     location: loc
@@ -4100,23 +4100,23 @@ public final class TypeChecker {
             try checkExpression(inner)
             // `await` / `wait` 的操作数必须是 Future<_,_>；`Chan` 不是可等待对象，
             // 接收只走方法调用（`recv` / `recvWithin` / `tryRecv` / `select`）。
-            // 操作数类型不可推断时跳过（沿用类型层既有容忍策略，避免误报）。
-            if let operandType = inference.infer(expression: inner) {
-                var isJoinable = false
-                if case .generic(let name, let params, _) = operandType,
-                    name == "Future",
-                    params.count == 2
-                {
-                    isJoinable = true
-                }
-                if !isJoinable {
-                    try report(
-                        TypeError.mismatch(
-                            expected: "Future<T, Error>",
-                            got: operandType.describe(),
-                            location: location
-                        ))
-                }
+            // 操作数类型推不出、是 Result 或任何其它类型都按类型不匹配拒，不跳过。
+            let operandType = inference.infer(expression: inner)
+            var isJoinable = false
+            if let operandType,
+                case .generic(let name, let params, _) = operandType,
+                name == "Future",
+                params.count == 2
+            {
+                isJoinable = true
+            }
+            if !isJoinable {
+                try report(
+                    TypeError.mismatch(
+                        expected: "Future<T, Error>",
+                        got: operandType?.describe() ?? "无法推断的操作数类型",
+                        location: location
+                    ))
             }
 
         case .unsafe(let operand, let location):

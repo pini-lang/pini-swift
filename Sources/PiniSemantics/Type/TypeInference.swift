@@ -308,6 +308,29 @@ public final class TypeInference {
                         ],
                         location: loc)
                 }
+                // `joinAll([Future<T>,])`：结果 `Result<Array<T>, ErrorValue>`，载荷取成员 Future 的 ok 载荷；
+                // 载荷是元组时取首分量（与 joinAll 聚合口径一致）。实参推不出 Future 时留通配。
+                if name == "joinAll", arguments.count == 1 {
+                    var payload: TypeAnnotation = .simple(name: "_", location: loc)
+                    if case .generic(let container, let params, _)? = infer(
+                        expression: arguments[0].expression, scopedParams: scopedParams),
+                        container == "Array", params.count == 1,
+                        case .generic(let inner, let futureParams, _) = params[0],
+                        inner == "Future", let first = futureParams.first
+                    {
+                        payload = first
+                        if case .tuple(_, let elements, _) = payload, let head = elements.first {
+                            payload = head
+                        }
+                    }
+                    return .generic(
+                        name: "Result",
+                        params: [
+                            .generic(name: "Array", params: [payload], location: loc),
+                            .simple(name: "ErrorValue", location: loc),
+                        ],
+                        location: loc)
+                }
                 // 常量枚举的显式构造 `颜色(整数)`：结果是该枚举类型。
                 if env.isConstantEnum(name: name) {
                     return .simple(name: name, location: loc)

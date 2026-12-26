@@ -4111,13 +4111,15 @@ public enum IRLowerer {
                 }
             }
 
-            // `await f` / `wait f`：操作数求值成句柄，本位置产出其 join 解构出的 `Result<T>` ——
+            // `await f` / `wait f`：操作数必须是 Future，产出 `join` 节点 ——
             // 句柄进、结算值出，故意是两个不同的 IR 类型，后端才分得清异步调用与普通 Result。
-            // 操作数不带期望类型：非 future 在运行期失败。
             let future = try lowerExpr(inner, expected: nil, into: &context)
-            // 一个句柄进，一个结算值出。回退分支把非句柄操作数原样放过：
-            // 检查器已拒过它，另一个引擎也只在运行期发现，在这里拒会把错误提前到这条通道之外。
-            let siteType = future.type.joinedResultType ?? future.type
+            guard let siteType = future.type.joinedResultType else {
+                throw rejected(
+                    "等待目标不是 Future 任务句柄：`await` / `wait` 的操作数必须是 Future<T, Error>。",
+                    code: Self.joinOperandNotFutureCode, at: joinLocation
+                )
+            }
             return LoweredExpr(
                 node: .join(future: future.node, type: siteType, form: form),
                 type: siteType
@@ -5470,6 +5472,23 @@ public enum IRLowerer {
             // 节点类型就是它的 join 值。
             if functionName == "joinAll" {
                 // 字面量与变量两种形态都接：前者由发射器排成连续句柄区，后者由运行时遍历数组盒。
+                // 空字面量无元素可推：按默认 I32 载荷造 Future 元素，结果照常是空数组。
+                if arguments.count == 1,
+                    case .arrayLiteral(let elements, _) = arguments[0].expression,
+                    elements.isEmpty
+                {
+                    let memberType = IRType.future(ok: .i32)
+                    let arrayType = IRType.array(element: memberType)
+                    let aggregated = IRType.result(
+                        ok: .array(element: .i32), error: .enumeration(name: "ErrorValue"))
+                    let emptyArray = LoweredExpr(
+                        node: .arrayLiteral(elements: [], type: arrayType), type: arrayType)
+                    return LoweredExpr(
+                        node: .call(
+                            function: functionName, arguments: [emptyArray.node],
+                            returnType: aggregated),
+                        type: aggregated)
+                }
                 // 元素必须是 `Future` —— 不是就到此为止，不让发射器以 fatalError 兜底。
                 guard loweredArgs.count == 1,
                     case .array(let element) = loweredArgs[0].type,
@@ -7251,6 +7270,9 @@ public enum IRLowerer {
     /// `await` / `wait` 与所在体不匹配。与下面那条位置码分开是刻意的：两者修法不同 —— 上下文不符要改函数
     /// 签名或换关键字，位置越界要改写法。
     private static let awaitOutsideAsyncBodyCode = "\(DiagnosticDomain.irgen.rawValue)-009"
+
+    /// 等待操作数不是 Future：与检查期同一码，降载面再遇到时直接拒绝，不靠运行期兜底。
+    private static let joinOperandNotFutureCode = "\(DiagnosticDomain.type.rawValue)-001"
 
     private static func rejected(
         _ message: String, code: String, at location: SourceLocation

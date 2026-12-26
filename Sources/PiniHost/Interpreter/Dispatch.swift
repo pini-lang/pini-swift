@@ -349,7 +349,8 @@ final class Dispatch {
         }
     }
 
-    /// `joinAll(数组)`：聚合成一个任务；全体落定后交 `ok([值...])`，首个失败即交该 `err` 并取消余下。
+    /// `joinAll(数组)`：同步聚合已结算结果，返回 `Result<Array<T>, ErrorValue>`；
+    /// 成功按实参次序收载荷，首个失败即返回该 err 并取消余下未决成员，空数组答 `ok([])`。
     func builtinJoinAll(_ args: [Value]) throws -> Value {
         guard args.count == 1, case .collection = args[0], let items = tables.items(of: args[0])
         else {
@@ -367,27 +368,25 @@ final class Dispatch {
             }
             members.append(fut)
         }
-        let aggregate = FutureValue()
-        currentFuture?.addChild(aggregate)
-        aggregate.onCancel { for member in members { member.cancel() } }
-        let handoff = TaskHandoff { [tables] in
-            var values: [Value] = []
-            for member in members {
-                let joined = RuntimeOps.joinFuture(member, tables: tables)
-                if case .tagged(let tag, _, _) = joined, tag == 1 {
-                    aggregate.cancelUnjoinedChildren()
-                    aggregate.resolve(joined)
-                    return
+        var values: [Value] = []
+        var index = 0
+        while index < members.count {
+            let joined = RuntimeOps.joinFuture(members[index], tables: tables)
+            if case .tagged(let tag, _, _) = joined, tag == 1 {
+                var rest = index + 1
+                while rest < members.count {
+                    members[rest].cancel()
+                    rest = rest + 1
                 }
-                if case .tagged(_, let payloads, _) = joined, let payload = payloads.first {
-                    values.append(payload)
-                }
+                return joined
             }
-            let collected = tables.makeContainer(kind: ValueTables.kindList, items: values)
-            aggregate.resolve(.tagged(tag: 0, payloads: [collected], name: "ok"))
+            if case .tagged(_, let payloads, _) = joined, let payload = payloads.first {
+                values.append(payload)
+            }
+            index = index + 1
         }
-        scheduler.spawn { handoff.run() }
-        return .future(aggregate)
+        let collected = tables.makeContainer(kind: ValueTables.kindList, items: values)
+        return .tagged(tag: 0, payloads: [collected], name: "ok")
     }
 
     /// 输出口：任务并发打印时按行串行，两行不会拼在一起。

@@ -1527,28 +1527,10 @@ private struct Walker {
                             "等待站点的 ok 载荷是 \(settled.display)，句柄携带的是 \(ok.display)",
                             at: location)
                     }
-                case .result(let ok, let error):
-                    // 已在结算值上等待（`wait joinAll(...)` 这类）：发射层原样透传，故站点类型要与它一致。
-                    if form == .awaits {
-                        report(
-                            .joinShape,
-                            "await 的操作数是已结算的 \(operandType.display)，不是任务句柄",
-                            at: location)
-                    } else if let settled = type.resultOkType, !ok.isAssignable(to: settled) {
-                        report(
-                            .joinShape,
-                            "等待站点的 ok 载荷是 \(settled.display)，操数携带的是 \(ok.display)",
-                            at: location)
-                    } else if let settled = type.resultErrorType, !error.isAssignable(to: settled) {
-                        report(
-                            .joinShape,
-                            "等待站点的错误位是 \(settled.display)，操数携带的是 \(error.display)",
-                            at: location)
-                    }
                 default:
                     report(
                         .joinShape,
-                        "等待的操作数是 \(operandType.display)，既不是任务句柄也不是 Result",
+                        "等待的操作数是 \(operandType.display)，不是任务句柄",
                         at: location)
                 }
             }

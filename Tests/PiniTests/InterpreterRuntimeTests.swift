@@ -274,7 +274,7 @@ struct InterpreterRuntimeTests: Sendable {
 
             main|func() -> ():
                 var xs = [双倍(1), 双倍(2),]
-                var r = wait joinAll(xs)
+                var r = joinAll(xs)
                 match r:
                     case .ok(vs,):
                         for (v,) in vs:
