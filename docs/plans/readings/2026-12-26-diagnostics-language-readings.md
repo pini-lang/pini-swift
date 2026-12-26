@@ -12,3 +12,4 @@
 - 修复 `DiagnosticText` 字面量构造歧义：无参键句一律用 `DiagnosticText.key(...)`，门禁专门检查裸 `DiagnosticText("键")` 回归。
 - 宿主合并：`dev-agent-pini-diagnostics-payload` 以 `--no-ff` 并入本地 `main`（合并提交 `0083c00b`），提交前门禁全量 CI 通过（full 档 392s，静态门禁 11 项、测试、差分探针、格式门禁均绿）。
 - 自举试跑：以本地宿主分支为种子跑 `gen-diagnostics-table.py --check` 报码表与主机诊断表不一致（种子为旧提交 131 码，宿主现 146 码）；`parity.py --check` 报「诊断依据表缺行」（含载荷段 `_r/_d/_t/_s/_g`，脚本把 TOML 全部段当宿主码）。自举非测试中文串字面量 2377 条（semantics 760、driver 388、ir 291、diagnostics 225、syntax 182 等）。
+- 自举通路（pini-bootstrap 合并提交 `4784765`）：宿主 `main` 推到 `origin`（`f55a1c0a`），自举种子钉到该提交；`gen-diagnostics-table.py` 与 `parity.py` 只把 `E{域}-{三位}` 段当码，载荷段不再进对照；码表 131→146 码（补 E0 域等 15 码）；`diagnostic-basis.tsv` / `diagnostic-disposition.tsv` 补 15 行；`seed/bin.toml` 重登首代产物；命令行对照夹具 4 份宿主期望按英语输出重取。读数：工作区 1250 条测试通过、语料 87 例通过、自洽 7m21s 通过、容器 full 档 478s 全绿。
