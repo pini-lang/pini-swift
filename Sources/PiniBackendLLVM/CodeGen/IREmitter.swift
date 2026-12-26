@@ -1966,7 +1966,7 @@ public final class IREmitter {
             // 故触发条件是「有字面量臂或有通配臂」。两者都没有 ⇒ 死 match：只为副作用求值、
             // 跳过各臂。 行不通  绝不重复求值判别式 —— `await` 的判别式会派出一个没被 join 的任务。
             if cases.contains(where: { $0.literal != nil }) || cases.contains(where: { $0.caseName == "_" }) {
-                emitScalarMatch(scrutineeValue: subject, cases: cases)
+                emitScalarMatch(scrutineeValue: subject, scrutineeType: scrutineeType, cases: cases)
             }
         }
         // 判别式若是本层新造的聚合（`some(x)` 之类），分派结束后逐成员归还；绑定变量已各自保留一份。
@@ -1976,7 +1976,7 @@ public final class IREmitter {
     /// 裸值匹配：按源码顺序逐条比值，首个命中者生效（strcmp / fcmp / icmp）；
     /// 枚举用例臂匹配不了裸值，直接跳过；没有通配臂而落空则静默无操作。
     /// `literalArms` 可以为空：只有 `case _:` 的 match 直落 default。
-    private func emitScalarMatch(scrutineeValue: IRValue, cases: [IRMatchCase]) {
+    private func emitScalarMatch(scrutineeValue: IRValue, scrutineeType: IRType, cases: [IRMatchCase]) {
         let id = builder.freshLabel()
         let endLabel = "match.end.\(id)"
         let defaultLabel = "match.default.\(id)"
@@ -1997,7 +1997,8 @@ public final class IREmitter {
                 : defaultLabel
             bodyIR += "\(checkLabel(index)):\n"
             guard let literal = matchCase.literal,
-                let comparison = emitLiteralComparison(literal, scrutinee: scrutineeValue)
+                let comparison = emitLiteralComparison(
+                    literal, scrutinee: scrutineeValue, scrutineeType: scrutineeType)
             else {
                 // 运算数不合判别式的值类型 —— 解释器也不会匹配这样的臂，
                 // 故跳过而不是硬造一个运算数。
@@ -2031,8 +2032,20 @@ public final class IREmitter {
 
     /// 单个字面量臂与裸判别式值的比较，返回 i1 临时名；运算数不合判别式的
     /// 值类型时返回 nil，由调用方跳过该臂 —— 解释器同样不匹配它，
-    /// 硬造运算数只会发出发不出的 IR。
-    private func emitLiteralComparison(_ literal: IRMatchLiteral, scrutinee: IRValue) -> String? {
+    /// 硬造运算数只会发出发不出的 IR。Char 判别式配串字面量走字符比较运行时。
+    private func emitLiteralComparison(
+        _ literal: IRMatchLiteral, scrutinee: IRValue, scrutineeType: IRType
+    ) -> String? {
+        if scrutineeType == .char, case .string(let value) = literal {
+            usesCharacterShims = true
+            let literalValue = emitStringConstant(value)
+            let raw = builder.freshTemp()
+            bodyIR +=
+                " \(raw) = call i32 @pini_char_equal_string(i64 \(scrutinee.ssaName), ptr \(literalValue.ssaName))\n"
+            let result = builder.freshTemp()
+            bodyIR += " \(result) = icmp ne i32 \(raw), 0\n"
+            return result
+        }
         switch (scrutinee.llvmType, literal) {
         case ("i8*", .string(let value)):
             // 字面量的长度编译期已知，只需读被测值头里的长度：不等即不匹配，等才 `memcmp`。
