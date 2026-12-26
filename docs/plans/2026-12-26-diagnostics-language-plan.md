@@ -18,7 +18,7 @@
 |---|---|---|
 | 切口 | 已收口（宿主） | 默认英语；缺码补齐；建议接表；三处绕行入口并回统一渲染；规范 §11.4 与注释同改口径；码面覆盖门禁上线；宿主 7 条诊断语言测试通过 |
 | 载荷键化 | 已收口（宿主） | `DiagnosticText`（键 + 参数 + 嵌套内嵌句 + 原样文本）与 `DiagnosticResources.render` 覆盖全部宿主诊断载荷：解析、语义与外部接口、类型与 FFI、常量枚举与错误码、IR 校验与降载、运行时与字节码缺口、警告；跳过理由经计划可逆存储随语言解析；`expected` / `got` 同类自由文本位已并入 |
-| 自举对齐 | 待办 | 自举 `codes.pini` 双语生成；`diagnostics` 包标签与消息按语言取词；自举 CLI / LSP 语言开关；宿主与自举同语言同文案 |
+| 自举对齐 | 待决策 | 自举种子仍停在旧宿主提交（131 码、无载荷键）；自举侧非测试中文串 2377 条（semantics 760、driver 388、ir 291、diagnostics 225、syntax 182 等），含大量诊断载荷文案；`tools/parity.py` 把 TOML 载荷段当宿主码，报依据表缺行。已按约定向用户请示份量与种子处理 |
 | 门禁收口 | 部分 | `tools/diagnostics-parity-check.py` 守两表一致与码面覆盖；`tools/diagnostics-cjk-scan.py` 守诊断链路无未登记中文文案、键句不被字面量截断、键面已登记；已接预提交与 CI，白名单只收非诊断中文；两仓对照口径与中英断言样例待补 |
 
 ## 三、切口批改动面
@@ -34,6 +34,5 @@
 
 ## 四、待办细节
 
-- 载荷键化：`DiagnosticText` 落在 `Sources/PiniSyntax/DiagnosticText.swift`，TOML 段名形如 `E2-005_r01`、`E4-026_r01`（码 + 下划线 + 序号）；资源表值支持 `\"` / `\\` / `\n` / `\t` 转义。剩余内嵌句集中在 `TypeChecker.swift`、`ConstantEnum.swift`、`ErrorCodePlan.swift`、`FFIType.swift`、`IRValidator.swift`、`IRLowerer.swift`、`Dispatch.swift`、`RuntimeOps.swift` 等；`mismatch` 的 `expected` / `got` 与规则摘要等自由文本位仍是中文。
-- 自举对齐：`pini-bootstrap/tools/gen-diagnostics-table.py` 源表改读两表并生成双语；`packages/diagnostics/src/api/diagnostics.pini` 的严重度、类别、标签名改为按语言取词；自举 LSP 诊断语言跟随 `locale`。
+- 自举对齐：待用户定份量与种子处理。待办含：种子刷新或生成器改读宿主两表；`gen-diagnostics-table.py` 生成双语码表（现只读 zh 表、只输出码与 message/suggestion）；`tools/parity.py` 的诊断集合只收 `E{域}-{三位}` 码，不收载荷段；`packages/diagnostics/src/api/diagnostics.pini` 严重度 / 类别 / 标签名与消息按语言取词，默认英语、不回退；自举 CLI / LSP 语言开关（LSP 已有 `_server.locale`）；驱动与 `check.pini` 发码处载荷文案键化，与宿主同语言同文案；`diagnostic-basis.tsv` / `diagnostic-disposition.tsv` 按新口径补齐。
 - 门禁收口：接入新校验后的两仓对照读数；按语言固定对照口径。
