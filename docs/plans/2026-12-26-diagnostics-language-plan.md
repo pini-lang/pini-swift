@@ -17,7 +17,7 @@
 | 主题词 | 状态 | 判据 |
 |---|---|---|
 | 切口 | 已收口（宿主） | 默认英语；缺码补齐；建议接表；三处绕行入口并回统一渲染；规范 §11.4 与注释同改口径；码面覆盖门禁上线；宿主 7 条诊断语言测试通过 |
-| 载荷键化 | 待办 | `reason` / `detail` / `feature` 类内嵌句按 解析 → 类型 → 语义与外部接口 → IR → 运行时与警告 逐域迁入 TOML 键表；中文残留扫描门禁上线，清单逐批归零 |
+| 载荷键化 | 部分（宿主） | 已建 `DiagnosticText`（键 + 参数 + 嵌套内嵌句）与渲染解析；已迁 解析、捕获 / 延迟体、展开、清单、接口漂移；待迁 类型与外部接口、常量枚举与错误码、IR 校验与降载、运行时与警告，以及 `expected` / `got` 等自由文本位；中文残留扫描门禁待上线 |
 | 自举对齐 | 待办 | 自举 `codes.pini` 双语生成；`diagnostics` 包标签与消息按语言取词；自举 CLI / LSP 语言开关；宿主与自举同语言同文案 |
 | 门禁收口 | 待办 | 两仓对照门禁按语言固定口径；中英断言样例补齐 |
 
@@ -34,6 +34,6 @@
 
 ## 四、待办细节
 
-- 载荷键化：内嵌句现状集中在 `TypeChecker.swift`、`IRValidator.swift`、`Parser.swift`、`IRLowerer.swift`、`RuntimeOps.swift` 等；迁移时错误枚举载荷改成「键 + 参数」，宿主与自举同批。
+- 载荷键化：`DiagnosticText` 落在 `Sources/PiniSyntax/DiagnosticText.swift`，TOML 段名形如 `E2-005_r01`、`E4-026_r01`（码 + 下划线 + 序号）；资源表值支持 `\"` / `\\` / `\n` / `\t` 转义。剩余内嵌句集中在 `TypeChecker.swift`、`ConstantEnum.swift`、`ErrorCodePlan.swift`、`FFIType.swift`、`IRValidator.swift`、`IRLowerer.swift`、`Dispatch.swift`、`RuntimeOps.swift` 等；`mismatch` 的 `expected` / `got` 与规则摘要等自由文本位仍是中文。
 - 自举对齐：`pini-bootstrap/tools/gen-diagnostics-table.py` 源表改读两表并生成双语；`packages/diagnostics/src/api/diagnostics.pini` 的严重度、类别、标签名改为按语言取词；自举 LSP 诊断语言跟随 `locale`。
 - 门禁收口：接入新校验后的两仓对照读数；按语言固定对照口径。

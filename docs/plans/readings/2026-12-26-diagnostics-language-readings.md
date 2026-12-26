@@ -6,3 +6,4 @@
 - `tools/check-doc-links.sh`：94 个引用通过。
 - `tools/host-profile-check.py`：通过。
 - `tools/fmt-gate.py`：102 个 `.pini` 已是规范形，豁免 1。
+- 载荷键化首批（提交 `9e4e7a0e`）：`swift build -c release` 通过；`swift test -c release -q` 301 条通过；`diagnostics-parity-check.py` 226 节差异 0；已键化解析器 65 条、语义 / 展开 / 清单 / 接口漂移 15 条。
