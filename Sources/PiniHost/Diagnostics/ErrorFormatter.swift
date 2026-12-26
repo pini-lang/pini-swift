@@ -158,15 +158,20 @@ public enum ErrorFormatter {
             return message(of: first, language: language)
         }
         if let d = error as? any DiagnosticProviding {
-            let args = diagnosticArgs(of: error)
+            let args = diagnosticArgs(of: error, language: language)
             return DiagnosticResources.shared.message(
                 code: d.diagnosticCode, args: args, language: language, fallback: d.diagnosticCode)
         }
         return error.localizedDescription
     }
 
+    /// 把内嵌句按键取词并填参；嵌套内嵌句先按同一语言解析，再进外层模板。
+    private static func resolveText(_ text: DiagnosticText, language: DiagnosticLanguage?) -> String {
+        DiagnosticResources.shared.render(text, language: language)
+    }
+
     /// 从错误 case 关联值提取模板参数（label → String）。位置参数不入参。
-    static func diagnosticArgs(of error: Error) -> [String: String] {
+    static func diagnosticArgs(of error: Error, language: DiagnosticLanguage? = nil) -> [String: String] {
         // 词法错误均为无标签关联值，Mirror 取不到名字，逐 case 显式映射到模板槽。
         if let e = error as? LexerError {
             switch e {
@@ -178,9 +183,28 @@ public enum ErrorFormatter {
             case .mixedScriptIdentifier(let name, _): return ["name": name]
             }
         }
+        // 运行时列表字段按展示形拼串：Mirror 会把数组印成括号字面量。
+        if let e = error as? RuntimeError {
+            let none = DiagnosticResources.shared.message(
+                code: "E5-016_t01", args: [:], language: language, fallback: "none")
+            switch e {
+            case .libraryNotFound(let library, let searched, _):
+                return ["library": library,
+                        "searched": searched.isEmpty ? none : searched.map { resolveText($0, language: language) }.joined(separator: ", ")]
+            case .symbolNotFound(let symbol, let searched, _):
+                return ["symbol": symbol,
+                        "searched": searched.isEmpty ? none : searched.map { resolveText($0, language: language) }.joined(separator: ", ")]
+            case .undefinedNativeFunction(let name, let available, _):
+                return ["name": name, "available": available.isEmpty ? none : available.joined(separator: ", ")]
+            case .entryMainMismatch(let entries, let declaredIn, _):
+                return ["entries": entries.joined(separator: " / "), "declaredIn": declaredIn]
+            default:
+                break
+            }
+        }
         // 接口漂移是包级诊断：模板槽是 {name} 与 {detail}，与字段名不同，故显式取槽。
         if let e = error as? WorkspaceInterfaceDriftError {
-            return ["name": e.packageName, "detail": e.detailText]
+            return ["name": e.packageName, "detail": resolveText(e.detailText, language: language)]
         }
         // IR 门控错误按字段显式取槽 —— 模板槽名与字段名不同（{feature} ← message），反射猜不出来。
         if let e = error as? IRLowerer.IRLoweringError {
@@ -189,16 +213,29 @@ public enum ErrorFormatter {
             if let expected = e.expected, let got = e.got {
                 return ["expected": expected, "got": got]
             }
-            return ["feature": e.message]
+            return ["feature": resolveText(e.message, language: language)]
         }
-        // 验证器的违约同理：整份报告进 {feature}，一处不落地带在消息里。
-        if let e = error as? IRValidator.Failure { return ["feature": e.report] }
+        // 验证器的违约逐条按键取词后拼成整份报告，进 {feature}。
+        if let e = error as? IRValidator.Failure {
+            let sep = DiagnosticResources.shared.message(code: "E6-011_t08", args: [:], language: language, fallback: "; ")
+            let lines = e.issues.map { issue -> String in
+                let detail = resolveText(issue.detail, language: language)
+                return DiagnosticResources.shared.message(
+                    code: "E6-011_t07", args: ["a0": issue.rule.rawValue, "a1": issue.function, "a2": detail],
+                    language: language, fallback: detail)
+            }
+            return ["feature": lines.joined(separator: sep)]
+        }
         // 环路径是名字列表，Mirror 会印成 `["甲块", "乙块"]` ⇒ 按展示形填 {path}。
         if let w = error as? SemanticWarning, let path = w.cyclePathText { return ["path": path] }
         guard let child = Mirror(reflecting: error).children.first else { return [:] }
         var args: [String: String] = [:]
         for case let (label?, value) in Mirror(reflecting: child.value).children where label != "location" {
-            args[label] = String(describing: value)
+            if let text = value as? DiagnosticText {
+                args[label] = resolveText(text, language: language)
+            } else {
+                args[label] = String(describing: value)
+            }
         }
         return args
     }

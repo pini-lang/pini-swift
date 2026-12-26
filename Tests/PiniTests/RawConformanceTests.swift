@@ -74,8 +74,9 @@ struct RawConformanceTests: Sendable {
             return
         }
         #expect(typeName == "文")
-        #expect(detail.contains("s"))
-        #expect(detail.contains("String"))
+        #expect(detail.key == "E4-055_d02")
+        #expect(detail.nested["a0"]?.literal == "s")
+        #expect(detail.nested["a1"]?.literal == "String")
     }
 
     @Test("嵌套 Non-Raw：Optional<String> 字段按成员路径报错")
@@ -95,8 +96,10 @@ struct RawConformanceTests: Sendable {
             Issue.record("期望 rawConformanceViolation")
             return
         }
-        #expect(detail.contains("o"))
-        #expect(detail.contains("Optional"))
+        #expect(detail.key == "E4-055_d02")
+        #expect(detail.nested["a0"]?.nested["a0"]?.literal == "o")
+        #expect(detail.nested["a0"]?.nested["a1"]?.args["a0"] == "Optional")
+        #expect(detail.nested["a1"]?.literal == "String")
     }
 
     @Test("指针 / 元组 / Optional / Result 字段全 Raw 时 struct 通过")

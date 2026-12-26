@@ -37,28 +37,28 @@ public enum IRValidator {
         case suspendSite = "suspend-site"
 
         /// 这条规则守的是什么，一句话。
-        public var summary: String {
+        public var summary: DiagnosticText {
             switch self {
-            case .blockPositions: return "语句位置表与语句表等长（否则诊断拿不到行号）"
-            case .undeclaredVariable: return "读、写、取址的名字都在词法作用域内声明过"
-            case .undeclaredTarget: return "try 的 ok 目标已分配"
-            case .nodeShape: return "节点自称的类型与它的节点种类相符"
-            case .unknownNominal: return "引用的具名类型与枚举已在模块里登记"
-            case .unknownField: return "字段名在该类型的声明里"
-            case .unknownEnumCase: return "用例名与标签对得上枚举声明"
-            case .enumPayloadArity: return "载荷槽数、绑定数与用例元数相容"
-            case .matchCase: return "match 的分支名与判别式种类相符"
-            case .controlFlowDepth: return "break / continue 的深度不越过外围帧"
-            case .captureVisibility: return "闭包捕获的名字在创建点可见"
-            case .closureShape: return "闭包的形参名与形参类型等长"
-            case .joinShape: return "等待与剪枝的操作数是任务句柄，站点类型是 Result"
-            case .typeMismatch: return "值位的类型与接收位的类型可赋值"
-            case .asyncBody: return "异步函数的返回类型是 Result"
-            case .frameSlotTable: return "帧槽号唯一连续、覆盖全部局部与形参且类型与读写一致"
-            case .resumeEntry: return "续跑表与挂起点一一对应且续跑块首条为匹配的 resumeBind"
-            case .blockShape: return "块号唯一、跳转目标存在、块有终结语句且终结后无同块语句"
-            case .asyncForm: return "成形后的可恢复体只含块节点与简单语句，同步体不含可恢复节点"
-            case .suspendSite: return "挂起点的 future、句柄槽与结果槽类型相容且都在帧槽表内"
+            case .blockPositions: return DiagnosticText.key("E6-011_s01")
+            case .undeclaredVariable: return DiagnosticText.key("E6-011_s02")
+            case .undeclaredTarget: return DiagnosticText.key("E6-011_s03")
+            case .nodeShape: return DiagnosticText.key("E6-011_s04")
+            case .unknownNominal: return DiagnosticText.key("E6-011_s05")
+            case .unknownField: return DiagnosticText.key("E6-011_s06")
+            case .unknownEnumCase: return DiagnosticText.key("E6-011_s07")
+            case .enumPayloadArity: return DiagnosticText.key("E6-011_s08")
+            case .matchCase: return DiagnosticText.key("E6-011_s09")
+            case .controlFlowDepth: return DiagnosticText.key("E6-011_s10")
+            case .captureVisibility: return DiagnosticText.key("E6-011_s11")
+            case .closureShape: return DiagnosticText.key("E6-011_s12")
+            case .joinShape: return DiagnosticText.key("E6-011_s13")
+            case .typeMismatch: return DiagnosticText.key("E6-011_s14")
+            case .asyncBody: return DiagnosticText.key("E6-011_s15")
+            case .frameSlotTable: return DiagnosticText.key("E6-011_s16")
+            case .resumeEntry: return DiagnosticText.key("E6-011_s17")
+            case .blockShape: return DiagnosticText.key("E6-011_s18")
+            case .asyncForm: return DiagnosticText.key("E6-011_s19")
+            case .suspendSite: return DiagnosticText.key("E6-011_s20")
             }
         }
     }
@@ -70,16 +70,16 @@ public enum IRValidator {
         public let function: String
         public let location: SourceLocation
         /// 具体到哪个名字、哪个类型、哪一层深度。
-        public let detail: String
+        public let detail: DiagnosticText
 
-        public init(rule: Rule, function: String, location: SourceLocation, detail: String) {
+        public init(rule: Rule, function: String, location: SourceLocation, detail: DiagnosticText) {
             self.rule = rule
             self.function = function
             self.location = location
             self.detail = detail
         }
 
-        public var description: String { "[\(rule.rawValue)] \(function): \(detail)" }
+        public var description: String { "[\(rule.rawValue)] \(function): \(detail.key)" }
 
         public var diagnosticCode: String { IRValidator.code }
         public var diagnosticSeverity: DiagnosticSeverity { .error }
@@ -98,7 +98,7 @@ public enum IRValidator {
         /// 一行一条，供不套诊断模板的调用方直出。
         public var report: String { issues.map(\.description).joined(separator: "；") }
 
-        public var description: String { "IR 验证失败（\(issues.count) 处）：\(report)" }
+        public var description: String { "IR validation failed (\(issues.count)): \(report)" }
         public var errorDescription: String? { description }
 
         public var diagnosticCode: String { IRValidator.code }
@@ -222,7 +222,7 @@ private struct Walker {
         }
     }
 
-    mutating func report(_ rule: Rule, _ detail: String, at location: SourceLocation?) {
+    mutating func report(_ rule: Rule, _ detail: DiagnosticText, at location: SourceLocation?) {
         issues.append(
             Issue(rule: rule, function: functionName, location: location ?? fallbackLocation, detail: detail))
     }
@@ -240,7 +240,7 @@ private struct Walker {
         if function.isAsync, function.returnType?.resultOkType == nil {
             report(
                 .asyncBody,
-                "异步函数的返回类型是 \(function.returnType.map(\.display) ?? "空")，不是 Result",
+                DiagnosticText("E6-011_d01", nested: ["a0": function.returnType.map { .raw($0.display) } ?? DiagnosticText.key("E6-011_t01")]),
                 at: nil)
         }
         let recoverable =
@@ -253,32 +253,32 @@ private struct Walker {
                 if slot.slot != index + 1 {
                     report(
                         .frameSlotTable,
-                        "帧槽号应从 1 起连续，第 \(index + 1) 条是 '\(slot.name)' 的槽 \(slot.slot)",
+                        DiagnosticText("E6-011_d02", ["a0": String(describing: index + 1), "a1": String(describing: slot.name), "a2": String(describing: slot.slot)]),
                         at: nil)
                 }
                 if frameSlotTypes[slot.name] != nil {
-                    report(.frameSlotTable, "帧槽表重复登记了变量 '\(slot.name)'", at: nil)
+                    report(.frameSlotTable, DiagnosticText("E6-011_d03", ["a0": String(describing: slot.name)]), at: nil)
                 }
                 frameSlotTypes[slot.name] = slot.type
             }
             for parameter in function.params {
                 guard let slotType = frameSlotTypes[parameter.name] else {
-                    report(.frameSlotTable, "帧槽表缺形参 '\(parameter.name)'", at: nil)
+                    report(.frameSlotTable, DiagnosticText("E6-011_d04", ["a0": String(describing: parameter.name)]), at: nil)
                     continue
                 }
                 if !slotType.isAssignable(to: parameter.type), !parameter.type.isAssignable(to: slotType) {
                     report(
                         .frameSlotTable,
-                        "形参 '\(parameter.name)' 的类型是 \(parameter.type.display)，帧槽是 \(slotType.display)",
+                        DiagnosticText("E6-011_d05", ["a0": String(describing: parameter.name), "a1": String(describing: parameter.type.display), "a2": String(describing: slotType.display)]),
                         at: nil)
                 }
             }
             for (index, entry) in function.resumeEntries.enumerated() {
                 if entry.site < 1 || resumeBlocks[entry.site] != nil {
-                    report(.resumeEntry, "续跑表的站点 \(entry.site) 不是唯一正整数", at: nil)
+                    report(.resumeEntry, DiagnosticText("E6-011_d06", ["a0": String(describing: entry.site)]), at: nil)
                 }
                 if index > 0, entry.site <= function.resumeEntries[index - 1].site {
-                    report(.resumeEntry, "续跑表的站点未按升序排列：\(entry.site)", at: nil)
+                    report(.resumeEntry, DiagnosticText("E6-011_d07", ["a0": String(describing: entry.site)]), at: nil)
                 }
                 resumeBlocks[entry.site] = entry.block
             }
@@ -326,7 +326,7 @@ private struct Walker {
     mutating func validateFormedBody(_ function: IRFunction) {
         let statements = function.body.statements
         guard case .markBlock(let head)? = statements.first, head == 0 else {
-            report(.blockShape, "成形后的体须以 markBlock(0) 开头", at: nil)
+            report(.blockShape, DiagnosticText.key("E6-011_d08"), at: nil)
             return
         }
         var blockRanges: [Int: Range<Int>] = [:]
@@ -337,13 +337,13 @@ private struct Walker {
             if let previous = currentBlock {
                 blockRanges[previous] = (currentStart + 1)..<index
             } else if id != 0 || index != 0 {
-                report(.blockShape, "入口块必须是首条 markBlock(0)", at: nil)
+                report(.blockShape, DiagnosticText.key("E6-011_d09"), at: nil)
             }
             if blockRanges[id] != nil || currentBlock == id {
-                report(.blockShape, "块号 \(id) 重复出现", at: nil)
+                report(.blockShape, DiagnosticText("E6-011_d10", ["a0": String(describing: id)]), at: nil)
             }
             if index != 0, id == 0 {
-                report(.blockShape, "块号 0 重复出现", at: nil)
+                report(.blockShape, DiagnosticText.key("E6-011_d11"), at: nil)
             }
             currentBlock = id
             currentStart = index
@@ -362,66 +362,66 @@ private struct Walker {
                 switch statement {
                 case .jumpBlock(let target):
                     if !blockIds.contains(target) {
-                        report(.blockShape, "块 \(blockId) 的 jumpBlock 目标 \(target) 不存在", at: nil)
+                        report(.blockShape, DiagnosticText("E6-011_d12", ["a0": String(describing: blockId), "a1": String(describing: target)]), at: nil)
                     }
                     terminated = true
                 case .branchBlock(_, let thenBlock, let elseBlock):
                     if !blockIds.contains(thenBlock) {
-                        report(.blockShape, "块 \(blockId) 的 branchBlock 真支目标 \(thenBlock) 不存在", at: nil)
+                        report(.blockShape, DiagnosticText("E6-011_d13", ["a0": String(describing: blockId), "a1": String(describing: thenBlock)]), at: nil)
                     }
                     if !blockIds.contains(elseBlock) {
-                        report(.blockShape, "块 \(blockId) 的 branchBlock 假支目标 \(elseBlock) 不存在", at: nil)
+                        report(.blockShape, DiagnosticText("E6-011_d14", ["a0": String(describing: blockId), "a1": String(describing: elseBlock)]), at: nil)
                     }
                     terminated = true
                 case .returnStmt, .panicStmt:
                     terminated = true
                 case .suspend(let site, _, _, _, _):
                     if site < 1 || !suspendSites.insert(site).inserted {
-                        report(.resumeEntry, "挂起站点 \(site) 不是唯一正整数", at: nil)
+                        report(.resumeEntry, DiagnosticText("E6-011_d15", ["a0": String(describing: site)]), at: nil)
                     }
                 case .resumeBind(let site, _, _, _):
                     if resumeBindBlocks[site] != nil {
-                        report(.resumeEntry, "续跑取回站点 \(site) 重复出现", at: nil)
+                        report(.resumeEntry, DiagnosticText("E6-011_d16", ["a0": String(describing: site)]), at: nil)
                     }
                     resumeBindBlocks[site] = blockId
                     if index != range.lowerBound {
-                        report(.resumeEntry, "resumeBind #\(site) 不是所在块 \(blockId) 的首条语句", at: nil)
+                        report(.resumeEntry, DiagnosticText("E6-011_d17", ["a0": String(describing: site), "a1": String(describing: blockId)]), at: nil)
                     }
                 default:
                     break
                 }
                 if terminated {
                     if index + 1 < range.upperBound {
-                        report(.blockShape, "块 \(blockId) 的终结语句之后仍有同块语句", at: nil)
+                        report(.blockShape, DiagnosticText("E6-011_d18", ["a0": String(describing: blockId)]), at: nil)
                     }
                     break
                 }
             }
             if !terminated {
-                report(.blockShape, "块 \(blockId) 没有终结语句", at: nil)
+                report(.blockShape, DiagnosticText("E6-011_d19", ["a0": String(describing: blockId)]), at: nil)
             }
         }
         for entry in function.resumeEntries {
             guard blockIds.contains(entry.block) else {
-                report(.resumeEntry, "续跑表站点 #\(entry.site) 指向不存在的块 \(entry.block)", at: nil)
+                report(.resumeEntry, DiagnosticText("E6-011_d20", ["a0": String(describing: entry.site), "a1": String(describing: entry.block)]), at: nil)
                 continue
             }
             if !suspendSites.contains(entry.site) {
-                report(.resumeEntry, "续跑表站点 #\(entry.site) 没有对应的 suspend", at: nil)
+                report(.resumeEntry, DiagnosticText("E6-011_d21", ["a0": String(describing: entry.site)]), at: nil)
             }
             if resumeBindBlocks[entry.site] != entry.block {
-                let actual = resumeBindBlocks[entry.site].map(String.init) ?? "无"
+                let actual: DiagnosticText = resumeBindBlocks[entry.site].map { .raw(String($0)) } ?? DiagnosticText.key("E6-011_t02")
                 report(
                     .resumeEntry,
-                    "续跑表站点 #\(entry.site) 的续跑块是 \(entry.block)，实际 resumeBind 在 \(actual)",
+                    DiagnosticText("E6-011_d22", ["a0": String(describing: entry.site), "a1": String(describing: entry.block)], nested: ["a2": actual]),
                     at: nil)
             }
         }
         for site in suspendSites.sorted() where resumeBlocks[site] == nil {
-            report(.resumeEntry, "挂起点 #\(site) 不在续跑表里", at: nil)
+            report(.resumeEntry, DiagnosticText("E6-011_d23", ["a0": String(describing: site)]), at: nil)
         }
         for site in resumeBindBlocks.keys.sorted() where resumeBlocks[site] == nil {
-            report(.resumeEntry, "resumeBind #\(site) 不在续跑表里", at: nil)
+            report(.resumeEntry, DiagnosticText("E6-011_d24", ["a0": String(describing: site)]), at: nil)
         }
     }
 
@@ -458,7 +458,7 @@ private struct Walker {
             if !element.isAssignable(to: elementType), !elementType.isAssignable(to: element) {
                 report(
                     .typeMismatch,
-                    "下标位的元素类型是 \(elementType.display)，容器元素类型是 \(element.display)",
+                    DiagnosticText("E6-011_d25", ["a0": String(describing: elementType.display), "a1": String(describing: element.display)]),
                     at: location)
             }
         case .dict:
@@ -466,7 +466,7 @@ private struct Walker {
         default:
             report(
                 .nodeShape,
-                "下标位的容器是 \(containerType.display)，既不是 Array、Slice 也不是 Dict",
+                DiagnosticText("E6-011_d26", ["a0": String(describing: containerType.display)]),
                 at: location)
         }
     }
@@ -479,7 +479,7 @@ private struct Walker {
         if !block.positions.isEmpty, block.positions.count != block.statements.count {
             report(
                 .blockPositions,
-                "块有 \(block.statements.count) 条语句、\(block.positions.count) 个位置",
+                DiagnosticText("E6-011_d27", ["a0": String(describing: block.statements.count), "a1": String(describing: block.positions.count)]),
                 at: inherited)
         }
         for (index, statement) in block.statements.enumerated() {
@@ -506,7 +506,7 @@ private struct Walker {
                 if let valueType = effectiveType(of: initializer), !valueType.isAssignable(to: type) {
                     report(
                         .typeMismatch,
-                        "变量 '\(name)' 的初值是 \(valueType.display)，槽类型是 \(type.display)",
+                        DiagnosticText("E6-011_d28", ["a0": String(describing: name), "a1": String(describing: valueType.display), "a2": String(describing: type.display)]),
                         at: location)
                 }
                 walk(initializer, at: location)
@@ -518,16 +518,16 @@ private struct Walker {
                 if !declared.isAssignable(to: type), !type.isAssignable(to: declared) {
                     report(
                         .typeMismatch,
-                        "赋值给 '\(name)' 的槽类型是 \(type.display)，声明是 \(declared.display)",
+                        DiagnosticText("E6-011_d29", ["a0": String(describing: name), "a1": String(describing: type.display), "a2": String(describing: declared.display)]),
                         at: location)
                 }
             } else {
-                report(.undeclaredVariable, "赋值的目标 '\(name)' 不可见", at: location)
+                report(.undeclaredVariable, DiagnosticText("E6-011_d30", ["a0": String(describing: name)]), at: location)
             }
             if let valueType = effectiveType(of: value), !valueType.isAssignable(to: type) {
                 report(
                     .typeMismatch,
-                    "赋给 '\(name)' 的值是 \(valueType.display)，槽类型是 \(type.display)",
+                    DiagnosticText("E6-011_d31", ["a0": String(describing: name), "a1": String(describing: valueType.display), "a2": String(describing: type.display)]),
                     at: location)
             }
             walk(value, at: location)
@@ -538,16 +538,16 @@ private struct Walker {
                 if !declared.isAssignable(to: type), !type.isAssignable(to: declared) {
                     report(
                         .typeMismatch,
-                        "释放 '\(name)' 的槽类型是 \(type.display)，声明是 \(declared.display)",
+                        DiagnosticText("E6-011_d32", ["a0": String(describing: name), "a1": String(describing: type.display), "a2": String(describing: declared.display)]),
                         at: location)
                 }
             } else {
-                report(.undeclaredVariable, "释放的目标 '\(name)' 不可见", at: location)
+                report(.undeclaredVariable, DiagnosticText("E6-011_d33", ["a0": String(describing: name)]), at: location)
             }
 
         case .ifStmt(let label, let condition, let thenBody, let elseBody):
             if let conditionType = effectiveType(of: condition), conditionType != .boolean {
-                report(.typeMismatch, "if 的条件是 \(conditionType.display)，不是 Boolean", at: location)
+                report(.typeMismatch, DiagnosticText("E6-011_d34", ["a0": String(describing: conditionType.display)]), at: location)
             }
             walk(condition, at: location)
             if label != nil { breakableFrames += 1 }
@@ -557,7 +557,7 @@ private struct Walker {
 
         case .whileStmt(let condition, let body, let step):
             if let conditionType = effectiveType(of: condition), conditionType != .boolean {
-                report(.typeMismatch, "while 的条件是 \(conditionType.display)，不是 Boolean", at: location)
+                report(.typeMismatch, DiagnosticText("E6-011_d35", ["a0": String(describing: conditionType.display)]), at: location)
             }
             walk(condition, at: location)
             breakableFrames += 1
@@ -571,7 +571,7 @@ private struct Walker {
             if pattern.count != elementTypes.count {
                 report(
                     .typeMismatch,
-                    "for 模式有 \(pattern.count) 个名字、\(elementTypes.count) 个元素类型",
+                    DiagnosticText("E6-011_d36", ["a0": String(describing: pattern.count), "a1": String(describing: elementTypes.count)]),
                     at: location)
             }
             checkIterable(kind: kind, iterable, at: location)
@@ -591,17 +591,17 @@ private struct Walker {
                     if let valueType = effectiveType(of: value), !valueType.isAssignable(to: declared) {
                         report(
                             .typeMismatch,
-                            "返回值的类型是 \(valueType.display)，函数声明的返回类型是 \(declared.display)",
+                            DiagnosticText("E6-011_d37", ["a0": String(describing: valueType.display), "a1": String(describing: declared.display)]),
                             at: location)
                     }
                 } else {
-                    report(.typeMismatch, "无返回值的函数里出现了带值的 return", at: location)
+                    report(.typeMismatch, DiagnosticText.key("E6-011_d38"), at: location)
                 }
                 walk(value, at: location)
             } else if let declared = returnType {
                 report(
                     .typeMismatch,
-                    "返回类型是 \(declared.display)，这条 return 却没带值",
+                    DiagnosticText("E6-011_d39", ["a0": String(describing: declared.display)]),
                     at: location)
             }
 
@@ -615,18 +615,18 @@ private struct Walker {
             if let operandType = effectiveType(of: operand), operandType.resultOkType == nil {
                 report(
                     .nodeShape,
-                    "try 的操作数是 \(operandType.display)，不是 Result",
+                    DiagnosticText("E6-011_d40", ["a0": String(describing: operandType.display)]),
                     at: location)
             }
             if type.resultOkType == nil {
-                report(.nodeShape, "tryStmt 的 type 是 \(type.display)，不是 Result", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d41", ["a0": String(describing: type.display)]), at: location)
             }
             walk(operand, at: location)
             // 错误变量登记在当前帧：发射层在分派前就把它写进作用域，handler 与后续语句都看得见。
             declare(errorVar, type.resultErrorType ?? .i64)
             walk(handler, at: location)
             if let okTarget, lookup(okTarget) == nil {
-                report(.undeclaredTarget, "try 的 ok 目标 '\(okTarget)' 不可见", at: location)
+                report(.undeclaredTarget, DiagnosticText("E6-011_d42", ["a0": String(describing: okTarget)]), at: location)
             }
 
         case .subscriptStore(let container, let index, let value, let elementType, _):
@@ -639,7 +639,7 @@ private struct Walker {
             if depth < 1 || depth > breakableFrames {
                 report(
                     .controlFlowDepth,
-                    "break 的深度是 \(depth)，外围只有 \(breakableFrames) 层可中断帧",
+                    DiagnosticText("E6-011_d43", ["a0": String(describing: depth), "a1": String(describing: breakableFrames)]),
                     at: location)
             }
 
@@ -647,7 +647,7 @@ private struct Walker {
             if depth < 1 || depth > loopFrames {
                 report(
                     .controlFlowDepth,
-                    "continue 的深度是 \(depth)，外围只有 \(loopFrames) 层循环",
+                    DiagnosticText("E6-011_d44", ["a0": String(describing: depth), "a1": String(describing: loopFrames)]),
                     at: location)
             }
 
@@ -658,7 +658,7 @@ private struct Walker {
             if let actual = effectiveType(of: scrutinee), !actual.isAssignable(to: scrutineeType) {
                 report(
                     .typeMismatch,
-                    "match 的判别式是 \(actual.display)，节点写的判别类型是 \(scrutineeType.display)",
+                    DiagnosticText("E6-011_d45", ["a0": String(describing: actual.display), "a1": String(describing: scrutineeType.display)]),
                     at: location)
             }
             walk(scrutinee, at: location)
@@ -669,7 +669,7 @@ private struct Walker {
             if let valueType = effectiveType(of: value), !valueType.isAssignable(to: fieldType) {
                 report(
                     .typeMismatch,
-                    "字段第 \(slot) 槽的值是 \(valueType.display)，字段类型是 \(fieldType.display)",
+                    DiagnosticText("E6-011_d46", ["a0": String(describing: slot), "a1": String(describing: valueType.display), "a2": String(describing: fieldType.display)]),
                     at: location)
             }
             walk(base, at: location)
@@ -682,29 +682,29 @@ private struct Walker {
             if let innerType = effectiveType(of: inner), case .future = innerType {} else {
                 report(
                     .joinShape,
-                    "detach 的操作数是 \(effectiveType(of: inner)?.display ?? "空")，不是任务句柄",
+                    DiagnosticText("E6-011_d47", nested: ["a0": effectiveType(of: inner).map { .raw($0.display) } ?? DiagnosticText.key("E6-011_t01")]),
                     at: location)
             }
             walk(inner, at: location)
 
         case .markBlock, .jumpBlock:
             if !formedAsync || structuredNesting > 0 {
-                report(.asyncForm, "块节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
+                report(.asyncForm, DiagnosticText.key("E6-011_d48"), at: location)
             }
 
         case .branchBlock(let condition, _, _):
             if !formedAsync || structuredNesting > 0 {
-                report(.asyncForm, "块节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
+                report(.asyncForm, DiagnosticText.key("E6-011_d48"), at: location)
             }
             if let conditionType = effectiveType(of: condition), conditionType != .boolean {
-                report(.typeMismatch, "branchBlock 的条件是 \(conditionType.display)，不是 Boolean", at: location)
+                report(.typeMismatch, DiagnosticText("E6-011_d49", ["a0": String(describing: conditionType.display)]), at: location)
             }
             walk(condition, at: location)
 
         case .suspend(_, let future, let handleVar, let resultVar, let resultType):
             walk(future, at: location)
             if !formedAsync || structuredNesting > 0 {
-                report(.asyncForm, "挂起节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
+                report(.asyncForm, DiagnosticText.key("E6-011_d50"), at: location)
                 break
             }
             checkSuspendSite(
@@ -713,7 +713,7 @@ private struct Walker {
 
         case .resumeBind(_, let handleVar, let resultVar, let resultType):
             if !formedAsync || structuredNesting > 0 {
-                report(.asyncForm, "续跑取回节点只出现在成形后的可恢复体顶层平铺序列里", at: location)
+                report(.asyncForm, DiagnosticText.key("E6-011_d51"), at: location)
                 break
             }
             checkResumeBind(
@@ -727,34 +727,34 @@ private struct Walker {
         at location: SourceLocation?
     ) {
         if resultType.resultOkType == nil {
-            report(.suspendSite, "suspend 的 resultType 是 \(resultType.display)，不是 Result", at: location)
+            report(.suspendSite, DiagnosticText("E6-011_d52", ["a0": String(describing: resultType.display)]), at: location)
         }
         let handleSlotType = frameSlotTypes[handleVar]
         if handleSlotType == nil {
-            report(.suspendSite, "句柄变量 '\(handleVar)' 不在帧槽表里", at: location)
+            report(.suspendSite, DiagnosticText("E6-011_d53", ["a0": String(describing: handleVar)]), at: location)
         }
         if let resultSlotType = frameSlotTypes[resultVar] {
             if !resultSlotType.isAssignable(to: resultType), !resultType.isAssignable(to: resultSlotType) {
                 report(
                     .suspendSite,
-                    "结果槽 '\(resultVar)' 的类型是 \(resultSlotType.display)，站点类型是 \(resultType.display)",
+                    DiagnosticText("E6-011_d54", ["a0": String(describing: resultVar), "a1": String(describing: resultSlotType.display), "a2": String(describing: resultType.display)]),
                     at: location)
             }
         } else {
-            report(.suspendSite, "结果变量 '\(resultVar)' 不在帧槽表里", at: location)
+            report(.suspendSite, DiagnosticText("E6-011_d55", ["a0": String(describing: resultVar)]), at: location)
         }
         if let handleSlotType {
             if case .future(let ok) = handleSlotType {
                 if let settled = resultType.resultOkType, !ok.isAssignable(to: settled) {
                     report(
                         .suspendSite,
-                        "句柄槽 '\(handleVar)' 的载荷是 \(ok.display)，站点 ok 是 \(settled.display)",
+                        DiagnosticText("E6-011_d56", ["a0": String(describing: handleVar), "a1": String(describing: ok.display), "a2": String(describing: settled.display)]),
                         at: location)
                 }
             } else {
                 report(
                     .suspendSite,
-                    "句柄槽 '\(handleVar)' 的类型是 \(handleSlotType.display)，不是任务句柄",
+                    DiagnosticText("E6-011_d57", ["a0": String(describing: handleVar), "a1": String(describing: handleSlotType.display)]),
                     at: location)
             }
         }
@@ -763,7 +763,7 @@ private struct Walker {
                 if let settled = resultType.resultOkType, !ok.isAssignable(to: settled) {
                     report(
                         .suspendSite,
-                        "future 的载荷是 \(ok.display)，站点 ok 是 \(settled.display)",
+                        DiagnosticText("E6-011_d58", ["a0": String(describing: ok.display), "a1": String(describing: settled.display)]),
                         at: location)
                 }
                 if let handleSlotType, !handleSlotType.isAssignable(to: futureType),
@@ -771,11 +771,11 @@ private struct Walker {
                 {
                     report(
                         .suspendSite,
-                        "句柄槽类型 \(handleSlotType.display) 与 future 的 \(futureType.display) 不一致",
+                        DiagnosticText("E6-011_d59", ["a0": String(describing: handleSlotType.display), "a1": String(describing: futureType.display)]),
                         at: location)
                 }
             } else {
-                report(.suspendSite, "suspend 的 future 是 \(futureType.display)，不是任务句柄", at: location)
+                report(.suspendSite, DiagnosticText("E6-011_d60", ["a0": String(describing: futureType.display)]), at: location)
             }
         }
     }
@@ -785,27 +785,27 @@ private struct Walker {
         handleVar: String, resultVar: String, resultType: IRType, at location: SourceLocation?
     ) {
         if resultType.resultOkType == nil {
-            report(.resumeEntry, "resumeBind 的 resultType 是 \(resultType.display)，不是 Result", at: location)
+            report(.resumeEntry, DiagnosticText("E6-011_d61", ["a0": String(describing: resultType.display)]), at: location)
         }
         if let handleSlotType = frameSlotTypes[handleVar] {
             if case .future = handleSlotType {} else {
                 report(
                     .resumeEntry,
-                    "resumeBind 的句柄槽 '\(handleVar)' 类型是 \(handleSlotType.display)，不是任务句柄",
+                    DiagnosticText("E6-011_d62", ["a0": String(describing: handleVar), "a1": String(describing: handleSlotType.display)]),
                     at: location)
             }
         } else {
-            report(.resumeEntry, "resumeBind 的句柄变量 '\(handleVar)' 不在帧槽表里", at: location)
+            report(.resumeEntry, DiagnosticText("E6-011_d63", ["a0": String(describing: handleVar)]), at: location)
         }
         if let resultSlotType = frameSlotTypes[resultVar] {
             if !resultSlotType.isAssignable(to: resultType), !resultType.isAssignable(to: resultSlotType) {
                 report(
                     .resumeEntry,
-                    "resumeBind 的结果槽 '\(resultVar)' 类型是 \(resultSlotType.display)，站点类型是 \(resultType.display)",
+                    DiagnosticText("E6-011_d64", ["a0": String(describing: resultVar), "a1": String(describing: resultSlotType.display), "a2": String(describing: resultType.display)]),
                     at: location)
             }
         } else {
-            report(.resumeEntry, "resumeBind 的结果变量 '\(resultVar)' 不在帧槽表里", at: location)
+            report(.resumeEntry, DiagnosticText("E6-011_d65", ["a0": String(describing: resultVar)]), at: location)
         }
     }
 
@@ -824,7 +824,7 @@ private struct Walker {
         switch scrutineeType {
         case .enumeration(let name):
             guard let decl = enums[name] else {
-                report(.unknownNominal, "match 的判别类型是未登记的枚举 '\(name)'", at: location)
+                report(.unknownNominal, DiagnosticText("E6-011_d66", ["a0": String(describing: name)]), at: location)
                 for matchCase in cases { walk(matchCase: matchCase, payloadTypes: [], at: location) }
                 return
             }
@@ -834,7 +834,7 @@ private struct Walker {
                     guard let enumCase = decl.cases.first(where: { $0.name == matchCase.caseName }) else {
                         report(
                             .matchCase,
-                            "枚举 '\(name)' 没有用例 '\(matchCase.caseName)'",
+                            DiagnosticText("E6-011_d67", ["a0": String(describing: name), "a1": String(describing: matchCase.caseName)]),
                             at: location)
                         continue
                     }
@@ -843,8 +843,7 @@ private struct Walker {
                 if matchCase.bindings.count > payloadTypes.count {
                     report(
                         .enumPayloadArity,
-                        "分支 '\(matchCase.caseName)' 有 \(matchCase.bindings.count) 个绑定，用例只有 "
-                            + "\(payloadTypes.count) 个载荷槽",
+                        DiagnosticText("E6-011_d68", ["a0": String(describing: matchCase.caseName), "a1": String(describing: matchCase.bindings.count), "a2": String(describing: payloadTypes.count)]),
                         at: location)
                 }
                 walk(matchCase: matchCase, payloadTypes: payloadTypes, at: location)
@@ -855,7 +854,7 @@ private struct Walker {
                 if matchCase.bindings.count > 1 {
                     report(
                         .enumPayloadArity,
-                        "Optional 分支 '\(matchCase.caseName)' 有 \(matchCase.bindings.count) 个绑定，只有一个载荷",
+                        DiagnosticText("E6-011_d69", ["a0": String(describing: matchCase.caseName), "a1": String(describing: matchCase.bindings.count)]),
                         at: location)
                 }
                 walk(matchCase: matchCase, payloadTypes: [wrapped], at: location)
@@ -872,14 +871,14 @@ private struct Walker {
                 default:
                     report(
                         .matchCase,
-                        "Result 的分支名是 '\(matchCase.caseName)'，只认 ok / err / _",
+                        DiagnosticText("E6-011_d70", ["a0": String(describing: matchCase.caseName)]),
                         at: location)
                     bindingType = nil
                 }
                 if matchCase.bindings.count > 1 {
                     report(
                         .enumPayloadArity,
-                        "Result 分支 '\(matchCase.caseName)' 有 \(matchCase.bindings.count) 个绑定，只有一个载荷",
+                        DiagnosticText("E6-011_d71", ["a0": String(describing: matchCase.caseName), "a1": String(describing: matchCase.bindings.count)]),
                         at: location)
                 }
                 walk(
@@ -919,7 +918,7 @@ private struct Walker {
         if !matches {
             report(
                 .nodeShape,
-                "for 的遍历种类与之不符，容器是 \(type.display)",
+                DiagnosticText("E6-011_d72", ["a0": String(describing: type.display)]),
                 at: location)
         }
     }
@@ -927,17 +926,17 @@ private struct Walker {
     mutating func checkField(base: IRExpr, slot: Int, type: IRType, at location: SourceLocation?) {
         guard let baseType = effectiveType(of: base) else { return }
         guard case .nominal(let name, _) = baseType else {
-            report(.nodeShape, "字段位的基类型是 \(baseType.display)，不是名义类型", at: location)
+            report(.nodeShape, DiagnosticText("E6-011_d73", ["a0": String(describing: baseType.display)]), at: location)
             return
         }
         guard let decl = types[name] else {
-            report(.unknownNominal, "字段位的基类型 '\(name)' 未登记", at: location)
+            report(.unknownNominal, DiagnosticText("E6-011_d74", ["a0": String(describing: name)]), at: location)
             return
         }
         guard slot >= 0 && slot < decl.fields.count else {
             report(
                 .unknownField,
-                "具名类型 '\(name)' 只有 \(decl.fields.count) 个字段，节点要读第 \(slot) 个",
+                DiagnosticText("E6-011_d75", ["a0": String(describing: name), "a1": String(describing: decl.fields.count), "a2": String(describing: slot)]),
                 at: location)
             return
         }
@@ -945,7 +944,7 @@ private struct Walker {
         if !declared.type.isAssignable(to: type), !type.isAssignable(to: declared.type) {
             report(
                 .typeMismatch,
-                "字段 '\(name)' 的第 \(slot) 槽声明为 \(declared.type.display)，节点写的是 \(type.display)",
+                DiagnosticText("E6-011_d76", ["a0": String(describing: name), "a1": String(describing: slot), "a2": String(describing: declared.type.display), "a3": String(describing: type.display)]),
                 at: location)
         }
     }
@@ -958,20 +957,20 @@ private struct Walker {
             break
 
         case .load(let name, let type):
-            checkName(name, declaredType: type, node: "读", at: location)
+            checkName(name, declaredType: type, node: DiagnosticText.key("E6-011_t03"), at: location)
 
         case .addressOfVar(let name, let type):
-            checkName(name, declaredType: type, node: "取址", at: location)
+            checkName(name, declaredType: type, node: DiagnosticText.key("E6-011_t04"), at: location)
 
         case .foreignDataAddress(let name, let type):
             guard let declared = foreignData[name] else {
-                report(.undeclaredVariable, "取址引用了未声明的外部符号 '\(name)'", at: location)
+                report(.undeclaredVariable, DiagnosticText("E6-011_d77", ["a0": String(describing: name)]), at: location)
                 break
             }
             if !declared.isAssignable(to: type), !type.isAssignable(to: declared) {
                 report(
                     .typeMismatch,
-                    "外部符号 '\(name)' 的类型是 \(declared.display)，取址写成 \(type.display)",
+                    DiagnosticText("E6-011_d78", ["a0": String(describing: name), "a1": String(describing: declared.display), "a2": String(describing: type.display)]),
                     at: location)
             }
 
@@ -985,11 +984,11 @@ private struct Walker {
             walk(lhs, at: location)
             walk(rhs, at: location)
             if type != .boolean {
-                report(.nodeShape, "短路运算的结果类型写成 \(type.display)，应为 Bool", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d79", ["a0": String(describing: type.display)]), at: location)
             }
-            for (side, operand) in [("左", lhs), ("右", rhs)] {
+            for (side, operand) in [(DiagnosticText.key("E4-001_t38"), lhs), (DiagnosticText.key("E4-001_t39"), rhs)] {
                 guard let operandType = effectiveType(of: operand), operandType != .boolean else { continue }
-                report(.typeMismatch, "短路运算的\(side)操作数类型是 \(operandType.display)，应为 Bool", at: location)
+                report(.typeMismatch, DiagnosticText("E6-011_d80", ["a1": String(describing: operandType.display)], nested: ["a0": side]), at: location)
             }
 
         case .unary(_, let operand, _):
@@ -1004,13 +1003,13 @@ private struct Walker {
         case .constantEnumText(let enumName, let value):
             walk(value, at: location)
             guard let decl = enums[enumName], let underlying = decl.constantUnderlying else {
-                report(.typeMismatch, "常量枚举文本节点引用了非常量枚举 '\(enumName)'", at: location)
+                report(.typeMismatch, DiagnosticText("E6-011_d81", ["a0": String(describing: enumName)]), at: location)
                 break
             }
             if let valueType = effectiveType(of: value), valueType != underlying {
                 report(
                     .typeMismatch,
-                    "常量枚举 '\(enumName)' 的文本输入类型是 \(valueType.display)，应为底层标量 \(underlying.display)",
+                    DiagnosticText("E6-011_d82", ["a0": String(describing: enumName), "a1": String(describing: valueType.display), "a2": String(describing: underlying.display)]),
                     at: location)
             }
 
@@ -1019,19 +1018,19 @@ private struct Walker {
 
         case .resultConstruct(_, let payload, let type):
             if type.resultOkType == nil {
-                report(.nodeShape, "ok/err 构造成员的 type 是 \(type.display)，不是 Result", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d83", ["a0": String(describing: type.display)]), at: location)
             }
             walk(payload, at: location)
 
         case .optionalConstruct(_, let payload, let type):
             if type.optionalWrapped == nil {
-                report(.nodeShape, "Optional 构造成员的 type 是 \(type.display)，不是 Optional", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d84", ["a0": String(describing: type.display)]), at: location)
             }
             if let payload { walk(payload, at: location) }
 
         case .arrayLiteral(let elements, let type):
             if type.arrayElementType == nil {
-                report(.nodeShape, "数组字面量的 type 是 \(type.display)，不是 Array", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d85", ["a0": String(describing: type.display)]), at: location)
             }
             for element in elements { walk(element, at: location) }
 
@@ -1042,14 +1041,14 @@ private struct Walker {
                     if !element.isAssignable(to: type), !type.isAssignable(to: element) {
                         report(
                             .typeMismatch,
-                            "下标读的结果类型是 \(type.display)，容器元素类型是 \(element.display)",
+                            DiagnosticText("E6-011_d86", ["a0": String(describing: type.display), "a1": String(describing: element.display)]),
                             at: location)
                     }
                 case .dict(_, let value):
                     if !value.isAssignable(to: type) {
                         report(
                             .typeMismatch,
-                            "字典下标读的结果类型是 \(type.display)，值类型是 \(value.display)",
+                            DiagnosticText("E6-011_d87", ["a0": String(describing: type.display), "a1": String(describing: value.display)]),
                             at: location)
                     }
                 case .string, .char:
@@ -1057,13 +1056,13 @@ private struct Walker {
                     if type != .char, type != .string {
                         report(
                             .typeMismatch,
-                            "字符串下标读的结果类型是 \(type.display)，元素应是 Char",
+                            DiagnosticText("E6-011_d88", ["a0": String(describing: type.display)]),
                             at: location)
                     }
                 default:
                     report(
                         .nodeShape,
-                        "下标读的容器是 \(containerType.display)，既不是 Array 也不是 Dict",
+                        DiagnosticText("E6-011_d89", ["a0": String(describing: containerType.display)]),
                         at: location)
                 }
             }
@@ -1080,7 +1079,7 @@ private struct Walker {
                     if type.optionalWrapped.map({ !element.isAssignable(to: $0) }) ?? true {
                         report(
                             .nodeShape,
-                            "宽松下标读的 type 是 \(type.display)，元素类型是 \(element.display)",
+                            DiagnosticText("E6-011_d90", ["a0": String(describing: type.display), "a1": String(describing: element.display)]),
                             at: location)
                     }
                 case .string, .char:
@@ -1088,7 +1087,7 @@ private struct Walker {
                     if let wrapped = type.optionalWrapped, wrapped != .char, wrapped != .string {
                         report(
                             .typeMismatch,
-                            "字符串宽松下标读的 type 是 \(type.display)，元素应是 Char",
+                            DiagnosticText("E6-011_d91", ["a0": String(describing: type.display)]),
                             at: location)
                     }
                 case .dict(_, let value):
@@ -1097,13 +1096,13 @@ private struct Walker {
                     if type.optionalWrapped.map({ !value.isAssignable(to: $0) }) ?? true {
                         report(
                             .typeMismatch,
-                            "字典宽松下标读的 type 是 \(type.display)，值类型是 \(value.display)",
+                            DiagnosticText("E6-011_d92", ["a0": String(describing: type.display), "a1": String(describing: value.display)]),
                             at: location)
                     }
                 default:
                     report(
                         .nodeShape,
-                        "宽松下标读的容器是 \(containerType.display)，既不是 Array 也不是 String",
+                        DiagnosticText("E6-011_d93", ["a0": String(describing: containerType.display)]),
                         at: location)
                 }
             }
@@ -1117,13 +1116,13 @@ private struct Walker {
                     if !type.isAssignable(to: .slice(element: element)) {
                         report(
                             .typeMismatch,
-                            "切片的 type 是 \(type.display)，容器的元素类型是 \(element.display)",
+                            DiagnosticText("E6-011_d94", ["a0": String(describing: type.display), "a1": String(describing: element.display)]),
                             at: location)
                     }
                 case .string, .char:
-                    if type != .string { report(.typeMismatch, "字符串切片的 type 是 \(type.display)", at: location) }
+                    if type != .string { report(.typeMismatch, DiagnosticText("E6-011_d95", ["a0": String(describing: type.display)]), at: location) }
                 default:
-                    report(.nodeShape, "切片的对象是 \(containerType.display)，既不是 Array、Slice 也不是 String", at: location)
+                    report(.nodeShape, DiagnosticText("E6-011_d96", ["a0": String(describing: containerType.display)]), at: location)
                 }
             }
             walk(container, at: location)
@@ -1131,39 +1130,38 @@ private struct Walker {
             walk(end, at: location)
 
         case .construct(let type):
-            requireNominal(type, node: "构造", at: location)
+            requireNominal(type, node: DiagnosticText.key("E6-011_t05"), at: location)
 
         case .enumConstruct(let enumName, let caseName, let tag, let payloads, let payloadTypes, let type):
             if case .enumeration(let named) = type {
                 if named != enumName {
                     report(
                         .nodeShape,
-                        "枚举构造的 type 是 \(type.display)，节点写的枚举是 '\(enumName)'",
+                        DiagnosticText("E6-011_d97", ["a0": String(describing: type.display), "a1": String(describing: enumName)]),
                         at: location)
                 }
             } else {
-                report(.nodeShape, "枚举构造的 type 是 \(type.display)，不是枚举", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d98", ["a0": String(describing: type.display)]), at: location)
             }
             if let decl = enums[enumName] {
                 if let enumCase = decl.cases.first(where: { $0.name == caseName }) {
                     if enumCase.tag != tag {
                         report(
                             .unknownEnumCase,
-                            "用例 '\(enumName).\(caseName)' 的标签是 \(enumCase.tag)，节点写 \(tag)",
+                            DiagnosticText("E6-011_d99", ["a0": String(describing: enumName), "a1": String(describing: caseName), "a2": String(describing: enumCase.tag), "a3": String(describing: tag)]),
                             at: location)
                     }
                     if enumCase.payloadTypes.count != payloads.count || payloadTypes.count != payloads.count {
                         report(
                             .enumPayloadArity,
-                            "用例 '\(enumName).\(caseName)' 有 \(enumCase.payloadTypes.count) 个载荷槽，"
-                                + "节点带 \(payloads.count) 个值 / \(payloadTypes.count) 个类型",
+                            DiagnosticText("E6-011_d100", ["a0": String(describing: enumName), "a1": String(describing: caseName), "a2": String(describing: enumCase.payloadTypes.count), "a3": String(describing: payloads.count), "a4": String(describing: payloadTypes.count)]),
                             at: location)
                     }
                 } else {
-                    report(.unknownEnumCase, "枚举 '\(enumName)' 没有用例 '\(caseName)'", at: location)
+                    report(.unknownEnumCase, DiagnosticText("E6-011_d67", ["a0": String(describing: enumName), "a1": String(describing: caseName)]), at: location)
                 }
             } else {
-                report(.unknownNominal, "枚举 '\(enumName)' 未登记", at: location)
+                report(.unknownNominal, DiagnosticText("E6-011_d101", ["a0": String(describing: enumName)]), at: location)
             }
             for payload in payloads { walk(payload, at: location) }
 
@@ -1174,7 +1172,7 @@ private struct Walker {
                 default:
                     report(
                         .nodeShape,
-                        "判别式读的对象是 \(subject.display)，不是枚举 / Optional / Result",
+                        DiagnosticText("E6-011_d102", ["a0": String(describing: subject.display)]),
                         at: location)
                 }
             }
@@ -1189,57 +1187,55 @@ private struct Walker {
                             if index < 0 || index >= enumCase.payloadTypes.count {
                                 report(
                                     .enumPayloadArity,
-                                    "用例 '\(enumName).\(caseName)' 有 \(enumCase.payloadTypes.count) 个载荷槽，"
-                                        + "节点读第 \(index) 个",
+                                    DiagnosticText("E6-011_d103", ["a0": String(describing: enumName), "a1": String(describing: caseName), "a2": String(describing: enumCase.payloadTypes.count), "a3": String(describing: index)]),
                                     at: location)
                             } else if !type.isAssignable(to: enumCase.payloadTypes[index]) {
                                 report(
                                     .typeMismatch,
-                                    "载荷 '\(enumName).\(caseName).\(index)' 是 "
-                                        + "\(enumCase.payloadTypes[index].display)，节点写 \(type.display)",
+                                    DiagnosticText("E6-011_d104", ["a0": String(describing: enumName), "a1": String(describing: caseName), "a2": String(describing: index), "a3": String(describing: enumCase.payloadTypes[index].display), "a4": String(describing: type.display)]),
                                     at: location)
                             }
                         } else {
-                            report(.unknownEnumCase, "枚举 '\(enumName)' 没有用例 '\(caseName)'", at: location)
+                            report(.unknownEnumCase, DiagnosticText("E6-011_d67", ["a0": String(describing: enumName), "a1": String(describing: caseName)]), at: location)
                         }
                     } else {
-                        report(.unknownNominal, "枚举 '\(enumName)' 未登记", at: location)
+                        report(.unknownNominal, DiagnosticText("E6-011_d101", ["a0": String(describing: enumName)]), at: location)
                     }
                 case .optional(let wrapped):
                     if caseName != "some" {
-                        report(.unknownEnumCase, "Optional 的载荷只属于 some，节点写 '\(caseName)'", at: location)
+                        report(.unknownEnumCase, DiagnosticText("E6-011_d105", ["a0": String(describing: caseName)]), at: location)
                     }
                     if index != 0 {
-                        report(.enumPayloadArity, "Optional 只有一个载荷槽，节点读第 \(index) 个", at: location)
+                        report(.enumPayloadArity, DiagnosticText("E6-011_d106", ["a0": String(describing: index)]), at: location)
                     }
                     if !type.isAssignable(to: wrapped) {
                         report(
                             .typeMismatch,
-                            "Optional 的载荷是 \(wrapped.display)，节点写 \(type.display)",
+                            DiagnosticText("E6-011_d107", ["a0": String(describing: wrapped.display), "a1": String(describing: type.display)]),
                             at: location)
                     }
                 case .result(let ok, let error):
                     if caseName == "ok" {
                         if !type.isAssignable(to: ok) {
-                            report(.typeMismatch, "ok 载荷是 \(ok.display)，节点写 \(type.display)", at: location)
+                            report(.typeMismatch, DiagnosticText("E6-011_d108", ["a0": String(describing: ok.display), "a1": String(describing: type.display)]), at: location)
                         }
                     } else if caseName == "err" {
                         if !type.isAssignable(to: error) {
                             report(
                                 .typeMismatch,
-                                "错误载荷是类型擦除后的 i64，节点写 \(type.display)",
+                                DiagnosticText("E6-011_d109", ["a0": String(describing: type.display)]),
                                 at: location)
                         }
                     } else {
-                        report(.unknownEnumCase, "Result 的用例只有 ok / err，节点写 '\(caseName)'", at: location)
+                        report(.unknownEnumCase, DiagnosticText("E6-011_d110", ["a0": String(describing: caseName)]), at: location)
                     }
                     if index != 0 {
-                        report(.enumPayloadArity, "Result 的每个用例只有一个载荷槽，节点读第 \(index) 个", at: location)
+                        report(.enumPayloadArity, DiagnosticText("E6-011_d111", ["a0": String(describing: index)]), at: location)
                     }
                 default:
                     report(
                         .nodeShape,
-                        "载荷读的对象是 \(subject.display)，不是枚举 / Optional / Result",
+                        DiagnosticText("E6-011_d112", ["a0": String(describing: subject.display)]),
                         at: location)
                 }
             }
@@ -1251,7 +1247,7 @@ private struct Walker {
 
         case .dictLiteral(let entries, let type):
             if case .dict = type {} else {
-                report(.nodeShape, "字典字面量的 type 是 \(type.display)，不是 Dict", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d113", ["a0": String(describing: type.display)]), at: location)
             }
             for entry in entries {
                 walk(entry.key, at: location)
@@ -1260,7 +1256,7 @@ private struct Walker {
 
         case .setLiteral(let elements, let type):
             if case .set = type {} else {
-                report(.nodeShape, "集合字面量的 type 是 \(type.display)，不是 Set", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d114", ["a0": String(describing: type.display)]), at: location)
             }
             for element in elements { walk(element, at: location) }
 
@@ -1268,18 +1264,18 @@ private struct Walker {
             if labels.count != elements.count {
                 report(
                     .nodeShape,
-                    "元组有 \(labels.count) 个标签、\(elements.count) 个元素",
+                    DiagnosticText("E6-011_d115", ["a0": String(describing: labels.count), "a1": String(describing: elements.count)]),
                     at: location)
             }
             if case .tuple(_, let fieldTypes) = type {
                 if fieldTypes.count != elements.count {
                     report(
                         .nodeShape,
-                        "元组的 type 有 \(fieldTypes.count) 个字段，节点带 \(elements.count) 个元素",
+                        DiagnosticText("E6-011_d116", ["a0": String(describing: fieldTypes.count), "a1": String(describing: elements.count)]),
                         at: location)
                 }
             } else {
-                report(.nodeShape, "元组构造的 type 是 \(type.display)，不是 Tuple", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d117", ["a0": String(describing: type.display)]), at: location)
             }
             for element in elements { walk(element, at: location) }
 
@@ -1289,16 +1285,16 @@ private struct Walker {
                     if index < 0 || index >= fieldTypes.count {
                         report(
                             .nodeShape,
-                            "元组下标 \(index) 越过了 \(fieldTypes.count) 个字段",
+                            DiagnosticText("E6-011_d118", ["a0": String(describing: index), "a1": String(describing: fieldTypes.count)]),
                             at: location)
                     } else if !fieldTypes[index].isAssignable(to: type), !type.isAssignable(to: fieldTypes[index]) {
                         report(
                             .typeMismatch,
-                            "元组下标的 type 是 \(type.display)，第 \(index) 个字段是 \(fieldTypes[index].display)",
+                            DiagnosticText("E6-011_d119", ["a0": String(describing: type.display), "a1": String(describing: index), "a2": String(describing: fieldTypes[index].display)]),
                             at: location)
                     }
                 } else {
-                    report(.nodeShape, "元组下标的基类型是 \(baseType.display)，不是 Tuple", at: location)
+                    report(.nodeShape, DiagnosticText("E6-011_d120", ["a0": String(describing: baseType.display)]), at: location)
                 }
             }
             walk(base, at: location)
@@ -1310,24 +1306,24 @@ private struct Walker {
 
         case .functionValue(let name, _):
             if !functionNames.contains(name) {
-                report(.closureShape, "函数值引用了未知函数 '\(name)'", at: location)
+                report(.closureShape, DiagnosticText("E6-011_d121", ["a0": String(describing: name)]), at: location)
             }
 
         case .cFunctionAddress(let name, let type):
             // 地址必须是本模块里真的存在的函数：外部声明没有 Pini 函数体，取它的地址应当走
             // 外部数据符号那条路，不该在这里冒充一个回调。
             if !functionNames.contains(name) {
-                report(.closureShape, "C 函数指针引用了未知函数 '\(name)'", at: location)
+                report(.closureShape, DiagnosticText("E6-011_d122", ["a0": String(describing: name)]), at: location)
             }
             if case .cFunction = type {} else {
-                report(.closureShape, "C 函数指针节点的类型是 \(type.describe())", at: location)
+                report(.closureShape, DiagnosticText("E6-011_d123", ["a0": String(describing: type.describe())]), at: location)
             }
 
         case .indirectCall(let callee, let arguments, _):
             if let calleeType = effectiveType(of: callee), case .function = calleeType {} else {
                 report(
                     .closureShape,
-                    "间接调用的被调者是 \(effectiveType(of: callee)?.display ?? "空")，不是函数值",
+                    DiagnosticText("E6-011_d124", nested: ["a0": effectiveType(of: callee).map { .raw($0.display) } ?? DiagnosticText.key("E6-011_t01")]),
                     at: location)
             }
             walk(callee, at: location)
@@ -1339,11 +1335,11 @@ private struct Walker {
                     if element != type {
                         report(
                             .typeMismatch,
-                            "指针读的 type 是 \(type.display)，指针的元素类型是 \(element.display)",
+                            DiagnosticText("E6-011_d125", ["a0": String(describing: type.display), "a1": String(describing: element.display)]),
                             at: location)
                     }
                 } else {
-                    report(.nodeShape, "指针读的对象是 \(pointerType.display)，不是指针", at: location)
+                    report(.nodeShape, DiagnosticText("E6-011_d126", ["a0": String(describing: pointerType.display)]), at: location)
                 }
             }
             walk(pointer, at: location)
@@ -1354,17 +1350,17 @@ private struct Walker {
                     if element != type {
                         report(
                             .typeMismatch,
-                            "指针写的 type 是 \(type.display)，指针的元素类型是 \(element.display)",
+                            DiagnosticText("E6-011_d127", ["a0": String(describing: type.display), "a1": String(describing: element.display)]),
                             at: location)
                     }
                 } else {
-                    report(.nodeShape, "指针写的对象是 \(pointerType.display)，不是指针", at: location)
+                    report(.nodeShape, DiagnosticText("E6-011_d128", ["a0": String(describing: pointerType.display)]), at: location)
                 }
             }
             if let valueType = effectiveType(of: value), !valueType.isAssignable(to: type) {
                 report(
                     .typeMismatch,
-                    "指针写的值是 \(valueType.display)，目标元素类型是 \(type.display)",
+                    DiagnosticText("E6-011_d129", ["a0": String(describing: valueType.display), "a1": String(describing: type.display)]),
                     at: location)
             }
             walk(pointer, at: location)
@@ -1401,7 +1397,7 @@ private struct Walker {
 
         case .stringSplit(let receiver, let delim, let type):
             if type.arrayElementType != .string {
-                report(.nodeShape, "split 的 type 是 \(type.display)，不是 Array<String>", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d130", ["a0": String(describing: type.display)]), at: location)
             }
             walk(receiver, at: location)
             walk(delim, at: location)
@@ -1419,12 +1415,12 @@ private struct Walker {
 
         case .lazyRefConstruct(let closure, let type):
             if case .lazyRef = type {} else {
-                report(.nodeShape, "LazyRef 构造的 type 是 \(type.display)，不是 LazyRef", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d131", ["a0": String(describing: type.display)]), at: location)
             }
             if let closureType = effectiveType(of: closure), case .function = closureType {} else {
                 report(
                     .closureShape,
-                    "LazyRef 的初值是 \(effectiveType(of: closure)?.display ?? "空")，不是闭包",
+                    DiagnosticText("E6-011_d132", nested: ["a0": effectiveType(of: closure).map { .raw($0.display) } ?? DiagnosticText.key("E6-011_t01")]),
                     at: location)
             }
             walk(closure, at: location)
@@ -1435,11 +1431,11 @@ private struct Walker {
                     if !element.isAssignable(to: type) {
                         report(
                             .typeMismatch,
-                            "LazyRef 取值的 type 是 \(type.display)，元素类型是 \(element.display)",
+                            DiagnosticText("E6-011_d133", ["a0": String(describing: type.display), "a1": String(describing: element.display)]),
                             at: location)
                     }
                 } else {
-                    report(.nodeShape, "LazyRef 取值的手柄是 \(handleType.display)，不是 LazyRef", at: location)
+                    report(.nodeShape, DiagnosticText("E6-011_d134", ["a0": String(describing: handleType.display)]), at: location)
                 }
             }
             walk(handle, at: location)
@@ -1450,15 +1446,15 @@ private struct Walker {
                     if !targetType.isAssignable(to: element) {
                         report(
                             .typeMismatch,
-                            "弱引用目标的类型是 \(targetType.display)，元素类型是 \(element.display)",
+                            DiagnosticText("E6-011_d135", ["a0": String(describing: targetType.display), "a1": String(describing: element.display)]),
                             at: location)
                     }
                     if case .nominal(_, let isObject) = targetType, !isObject {
-                        report(.nodeShape, "弱引用目标 \(targetType.display) 不是对象", at: location)
+                        report(.nodeShape, DiagnosticText("E6-011_d136", ["a0": String(describing: targetType.display)]), at: location)
                     }
                 }
             } else {
-                report(.nodeShape, "弱引用构造的 type 是 \(type.display)，不是 WeakRef", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d137", ["a0": String(describing: type.display)]), at: location)
             }
             walk(target, at: location)
 
@@ -1469,14 +1465,14 @@ private struct Walker {
                         if !wrapped.isAssignable(to: element) {
                             report(
                                 .typeMismatch,
-                                "弱引用读的载荷是 \(wrapped.display)，元素类型是 \(element.display)",
+                                DiagnosticText("E6-011_d138", ["a0": String(describing: wrapped.display), "a1": String(describing: element.display)]),
                                 at: location)
                         }
                     } else {
-                        report(.nodeShape, "弱引用读的 type 是 \(type.display)，不是 Optional", at: location)
+                        report(.nodeShape, DiagnosticText("E6-011_d139", ["a0": String(describing: type.display)]), at: location)
                     }
                 } else {
-                    report(.nodeShape, "弱引用读的手柄是 \(handleType.display)，不是 WeakRef", at: location)
+                    report(.nodeShape, DiagnosticText("E6-011_d140", ["a0": String(describing: handleType.display)]), at: location)
                 }
             }
             walk(handle, at: location)
@@ -1487,15 +1483,15 @@ private struct Walker {
                     if !targetType.isAssignable(to: element) {
                         report(
                             .typeMismatch,
-                            "无主引用目标的类型是 \(targetType.display)，元素类型是 \(element.display)",
+                            DiagnosticText("E6-011_d141", ["a0": String(describing: targetType.display), "a1": String(describing: element.display)]),
                             at: location)
                     }
                     if case .nominal(_, let isObject) = targetType, !isObject {
-                        report(.nodeShape, "无主引用目标 \(targetType.display) 不是对象", at: location)
+                        report(.nodeShape, DiagnosticText("E6-011_d142", ["a0": String(describing: targetType.display)]), at: location)
                     }
                 }
             } else {
-                report(.nodeShape, "无主引用构造的 type 是 \(type.display)，不是 UnownedRef", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d143", ["a0": String(describing: type.display)]), at: location)
             }
             walk(target, at: location)
 
@@ -1505,18 +1501,18 @@ private struct Walker {
                     if !element.isAssignable(to: type) {
                         report(
                             .typeMismatch,
-                            "无主引用解出的类型是 \(type.display)，元素类型是 \(element.display)",
+                            DiagnosticText("E6-011_d144", ["a0": String(describing: type.display), "a1": String(describing: element.display)]),
                             at: location)
                     }
                 } else {
-                    report(.nodeShape, "无主引用解引用的手柄是 \(handleType.display)，不是 UnownedRef", at: location)
+                    report(.nodeShape, DiagnosticText("E6-011_d145", ["a0": String(describing: handleType.display)]), at: location)
                 }
             }
             walk(handle, at: location)
 
         case .join(let future, let type, let form):
             if type.resultOkType == nil {
-                report(.nodeShape, "等待站点的 type 是 \(type.display)，不是 Result", at: location)
+                report(.nodeShape, DiagnosticText("E6-011_d146", ["a0": String(describing: type.display)]), at: location)
             }
             if let operandType = effectiveType(of: future) {
                 switch operandType {
@@ -1524,13 +1520,13 @@ private struct Walker {
                     if let settled = type.resultOkType, !ok.isAssignable(to: settled) {
                         report(
                             .joinShape,
-                            "等待站点的 ok 载荷是 \(settled.display)，句柄携带的是 \(ok.display)",
+                            DiagnosticText("E6-011_d147", ["a0": String(describing: settled.display), "a1": String(describing: ok.display)]),
                             at: location)
                     }
                 default:
                     report(
                         .joinShape,
-                        "等待的操作数是 \(operandType.display)，不是任务句柄",
+                        DiagnosticText("E6-011_d148", ["a0": String(describing: operandType.display)]),
                         at: location)
                 }
             }
@@ -1539,41 +1535,41 @@ private struct Walker {
                 report(
                     .asyncForm,
                     form == .awaits
-                        ? "成形后的可恢复体内不得出现 await 形态的 join"
-                        : "异步体内不得出现 wait 形态的 join",
+                        ? DiagnosticText.key("E6-011_d158")
+                        : DiagnosticText.key("E6-011_d159"),
                     at: location)
             }
 
         case .taskCancelled:
             if !formedAsync || structuredNesting > 0 {
-                report(.asyncForm, "taskCancelled 只出现在成形后的可恢复体顶层平铺序列里", at: location)
+                report(.asyncForm, DiagnosticText.key("E6-011_d149"), at: location)
             }
 
         case .givenInstance(let type):
-            requireNominal(type, node: "默认实例取用", at: location)
+            requireNominal(type, node: DiagnosticText.key("E6-011_t06"), at: location)
         }
     }
 
-    mutating func checkName(_ name: String, declaredType: IRType, node: String, at location: SourceLocation?) {
+    mutating func checkName(_ name: String, declaredType: IRType, node: DiagnosticText, at location: SourceLocation?) {
         guard let declared = lookup(name) else {
-            report(.undeclaredVariable, "\(node) 引用了不可见的名字 '\(name)'", at: location)
+            report(.undeclaredVariable, DiagnosticText("E6-011_d150", ["a1": String(describing: name)], nested: ["a0": node]), at: location)
             return
         }
         if !declared.isAssignable(to: declaredType), !declaredType.isAssignable(to: declared) {
             report(
                 .typeMismatch,
-                "\(node) '\(name)' 用的类型是 \(declaredType.display)，声明是 \(declared.display)",
+                DiagnosticText("E6-011_d151", ["a1": String(describing: name), "a2": String(describing: declaredType.display), "a3": String(describing: declared.display)], nested: ["a0": node]),
                 at: location)
         }
     }
 
-    mutating func requireNominal(_ type: IRType, node: String, at location: SourceLocation?) {
+    mutating func requireNominal(_ type: IRType, node: DiagnosticText, at location: SourceLocation?) {
         guard case .nominal(let name, _) = type else {
-            report(.nodeShape, "\(node) 的 type 是 \(type.display)，不是名义类型", at: location)
+            report(.nodeShape, DiagnosticText("E6-011_d152", ["a1": String(describing: type.display)], nested: ["a0": node]), at: location)
             return
         }
         if types[name] == nil {
-            report(.unknownNominal, "\(node) 引用了未登记的具名类型 '\(name)'", at: location)
+            report(.unknownNominal, DiagnosticText("E6-011_d153", ["a1": String(describing: name)], nested: ["a0": node]), at: location)
         }
     }
 
@@ -1585,22 +1581,22 @@ private struct Walker {
         if paramNames.count != paramTypes.count {
             report(
                 .closureShape,
-                "闭包有 \(paramTypes.count) 个形参类型、\(paramNames.count) 个形参名",
+                DiagnosticText("E6-011_d154", ["a0": String(describing: paramTypes.count), "a1": String(describing: paramNames.count)]),
                 at: location)
         }
         if case .function = type {} else {
-            report(.nodeShape, "闭包值的 type 是 \(type.display)，不是函数类型", at: location)
+            report(.nodeShape, DiagnosticText("E6-011_d155", ["a0": String(describing: type.display)]), at: location)
         }
         for capture in captures {
             if let declared = lookup(capture.name) {
                 if !declared.isAssignable(to: capture.type), !capture.type.isAssignable(to: declared) {
                     report(
                         .typeMismatch,
-                        "捕获 '\(capture.name)' 记作 \(capture.type.display)，外层是 \(declared.display)",
+                        DiagnosticText("E6-011_d156", ["a0": String(describing: capture.name), "a1": String(describing: capture.type.display), "a2": String(describing: declared.display)]),
                         at: location)
                 }
             } else {
-                report(.captureVisibility, "捕获 '\(capture.name)' 在闭包创建点不可见", at: location)
+                report(.captureVisibility, DiagnosticText("E6-011_d157", ["a0": String(describing: capture.name)]), at: location)
             }
         }
         let savedScopes = scopes

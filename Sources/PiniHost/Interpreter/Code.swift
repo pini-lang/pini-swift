@@ -193,7 +193,7 @@ enum Instruction {
     /// 当前任务取消位：读当前 Future 的取消标志。
     case taskCancelled(slot: Int)
     /// 未覆盖的节点：翻译期记下，执行到即报缺口，不静默返回空值。
-    case gap(String)
+    case gap(DiagnosticText)
 }
 
 /// 一个函数翻译后的产物：指令序列、源位置与帧大小，首次调用时建、之后只读。
@@ -214,7 +214,7 @@ struct FunctionCode {
     /// 装过盒的形参槽：出口除声明槽外还要归还这几格里的盒。
     var boxedParams: [Int] = []
     /// 翻译期记下的缺口；非空即表示本函数不可执行。
-    var gapMessage: String? = nil
+    var gapMessage: DiagnosticText? = nil
     /// 挂起点编号到续跑入口指令下标（续跑块首条 resumeBind）。
     var resumeTargets: [Int: Int] = [:]
 
@@ -448,7 +448,7 @@ private final class Emitter {
     let module: IRModule
     let indices: [String: Int]
     var code = FunctionCode()
-    var gapMessage: String? = nil
+    var gapMessage: DiagnosticText? = nil
     /// 当前语句的源位置：块级位置随语句带入，语句内所有指令继承它。
     var currentPosition: SourceLocation? = nil
 
@@ -582,7 +582,7 @@ private final class Emitter {
         code.positions.append(currentPosition)
     }
 
-    func markGap(_ message: String) {
+    func markGap(_ message: DiagnosticText) {
         if gapMessage == nil { gapMessage = message }
     }
 
@@ -611,7 +611,7 @@ private final class Emitter {
             if let target = blockLabels[blockId] {
                 patch(index, to: target)
             } else {
-                markGap("块 \(blockId) 没有标号")
+                markGap(DiagnosticText("E5-006_g01", ["a0": String(describing: blockId)]))
             }
         }
         pendingBlockPatches.removeAll()
@@ -713,7 +713,7 @@ private final class Emitter {
                     .cellSet(
                         ordinal: ordinal, value: temp, adopt: adopt, releaseOld: releaseOld))
             case nil:
-                markGap("写变量：未找到 \(name)")
+                markGap(DiagnosticText("E5-006_g02", ["a0": String(describing: name)]))
             }
             releaseTemps(to: temp)
 
@@ -739,7 +739,7 @@ private final class Emitter {
 
         case .suspend(let site, let future, _, let resultVar, _):
             guard case .slot(let resultSlot)? = place(resultVar) else {
-                markGap("挂起：结果变量 \(resultVar) 未找到槽")
+                markGap(DiagnosticText("E5-006_g03", ["a0": String(describing: resultVar)]))
                 return
             }
             let temp = takeTemps(1)
@@ -749,7 +749,7 @@ private final class Emitter {
 
         case .resumeBind(let site, _, let resultVar, _):
             guard case .slot(let resultSlot)? = place(resultVar) else {
-                markGap("续跑取回：结果变量 \(resultVar) 未找到槽")
+                markGap(DiagnosticText("E5-006_g04", ["a0": String(describing: resultVar)]))
                 return
             }
             append(.resumeBind(site: site, slot: resultSlot))
@@ -759,9 +759,9 @@ private final class Emitter {
             case .slot(let slot), .boxed(let slot):
                 append(.releaseSlot(slot: slot))
             case .cell:
-                markGap("提前释放：经捕获盒作废变量归闭包面")
+                markGap(DiagnosticText.key("E5-006_g05"))
             case nil:
-                markGap("提前释放：未找到 \(name)")
+                markGap(DiagnosticText("E5-006_g06", ["a0": String(describing: name)]))
             }
 
         case .exprStmt(let expr):
@@ -777,7 +777,7 @@ private final class Emitter {
             releaseTemps(to: temp)
 
         case .markBlock, .jumpBlock, .branchBlock, .suspend, .resumeBind:
-            markGap("可恢复体节点：挂起与续跑尚未接线")
+            markGap(DiagnosticText.key("E5-006_g07"))
 
         case .ifStmt(_, let condition, let thenBody, let elseBody):
             let slot = takeTemps(1)
@@ -819,7 +819,7 @@ private final class Emitter {
 
         case .breakStmt(let depth):
             guard let index = loops.indices.last.map({ $0 - (depth - 1) }), index >= 0, index < loops.count else {
-                append(.gap("跳出：深度 \(depth) 越界"))
+                append(.gap(DiagnosticText("E5-006_g32", ["a0": String(describing: depth)])))
                 return
             }
             emitDeferred(from: loops[index].deferDepth, exit: true)
@@ -829,7 +829,7 @@ private final class Emitter {
 
         case .continueStmt(let depth):
             guard let index = loops.indices.last.map({ $0 - (depth - 1) }), index >= 0, index < loops.count else {
-                append(.gap("继续：深度 \(depth) 越界"))
+                append(.gap(DiagnosticText("E5-006_g33", ["a0": String(describing: depth)])))
                 return
             }
             emitDeferred(from: loops[index].deferDepth, exit: true)
@@ -858,7 +858,7 @@ private final class Emitter {
             guard let root = storageRoot(of: subject), case .load(let variable, _) = root,
                 let name = fieldName(of: subject, at: slot)
             else {
-                markGap("字段写：仅支持变量容器")
+                markGap(DiagnosticText.key("E5-006_g08"))
                 return
             }
             let destination = place(variable)
@@ -867,10 +867,10 @@ private final class Emitter {
             switch destination {
             case .slot(let slot), .boxed(let slot): address = slot
             case .cell:
-                markGap("字段写：经捕获盒改字段归闭包面")
+                markGap(DiagnosticText.key("E5-006_g09"))
                 return
             case nil:
-                markGap("字段写：未找到 \(variable)")
+                markGap(DiagnosticText("E5-006_g10", ["a0": String(describing: variable)]))
                 return
             }
             if case .boxed = destination { fromCell = true }
@@ -891,10 +891,10 @@ private final class Emitter {
             switch destination {
             case .slot(let slot), .boxed(let slot): address = slot
             case .cell:
-                markGap("嵌套下标写：经捕获盒改元素归闭包面")
+                markGap(DiagnosticText.key("E5-006_g11"))
                 return
             case nil:
-                markGap("嵌套下标写：未找到 \(step.root)")
+                markGap(DiagnosticText("E5-006_g12", ["a0": String(describing: step.root)]))
                 return
             }
             if case .boxed = destination { fromCell = true }
@@ -913,7 +913,7 @@ private final class Emitter {
 
         case .subscriptStore(let container, let index, let value, _, let adopt):
             guard let root = storageRoot(of: container), case .load(let name, _) = root else {
-                markGap("下标写：仅支持变量容器")
+                markGap(DiagnosticText.key("E5-006_g13"))
                 return
             }
             let destination = place(name)
@@ -922,10 +922,10 @@ private final class Emitter {
             switch destination {
             case .slot(let slot), .boxed(let slot): base = slot
             case .cell:
-                markGap("下标写：经捕获盒改元素归闭包面")
+                markGap(DiagnosticText.key("E5-006_g14"))
                 return
             case nil:
-                markGap("下标写：未找到 \(name)")
+                markGap(DiagnosticText("E5-006_g15", ["a0": String(describing: name)]))
                 return
             }
             if case .boxed = destination { fromCell = true }
@@ -939,7 +939,7 @@ private final class Emitter {
 
         case .forInStmt(let pattern, _, let kind, let iterable, let body, let step):
             guard pattern.count == (kind == .dict ? 2 : 1) else {
-                markGap("遍历：模式字段与容器种类不符")
+                markGap(DiagnosticText.key("E5-006_g16"))
                 return
             }
             let iterSlot = takeTemps(1)
@@ -988,7 +988,7 @@ private final class Emitter {
                     append(.jumpIfFalse(slot: condition, target: 0))
                 } else if matchCase.caseName != "_" {
                     guard let wanted = tagNumber(of: matchCase.caseName, in: scrutineeType) else {
-                        markGap("match：用例 \(matchCase.caseName) 不在 \(scrutineeType) 的标签表里")
+                        markGap(DiagnosticText("E5-006_g17", ["a0": String(describing: matchCase.caseName), "a1": String(describing: scrutineeType)]))
                         return
                     }
                     append(.tagOf(slot: tagSlot, source: subject))
@@ -1042,7 +1042,7 @@ private final class Emitter {
                     append(.cellWrite(holder: holder, value: temp, adopt: .take, releaseOld: true))
                     releaseTemps(to: temp)
                 case .cell, nil:
-                    markGap("try：ok 载荷目标 \\(okTarget) 不可写")
+                    markGap(DiagnosticText.key("E5-006_g18"))
                     return
                 }
             }
@@ -1061,7 +1061,7 @@ private final class Emitter {
             append(.panic(message: message))
 
         default:
-            markGap("语句未覆盖：\(statement)")
+            markGap(DiagnosticText("E5-006_g19", ["a0": String(describing: statement)]))
         }
     }
 
@@ -1224,7 +1224,7 @@ private final class Emitter {
             case .cell(let ordinal):
                 append(.cellGet(slot: target, ordinal: ordinal))
             case nil:
-                markGap("读变量：未找到 \(name)")
+                markGap(DiagnosticText("E5-006_g20", ["a0": String(describing: name)]))
             }
 
         case .binary(let op, let lhs, let rhs, _):
@@ -1265,7 +1265,7 @@ private final class Emitter {
             if case .slot(let address)? = place(name) {
                 append(.addressOf(slot: target, address: address))
             } else {
-                markGap("取址：\(name) 不是本帧的直接槽")
+                markGap(DiagnosticText("E5-006_g21", ["a0": String(describing: name)]))
             }
 
         case .pointerLoad(let pointer, let type):
@@ -1331,11 +1331,11 @@ private final class Emitter {
         // 默认实例：取用点只带类型与构造体下标，惰性与恰一次由执行器按名缓存负责。
         case .givenInstance(let type):
             guard case .nominal(let typeName, _) = type else {
-                markGap("默认实例：取用点不是名义类型")
+                markGap(DiagnosticText.key("E5-006_g22"))
                 return
             }
             guard let function = givenInitializer?(typeName) else {
-                markGap("默认实例：\(typeName) 没有字段声明")
+                markGap(DiagnosticText("E5-006_g23", ["a0": String(describing: typeName)]))
                 return
             }
             append(.given(slot: target, function: function, typeName: typeName))
@@ -1459,7 +1459,7 @@ private final class Emitter {
                 return
             }
             guard let index = indices[name] else {
-                markGap("调用：未找到 \(name)")
+                markGap(DiagnosticText("E5-006_g24", ["a0": String(describing: name)]))
                 return
             }
             let base = takeTemps(arguments.count)
@@ -1524,12 +1524,12 @@ private final class Emitter {
                 case .boxed(let holder): sources.append(.holder(holder))
                 case .cell(let ordinal): sources.append(.cell(ordinal))
                 case nil:
-                    markGap("闭包：捕获 \(capture.name) 不在作用域内")
+                    markGap(DiagnosticText("E5-006_g25", ["a0": String(describing: capture.name)]))
                     return
                 }
             }
             guard let translateClosureBody else {
-                markGap("闭包：翻译器未接取号入口")
+                markGap(DiagnosticText.key("E5-006_g26"))
                 return
             }
             let function = translateClosureBody(paramNames, captures, body)
@@ -1538,7 +1538,7 @@ private final class Emitter {
         // 函数值走闭包：`{code, env}` 胖指针，供 Pini 侧间接调用。
         case .functionValue(let name, _):
             guard let index = indices[name] else {
-                markGap("函数值：未找到 \(name)")
+                markGap(DiagnosticText("E5-006_g27", ["a0": String(describing: name)]))
                 return
             }
             append(.makeClosure(slot: target, function: index, captures: []))
@@ -1547,7 +1547,7 @@ private final class Emitter {
         // 与函数值分开：那条路的闭包是 Pini 自己调的，C 不认它的形态。
         case .cFunctionAddress(let name, let type):
             guard let index = indices[name] else {
-                markGap("函数地址：未找到 \(name)")
+                markGap(DiagnosticText("E5-006_g28", ["a0": String(describing: name)]))
                 return
             }
             append(.cFunctionAddress(slot: target, function: index, type: type))
@@ -1695,7 +1695,7 @@ private final class Emitter {
             guard case .nominal(let typeName, let isObject) = type,
                 let decl = module.types.first(where: { $0.name == typeName })
             else {
-                markGap("构造：类型 \(type) 不在降载的类型表里")
+                markGap(DiagnosticText("E5-006_g29", ["a0": String(describing: type)]))
                 return
             }
             let names = decl.fields.map { $0.name }
@@ -1719,7 +1719,7 @@ private final class Emitter {
 
         case .fieldGet(let subject, let slot, _):
             guard let name = fieldName(of: subject, at: slot) else {
-                markGap("字段读：\(subject.staticType) 的第 \(slot) 位没有字段名")
+                markGap(DiagnosticText("E5-006_g30", ["a0": String(describing: subject.staticType), "a1": String(describing: slot)]))
                 return
             }
             let temp = takeTemps(1)
@@ -1827,7 +1827,7 @@ private final class Emitter {
             releaseTemps(to: base)
 
         default:
-            markGap("表达式未覆盖：\(expr)")
+            markGap(DiagnosticText("E5-006_g31", ["a0": String(describing: expr)]))
         }
     }
 

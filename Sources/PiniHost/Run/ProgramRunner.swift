@@ -351,7 +351,8 @@ public enum ProgramRunError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .typeCheck(let messages):
-            return "类型错误:\n" + messages.joined(separator: "\n")
+            let title = DiagnosticResources.shared.label(key: "type", fallback: "Type Error")
+            return title + ":\n" + messages.joined(separator: "\n")
         }
     }
 }

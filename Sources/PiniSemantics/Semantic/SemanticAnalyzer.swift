@@ -81,7 +81,7 @@ public final class SemanticAnalyzer {
 
     /// 生成面跳过名：`pini bind` 看见却没有产出声明的宏名与理由。
     /// 只在名字解析失败时使用，不产生符号、不参与类型，故解析命中时它完全不可见。
-    private var unavailableForeignNames: [String: String] = [:]
+    private var unavailableForeignNames: [String: DiagnosticText] = [:]
 
     /// 本模块的外部符号表：跨文件合并与冲突裁决在注册之前一次做完，注册阶段只认合并后的那一份。
     /// `nil` 表示建表已失败（收集模式），此后外部符号按原样逐个登记，不再判冲突。
@@ -378,7 +378,7 @@ public final class SemanticAnalyzer {
                 if let s = a.symbols.intersection(b.symbols).sorted().first {
                     throw SemanticError.injectedSymbolConflict(
                         symbol: s,
-                        holder: "注入别名 \(a.alias) 与 \(b.alias)（两模块均裸导出）",
+                        holder: DiagnosticText("E3-013_r01", ["a0": String(describing: a.alias), "a1": String(describing: b.alias)]),
                         location: b.location)
                 }
             }
@@ -390,12 +390,12 @@ public final class SemanticAnalyzer {
                 if explicitAliasNames.contains(s) {
                     throw SemanticError.injectedSymbolConflict(
                         symbol: s,
-                        holder: "注入别名 \(inj.alias) 与显式别名 \(s)", location: inj.location)
+                        holder: DiagnosticText("E3-013_r02", ["a0": String(describing: inj.alias), "a1": String(describing: s)]), location: inj.location)
                 }
                 if builtinNames.contains(s) {
                     throw SemanticError.injectedSymbolConflict(
                         symbol: s,
-                        holder: "注入别名 \(inj.alias) 与内建 \(s)", location: inj.location)
+                        holder: DiagnosticText("E3-013_r03", ["a0": String(describing: inj.alias), "a1": String(describing: s)]), location: inj.location)
                 }
             }
         }
@@ -406,7 +406,7 @@ public final class SemanticAnalyzer {
             if let inj = self.currentInjections.first(where: { $0.symbols.contains(name) }) {
                 self.deferredInjectConflict = SemanticError.injectedSymbolConflict(
                     symbol: name,
-                    holder: "注入别名 \(inj.alias) 与本文件声明 \(name)",
+                    holder: DiagnosticText("E3-013_r04", ["a0": String(describing: inj.alias), "a1": String(describing: name)]),
                     location: inj.location)
             }
         }
@@ -913,16 +913,16 @@ public final class SemanticAnalyzer {
             // 解析器已把 capture 限制在匿名函数体缩进体顶层；此处防御非常规构造路径
             guard !captureContexts.isEmpty else {
                 throw SemanticError.invalidCaptureTarget(
-                    name: name, reason: "capture 仅允许出现在匿名函数体顶层语句位", location: location)
+                    name: name, reason: DiagnosticText.key("E3-009_r01"), location: location)
             }
             // ②捕获一致性：目标必须是创建点外层的局部变量
             if name == "self" {
                 throw SemanticError.invalidCaptureTarget(
-                    name: name, reason: "self 由 |self 修饰符表达，不进 capture 列表（A2）", location: location)
+                    name: name, reason: DiagnosticText.key("E3-009_r02"), location: location)
             }
             if symbolTable.isDefinedInCurrentScope(name) {
                 throw SemanticError.invalidCaptureTarget(
-                    name: name, reason: "已是本匿名函数的参数或体内已声明局部", location: location)
+                    name: name, reason: DiagnosticText.key("E3-009_r03"), location: location)
             }
             let boundary = captureContexts[captureContexts.count - 1].boundary
             guard let hit = symbolTable.resolveWithScope(name),
@@ -930,7 +930,7 @@ public final class SemanticAnalyzer {
                 !hit.scope.isWithin(boundary)
             else {
                 throw SemanticError.invalidCaptureTarget(
-                    name: name, reason: "须是创建点外层的局部变量（参数/体内局部/内建函数/类型/不可见名不可捕获）", location: location)
+                    name: name, reason: DiagnosticText.key("E3-009_r04"), location: location)
             }
             captureContexts[captureContexts.count - 1].captured.insert(name)
             usedSymbols.insert(name)  // capture 即引用（B2 未使用判定）
@@ -1046,7 +1046,7 @@ public final class SemanticAnalyzer {
 
         case .deferStatement(let statement, _):
             if let exit = Self.firstExit(in: statement) {
-                throw SemanticError.deferBodyExit(reason: "延迟体不得 \(exit.keyword)", location: exit.location)
+                throw SemanticError.deferBodyExit(reason: DiagnosticText("E2-007_r27", ["a0": String(describing: exit.keyword)]), location: exit.location)
             }
             try checkStatement(statement)
         case .passStatement(_):

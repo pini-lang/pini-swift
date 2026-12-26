@@ -6,12 +6,12 @@ import PiniSyntax
 /// 但每条都要说得出理由，否则「少了一半符号」只能靠人对着头文件数。
 public struct CHeaderSkip: Equatable, Sendable {
     public let name: String
-    public let reason: String
+    public let reason: DiagnosticText
     /// 跳过的是宏：只有这一类会进构建计划的跳过段，供使用点报 E4-046。
     /// 其余跳过项（静态函数、typedef、枚举）没有「已知但未翻译」的语义，混进去会指错方向。
     public let isMacro: Bool
 
-    public init(name: String, reason: String, isMacro: Bool = false) {
+    public init(name: String, reason: DiagnosticText, isMacro: Bool = false) {
         self.name = name
         self.reason = reason
         self.isMacro = isMacro
@@ -127,7 +127,7 @@ public enum CHeaderTranslator {
             // 被包含头文件之间常重复声明同一符号。生成物是给 foreign 块用的，同名只留一处，
             // 否则第二处会把整块判成异型冲突（E3-019）。
             guard seen.insert(name).inserted else {
-                skipped.append(CHeaderSkip(name: name, reason: "同名重复声明，保留第一处"))
+                skipped.append(CHeaderSkip(name: name, reason: DiagnosticText.key("E4-046_r01")))
                 continue
             }
             entries.append(entry)
@@ -255,7 +255,7 @@ struct RawEnumDeclaration {
 /// 枚举翻译结果：成功给生成块与枚举名，失败给跳过项名字与理由。
 enum EnumTranslationResult {
     case translated(name: String, block: String)
-    case skipped(name: String, reason: String)
+    case skipped(name: String, reason: DiagnosticText)
 }
 
 /// 扫描 AST：顶级函数与数据符号全部取出（含被包含头文件的），结构体 / 不可翻枚举 / typedef 记跳过。
@@ -366,8 +366,8 @@ enum ASTScanner {
                             isStatic: node["storageClass"] as? String == "static")))
             case "RecordDecl":
                 guard inHeader, let name = name else { return }
-                let what = node["tagUsed"] as? String == "union" ? "联合" : "结构体"
-                result.skipped.append(CHeaderSkip(name: name, reason: "按值\(what)不生成：Pini 的 ABI 面接不住"))
+                let what: DiagnosticText = node["tagUsed"] as? String == "union" ? DiagnosticText.key("E4-046_r03") : DiagnosticText.key("E4-046_r02")
+                result.skipped.append(CHeaderSkip(name: name, reason: DiagnosticText("E4-046_r04", [:], nested: ["a0": what])))
             case "EnumDecl":
                 guard inHeader else { return }
                 let tag = (name ?? "").isEmpty ? nil : name
@@ -384,7 +384,7 @@ enum ASTScanner {
             case "TypedefDecl":
                 guard inHeader, let name = name else { return }
                 guard !Walker.isEnumTypedef(node) else { return }
-                result.skipped.append(CHeaderSkip(name: name, reason: "typedef 不生成：它是 C 侧的名字，不是符号"))
+                result.skipped.append(CHeaderSkip(name: name, reason: DiagnosticText.key("E4-046_r05")))
             default:
                 return
             }
@@ -486,14 +486,14 @@ struct TypeMapper {
     static func translateEnum(_ raw: RawEnumDeclaration, target: CTarget) -> EnumTranslationResult {
         guard let name = raw.name, !name.isEmpty else {
             let skipName = raw.constants.first?.name ?? "(anonymous enum)"
-            return .skipped(name: skipName, reason: "枚举不生成：匿名且无 typedef 名")
+            return .skipped(name: skipName, reason: DiagnosticText.key("E4-046_r06"))
         }
         guard !raw.constants.isEmpty else {
-            return .skipped(name: name, reason: "枚举不生成：没有常量用例")
+            return .skipped(name: name, reason: DiagnosticText.key("E4-046_r07"))
         }
         let scalarMapper = TypeMapper(target: target, typedefs: [:])
         guard let scalar = scalarMapper.piniValue(raw.underlying), scalar != "F64" else {
-            return .skipped(name: name, reason: "枚举不生成：底层宽度不在 IR（`\(raw.underlying)`）")
+            return .skipped(name: name, reason: DiagnosticText("E4-046_r08", ["a0": String(describing: raw.underlying)]))
         }
         var formatted: [(String, String)] = []
         var previous: Int64?
@@ -503,14 +503,14 @@ struct TypeMapper {
                 guard let parsed = Int64(text) else {
                     return .skipped(
                         name: name,
-                        reason: "枚举不生成：常量 `\(constant.name)` 的值超出 `\(scalar)` 的可表示范围")
+                        reason: DiagnosticText("E4-046_r09", ["a0": String(describing: constant.name), "a1": String(describing: scalar)]))
                 }
                 value = parsed
             } else if let prev = previous {
                 guard prev < Int64.max else {
                     return .skipped(
                         name: name,
-                        reason: "枚举不生成：常量 `\(constant.name)` 的值超出 `\(scalar)` 的可表示范围")
+                        reason: DiagnosticText("E4-046_r09", ["a0": String(describing: constant.name), "a1": String(describing: scalar)]))
                 }
                 value = prev + 1
             } else {
@@ -519,7 +519,7 @@ struct TypeMapper {
             guard enumValueFits(value, scalar: scalar) else {
                 return .skipped(
                     name: name,
-                    reason: "枚举不生成：常量 `\(constant.name)` 的值超出 `\(scalar)` 的可表示范围")
+                    reason: DiagnosticText("E4-046_r09", ["a0": String(describing: constant.name), "a1": String(describing: scalar)]))
             }
             let literal: String
             if scalar == "Bool" {
@@ -562,11 +562,11 @@ struct TypeMapper {
 
     func functionEntry(_ function: ASTScanner.RawFunction, skipped: inout [CHeaderSkip]) -> String? {
         guard !function.isStatic else {
-            skipped.append(CHeaderSkip(name: function.name, reason: "静态函数没有外部符号，链接期找不到它"))
+            skipped.append(CHeaderSkip(name: function.name, reason: DiagnosticText.key("E4-046_r10")))
             return nil
         }
         guard !function.isDeleted else {
-            skipped.append(CHeaderSkip(name: function.name, reason: "声明为 = delete"))
+            skipped.append(CHeaderSkip(name: function.name, reason: DiagnosticText.key("E4-046_r11")))
             return nil
         }
         var params: [String] = []
@@ -575,14 +575,14 @@ struct TypeMapper {
                 skipped.append(
                     CHeaderSkip(
                         name: function.name,
-                        reason: "第 \(index + 1) 个形参 `\(spelling)` 超出 Pini 的 ABI 面"))
+                        reason: DiagnosticText("E4-046_r12", ["a0": String(describing: index + 1), "a1": String(describing: spelling)])))
                 return nil
             }
             params.append(mapped)
         }
         guard let result = piniReturn(function.returnType) else {
             skipped.append(
-                CHeaderSkip(name: function.name, reason: "返回类型 `\(function.returnType)` 超出 Pini 的 ABI 面"))
+                CHeaderSkip(name: function.name, reason: DiagnosticText("E4-046_r13", ["a0": String(describing: function.returnType)])))
             return nil
         }
         let flag = function.isVariadic ? "|varargs" : ""
@@ -601,7 +601,7 @@ struct TypeMapper {
         let isReadonly = firstWord == "const"
         guard let mapped = piniValue(spelling) ?? piniPointer(spelling, isParam: false) else {
             skipped.append(
-                CHeaderSkip(name: variable.name, reason: "类型 `\(variable.type)` 超出 Pini 的 ABI 面"))
+                CHeaderSkip(name: variable.name, reason: DiagnosticText("E4-046_r14", ["a0": String(describing: variable.type)])))
             return nil
         }
         let flag = isReadonly ? "|readonly" : ""
@@ -805,11 +805,11 @@ enum MacroScanner {
                 output.skipped.append(
                     CHeaderSkip(
                         name: macro.name,
-                        reason: "函数式宏要实参才能展开，不能取成常量；要用请写 C shim",
+                        reason: DiagnosticText.key("E4-046_r15"),
                         isMacro: true))
             } else if macro.body.isEmpty {
                 output.skipped.append(
-                    CHeaderSkip(name: macro.name, reason: "空宏没有值", isMacro: true))
+                    CHeaderSkip(name: macro.name, reason: DiagnosticText.key("E4-046_r16"), isMacro: true))
             }
         }
         guard !objectLike.isEmpty else { return output }
@@ -823,7 +823,7 @@ enum MacroScanner {
                     output.skipped.append(
                         CHeaderSkip(
                             name: macro.name,
-                            reason: "展开结果 `\(body)` 不是数值常量",
+                            reason: DiagnosticText("E4-046_r17", ["a0": String(describing: body)]),
                             isMacro: true))
                 }
                 continue

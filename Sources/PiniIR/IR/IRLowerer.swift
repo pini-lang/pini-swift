@@ -11,7 +11,7 @@ public enum IRLowerer {
     /// 默认码是「未支持特性」桶（E6-004）；若门禁的原因是用错而非能力缺失，则携带自己的码，
     /// 让 CLI 能区分两者。
     public struct IRLoweringError: Error, CustomStringConvertible, LocalizedError {
-        public let message: String
+        public let message: DiagnosticText
         public let location: SourceLocation
         /// Diagnostic code，默认落在 E6「不支持特性」桶。
         /// 域枚举与生成器取码同源，故换管线不改变 code 的取值域。
@@ -21,8 +21,26 @@ public enum IRLowerer {
         public var expected: String?
         public var got: String?
 
+        /// 以原样文本构造（英文自由文案，如 `unsupported` 的默认路径）。
+        public init(message: String, location: SourceLocation, code: String? = nil, expected: String? = nil, got: String? = nil) {
+            self.message = .raw(message)
+            self.location = location
+            if let code { self.code = code }
+            self.expected = expected
+            self.got = got
+        }
+
+        /// 以内嵌句构造（需按诊断语言取词的载荷）。
+        public init(text: DiagnosticText, location: SourceLocation, code: String? = nil, expected: String? = nil, got: String? = nil) {
+            self.message = text
+            self.location = location
+            if let code { self.code = code }
+            self.expected = expected
+            self.got = got
+        }
+
         public var description: String {
-            "IR lowering error at \(location.line):\(location.column): \(message)"
+            "IR lowering error at \(location.line):\(location.column): \(message.literal ?? message.key)"
         }
 
         public var errorDescription: String? { description }
@@ -384,8 +402,7 @@ public enum IRLowerer {
                         ext.kind == .structImpl ? "((\(ext.targetType)))"
                         : ext.kind == .objectImpl ? "{{\(ext.targetType)}}" : "[[\(ext.targetType)]]"
                     throw IRLoweringError(
-                        message: "impl block `\(spelling)`：目标 `\(ext.targetType)` 未声明为"
-                            + "可归并的类型（结构 / 对象 / 给定块），或指向特征 —— 方法无处可归",
+                        text: DiagnosticText("E6-006_r01", ["a0": String(describing: spelling), "a1": String(describing: ext.targetType)]),
                         location: ext.location,
                         code: "\(DiagnosticDomain.irgen.rawValue)-006"
                     )
@@ -731,8 +748,7 @@ public enum IRLowerer {
                 // —— 未被任何 `using` 使用的给定块同样报错：字段留空、以后显式构造这种写法因此不被接受。
                 for field in givenDecl.fields where field.initializer == nil {
                     throw rejected(
-                        "给定块 `\(givenDecl.name)` 的字段 `\(field.name)` 缺初值"
-                            + " ⇒ 无完整默认实例（ADR-001：默认实例 = 各字段初值合起来）",
+                        text: DiagnosticText("E6-007_r01", ["a0": String(describing: givenDecl.name), "a1": String(describing: field.name)]),
                         code: noDefaultInstanceCode, at: field.location
                     )
                 }
@@ -875,7 +891,7 @@ public enum IRLowerer {
             for symbol in foreignDecl.symbols
             where !symbol.isFunction && !symbol.flags.contains("macro") {
                 guard let type = foreignData[symbol.name] else {
-                    throw unsupported("外部数据符号 '\(symbol.name)' 没有可解析的类型", at: symbol.location)
+                    throw unsupportedText(DiagnosticText("E6-004_r01", ["a0": String(describing: symbol.name)]), at: symbol.location)
                 }
                 foreignDataEntries.append(
                     IRForeignData(
@@ -907,8 +923,8 @@ public enum IRLowerer {
             block.entries.contains { $0.target == .c }
         }
         if cBlocks.count > 1 {
-            throw unsupported(
-                "模块内最多一个文件带 `|c` 条目；`\(cBlocks[1].location.fileName)` 是第二个",
+            throw unsupportedText(
+                DiagnosticText("E6-004_r02", ["a0": String(describing: cBlocks[1].location.fileName)]),
                 at: cBlocks[1].location)
         }
         if let block = cBlocks.first {
@@ -960,8 +976,8 @@ public enum IRLowerer {
                     guard let annotation = param.typeAnnotation,
                         let type = resolveAnnotationType(annotation, userTypes: userTypes)
                     else {
-                        throw unsupported(
-                            "导出函数 '\(entry.symbol)' 的形参 '\(param.name)' 没有可解析的类型",
+                        throw unsupportedText(
+                            DiagnosticText("E6-004_r03", ["a0": String(describing: entry.symbol), "a1": String(describing: param.name)]),
                             at: entry.location)
                     }
                     return IRExportParam(type: type, isUsing: param.isUsing)
@@ -980,14 +996,14 @@ public enum IRLowerer {
                 continue
             }
             guard let given = givenBlock(named: entry.symbol, in: declarations) else {
-                throw unsupported(
-                    "导出项 '\(entry.symbol)' 不是本模块的自由函数或给定块", at: entry.location)
+                throw unsupportedText(
+                    DiagnosticText("E6-004_r04", ["a0": String(describing: entry.symbol)]), at: entry.location)
             }
             let fields = try given.fields.map { field -> IRExportStorage.Field in
                 guard let type = resolveAnnotationType(field.typeAnnotation, userTypes: userTypes)
                 else {
-                    throw unsupported(
-                        "C 面的量 '\(entry.symbol)' 的字段 '\(field.name)' 没有可解析的类型",
+                    throw unsupportedText(
+                        DiagnosticText("E6-004_r05", ["a0": String(describing: entry.symbol), "a1": String(describing: field.name)]),
                         at: entry.location)
                 }
                 return IRExportStorage.Field(name: CName.escape(field.name), type: type)
@@ -1012,8 +1028,8 @@ public enum IRLowerer {
         guard let declared = function.returnTypes.first else { return nil }
         if case .tuple(_, let elements, _) = declared, elements.isEmpty { return nil }
         guard let type = resolveAnnotationType(declared, userTypes: userTypes) else {
-            throw unsupported(
-                "导出函数 '\(function.name)' 的返回类型无法解析", at: function.location)
+            throw unsupportedText(
+                DiagnosticText("E6-004_r06", ["a0": String(describing: function.name)]), at: function.location)
         }
         return type
     }
@@ -2121,8 +2137,7 @@ public enum IRLowerer {
             let info = nominalTypes[name], case .givenDecl = info.decl
         else {
             throw rejected(
-                "'\(callee)' 的取用参数：类型 '\(type.llvmTag)' 无默认实例"
-                    + "（默认实例只由给定块 `[名|given]` 提供 —— ADR-001）",
+                text: DiagnosticText("E6-007_r02", ["a0": String(describing: callee), "a1": String(describing: type.llvmTag)]),
                 code: noDefaultInstanceCode, at: location
             )
         }
@@ -2183,8 +2198,8 @@ public enum IRLowerer {
                     returnType: .stringHandle),
                 type: .stringHandle)
         default:
-            throw unsupported(
-                "句柄形参只收 String 或另一个句柄，实际得到 `\(lowered.type.describe())`",
+            throw unsupportedText(
+                DiagnosticText("E6-004_r07", ["a0": String(describing: lowered.type.describe())]),
                 at: location)
         }
     }
@@ -2302,7 +2317,7 @@ public enum IRLowerer {
                 annotation, at: position,
                 constantEnumUnderlying: { name in constantEnumScalars[name] })
         } catch let error as FFITypeError {
-            throw unsupported(Self.message(for: error, symbol: symbol.name), at: symbol.location)
+            throw unsupportedText(Self.message(for: error, symbol: symbol.name), at: symbol.location)
         }
     }
 
@@ -2320,18 +2335,18 @@ public enum IRLowerer {
         }
     }
 
-    private static func message(for error: FFITypeError, symbol: String) -> String {
+    private static func message(for error: FFITypeError, symbol: String) -> DiagnosticText {
         switch error {
         case .notRepresentable(let type, let reason):
-            return "外部符号 '\(symbol)' 的类型 `\(type)` 不可用：\(reason)"
+            return DiagnosticText("E6-004_r14", ["a0": String(describing: symbol), "a1": String(describing: type), "a2": String(describing: reason)])
         case .widthNotInIR(let type):
-            return "外部符号 '\(symbol)' 的类型 `\(type)` 在 IR 里没有对应宽度"
+            return DiagnosticText("E6-004_r15", ["a0": String(describing: symbol), "a1": String(describing: type)])
         case .cStringInReturnPosition:
-            return "外部符号 '\(symbol)' 不能用 String 作返回类型：C 返回的指针归属不明"
+            return DiagnosticText("E6-004_r16", ["a0": String(describing: symbol)])
         case .callbackOutsideParameter:
-            return "外部符号 '\(symbol)' 的函数指针不在形参位：返回位没有可承载它的值类型"
+            return DiagnosticText("E6-004_r17", ["a0": String(describing: symbol)])
         case .booleanInCallback:
-            return "外部符号 '\(symbol)' 的回调签名含 Bool：`i1` 与 `_Bool` 的寄存器约定不同"
+            return DiagnosticText("E6-004_r18", ["a0": String(describing: symbol)])
         }
     }
 
@@ -3507,8 +3522,8 @@ public enum IRLowerer {
             }
             // 声明过却没值的宏：check 应已报未求值；走到这里说明有通道漏判。
             if context.declaredMacros.contains(name) {
-                throw unsupported(
-                    "宏常量 '\(name)' 没有求值结果（check 应已报未求值）", at: location)
+                throw unsupportedText(
+                    DiagnosticText("E6-004_r08", ["a0": String(describing: name)]), at: location)
             }
             // 外部数据符号：读的是符号存储的当前值，不是声明处的任何初值。
             if let type = context.foreignData[name] {
@@ -4038,7 +4053,7 @@ public enum IRLowerer {
             // `v as T`：结果类型取标注，源类型由操作数自身的 IR 类型给出。这里不把外层期望
             // 传给操作数 —— 那是转换**之后**的类型，传下去会把源侧的字面量定型带偏。
             guard let targetType = IRType(from: target) else {
-                throw unsupported("`as` 的目标类型不在 IR 类型面", at: location)
+                throw unsupportedText(DiagnosticText.key("E6-004_r09"), at: location)
             }
             let lowered = try lowerExpr(operand, expected: nil, into: &context)
             return LoweredExpr(
@@ -4053,7 +4068,7 @@ public enum IRLowerer {
         case .weakRef(let operand, let location):
             let lowered = try lowerExpr(operand, expected: nil, into: &context)
             guard case .nominal(_, let isObject) = lowered.type, isObject else {
-                throw unsupported("weak 的操作数必须是对象，实得 \(lowered.type)", at: location)
+                throw unsupportedText(DiagnosticText("E6-004_r10", ["a0": String(describing: lowered.type)]), at: location)
             }
             let type = IRType.weakRef(element: lowered.type)
             return LoweredExpr(
@@ -4077,8 +4092,8 @@ public enum IRLowerer {
                         type: .pointer(element: foreignType))
                 }
                 if context.foreignConstants[name] != nil {
-                    throw unsupported(
-                        "`&\(name)`：宏常量是构建期的值，没有地址可取", at: location)
+                    throw unsupportedText(
+                        DiagnosticText("E6-004_r11", ["a0": String(describing: name)]), at: location)
                 }
                 throw unsupported("address-of on unknown variable '\(name)'", at: location)
             }
@@ -4095,17 +4110,14 @@ public enum IRLowerer {
             case .awaits:
                 guard context.isAsync else {
                     throw rejected(
-                        "`await` 只能写在异步函数体（`=>`）里：这里不在异步体内。"
-                            + "同步上下文里等待请写 `wait`",
+                        text: DiagnosticText.key("E6-009_r01"),
                         code: Self.awaitOutsideAsyncBodyCode, at: joinLocation
                     )
                 }
             case .waits:
                 guard !context.isAsync else {
                     throw rejected(
-                        "`wait` 只能写在同步函数体（`->`）里：它会占住当前线程直到子任务结束，"
-                            + "而异步体内这样写会让任务池里的槽位各等各自的子任务、"
-                            + "子任务排不到线程。异步体里等待请写 `await`",
+                        text: DiagnosticText.key("E6-009_r02"),
                         code: Self.awaitOutsideAsyncBodyCode, at: joinLocation
                     )
                 }
@@ -4116,7 +4128,7 @@ public enum IRLowerer {
             let future = try lowerExpr(inner, expected: nil, into: &context)
             guard let siteType = future.type.joinedResultType else {
                 throw rejected(
-                    "等待目标不是 Future 任务句柄：`await` / `wait` 的操作数必须是 Future<T, Error>。",
+                    text: DiagnosticText.key("E4-001_r08"),
                     code: Self.joinOperandNotFutureCode, at: joinLocation
                 )
             }
@@ -4459,7 +4471,7 @@ public enum IRLowerer {
             // 报错信息必须点明该写哪种拼写。
             throw unsupported(
                 "ambiguous generic enum case '\(caseName)' needs the qualified form "
-                    + "(write 枚举名<实参…>.\(caseName)(…))",
+                    + "(write EnumName<...>.\(caseName)(...))",
                 at: location
             )
         } else {
@@ -4750,7 +4762,7 @@ public enum IRLowerer {
         case .atomicI64: element = .i64
         case .atomicBool: element = .boolean
         default:
-            throw unsupported("同步成员：接收者不是原子", at: location)
+            throw unsupportedText(DiagnosticText.key("E6-004_r12"), at: location)
         }
         let target = receiver.node
         switch memberName {
@@ -4789,7 +4801,7 @@ public enum IRLowerer {
                     function: memberName, arguments: [target, value.node], returnType: returned),
                 type: returned ?? .tuple(labels: [], fieldTypes: []))
         default:
-            throw unsupported("同步成员：未知名字 \(memberName)", at: location)
+            throw unsupportedText(DiagnosticText("E6-004_r13", ["a0": String(describing: memberName)]), at: location)
         }
     }
 
@@ -7278,6 +7290,16 @@ public enum IRLowerer {
         _ message: String, code: String, at location: SourceLocation
     ) -> IRLoweringError {
         IRLoweringError(message: message, location: location, code: code)
+    }
+
+    /// 内嵌句版 `unsupported`：载荷按诊断语言取词，默认码 E6-004。
+    private static func unsupportedText(_ text: DiagnosticText, at location: SourceLocation) -> IRLoweringError {
+        IRLoweringError(text: text, location: location)
+    }
+
+    /// 内嵌句版 `rejected`：载荷按诊断语言取词，码由调用方给。
+    private static func rejected(text: DiagnosticText, code: String, at location: SourceLocation) -> IRLoweringError {
+        IRLoweringError(text: text, location: location, code: code)
     }
 
     /// 稳定的 funcLiteral 身份：文件 + 行 + 列。只取「行:列」会让合并多文件包时

@@ -270,26 +270,29 @@ public enum LoaderError: Error, Equatable {
     /// 单文件解析产生的多个错误（聚合一次性抛出，避免只报首个而吞没其余）。
     case parseErrors(file: String, errors: [ParserError])
     /// 工作区根清单存在，但成员或共享配置形状非法。
-    case invalidWorkspace(path: String, reason: String)
+    case invalidWorkspace(path: String, reason: DiagnosticText)
 }
 
 extension LoaderError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .cannotReadDirectory(let path):
-            return "无法读取目录：\(path)"
+            return DiagnosticResources.shared.message(
+                code: "E0-001", args: ["path": path], fallback: "cannot read directory: \(path)")
         case .invalidManifest(let path):
-            return "非法的 pini.toml：\(path)"
+            return DiagnosticResources.shared.message(
+                code: "E0-002", args: ["path": path], fallback: "invalid pini.toml: \(path)")
         case .legacyManifestName(let path):
-            return "\(path)：模块清单只接受 pini.toml"
-                + "（否则该目录会从模块边界退化为普通文件，其下源码被父模块扫入）"
+            return DiagnosticResources.shared.message(code: "E0-003", args: ["path": path], fallback: path)
         case .unsupportedDependenciesSection(let path):
-            return "\(path)：不支持 `[dependencies]` 节；模块依赖写 `[require]`，非 Pini 资源写 `[resources]`"
+            return DiagnosticResources.shared.message(code: "E0-004", args: ["path": path], fallback: path)
         case .parseErrors(let file, let errors):
             let details = errors.map { " - \(String(describing: $0))" }.joined(separator: "\n")
             return "解析错误（\(file)）：\n\(details)"
         case .invalidWorkspace(let path, let reason):
-            return "非法的工作区清单（\(path)）：\(reason)"
+            return DiagnosticResources.shared.message(
+                code: "E0-005", args: ["path": path, "reason": DiagnosticResources.shared.render(reason, language: .zh)],
+                fallback: path)
         }
     }
 }

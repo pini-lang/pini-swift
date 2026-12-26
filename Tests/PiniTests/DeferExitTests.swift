@@ -20,7 +20,7 @@ struct DeferExitTests: Sendable {
         }
     }
 
-    private func 出口理由(_ error: SemanticError?) -> String? {
+    private func 出口理由(_ error: SemanticError?) -> DiagnosticText? {
         guard case .deferBodyExit(let reason, _) = error else { return nil }
         return reason
     }
@@ -33,7 +33,7 @@ struct DeferExitTests: Sendable {
                     return
                 return
             """)
-        #expect(出口理由(错) == "延迟体不得 return")
+        #expect(出口理由(错) == DiagnosticText("E2-007_r27", ["a0": "return"]))
     }
 
     @Test func 嵌套分支里的返回同样被拒() throws {
@@ -45,7 +45,7 @@ struct DeferExitTests: Sendable {
                         return
                 return
             """)
-        #expect(出口理由(错) == "延迟体不得 return")
+        #expect(出口理由(错) == DiagnosticText("E2-007_r27", ["a0": "return"]))
     }
 
     @Test func 延迟体里的跳出被拒() throws {
@@ -56,7 +56,7 @@ struct DeferExitTests: Sendable {
                     break
                 return
             """)
-        #expect(出口理由(跳出) == "延迟体不得 break")
+        #expect(出口理由(跳出) == DiagnosticText("E2-007_r27", ["a0": "break"]))
         let 继续 = try 语义错误(
             """
             主|func() -> ():
@@ -64,7 +64,7 @@ struct DeferExitTests: Sendable {
                     continue
                 return
             """)
-        #expect(出口理由(继续) == "延迟体不得 continue")
+        #expect(出口理由(继续) == DiagnosticText("E2-007_r27", ["a0": "continue"]))
     }
 
     @Test func 正常清理与闭包体不误报() throws {

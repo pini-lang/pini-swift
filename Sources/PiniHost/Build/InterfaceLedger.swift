@@ -146,7 +146,7 @@ public struct WorkspaceInterfaceLedger: Equatable, Sendable {
     }
 
     /// 行级差异：去掉空行后逐行比首个不同处，两侧多出的行各列一份；相同答 nil。
-    public static func diffDetail(recorded: String, current: String) -> String? {
+    public static func diffDetail(recorded: String, current: String) -> DiagnosticText? {
         func lines(_ text: String) -> [String] {
             text.split(separator: "\n", omittingEmptySubsequences: false)
                 .map(String.init).filter { !$0.isEmpty }
@@ -161,18 +161,18 @@ public struct WorkspaceInterfaceLedger: Equatable, Sendable {
             index += 1
         }
         if missing > 0 || extra > 0 {
-            return "第 \(index + 1) 行起不同（少 \(missing) 行，多 \(extra) 行）"
+            return DiagnosticText("E3-021_d03", ["a0": String(describing: index + 1), "a1": String(describing: missing), "a2": String(describing: extra)])
         }
-        return "第 \(index + 1) 行不同"
+        return DiagnosticText("E3-021_d04", ["a0": String(describing: index + 1)])
     }
 }
 
 /// 包接口与下游记录不一致：E3-021。没有源码位置（记录是包级产物），渲染成不带 at 行的诊断。
 public struct WorkspaceInterfaceDriftError: Error, Equatable, DiagnosticProviding {
     public let packageName: String
-    public let detailText: String
+    public let detailText: DiagnosticText
 
-    public init(packageName: String, detailText: String) {
+    public init(packageName: String, detailText: DiagnosticText) {
         self.packageName = packageName
         self.detailText = detailText
     }

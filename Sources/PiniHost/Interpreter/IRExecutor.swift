@@ -56,12 +56,12 @@ public final class IRExecutor: DebugHookHost {
     public func callFunction(named name: String, args: [Value]) throws -> Value {
         guard let module else {
             throw RuntimeError.invalidOperation(
-                reason: "执行器尚未装配模块，无法按键调用 \(name)",
+                reason: DiagnosticText("E5-006_r60", ["a0": String(describing: name)]),
                 location: IRExecutor.noLocation)
         }
         guard let index = module.functions.firstIndex(where: { $0.name == name }) else {
             throw RuntimeError.invalidOperation(
-                reason: "调用未知函数：\(name)", location: IRExecutor.noLocation)
+                reason: DiagnosticText("E5-006_r61", ["a0": String(describing: name)]), location: IRExecutor.noLocation)
         }
         return try invoke(index: index, args: args)
     }
@@ -69,7 +69,7 @@ public final class IRExecutor: DebugHookHost {
     private func invoke(index: Int, args: [Value]) throws -> Value {
         guard let module else {
             throw RuntimeError.invalidOperation(
-                reason: "执行器尚未装配模块", location: IRExecutor.noLocation)
+                reason: DiagnosticText.key("E5-006_r62"), location: IRExecutor.noLocation)
         }
         let machine = Dispatch(
             module: module, program: program, foreign: foreign,

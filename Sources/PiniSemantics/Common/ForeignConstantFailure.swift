@@ -1,4 +1,5 @@
 import Foundation
+import PiniSyntax
 
 /// 宏常量求值的失败理由。未求值不是错误本身：它随声明记下，只在被读到时才转成诊断。
 /// 六种理由各有出处：缺配置、头里没有、函数式、展不开、越界、缺计划。
@@ -6,25 +7,25 @@ public enum ForeignConstantFailure: Equatable, Sendable {
     case noHeaders
     case notDefined
     case functionLike
-    case unparsable(text: String, detail: String)
+    case unparsable(text: String, detail: DiagnosticText)
     case outOfRange(value: String, type: String)
     case missingPlan
 
     /// 诊断里的理由句：读者据此决定补配置、写 shim 还是删声明。
-    public var reasonText: String {
+    public var reasonText: DiagnosticText {
         switch self {
         case .noHeaders:
-            return "没有可用的头文件：包里 `[ffi].headers` 为空，单文件模式没有 `pini.toml`"
+            return DiagnosticText.key("E4-044_r01")
         case .notDefined:
-            return "头文件里没有这个宏"
+            return DiagnosticText.key("E4-044_r02")
         case .functionLike:
-            return "它是函数式宏，Pini 不展开宏；要调用请写 C shim"
+            return DiagnosticText.key("E4-044_r03")
         case .unparsable(let text, let detail):
-            return "展开后是 `\(text)`，不是常量表达式：\(detail)"
+            return DiagnosticText("E4-044_r04", ["a0": String(describing: text)], nested: ["a1": detail])
         case .outOfRange(let value, let type):
-            return "值 \(value) 超出声明类型 \(type) 的范围"
+            return DiagnosticText("E4-044_r05", ["a0": String(describing: value), "a1": String(describing: type)])
         case .missingPlan:
-            return "本机构建计划里没有它的求值结果；跑 `pini build` 生成计划"
+            return DiagnosticText.key("E4-044_r06")
         }
     }
 
@@ -47,7 +48,8 @@ public enum ForeignConstantFailure: Equatable, Sendable {
         case .noHeaders, .notDefined, .functionLike, .missingPlan:
             return ""
         case .unparsable(let text, let detail):
-            return Self.planSafe("展开后是 `\(text)`：\(detail)")
+            let merged = DiagnosticText("E4-044_d01", ["a0": String(describing: text)], nested: ["a1": detail])
+            return Self.planSafe(DiagnosticResources.shared.render(merged, language: .zh))
         case .outOfRange(let value, let type):
             return Self.planSafe("值 \(value) 超出声明类型 \(type) 的范围")
         }

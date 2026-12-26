@@ -69,8 +69,8 @@ public enum ConstantEnumEvaluator {
 
     /// 求值失败原因：调用方把它塞进常量枚举声明诊断的 `detail`。
     public struct Failure: Error, Equatable, Sendable {
-        public let detail: String
-        public init(detail: String) { self.detail = detail }
+        public let detail: DiagnosticText
+        public init(detail: DiagnosticText) { self.detail = detail }
     }
 
     /// 把一条常量表达式按标注类型求值并要求结果落在该类型值域内。
@@ -89,18 +89,18 @@ public enum ConstantEnumEvaluator {
         switch expression {
         case .integerLiteral(let value, _):
             guard target != "Bool" else {
-                throw Failure(detail: "整数字面量不能作 `Bool` 常量")
+                throw Failure(detail: DiagnosticText.key("E4-056_d01"))
             }
             if target == "F64" { return .float(Double(value)) }
             return .int(Int64(value))
         case .floatLiteral(let value, _):
             guard target == "F64" else {
-                throw Failure(detail: "浮点字面量只属于 `F64` 常量")
+                throw Failure(detail: DiagnosticText.key("E4-056_d02"))
             }
             return .float(value)
         case .boolLiteral(let value, _):
             guard target == "Bool" else {
-                throw Failure(detail: "布尔字面量只属于 `Bool` 常量")
+                throw Failure(detail: DiagnosticText.key("E4-056_d03"))
             }
             return .bool(value)
         case .unary(let op, let operand, let location):
@@ -112,7 +112,7 @@ public enum ConstantEnumEvaluator {
             return try applyBinary(op, l, r, target: target, at: location)
         case .cast(let operand, let type, let location):
             guard case .simple(let castName, _) = type, scalarNames.contains(castName) else {
-                throw Failure(detail: "`as` 的目标须是七个 Raw 标量之一")
+                throw Failure(detail: DiagnosticText.key("E4-056_d04"))
             }
             let inner = try eval(operand, target: castName)
             let casted = try normalize(inner, to: castName, at: location)
@@ -123,7 +123,7 @@ public enum ConstantEnumEvaluator {
             case .bool(let v): return .bool(v)
             }
         default:
-            throw Failure(detail: "常量表达式只收标量字面量、括号、标量运算与 `as` 转换，不含变量、调用或用例引用")
+            throw Failure(detail: DiagnosticText.key("E4-056_d05"))
         }
     }
 
@@ -136,25 +136,25 @@ public enum ConstantEnumEvaluator {
         case .minus:
             switch value {
             case .int(let v):
-                guard v != Int64.min else { throw Failure(detail: "常量表达式溢出") }
+                guard v != Int64.min else { throw Failure(detail: DiagnosticText.key("E4-056_d06")) }
                 return .int(-v)
             case .float(let v):
                 return .float(-v)
             case .bool:
-                throw Failure(detail: "`Bool` 常量不支持一元 `-`")
+                throw Failure(detail: DiagnosticText.key("E4-056_d07"))
             }
         case .bitwiseNot:
             guard case .int(let v) = value, isIntegerScalar(target) else {
-                throw Failure(detail: "按位取反只作用于整数标量")
+                throw Failure(detail: DiagnosticText.key("E4-056_d08"))
             }
             return .int(~v)
         case .logicalNot, .not:
             guard case .bool(let v) = value else {
-                throw Failure(detail: "逻辑取反只作用于 `Bool`")
+                throw Failure(detail: DiagnosticText.key("E4-056_d09"))
             }
             return .bool(!v)
         default:
-            throw Failure(detail: "常量表达式不支持该一元运算")
+            throw Failure(detail: DiagnosticText.key("E4-056_d10"))
         }
     }
 
@@ -164,12 +164,12 @@ public enum ConstantEnumEvaluator {
         switch op {
         case .and, .or:
             guard case .bool(let l) = left, case .bool(let r) = right else {
-                throw Failure(detail: "逻辑运算两侧须是 `Bool`")
+                throw Failure(detail: DiagnosticText.key("E4-056_d11"))
             }
             return .bool(op == .and ? (l && r) : (l || r))
         case .equal, .notEqual, .lessThan, .lessThanOrEqual, .greaterThan, .greaterThanOrEqual:
             guard target == "Bool" else {
-                throw Failure(detail: "比较运算的结果是 `Bool`，不能作 `\(target)` 常量")
+                throw Failure(detail: DiagnosticText("E4-056_d12", ["a0": String(describing: target)]))
             }
             let ordered = try compare(op, left, right)
             return .bool(ordered)
@@ -182,33 +182,33 @@ public enum ConstantEnumEvaluator {
             case .minus: return .float(l - r)
             case .multiply: return .float(l * r)
             case .divide:
-                guard r != 0 else { throw Failure(detail: "常量表达式除以零") }
+                guard r != 0 else { throw Failure(detail: DiagnosticText.key("E4-056_d13")) }
                 return .float(l / r)
             default:
-                throw Failure(detail: "`F64` 常量不支持该二元运算")
+                throw Failure(detail: DiagnosticText.key("E4-056_d14"))
             }
         }
         guard case .int(let l) = left, case .int(let r) = right else {
-            throw Failure(detail: "二元运算两侧类型须一致")
+            throw Failure(detail: DiagnosticText.key("E4-056_d15"))
         }
-        func checked(_ result: (Int64, Bool), _ name: String) throws -> Raw {
-            guard !result.1 else { throw Failure(detail: "常量表达式\(name)溢出") }
+        func checked(_ result: (Int64, Bool), _ name: DiagnosticText) throws -> Raw {
+            guard !result.1 else { throw Failure(detail: DiagnosticText("E4-056_d16", nested: ["a0": name])) }
             return .int(result.0)
         }
         switch op {
         case .plus:
-            return try checked(l.addingReportingOverflow(r), "加法")
+            return try checked(l.addingReportingOverflow(r), DiagnosticText.key("E4-056_d31"))
         case .minus:
-            return try checked(l.subtractingReportingOverflow(r), "减法")
+            return try checked(l.subtractingReportingOverflow(r), DiagnosticText.key("E4-056_d32"))
         case .multiply:
-            return try checked(l.multipliedReportingOverflow(by: r), "乘法")
+            return try checked(l.multipliedReportingOverflow(by: r), DiagnosticText.key("E4-056_d33"))
         case .divide:
-            guard r != 0 else { throw Failure(detail: "常量表达式除以零") }
-            guard !(l == Int64.min && r == -1) else { throw Failure(detail: "常量表达式除法溢出") }
+            guard r != 0 else { throw Failure(detail: DiagnosticText.key("E4-056_d13")) }
+            guard !(l == Int64.min && r == -1) else { throw Failure(detail: DiagnosticText.key("E4-056_d17")) }
             return .int(l / r)
         case .modulo:
-            guard r != 0 else { throw Failure(detail: "常量表达式取模除零") }
-            guard !(l == Int64.min && r == -1) else { throw Failure(detail: "常量表达式取模溢出") }
+            guard r != 0 else { throw Failure(detail: DiagnosticText.key("E4-056_d18")) }
+            guard !(l == Int64.min && r == -1) else { throw Failure(detail: DiagnosticText.key("E4-056_d19")) }
             return .int(l % r)
         case .bitwiseAnd:
             return .int(l & r)
@@ -217,15 +217,15 @@ public enum ConstantEnumEvaluator {
         case .bitwiseXor:
             return .int(l ^ r)
         case .leftShift:
-            guard r >= 0, r < 64 else { throw Failure(detail: "常量表达式移位位数越界") }
+            guard r >= 0, r < 64 else { throw Failure(detail: DiagnosticText.key("E4-056_d20")) }
             let shifted = l << r
-            guard (shifted >> r) == l else { throw Failure(detail: "常量表达式移位溢出") }
+            guard (shifted >> r) == l else { throw Failure(detail: DiagnosticText.key("E4-056_d21")) }
             return .int(shifted)
         case .rightShift:
-            guard r >= 0, r < 64 else { throw Failure(detail: "常量表达式移位位数越界") }
+            guard r >= 0, r < 64 else { throw Failure(detail: DiagnosticText.key("E4-056_d20")) }
             return .int(l >> r)
         default:
-            throw Failure(detail: "常量表达式不支持该二元运算")
+            throw Failure(detail: DiagnosticText.key("E4-056_d22"))
         }
     }
 
@@ -234,7 +234,7 @@ public enum ConstantEnumEvaluator {
             return try orderedResult(op, l < r, l == r)
         }
         guard case .int(let l) = left, case .int(let r) = right else {
-            throw Failure(detail: "比较两侧须是数值标量")
+            throw Failure(detail: DiagnosticText.key("E4-056_d23"))
         }
         return try orderedResult(op, l < r, l == r)
     }
@@ -247,7 +247,7 @@ public enum ConstantEnumEvaluator {
         case .lessThanOrEqual: return less || equal
         case .greaterThan: return !less && !equal
         case .greaterThanOrEqual: return !less
-        default: throw Failure(detail: "常量表达式不支持该比较")
+        default: throw Failure(detail: DiagnosticText.key("E4-056_d24"))
         }
     }
 
@@ -257,20 +257,20 @@ public enum ConstantEnumEvaluator {
     ) throws -> ConstantScalarValue {
         switch typeName {
         case "Bool":
-            guard case .bool(let v) = raw else { throw Failure(detail: "`Bool` 常量的值须是布尔字面量或比较结果") }
+            guard case .bool(let v) = raw else { throw Failure(detail: DiagnosticText.key("E4-056_d25")) }
             return .bool(v)
         case "F64":
             switch raw {
             case .float(let v):
-                guard v.isFinite else { throw Failure(detail: "`F64` 常量不是有限值") }
+                guard v.isFinite else { throw Failure(detail: DiagnosticText.key("E4-056_d26")) }
                 return .float(v)
             case .int(let v):
                 return .float(Double(v))
             case .bool:
-                throw Failure(detail: "`F64` 常量不能是布尔值")
+                throw Failure(detail: DiagnosticText.key("E4-056_d27"))
             }
         case "I8", "U8", "I32", "I64", "U64":
-            guard case .int(let v) = raw else { throw Failure(detail: "`\(typeName)` 常量的值须是整数") }
+            guard case .int(let v) = raw else { throw Failure(detail: DiagnosticText("E4-056_d28", ["a0": String(describing: typeName)])) }
             let (low, high): (Int64, Int64)
             switch typeName {
             case "I8": (low, high) = (Int64(Int8.min), Int64(Int8.max))
@@ -280,12 +280,12 @@ public enum ConstantEnumEvaluator {
             default: (low, high) = (0, Int64.max)
             }
             guard v >= low, v <= high else {
-                throw Failure(detail: "常量值 \(v) 超出 `\(typeName)` 可表示范围")
+                throw Failure(detail: DiagnosticText("E4-056_d29", ["a0": String(describing: v), "a1": String(describing: typeName)]))
             }
             if typeName == "U64" { return .unsigned(UInt64(v)) }
             return .signed(v)
         default:
-            throw Failure(detail: "底层类型 `\(typeName)` 不是七个 Raw 标量之一")
+            throw Failure(detail: DiagnosticText("E4-056_d30", ["a0": String(describing: typeName)]))
         }
     }
 }

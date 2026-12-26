@@ -5,13 +5,13 @@ public enum ParserError: Error, Equatable {
     case expectedToken(token: String, location: SourceLocation)
     case missingIndent(location: SourceLocation)
     case missingDedent(location: SourceLocation)
-    case invalidDeclaration(reason: String, location: SourceLocation)
-    case invalidExpression(reason: String, location: SourceLocation)
-    case invalidStatement(reason: String, location: SourceLocation)
-    case invalidType(reason: String, location: SourceLocation)
+    case invalidDeclaration(reason: DiagnosticText, location: SourceLocation)
+    case invalidExpression(reason: DiagnosticText, location: SourceLocation)
+    case invalidStatement(reason: DiagnosticText, location: SourceLocation)
+    case invalidType(reason: DiagnosticText, location: SourceLocation)
     case missingBlockBody(location: SourceLocation)
     case missingBlockEnd(location: SourceLocation)
-    case invalidModifier(reason: String, location: SourceLocation)
+    case invalidModifier(reason: DiagnosticText, location: SourceLocation)
     case missingParameterName(location: SourceLocation)
     case missingFieldName(location: SourceLocation)
     case missingCaseName(location: SourceLocation)
@@ -26,5 +26,5 @@ public enum ParserError: Error, Equatable {
     case methodDefaultAssumptionTerminated(location: SourceLocation)
     /// `using` 形参出现在**没有 Pini 调用方**的位置
     /// （`main` / `|test` / `|foreign` / trait 抽象签名）⇒ 编译器无处插入默认实例。
-    case usingParameterNotAllowed(reason: String, location: SourceLocation)
+    case usingParameterNotAllowed(reason: DiagnosticText, location: SourceLocation)
 }

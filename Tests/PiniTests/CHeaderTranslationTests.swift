@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import PiniSemantics
 @testable import PiniHost
 
 /// 头文件翻译：可翻枚举生成常量枚举块并排在 foreign 块之前，跳过项逐条带理由。
@@ -82,7 +83,7 @@ struct CHeaderTranslationTests {
             """)
         defer { removeDirectory(of: header) }
         let result = try CHeaderTranslator.translate(.init(header: header.path))
-        let byName = Dictionary(uniqueKeysWithValues: result.skipped.map { ($0.name, $0.reason) })
+        let byName = Dictionary(uniqueKeysWithValues: result.skipped.map { ($0.name, DiagnosticResources.shared.render($0.reason, language: .zh)) })
         #expect(byName["wide_under"] == "枚举不生成：底层宽度不在 IR（`__int128`）", "实际：\(result.skipped)")
         #expect(
             byName["unsigned_under"] == "枚举不生成：底层宽度不在 IR（`unsigned int`）",
@@ -125,7 +126,7 @@ struct CHeaderTranslationTests {
             RATIO|macro: F64
             """ + "\n"
         #expect(bodyText(of: result.text) == expected, "实际：\n\(result.text)")
-        let skipped = Dictionary(uniqueKeysWithValues: result.skipped.map { ($0.name, $0.reason) })
+        let skipped = Dictionary(uniqueKeysWithValues: result.skipped.map { ($0.name, DiagnosticResources.shared.render($0.reason, language: .zh)) })
         #expect(skipped["context"] == "按值结构体不生成：Pini 的 ABI 面接不住")
         #expect(skipped["word_t"] == "typedef 不生成：它是 C 侧的名字，不是符号")
         #expect(skipped["ADD"] != nil)

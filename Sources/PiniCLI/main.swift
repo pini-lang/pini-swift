@@ -691,7 +691,7 @@ func runBindCommand(_ arguments: [String]) {
             print(result.text, terminator: "")
         }
         for skip in result.skipped {
-            printError("跳过 \(skip.name)：\(skip.reason)")
+            printError("跳过 \(skip.name)：\(DiagnosticResources.shared.render(skip.reason))")
         }
         if result.fromIncludedHeaders > 0 {
             printError("其中 \(result.fromIncludedHeaders) 条声明来自被包含的头文件")
@@ -2186,7 +2186,7 @@ func runBuildPath(_ path: String, printPlan: Bool = false, withStdlib: Bool = tr
                 if outcome.translated {
                     print("已翻译 \(output)（跳过 \(outcome.skipped.count) 条）")
                     for skip in outcome.skipped {
-                        printError("  跳过 \(skip.name)：\(skip.reason)")
+                        printError("  跳过 \(skip.name)：\(DiagnosticResources.shared.render(skip.reason))")
                     }
                 } else {
                     print("未变 \(output)")
@@ -2571,13 +2571,13 @@ private func checkWorkspace(_ plan: WorkspaceBuildPlan, withStdlib: Bool) {
             let detail =
                 WorkspaceInterfaceLedger.diffDetail(
                     recorded: oldText, current: texts[package.name] ?? "")
-                ?? "接口文本已变更"
+                ?? DiagnosticText.key("E3-021_d01")
             reportInterfaceDrift(package: package.name, detail: detail)
             drifted += 1
         }
         for dep in entry.deps where hashes[dep.name] != dep.hash {
             reportInterfaceDrift(
-                package: package.name, detail: "依赖 \(dep.name) 的接口与记录不一致")
+                package: package.name, detail: DiagnosticText("E3-021_d02", ["a0": String(describing: dep.name)]))
             drifted += 1
         }
     }
@@ -2586,7 +2586,7 @@ private func checkWorkspace(_ plan: WorkspaceBuildPlan, withStdlib: Bool) {
     CommentStyleHint.emit()
 }
 
-private func reportInterfaceDrift(package name: String, detail: String) {
+private func reportInterfaceDrift(package name: String, detail: DiagnosticText) {
     let error = WorkspaceInterfaceDriftError(packageName: name, detailText: detail)
     if !diagnosticRow(error) {
         printError(ErrorFormatter.formatDiagnostic(error, source: ""))

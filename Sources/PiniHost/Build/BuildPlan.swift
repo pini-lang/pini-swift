@@ -1,5 +1,6 @@
 import Foundation
 import PiniSemantics
+import PiniSyntax
 
 /// 计划里的一个包：目录、以及 `build.pini` 的内容哈希。哈希为空表示该包没有构建脚本。
 /// 检查器拿它判「计划是否过期」，因此哈希必须覆盖脚本全文，不能只覆盖步骤列表。
@@ -78,13 +79,17 @@ public struct PlannedSkip: Equatable, Sendable {
     public let package: String
     public let step: String
     public let name: String
+    /// 旧读法用的中文渲染（缺省语言 zh），保留给计划文本与旧读方。
     public let reason: String
+    /// 按诊断语言取词的跳过理由：计划里另存可逆编码，读回后仍可切语言。
+    public let reasonText: DiagnosticText
 
-    public init(package: String, step: String, name: String, reason: String) {
+    public init(package: String, step: String, name: String, reason: String, reasonText: DiagnosticText? = nil) {
         self.package = package
         self.step = step
         self.name = name
         self.reason = reason
+        self.reasonText = reasonText ?? .raw(reason)
     }
 }
 
@@ -224,6 +229,7 @@ public struct BuildPlan: Equatable, Sendable {
             lines.append(try rawPair("step", skip.step))
             lines.append(try rawPair("name", skip.name))
             lines.append(try rawPair("reason", skip.reason))
+            lines.append(try rawPair("reason_key", skip.reasonText.encodedForPlan()))
         }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -336,8 +342,9 @@ public struct BuildPlan: Equatable, Sendable {
                 throw BuildPlanError.invalid(
                     path: path, reason: "[[skip]] 缺 package / step / name / reason")
             }
+            let text = table["reason_key"].map { DiagnosticText.decodedFromPlan($0) } ?? .raw(reason)
             skips.append(
-                PlannedSkip(package: package, step: step, name: name, reason: reason))
+                PlannedSkip(package: package, step: step, name: name, reason: reason, reasonText: text))
         }
         return BuildPlan(packages: packages, steps: steps, macros: macros, skips: skips)
     }

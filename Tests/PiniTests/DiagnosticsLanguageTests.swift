@@ -78,6 +78,20 @@ struct DiagnosticsLanguageTests {
         #expect(中文.contains("你是想说 'zy' 吗？"))
     }
 
+    @Test("无参键句与嵌套载荷按语言解析")
+    func 无参键句与嵌套载荷按语言解析() {
+        let 无参 = DiagnosticText.key("E4-001_r03")
+        #expect(DiagnosticResources.shared.render(无参, language: .en) == "function type")
+        #expect(DiagnosticResources.shared.render(无参, language: .zh) == "函数类型")
+        let 嵌套 = DiagnosticText(
+            "E4-001_r07",
+            nested: ["a0": .raw("box"), "a1": DiagnosticText.key("E4-001_r03"), "a2": .raw("no layout")])
+        #expect(DiagnosticResources.shared.render(嵌套, language: .en)
+            == "`function type` inside `box` cannot be the target of `*T`: no layout")
+        #expect(DiagnosticResources.shared.render(嵌套, language: .zh)
+            == "`box` 里的 `函数类型` 不能作 `*T` 的目标：no layout")
+    }
+
     @Test("缺条目退回诊断码而不借中文")
     func 缺条目退回诊断码而不借中文() {
         let 缺码 = "E9-999"

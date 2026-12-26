@@ -1,4 +1,5 @@
 import Foundation
+import PiniSyntax
 
 /// 生产与测试 target 的类别。测试 target 不进入普通构建产物。
 public enum ModuleTargetKind: String, Equatable, Sendable {
@@ -40,11 +41,11 @@ public struct WorkspaceManifest: Equatable, Sendable {
         let table = document.plain("workspace")
         let members = MiniTOML.parseArray(table["members"] ?? "[]")
         guard !members.isEmpty, members.allSatisfy({ !$0.isEmpty }) else {
-            throw LoaderError.invalidWorkspace(path: path, reason: "members 必须是非空路径数组")
+            throw LoaderError.invalidWorkspace(path: path, reason: DiagnosticText.key("E0-005_r01"))
         }
         let profile = table["profile"] ?? "debug"
         guard !profile.isEmpty, !profile.contains("/"), !profile.contains("\\") else {
-            throw LoaderError.invalidWorkspace(path: path, reason: "profile 必须是单一路径分量")
+            throw LoaderError.invalidWorkspace(path: path, reason: DiagnosticText.key("E0-005_r02"))
         }
         return WorkspaceManifest(members: members, profile: profile)
     }

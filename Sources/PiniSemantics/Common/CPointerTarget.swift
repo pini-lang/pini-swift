@@ -1,3 +1,5 @@
+import PiniSyntax
+
 /// `*T` 目标的白名单：IR 能给它一个标量表示的那些名字。
 /// 导入面、导出面、声明级三处判据读同一份；加名字前先确认 `IRType(from:)` 收得下。
 /// 进了这张表不等于位置成立 —— 形参位、返回位、字段位各自的额外约束由调用方另判。
@@ -24,27 +26,27 @@ public enum CPointerTarget {
 
     /// 名字能作 `*T` 目标时返回 `nil`，否则返回一句理由片段。
     /// 片段不带主语：调用方补上主语，嵌套位（`[*Foo]`）才点得准是哪个名字。
-    public static func rejection(for name: String) -> String? {
+    public static func rejection(for name: String) -> DiagnosticText? {
         if scalarNames.contains(name) { return nil }
         if widthsOutsideIR.contains(name) {
-            return "语言层有这个宽度，IR 没有对应类型"
+            return DiagnosticText.key("E4-028_r01")
         }
         if name == "CChar" {
-            return "单字节字符没有独立的 IR 表示，用 `U8` 代替"
+            return DiagnosticText.key("E4-028_r02")
         }
         if name == "String" || name == "Char" {
-            return "有运行时表示，C 侧没有对应布局；传字节缓冲用 `*U8`"
+            return DiagnosticText.key("E4-028_r03")
         }
         if name == "StringHandle" {
-            return "本身已是不透明句柄，不许再套一层"
+            return DiagnosticText.key("E4-028_r04")
         }
-        return "不在 C 兼容白名单里"
+        return DiagnosticText.key("E4-028_r05")
     }
 
     /// 三面共用的整句：导入、导出、声明级原样带上这一句，前置语各自不同。
     /// 同一个名字在一个面被拒、在另一个面被放行，正是「三处各写一套判据」留下的坑。
-    public static func sentence(for name: String) -> String? {
+    public static func sentence(for name: String) -> DiagnosticText? {
         guard let reason = rejection(for: name) else { return nil }
-        return "`\(name)` 不能作 `*T` 的目标：\(reason)"
+        return DiagnosticText("E4-028_r06", ["a0": String(describing: name)], nested: ["a1": reason])
     }
 }

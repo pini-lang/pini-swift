@@ -20,6 +20,10 @@ fi
 
 bash hooks/comment-lint.sh || exit 1
 
+# 诊断链路不得新写中文文案：载荷进 TOML，键须存在；白名单只减不增。
+python3 tools/diagnostics-cjk-scan.py --self-test || exit 1
+python3 tools/diagnostics-cjk-scan.py || exit 1
+
 # 宿主口径：脚本、钩子与 CI 只认 release；再写回 debug 二进制在这里先红。
 python3 tools/host-profile-check.py || exit 1
 

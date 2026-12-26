@@ -1,5 +1,6 @@
 import Foundation
 import PiniSyntax
+import PiniSemantics
 
 public enum ControlSignal: Error {
     case returnSignal(Value?)
@@ -17,10 +18,10 @@ public struct ErrorSignal {
 public enum RuntimeError: Error, CustomStringConvertible {
     case undefinedVariable(name: String, location: SourceLocation)
     case immutableVariable(name: String, location: SourceLocation)
-    case typeMismatch(expected: String, got: String, location: SourceLocation)
+    case typeMismatch(expected: DiagnosticText, got: DiagnosticText, location: SourceLocation)
     case divisionByZero(location: SourceLocation)
     case indexOutOfRange(location: SourceLocation)
-    case invalidOperation(reason: String, location: SourceLocation)
+    case invalidOperation(reason: DiagnosticText, location: SourceLocation)
     case mainNotFound(location: SourceLocation)
     /// 清单声明了 `[[bin]].entry` / `[lib].entry`，但 `main` 不在其中。
     /// 声明入口即承诺「程序从这里开始」，`main` 落在别处就是配置与代码不一致；
@@ -33,7 +34,7 @@ public enum RuntimeError: Error, CustomStringConvertible {
     case inaccessibleField(typeName: String, fieldName: String, location: SourceLocation)
     /// 并发任务被取消：手动 `t.cancel()`、父任务返回自动取消或超时归约。
     /// join 时会被归约成 `err(CancelError)` 数据值，不作为异常冒泡到用户代码 —— 错误即数据。
-    case taskCancelled(reason: String, location: SourceLocation)
+    case taskCancelled(reason: DiagnosticText, location: SourceLocation)
     /// 枚举值没有任何 case 命中，也没有 default / 通配子块兜底时抛出，而非静默跳过。
     case matchNotExhaustive(value: String, location: SourceLocation)
     /// `assert` 内建的条件为 false 时抛出；测试运行器捕获它并记为测试失败。
@@ -45,10 +46,10 @@ public enum RuntimeError: Error, CustomStringConvertible {
     /// `[名称|foreign]` 声明的 C 函数不在原生函数表里（未预注册）。
     case undefinedNativeFunction(name: String, available: [String], location: SourceLocation)
     /// `[名称|foreign]` 块名对应的库在搜索路径中找不到（解释器经 dlsym 加载）。
-    case libraryNotFound(library: String, searched: [String], location: SourceLocation)
+    case libraryNotFound(library: String, searched: [DiagnosticText], location: SourceLocation)
     /// 符号在 `[ffi].libs` 预加载的库与进程映像里都找不到。`searched` 是查过的库标签，
     /// 顺序与解析顺序一致 —— 报错要能回答「到底找过哪些地方」。
-    case symbolNotFound(symbol: String, searched: [String], location: SourceLocation)
+    case symbolNotFound(symbol: String, searched: [DiagnosticText], location: SourceLocation)
     /// 变参调用落到解释器上：转发靠把地址位转成固定槽位，而 Apple arm64 把变参放在栈上。
     /// 这不是「还没实现」，是这条路本身走不通 —— 文案给两条能走的路。
     case variadicCallUnsupported(name: String, location: SourceLocation)
@@ -71,13 +72,15 @@ public enum RuntimeError: Error, CustomStringConvertible {
         case .immutableVariable(let name, let loc):
             return "不可修改的变量: \(name) at \(loc)"
         case .typeMismatch(let expected, let got, let loc):
-            return "类型不匹配: 期望 \(expected), 得到 \(got) at \(loc)"
+            let e = DiagnosticResources.shared.render(expected, language: .zh)
+            let g = DiagnosticResources.shared.render(got, language: .zh)
+            return "类型不匹配: 期望 \(e), 得到 \(g) at \(loc)"
         case .divisionByZero(let loc):
             return "除以零 at \(loc)"
         case .indexOutOfRange(let loc):
             return "索引越界 at \(loc)"
         case .invalidOperation(let reason, let loc):
-            return "无效操作: \(reason) at \(loc)"
+            return "无效操作: \(DiagnosticResources.shared.render(reason, language: .zh)) at \(loc)"
         case .mainNotFound(let loc):
             return "未找到 main 函数 at \(loc)"
         case .entryMainMismatch(let entries, let declaredIn, let loc):
@@ -90,7 +93,7 @@ public enum RuntimeError: Error, CustomStringConvertible {
         case .inaccessibleField(let typeName, let fieldName, let loc):
             return "无法访问私有字段 '\(typeName).\(fieldName)': 该字段为 type-private，仅 \(typeName) 类型自身的方法可访问 at \(loc)"
         case .taskCancelled(let reason, let loc):
-            return "\(reason) at \(loc)"
+            return "\(DiagnosticResources.shared.render(reason, language: .zh)) at \(loc)"
         case .matchNotExhaustive(let value, let loc):
             return "match 未穷尽: 值 '\(value)' 未匹配任何 case 且无 default/通配子块兜底 at \(loc)"
         case .assertionFailed(let message, let loc):
@@ -102,9 +105,11 @@ public enum RuntimeError: Error, CustomStringConvertible {
         case .undefinedNativeFunction(let name, let available, let loc):
             return "未注册的原生函数 '\(name)'（`[名称|foreign]` 声明的 C 函数须在原生函数表内）；可用: \(available.isEmpty ? "（无）" : available.joined(separator: ", ")) at \(loc)"
         case .libraryNotFound(let library, let searched, let loc):
-            return "FFI 库 '\(library)' 未找到（已搜索：\(searched.isEmpty ? "（无搜索路径）" : searched.joined(separator: ", "))）at \(loc)"
+            let list = searched.isEmpty ? "（无搜索路径）" : searched.map { DiagnosticResources.shared.render($0, language: .zh) }.joined(separator: ", ")
+            return "FFI 库 '\(library)' 未找到（已搜索：\(list)）at \(loc)"
         case .symbolNotFound(let symbol, let searched, let loc):
-            return "未找到外部符号 '\(symbol)'（已查：\(searched.isEmpty ? "（无）" : searched.joined(separator: ", "))）at \(loc)"
+            let list = searched.isEmpty ? "（无）" : searched.map { DiagnosticResources.shared.render($0, language: .zh) }.joined(separator: ", ")
+            return "未找到外部符号 '\(symbol)'（已查：\(list)）at \(loc)"
         case .variadicCallUnsupported(let name, let loc):
             return "变参调用 '\(name)' 需要 C 变参 ABI：解释器只能按固定签名转发，"
                 + "变参在 Apple arm64 上走栈而不走寄存器。改用 `pini run-llvm`，"

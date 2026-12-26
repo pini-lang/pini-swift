@@ -1,4 +1,5 @@
 import Foundation
+import PiniSyntax
 
 /// TOML 资源驱动的诊断消息：`Resources/Diagnostics.{en,zh}.toml` 经 `Bundle.module` 加载，
 /// 模板占位 `{param}` 取错误 case 关联值 label 或格式化器的显式映射。默认 en；所选语言缺条目时
@@ -53,6 +54,16 @@ public final class DiagnosticResources: @unchecked Sendable {
         return filled
     }
 
+    /// 渲染一条内嵌句：原样文本直接返回；键句先解析嵌套内嵌句再填参查表，缺条目退回键。
+    public func render(_ text: DiagnosticText, language: DiagnosticLanguage? = nil) -> String {
+        if let literal = text.literal { return literal }
+        var args = text.args
+        for (name, inner) in text.nested {
+            args[name] = render(inner, language: language)
+        }
+        return message(code: text.key, args: args, language: language, fallback: text.key)
+    }
+
     /// 错误类型标签（`language` 缺省用全局当前语言；缺条目返回 fallback）。
     public func label(key: String, language: DiagnosticLanguage? = nil, fallback: String) -> String {
         let lang = resolveLanguage(language)
@@ -101,7 +112,7 @@ public final class DiagnosticResources: @unchecked Sendable {
             } else if let eq = line.firstIndex(of: "=") {
                 let key = line[..<eq].trimmingCharacters(in: .whitespaces)
                 let rawValue = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-                let value = rawValue.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                let value = unescape(String(rawValue.trimmingCharacters(in: CharacterSet(charactersIn: "\""))))
                 if isLabels {
                     // [labels] 段：label 名 → 文案（typeLabel 查表用）。
                     result[key] = MessageEntry(message: value, suggestion: nil)
@@ -116,6 +127,28 @@ public final class DiagnosticResources: @unchecked Sendable {
         }
         flush()
         return result
+    }
+
+    /// 资源值里的转义：只认 `\\` `\"` `\n` `\t` 四个，其余原样保留。
+    private func unescape(_ raw: String) -> String {
+        var out = ""
+        var iterator = raw.makeIterator()
+        while let ch = iterator.next() {
+            guard ch == "\\", let next = iterator.next() else {
+                out.append(ch)
+                continue
+            }
+            switch next {
+            case "n": out.append("\n")
+            case "t": out.append("\t")
+            case "\"": out.append("\"")
+            case "\\": out.append("\\")
+            default:
+                out.append("\\")
+                out.append(next)
+            }
+        }
+        return out
     }
 
     private func fill(_ template: String, args: [String: String]) -> String {

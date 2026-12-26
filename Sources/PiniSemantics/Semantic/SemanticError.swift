@@ -21,7 +21,7 @@ public enum SemanticError: Error, Equatable {
     case captureWithoutDeclaration(name: String, location: SourceLocation)
     /// H-1②：capture 的目标不是创建点外层的局部变量
     ///（本匿名函数参数/体内已声明局部/内建或函数名/`self`/创建点不可见名）。
-    case invalidCaptureTarget(name: String, reason: String, location: SourceLocation)
+    case invalidCaptureTarget(name: String, reason: DiagnosticText, location: SourceLocation)
     /// 模块依赖环：import 即依赖，依赖图禁环。
     case moduleDependencyCycle(chain: [String])
     /// 被引入模块的根目录缺失 `pini.toml` 或源文件（R1 物理边界）。
@@ -30,7 +30,7 @@ public enum SemanticError: Error, Equatable {
     case crossModuleAccessDenied(symbol: String, location: SourceLocation)
     /// 注入冲突——`_别名` 隐式注入的 public 符号与本文件既有可裸引用名相撞
     /// （本地顶级/局部声明、其他注入、显式别名、内建）。`holder` 描述冲突双方。
-    case injectedSymbolConflict(symbol: String, holder: String, location: SourceLocation)
+    case injectedSymbolConflict(symbol: String, holder: DiagnosticText, location: SourceLocation)
     /// 同一外部符号在模块内被声明两次，且签名或标志不同。`firstFile` 是首次声明所在文件：
     /// 报错落在第二处，但要能一眼指回第一处。
     case foreignSignatureConflict(name: String, firstFile: String, location: SourceLocation)
@@ -38,8 +38,8 @@ public enum SemanticError: Error, Equatable {
     case foreignSymbolNotCIdentifier(name: String, location: SourceLocation)
     /// 生成面认识这个名字却没有产出声明：`pini bind` 跳过了一个宏。
     /// 与未定义名的区别在处置：这里要告诉读者去写 shim，而不是去拼写别的名字。
-    case untranslatedForeignMacro(name: String, reason: String, location: SourceLocation)
+    case untranslatedForeignMacro(name: String, reason: DiagnosticText, location: SourceLocation)
     /// 延迟体改变了出口：`return` / `break` / `continue` 让带清理的函数多出一条难追踪的退路。
     /// `reason` 直接进诊断的「无效语句」理由槽，位置落在该语句上，不落在 `defer` 头。
-    case deferBodyExit(reason: String, location: SourceLocation)
+    case deferBodyExit(reason: DiagnosticText, location: SourceLocation)
 }

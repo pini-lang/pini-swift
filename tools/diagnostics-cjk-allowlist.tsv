@@ -1,0 +1,92 @@
+# 诊断链路中文残留白名单（非诊断文案）：path<TAB>字面量<TAB>归类
+# 只登记三类：语言标识符/内置名、运行时程序值、驱动与工具自身的错误描述。
+# 新增诊断载荷不得进本表 —— 键化进 Diagnostics.{en,zh}.toml；本表条目失效即删行。
+Sources/PiniHost/Diagnostics/ErrorFormatter.swift	未知文件	无位置诊断的占位文件名
+Sources/PiniHost/FFI/CHeaderTranslator.swift	; 参数: \(parameters.joined(separator: 	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	; 工具: \(tool)	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	; 指针一律 `*U8`；类型区分交给手写的给定块，原拼写见来源头文件。	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	; 本块含 |macro 条目：用到它们时，[ffi].headers 要声明来源头文件。	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	; 来源: \(header)	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	; 由 C 头文件翻译生成，勿手改。	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	; 跳过 \(skipped.count) 条（结构体 / 枚举 / 函数式宏 / 认不出的类型），理由见 bind 报告。	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	AST 输出不是 JSON	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	C 工具执行失败：`\(command)`\n\(output)	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	头文件不存在：\(path)	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	找不到 clang：AST 只有 clang 会输出。装一份，或用 PINI_CLANG 指定路径	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	（无）	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CTool.swift	C 工具执行失败：`\(command)`\n\(output)	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CTool.swift	找不到 \(tool)：它不在 PATH 里，也没有经 PINI_CC / PINI_CLANG 指定	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/ForeignMacroEvaluator.swift	C 预处理器执行失败：`\(command)`\n\(output)	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/ForeignMacroEvaluator.swift	宏常量 `\(symbol)` 展开后是 `\(text)`，不是常量表达式：\(r)	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/ForeignMacroEvaluator.swift	宏常量 `\(symbol)` 的值 \(value) 超出声明类型 \(type) 的范围	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/Interpreter/Code.swift	match 未穷尽	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/Dispatch.swift	select 没有通道	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/Dispatch.swift	任务已取消	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/Dispatch.swift	任务超时: \(ms)ms	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/Dispatch.swift	等待发送超时: \(timeout)ms	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/Dispatch.swift	等待接收超时: \(timeout)ms	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/Dispatch.swift	等待通道超时: \(timeoutMs)ms	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/Dispatch.swift	通道已关闭	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	FFI 库 '\(library)' 未找到（已搜索：\(list)）at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	match 未穷尽: 值 '\(value)' 未匹配任何 case 且无 default/通配子块兜底 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	不可修改的变量: \(name) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	不可调用 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	但 main 定义在 \(declaredIn)。请修正 entry，或删掉 entry 以回到「全局找 main」默认行为 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	入口配置与代码不一致：清单声明入口为 \(entries.joined(separator: 	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	原生函数 \(name) 参数数量不匹配: 期望 \(expected), 得到 \(got) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	参数数量不匹配: 期望 \(expected), 得到 \(got) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	变参在 Apple arm64 上走栈而不走寄存器。改用 `pini run-llvm`，	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	变参调用 '\(name)' 需要 C 变参 ABI：解释器只能按固定签名转发，	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	或在 C 侧写一个固定参数的 shim 再声明它 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	或把句柄的创建与读取都留在 C 侧 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	改用 `pini run-llvm` 或 `pini build --shared`，	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	断言失败: \(message) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	无效操作: \(DiagnosticResources.shared.render(reason, language: .zh)) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	无法访问私有字段 '\(typeName).\(fieldName)': 该字段为 type-private，仅 \(typeName) 类型自身的方法可访问 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	未定义变量: \(name) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	未找到 main 函数 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	未找到外部符号 '\(symbol)'（已查：\(list)）at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	未注册的原生函数 '\(name)'（`[名称|foreign]` 声明的 C 函数须在原生函数表内）；可用: \(available.isEmpty ? 	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	类型不匹配: 期望 \(e), 得到 \(g) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	索引越界 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	调用 '\(name)' 要用字符串句柄：句柄由运行时段持有，`pini` 进程里没有这些符号。	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	除以零 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	（无搜索路径）	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	（无）	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/LSP/DiagnosticPublisher.swift	未知文件	无位置诊断的占位文件名
+Sources/PiniHost/REPL/ReplEvaluator.swift	类型错误:\n\(message)	REPL 交互输出
+Sources/PiniHost/REPL/ReplEvaluator.swift	解析错误:\n\(message)	REPL 交互输出
+Sources/PiniHost/Runtime/RuntimeOps.swift	IO 错误: 无法写入文件 \(target): \(error.localizedDescription)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Runtime/RuntimeOps.swift	IO 错误: 无法打开文件以追加 \(target): \(String(cString: strerror(errno)))	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Runtime/RuntimeOps.swift	IO 错误: 无法读取文件 \(target): \(error.localizedDescription)	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Runtime/RuntimeOps.swift	IO 错误: 无法追加到文件 \(target): \(String(cString: strerror(errno)))	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniIR/IR/AsyncStateMachine.swift	break 目标丢失	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniIR/IR/AsyncStateMachine.swift	continue 目标不是循环	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniIR/IR/AsyncStateMachine.swift	continue 目标丢失	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniIR/IR/AsyncStateMachine.swift	match 未穷尽	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniIR/IR/AsyncStateMachine.swift	任务已取消	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniSemantics/Common/BuiltinRegistry.swift	条件	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/BuiltinRegistry.swift	消息	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/BuiltinRegistry.swift	空句柄	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/Diagnostic.swift	未知文件	无位置诊断的占位文件名
+Sources/PiniSemantics/Common/FileLoader.swift	解析错误（\(file)）：\n\(details)	LocalizedError 兜底（多解析错误聚合）
+Sources/PiniSemantics/Common/ForeignConstantFailure.swift	值 \(value) 超出声明类型 \(type) 的范围	计划持久化的中文文本
+Sources/PiniSemantics/Common/PredefinedDecls.swift	<预置声明>	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/PredefinedDecls.swift	任务	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/PredefinedDecls.swift	元素	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/PredefinedDecls.swift	可让出	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/PredefinedDecls.swift	名称	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/PredefinedDecls.swift	收下	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/PredefinedDecls.swift	调度器	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/PredefinedDecls.swift	选择下一个任务	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/PredefinedDecls.swift	队首	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Common/PredefinedDecls.swift	默认	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Semantic/ErrorCodePlan.swift	码	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Type/TypeChecker.swift	任务	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Type/TypeChecker.swift	函数类型	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Type/TypeChecker.swift	收下	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Type/TypeChecker.swift	稳定码	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Type/TypeChecker.swift	调度器	语言标识符 / 内置名 / 关键字
+Sources/PiniSemantics/Type/TypeChecker.swift	选择下一个任务	语言标识符 / 内置名 / 关键字
+Sources/PiniSyntax/Parser/Parser.swift	实现	语言标识符 / 内置名 / 关键字
+Sources/PiniSyntax/Printer.swift	实现: \(Printer.name(trait))	语言标识符 / 内置名 / 关键字
