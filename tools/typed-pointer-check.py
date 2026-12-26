@@ -100,9 +100,13 @@ def main():
     leaked, failed = [], []
     with tempfile.TemporaryDirectory(prefix="pini-typed-pointer-") as scratch:
         for name, source in entries():
-            if is_workspace(os.path.dirname(source)):
+            directory = os.path.dirname(source)
+            needs_build = not name.endswith(".pini") and (
+                is_workspace(directory) or os.path.isfile(os.path.join(directory, "build.pini"))
+            )
+            if needs_build:
                 workspace = os.path.join(scratch, name.replace("/", "_"))
-                shutil.copytree(os.path.dirname(source), workspace,
+                shutil.copytree(directory, workspace,
                                 ignore=shutil.ignore_patterns(".build"))
                 done = subprocess.run(
                     [binary, "build", workspace],
