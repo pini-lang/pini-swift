@@ -906,54 +906,9 @@ func runModCommand(_ rest: [String]) {
     }
 }
 
-/// 警告的中文消息。CLI 的三个出口共用这一份：switch 分三处写，改文案时必有漏网。
-func semanticWarningMessage(_ warning: SemanticWarning) -> String {
-    switch warning {
-    case .implicitAliasNameMismatch(let alias, let target, _):
-        return "隐式别名 '\(alias)' 与目标模块名 '\(target)' 不一致（仅提醒）"
-    case .unusedVariable(let name, _):
-        return "未使用的变量 '\(name)'"
-    case .givenCycle:
-        return "给定块物化环：" + (warning.cyclePathText ?? "")
-    case .automaticErrorCode(let typeName, let code, _):
-        return
-            "类型 '\(typeName)' 未指定错误码，已自动分配 \(code)。该码不保证跨版本稳定；"
-            + "要固定它，在实现块写 `码() -> (I32,)` 返回一个常量"
-    case .duplicateErrorCode(let code, let first, let others, _):
-        return
-            "错误码 \(code) 同时属于 '\(first)' 与 \(others)：C 侧无法据此区分两者。"
-            + "改掉其中一个手写码；若有意合并成同一个状态，可忽略"
-    case .variadicForeignSymbol(let name, _):
-        return
-            "外部函数 '\(name)' 声明为变参：变参调用只在 `run-llvm` 上成立，"
-            + "解释器会在调用点拒绝。要两通道都能跑，请在 C 侧写一个固定参数的 shim"
-    case .stringHandleForeignSymbol(let name, _):
-        return
-            "外部函数 '\(name)' 用了字符串句柄：句柄由运行时段持有，只在 `run-llvm` 与 "
-            + "`build --shared` 上成立，解释器会在调用点拒绝"
-    case .confusableIdentifier(let name, let existing, _):
-        return
-            "标识符 '\(name)' 与 '\(existing)' 看起来一样：两者的 UTS #39 骨架相同而编码不同。"
-            + "若是有意为之可忽略，否则改名以示区别"
-    case .usingParameterWrite(let parameterName, _):
-        return
-            "`using` 形参 '\(parameterName)' 写入给定默认实例：该实例跨调用点共享，"
-            + "多处（尤其并发任务）写入存在数据竞争风险"
-    case .unusedInjectedAlias(let alias, let target, _):
-        return
-            "注入别名 '\(alias)' 未被使用：它把 '\(target)' 的公开名灌进本文件裸名空间，"
-            + "本文件一处未引用；删掉这行 import 即可"
-    case .sameTypeCast(let typeName, _):
-        return "`as` 两侧类型相同（\(typeName)）：这次转换不改变值"
-    }
-}
-
 /// 一条警告的完整渲染：一个出口写 stderr，另一个并进 check 结果，源码片段两处都要。
 func renderedWarning(_ warning: SemanticWarning, source: String) -> String {
-    ErrorFormatter.format(
-        errorType: "语义警告", message: semanticWarningMessage(warning),
-        location: warning.diagnosticLocation, source: source,
-        code: warning.diagnosticCode, severity: .warning, suggestion: warning.suggestion)
+    ErrorFormatter.formatDiagnostic(warning, source: source)
 }
 
 // 输出语义警告（E7 段，弱警告不阻断 run/check，exit 0）。走 stderr，不污染 stdout——
@@ -3006,7 +2961,7 @@ func printError(_ message: String) {
 }
 
 func formatCLIError(error: Error, source: String?) -> String {
-    // 诊断驱动渲染：错误码 + 中文消息 + 跨度下划线 + 建议（DiagnosticProviding 协议元数据）。
+    // 诊断驱动渲染：错误码 + 语言资源消息 + 跨度下划线 + 建议（DiagnosticProviding 协议元数据）。
     if let d = error as? any DiagnosticProviding {
         _ = d
         return ErrorFormatter.formatDiagnostic(error, source: source ?? "")
@@ -3041,7 +2996,7 @@ if !alreadyWidened {
 func cliMain() {
 var args = CommandLine.arguments
 
-// --lang zh|en 选择诊断语言（TOML 资源驱动；默认 zh，未覆盖码回退 zh）。
+// --lang zh|en 选择诊断语言（TOML 资源驱动；默认 en，缺条目退回诊断码）。
 // 解析后从 args 移除该参数对，避免干扰命令的路径/子参数解析。
 if let langIdx = args.firstIndex(of: "--lang"), langIdx + 1 < args.count,
     let lang = DiagnosticLanguage(rawValue: args[langIdx + 1])

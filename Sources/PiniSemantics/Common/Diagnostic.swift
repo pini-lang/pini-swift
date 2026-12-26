@@ -106,20 +106,8 @@ extension LexerError: DiagnosticProviding {
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
-    public var suggestion: String? {
-        switch self {
-        case .invisibleCharacter:
-            return "删除它；标识符只用字母、数字、下划线与组合附加符号"
-        case .invalidEscape:
-            return "插值写 `${表达式}`；要输出字面 `$` 写 `\\$`"
-        case .misplacedCombiningMark:
-            return "把组合附加符号并到前一个字符上；它可以续写，不能作首字符"
-        case .mixedScriptIdentifier:
-            return "改用单一脚本；中文与拉丁的组合不受此限"
-        default:
-            return nil
-        }
-    }
+    /// 建议由资源表给出，代码内不写第二份文案。
+    public var suggestion: String? { nil }
     public var diagnosticLocation: SourceLocation {
         switch self {
         case .invalidCharacter(_, let loc), .unterminatedString(let loc), .indentationError(let loc),
@@ -369,13 +357,18 @@ extension TypeError: DiagnosticProviding {
 }
 
 /// 加载器的解析错误聚合：结构化行取首条，与单条直接抛出时同码同位。
-/// 其余 case 没有语法位置，位置留空、码取解析域通用码。
+/// 其余 case 没有语法位置，位置留空；码落 E0 通用域，聚合 case 取首条解析码。
 extension LoaderError: DiagnosticProviding {
     public var diagnosticCode: String {
-        if case .parseErrors(_, let errors) = self, let first = errors.first {
-            return first.diagnosticCode
+        switch self {
+        case .cannotReadDirectory: return "\(DiagnosticDomain.general.rawValue)-001"
+        case .invalidManifest: return "\(DiagnosticDomain.general.rawValue)-002"
+        case .legacyManifestName: return "\(DiagnosticDomain.general.rawValue)-003"
+        case .unsupportedDependenciesSection: return "\(DiagnosticDomain.general.rawValue)-004"
+        case .invalidWorkspace: return "\(DiagnosticDomain.general.rawValue)-005"
+        case .parseErrors(_, let errors):
+            return errors.first?.diagnosticCode ?? "\(DiagnosticDomain.parser.rawValue)-001"
         }
-        return "\(DiagnosticDomain.parser.rawValue)-001"
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
     public var suggestion: String? { nil }

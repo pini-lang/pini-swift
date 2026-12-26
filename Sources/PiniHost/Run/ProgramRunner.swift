@@ -225,7 +225,7 @@ public final class ProgramRunner: DebugHookHost {
             } else if case .panic(let text, _) = error {
                 message = text
             } else {
-                message = ErrorFormatter.runtimeMessage(error)
+                message = ErrorFormatter.message(of: error)
             }
             return TestRunResult(
                 name: function.name, passed: false, message: message,

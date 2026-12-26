@@ -4208,7 +4208,7 @@ return .err(CancelError("已取消"))
 Sources/PiniSemantics/Resources/Diagnostics.{en,zh}.toml
 ```
 
-经 `Bundle.module` 加载；`--lang zh|en` 切换，未覆盖码回退 zh。
+经 `Bundle.module` 加载。默认语言为英语；`--lang zh` 切中文，LSP 客户端按 `locale` 选语言。
 
 **域段约定**：
 
@@ -4226,7 +4226,7 @@ Sources/PiniSemantics/Resources/Diagnostics.{en,zh}.toml
 **登记规则（append-only）**：
 
 - 新增错误码只须登记 TOML
-- 两语言资源同步登记
+- 两语言资源同步登记；所选语言的文案缺失时不得回退到另一语言
 - 已分配的码不删除、不复用
 - 新码追加段内编号
 - 不得以人类可读文档作为登记入口

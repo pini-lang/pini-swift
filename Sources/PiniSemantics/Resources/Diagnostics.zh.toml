@@ -1,6 +1,6 @@
-# Pini 诊断语言资源（zh，默认）。错误码 → 消息模板 / 建议模板：占位符 {param} 由错误 payload 按关联值 label 填充，
-# 无 label 的 case 走代码内兜底。本文件与 en 版是错误码的权威映射，约定 append-only：新增码只登记此处，
-# 派生的人类可读码表可随后补登，非强制、不纳入门禁。
+# Pini 诊断语言资源（zh，中文翻译；默认语言为 en）。错误码 → 消息模板 / 建议模板：占位符 {param} 由错误
+# payload 按关联值 label 或格式化器的显式映射填充。本文件与 en 版是错误码的权威映射，约定 append-only：
+# 新增码只登记此处，派生的人类可读码表可随后补登，非强制、不纳入门禁。
 
 [labels]
 lexer = "词法错误"
@@ -15,6 +15,21 @@ validator = "IR 结构错误"
 loader = "清单错误"
 io = "IO 错误"
 general = "错误"
+
+[E0-001]
+message = "无法读取目录：{path}"
+
+[E0-002]
+message = "非法的 pini.toml：{path}"
+
+[E0-003]
+message = "{path}：模块清单只接受 pini.toml（否则该目录会从模块边界退化为普通文件，其下源码被父模块扫入）"
+
+[E0-004]
+message = "{path}：不支持 `[dependencies]` 节；模块依赖写 `[require]`，非 Pini 资源写 `[resources]`"
+
+[E0-005]
+message = "非法的工作区清单（{path}）：{reason}"
 
 [E7-001]
 message = "未使用变量 '{name}'"
@@ -64,6 +79,15 @@ suggestion = "确认无需并发写；需要独立状态时先复制到局部变
 message = "`as` 两侧类型相同（{typeName}）：这次转换不改变值"
 suggestion = "去掉 `as {typeName}`；操作数已是该类型，只有跨标量转换才需要写"
 
+[E1-001]
+message = "非法字符 '{ch}'"
+
+[E1-002]
+message = "未闭合的字符串字面量"
+
+[E1-003]
+message = "缩进错误"
+
 [E1-004]
 message = "源码含不可见字符 '{label}'"
 suggestion = "删除它；标识符只用字母、数字、下划线与组合附加符号"
@@ -82,7 +106,8 @@ suggestion = "插值写 `${表达式}`；要输出字面 `$`，在 `$` 前加反
 
 [E2-001]
 message = "期望 {expected}，实际得到 {actual}"
-# E2-002 expectedToken(token) 为单关联值 case（Mirror 无法提取参数名），走硬编码兜底，不在此登记。
+[E2-002]
+message = "期望记号 {token}"
 [E2-003]
 message = "缺少缩进"
 [E2-004]
@@ -145,6 +170,12 @@ message = "符号 '{name}'（{level}）定义于 '{definedIn}'，从当前文件
 message = "未知 match case '{caseName}'"
 [E3-007]
 message = "match 未穷尽覆盖枚举：缺少 case {missingCases}（需覆盖全部 case，或用 `case _:` 兜底）"
+
+[E3-008]
+message = "外层变量 '{name}' 须经 capture 声明后使用（capture 行须先于首次使用）"
+
+[E3-009]
+message = "capture 目标无效：'{name}' —— {reason}"
 
 [E4-001]
 message = "类型不匹配：期望 {expected}，实际得到 {got}"
@@ -289,10 +320,19 @@ message = "match 未穷尽：值 '{value}' 未匹配任何 case 且无 `case _:`
 [E5-013]
 message = "断言失败：{message}"
 
+[E5-014]
+message = "原生函数 {name} 参数数量不匹配：期望 {expected} 个，实际 {got} 个"
+
+[E5-015]
+message = "未注册的原生函数 '{name}'（`[名称|foreign]` 声明的 C 函数须在原生函数表内）；可用：{available}"
+
 [E5-016]
 message = "FFI 库 '{library}' 未找到（已搜索：{searched}）"
 [E5-017]
 message = "外部符号 '{symbol}' 未找到（已查：{searched}）"
+
+[E5-018]
+message = "入口配置与代码不一致：清单声明入口为 {entries}，但 main 定义在 {declaredIn}"
 
 [E5-019]
 message = "变参调用 '{name}' 需要 C 变参 ABI，解释器只能按固定签名转发 —— 这条只在 `run-llvm` 上成立"
@@ -301,6 +341,9 @@ suggestion = "改用 `pini run-llvm`，或在 C 侧写一个固定参数的 shim
 [E5-020]
 message = "调用 '{name}' 要用字符串句柄：句柄由运行时段持有，`pini` 进程里没有这些符号 —— 这条只在 `run-llvm` 与 `build --shared` 上成立"
 suggestion = "改用 `pini run-llvm`，或把句柄的创建与读取都放到 C 侧"
+
+[E5-021]
+message = "panic：{message}"
 
 [E3-010]
 message = "模块依赖环（R2 禁环）：'{chain}'"
@@ -313,7 +356,7 @@ message = "符号 '{symbol}' 非 public，不可跨模块引入（G52 D8：门�
 
 [E3-013]
 message = "注入符号 '{symbol}' 与 {holder} 冲突（D-4：裸名必须无歧义）"
-suggestion = "use an explicit alias `alias = \"path\"` and call qualified as `alias.symbol"
+suggestion = "改用显式别名 `alias = \"path\"`，调用时写成限定名 `alias.symbol`"
 
 [E6-001]
 message = "不支持的类型 '{name}'"

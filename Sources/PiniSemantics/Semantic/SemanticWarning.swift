@@ -58,18 +58,8 @@ extension SemanticWarning: DiagnosticProviding {
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .warning }
-    public var suggestion: String? {
-        switch self {
-        case .confusableIdentifier:
-            return "两个名字看起来一样；若是有意为之可忽略，否则改名以示区别"
-        case .unusedInjectedAlias(let alias, _, _):
-            return "删掉 `\(alias) = ...` 这行：它把目标包的公开名灌进本文件裸名空间，本文件一处未引用"
-        case .sameTypeCast(let typeName, _):
-            return "去掉 `as \(typeName)`：操作数已是该类型，转换没有作用"
-        default:
-            return nil
-        }
-    }
+    /// 建议由资源表给出，代码内不写第二份文案。
+    public var suggestion: String? { nil }
     public var diagnosticLocation: SourceLocation {
         switch self {
         case .unusedVariable(_, let loc): return loc

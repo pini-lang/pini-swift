@@ -1,6 +1,6 @@
 # Pini diagnostic resources (en, default). Error code → message / suggestion template; placeholders {param} are
-# filled from the error payload by associated-value label, unlabelled cases fall back to in-code text. These
-# files (en/zh) are the authoritative mapping and append-only; the derived readable table may follow, not gated.
+# filled from the error payload by associated-value label or an explicit formatter mapping. These files
+# (en/zh) are the authoritative mapping and append-only; the derived readable table may follow, not gated.
 
 [labels]
 lexer = "Lexer Error"
@@ -15,6 +15,21 @@ validator = "IR Structure Error"
 loader = "Manifest Error"
 io = "IO Error"
 general = "Error"
+
+[E0-001]
+message = "cannot read directory: {path}"
+
+[E0-002]
+message = "invalid pini.toml: {path}"
+
+[E0-003]
+message = "{path}: module manifest must be named pini.toml (otherwise the directory falls back from a module boundary to a plain folder and its sources are scanned by the parent module)"
+
+[E0-004]
+message = "{path}: `[dependencies]` is not supported; write module dependencies as `[require]` and non-Pini resources as `[resources]`"
+
+[E0-005]
+message = "invalid workspace manifest ({path}): {reason}"
 
 [E7-001]
 message = "unused variable '{name}'"
@@ -64,6 +79,15 @@ suggestion = "confirm concurrent writes are not intended; copy to a local first,
 message = "both sides of `as` have the same type ({typeName}): the cast changes nothing"
 suggestion = "drop `as {typeName}`; the operand already has that type, so only cross-scalar casts need it"
 
+[E1-001]
+message = "invalid character '{ch}'"
+
+[E1-002]
+message = "unterminated string literal"
+
+[E1-003]
+message = "indentation error"
+
 [E1-004]
 message = "source contains an invisible character '{label}'"
 suggestion = "remove it; identifiers may only use letters, numbers, underscores, and combining marks"
@@ -82,7 +106,8 @@ suggestion = "write interpolation as `${...}`; write a literal `$` as a backslas
 
 [E2-001]
 message = "expected {expected}, got {actual}"
-# E2-002 expectedToken(token) 为单关联值 case（无法提取参数名），走英文硬编码兜底。
+[E2-002]
+message = "expected token {token}"
 [E2-003]
 message = "missing indent"
 [E2-004]
@@ -145,6 +170,12 @@ message = "symbol '{name}' ({level}) defined in '{definedIn}' is not visible fro
 message = "unknown match case '{caseName}'"
 [E3-007]
 message = "non-exhaustive match: missing case(s) {missingCases} (cover all cases or add `case _:`)"
+
+[E3-008]
+message = "outer variable '{name}' requires a capture declaration before use (the capture line must precede first use)"
+
+[E3-009]
+message = "invalid capture target: '{name}' -- {reason}"
 
 [E4-001]
 message = "type mismatch: expected {expected}, got {got}"
@@ -289,10 +320,19 @@ message = "match not exhaustive: value '{value}' matched no case and has no `cas
 [E5-013]
 message = "assertion failed: {message}"
 
+[E5-014]
+message = "native function {name}: argument count mismatch (expected {expected}, got {got})"
+
+[E5-015]
+message = "unregistered native function '{name}' (a C function declared `[name|foreign]` must be in the native function table); available: {available}"
+
 [E5-016]
 message = "FFI library '{library}' not found (searched: {searched})"
 [E5-017]
 message = "foreign symbol '{symbol}' not found (searched: {searched})"
+
+[E5-018]
+message = "entry configuration disagrees with the code: the manifest declares entry {entries}, but main is defined in {declaredIn}"
 
 [E5-019]
 message = "variadic call '{name}' needs the C variadic ABI; the interpreter can only forward a fixed signature, so this works on `run-llvm` only"
@@ -301,6 +341,9 @@ suggestion = "use `pini run-llvm`, or write a fixed-arity shim on the C side and
 [E5-020]
 message = "calling '{name}' needs a string handle; handles live in the runtime library, whose symbols the `pini` process does not carry — this works on `run-llvm` and `build --shared` only"
 suggestion = "use `pini run-llvm`, or keep handle creation and reads on the C side"
+
+[E5-021]
+message = "panic: {message}"
 
 [E3-010]
 message = "module dependency cycle (R2): '{chain}'"
@@ -313,7 +356,7 @@ message = "symbol '{symbol}' is not public and cannot be imported across modules
 
 [E3-013]
 message = "injected symbol '{symbol}' conflicts with {holder} (D-4: bare names must be unambiguous)"
-suggestion = "use an explicit alias `alias = \"path\"` and call qualified as `alias.symbol"
+suggestion = "use an explicit alias `alias = \"path\"` and call qualified as `alias.symbol`"
 
 [E6-001]
 message = "unsupported type '{name}'"
