@@ -167,6 +167,7 @@ public enum ErrorFormatter {
 
     /// 把内嵌句按键取词并填参；嵌套内嵌句先按同一语言解析，再进外层模板。
     private static func resolveText(_ text: DiagnosticText, language: DiagnosticLanguage?) -> String {
+        if let literal = text.literal { return literal }
         var args = text.args
         for (name, inner) in text.nested {
             args[name] = resolveText(inner, language: language)

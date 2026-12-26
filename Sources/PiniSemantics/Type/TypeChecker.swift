@@ -472,10 +472,10 @@ public final class TypeChecker {
         guard !cEntries.isEmpty else { return }
         cSurfaceCount += 1
         if cSurfaceCount > 1 {
-            let first = cSurfaceFile ?? "另一个文件"
+            let first = cSurfaceFile.map { DiagnosticText.raw($0) } ?? DiagnosticText("E4-026_r51")
             try report(
                 TypeError.exportCInvalid(
-                    reason: "`\(first)` 与 `\(block.location.fileName)` 都带 `|c` 条目；一个模块只出一个 C 面",
+                    reason: DiagnosticText("E4-026_r27", ["a1": String(describing: block.location.fileName)], nested: ["a0": first]),
                     location: block.location))
         }
         cSurfaceFile = block.location.fileName
@@ -484,7 +484,7 @@ public final class TypeChecker {
         if let first = blockName.unicodeScalars.first, !Self.isCIdentifierStart(first) {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "文件名 `\(block.name)` 转写后是 `\(blockName)`，不是合法 C 标识符（须以字母或下划线开头）",
+                    reason: DiagnosticText("E4-026_r28", ["a0": String(describing: block.name), "a1": String(describing: blockName)]),
                     location: block.location))
         }
         // 只含真正会发出去的符号。`_last_error` 不在此列：该符号从未实现，占着名字只会挡住
@@ -498,13 +498,13 @@ public final class TypeChecker {
             if lifecycleNames.contains(cName) {
                 try report(
                     TypeError.exportCInvalid(
-                        reason: "`\(cName)` 与生成的生命周期符号同名，换一个名字",
+                        reason: DiagnosticText("E4-026_r29", ["a0": String(describing: cName)]),
                         location: entry.location))
             }
             if let first = seen[cName] {
                 try report(
                     TypeError.exportCInvalid(
-                        reason: "`\(first)` 与 `\(entry.name)` 转写后同为 C 名 `\(cName)`",
+                        reason: DiagnosticText("E4-026_r30", ["a0": String(describing: first), "a1": String(describing: entry.name), "a2": String(describing: cName)]),
                         location: entry.location))
             }
             seen[cName] = entry.name
@@ -512,7 +512,7 @@ public final class TypeChecker {
             if exportCForeignNames.contains(entry.name) {
                 try report(
                     TypeError.exportCInvalid(
-                        reason: "`\(entry.name)` 已被导入的外部符号占用，发布它会定义同一个符号",
+                        reason: DiagnosticText("E4-026_r31", ["a0": String(describing: entry.name)]),
                         location: entry.location))
             }
             try checkExportEntryTarget(symbolName: entry.symbol, location: entry.location)
@@ -544,10 +544,10 @@ public final class TypeChecker {
             try checkExportCStorage(typeName: symbolName, location: location)
             return
         }
-        let hint = typeFieldsByName[symbolName] != nil ? "它是结构体，给不出模块级存储" : "未声明为函数或给定块"
+        let hint = typeFieldsByName[symbolName] != nil ? DiagnosticText("E4-026_r23") : DiagnosticText("E4-026_r24")
         try report(
             TypeError.exportCInvalid(
-                reason: "`\(symbolName)` 不能发布：\(hint)；C 面只收自由函数与给定块", location: location))
+                reason: DiagnosticText("E4-026_r32", ["a0": String(describing: symbolName)], nested: ["a1": hint]), location: location))
     }
 
     /// 一个对外名字的两条形态禁令：与转义输出同形（解码歧义），以及落进 C 保留区。
@@ -555,14 +555,14 @@ public final class TypeChecker {
         if CName.collidesWithEscape(name) {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "`\(name)` 含有与转义输出同形的 `_u` 加 6 位十六进制，换个名字",
+                    reason: DiagnosticText("E4-026_r33", ["a0": String(describing: name)]),
                     location: location))
         }
         let escaped = CName.escape(name)
         if CName.isReserved(escaped) {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "`\(escaped)` 落在 C 保留区（`__` 或 `_` 加大写开头），换个名字",
+                    reason: DiagnosticText("E4-026_r34", ["a0": String(describing: escaped)]),
                     location: location))
         }
     }
@@ -573,43 +573,43 @@ public final class TypeChecker {
         guard let function = exportCFunctions[pinName] else {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "`\(pinName)` 不是本模块的自由函数（方法、外部符号与内建都不进 C 面）",
+                    reason: DiagnosticText("E4-026_r35", ["a0": String(describing: pinName)]),
                     location: location))
             return
         }
         if pinName == "main" {
-            try report(TypeError.exportCInvalid(reason: "`main` 是程序入口，不进 C 面", location: location))
+            try report(TypeError.exportCInvalid(reason: DiagnosticText("E4-026_r36"), location: location))
         }
         if function.modifiers.contains("test") {
-            try report(TypeError.exportCInvalid(reason: "`|test` 函数不进 C 面", location: location))
+            try report(TypeError.exportCInvalid(reason: DiagnosticText("E4-026_r37"), location: location))
         }
         if !function.genericParams.isEmpty {
-            try report(TypeError.exportCInvalid(reason: "泛型函数不进 C 面", location: location))
+            try report(TypeError.exportCInvalid(reason: DiagnosticText("E4-026_r38"), location: location))
         }
         if function.isAsync {
-            try report(TypeError.exportCInvalid(reason: "异步函数不进 C 面", location: location))
+            try report(TypeError.exportCInvalid(reason: DiagnosticText("E4-026_r39"), location: location))
         }
         if function.returnTypes.count > 1 {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "多返回值不跨 C 边界：`\(pinName)` 有 \(function.returnTypes.count) 个返回位",
+                    reason: DiagnosticText("E4-026_r40", ["a0": String(describing: pinName), "a1": String(describing: function.returnTypes.count)]),
                     location: location))
         }
         for param in function.params where !param.isUsing {
             guard let annotation = param.typeAnnotation else {
                 try report(
                     TypeError.exportCInvalid(
-                        reason: "形参 `\(param.name)` 缺类型标注，无法写出 C 原型", location: location))
+                        reason: DiagnosticText("E4-026_r41", ["a0": String(describing: param.name)]), location: location))
                 continue
             }
             if let why = cExportRejection(annotation, position: .parameter) {
                 try report(
                     TypeError.exportCInvalid(
-                        reason: "形参 `\(param.name)`：\(why)", location: location))
+                        reason: DiagnosticText("E4-026_r42", ["a0": String(describing: param.name)], nested: ["a1": why]), location: location))
             }
         }
         if let declared = function.returnTypes.first, let why = cExportRejection(declared, position: .result) {
-            try report(TypeError.exportCInvalid(reason: "返回位：\(why)", location: location))
+            try report(TypeError.exportCInvalid(reason: DiagnosticText("E4-026_r43", [:], nested: ["a0": why]), location: location))
         }
     }
 
@@ -617,21 +617,21 @@ public final class TypeChecker {
     /// 有一个字段不合格就整块拒，不留半布局。
     private func checkExportCStorage(typeName: String, location: SourceLocation) throws {
         guard let given = exportCGivenBlocks[typeName] else {
-            let hint = typeFieldsByName[typeName] != nil ? "是结构体，不是给定块" : "未声明为给定块"
+            let hint = typeFieldsByName[typeName] != nil ? DiagnosticText("E4-026_r25") : DiagnosticText("E4-026_r26")
             try report(
                 TypeError.exportCInvalid(
-                    reason: "`\(typeName)` \(hint)，C 面的量只能取给定块", location: location))
+                    reason: DiagnosticText("E4-026_r44", ["a0": String(describing: typeName)], nested: ["a1": hint]), location: location))
             return
         }
         if given.fields.isEmpty {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "给定块 `\(typeName)` 没有字段，C 结构体无成员", location: location))
+                    reason: DiagnosticText("E4-026_r45", ["a0": String(describing: typeName)]), location: location))
         }
         if !given.genericParams.isEmpty {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "泛型给定块 `\(typeName)` 要按实参特化，当前不进 C 面", location: location))
+                    reason: DiagnosticText("E4-026_r46", ["a0": String(describing: typeName)]), location: location))
         }
         var seenFields: [String: String] = [:]
         for field in given.fields {
@@ -640,14 +640,14 @@ public final class TypeChecker {
             if let first = seenFields[escaped] {
                 try report(
                     TypeError.exportCInvalid(
-                        reason: "字段 `\(first)` 与 `\(field.name)` 转写后同为 `\(escaped)`",
+                        reason: DiagnosticText("E4-026_r47", ["a0": String(describing: first), "a1": String(describing: field.name), "a2": String(describing: escaped)]),
                         location: location))
             }
             seenFields[escaped] = field.name
             if let why = cExportRejection(field.typeAnnotation, position: .field) {
                 try report(
                     TypeError.exportCInvalid(
-                        reason: "字段 `\(typeName).\(field.name)`：\(why)", location: location))
+                        reason: DiagnosticText("E4-026_r48", ["a0": String(describing: typeName), "a1": String(describing: field.name)], nested: ["a2": why]), location: location))
             }
         }
     }
@@ -669,20 +669,20 @@ public final class TypeChecker {
 
     /// C 导出面上标注出现的位置。三个位置各有一套成立条件，混用一处就会放行错形状。
     /// 导出面指针目标判据：标量、已声明实现 Raw 的常量枚举或另一层指针。
-    private func cPointerTargetRejection(_ element: TypeAnnotation) -> String? {
+    private func cPointerTargetRejection(_ element: TypeAnnotation) -> DiagnosticText? {
         switch element {
         case .simple(let name, _):
             if cScalarName(name) != nil { return nil }
             if typeEnv.constantEnumInfo(name: name) != nil {
-                return "`\(name)` 不能作 `*T` 的目标：常量枚举须声明实现 Raw 且底层为 Raw 标量"
+                return DiagnosticText("E4-026_r01", ["a0": String(describing: name)])
             }
             if let sentence = CPointerTarget.sentence(for: name) { return sentence }
-            return "`\(name)` 不是 C 标量或指针"
+            return DiagnosticText("E4-026_r02", ["a0": String(describing: name)])
         case .pointer(let inner, _):
             if let why = cPointerTargetRejection(inner) { return why }
             return nil
         default:
-            return "`\(element.describe())` 不是 C 标量或指针"
+            return DiagnosticText("E4-026_r02", ["a0": String(describing: element.describe())])
         }
     }
 
@@ -690,50 +690,50 @@ public final class TypeChecker {
 
     /// 一种类型能不能写成 C 类型；`nil` 表示可以，否则给一句原因。
     /// 位置是判据的一部分：`String` 只在形参位成立，`^T` 只在返回位成立。
-    private func cExportRejection(_ t: TypeAnnotation, position: CExportPosition) -> String? {
+    private func cExportRejection(_ t: TypeAnnotation, position: CExportPosition) -> DiagnosticText? {
         switch t {
         case .qualified(let owner, let name, _):
-            return "`\(owner).\(name)` 不是 C 兼容标量：导出面只写裸名"
+            return DiagnosticText("E4-026_r03", ["a0": String(describing: owner), "a1": String(describing: name)])
         case .simple(let name, _):
             if name == "StringHandle" {
                 // 形参与返回位都成立：两侧在 C 侧都是不透明指针，计数归 C 自己管。
                 return position == .field
-                    ? "`StringHandle` 不作给定块字段：字段区是进程级存储，句柄的计数无从落账" : nil
+                    ? DiagnosticText("E4-026_r04") : nil
             }
             if name == "String" {
                 return position == .parameter
-                    ? nil : "`String` 只在导出函数的形参位成立，C 侧是借出的 `const char*`"
+                    ? nil : DiagnosticText("E4-026_r05")
             }
-            return cScalarName(name) != nil ? nil : "`\(name)` 不是 C 兼容标量"
+            return cScalarName(name) != nil ? nil : DiagnosticText("E4-026_r06", ["a0": String(describing: name)])
         case .pointer(let element, _):
             return cPointerTargetRejection(element)
         case .generic(let name, let params, _)
         where name == "Result" && (params.count == 1 || params.count == 2):
-            guard position == .result else { return "`^T` 只能作返回类型" }
-            guard let payload = params.first else { return "`^T` 缺载荷类型" }
+            guard position == .result else { return DiagnosticText("E4-026_r07") }
+            guard let payload = params.first else { return DiagnosticText("E4-026_r08") }
             if params.count == 2 {
                 // 两参数形态是「带错误集的 Result」：E 必须实现 `错误`，否则 C 侧没有错误码可回填。
                 guard case .simple(let errorType, _) = params[1], errorTypes.contains(errorType) else {
-                    return "`Result` 的错误位须是实现 `错误` 特征的类型"
+                    return DiagnosticText("E4-026_r09")
                 }
             }
             if case .simple(let scalar, _) = payload, cScalarName(scalar) != nil { return nil }
-            return "`^T` 的载荷须是 C 兼容标量"
+            return DiagnosticText("E4-026_r10")
         case .tuple(_, let elements, _) where elements.isEmpty:
             return nil
         case .tuple:
-            return "元组不可跨越 C 边界"
+            return DiagnosticText("E4-026_r11")
         case .function(let params, let returns, let captured, let usingIndices, _):
             // 函数类型只在形参位成立：C 侧写成 `ret (*)(params)`，转发层把裸地址包成 Pini 函数值。
             guard position == .parameter else {
-                return "函数类型只作导出函数的形参：返回位没有可承载它的 C 形状"
+                return DiagnosticText("E4-026_r12")
             }
             guard captured.isEmpty, usingIndices.isEmpty else {
-                return "回调不能捕获变量，也不能带 using 形参：C 侧只有一个裸地址"
+                return DiagnosticText("E4-026_r13")
             }
             return callbackExportRejection(params: params, returns: returns)
         case .generic(let name, _, _):
-            return "`\(name)` 不可跨越 C 边界"
+            return DiagnosticText("E4-026_r14", ["a0": String(describing: name)])
         }
     }
 
@@ -741,33 +741,33 @@ public final class TypeChecker {
     /// `Bool` 单列一条：它在 Pini 是 `i1`、在 C 是 `_Bool`，回调方向没有转发层能替它转。
     private func callbackExportRejection(
         params: [TypeAnnotation], returns: [TypeAnnotation]
-    ) -> String? {
-        guard returns.count <= 1 else { return "回调最多返回一个值" }
+    ) -> DiagnosticText? {
+        guard returns.count <= 1 else { return DiagnosticText("E4-026_r15") }
         for (index, param) in params.enumerated() {
             if let why = callbackElementRejection(param) {
-                return "回调第 \(index + 1) 个参数\(why)"
+                return DiagnosticText("E4-026_r16", ["a0": String(describing: index + 1)], nested: ["a1": why])
             }
         }
         if let declared = returns.first, let why = callbackElementRejection(declared) {
-            return "回调返回\(why)"
+            return DiagnosticText("E4-026_r17", [:], nested: ["a0": why])
         }
         return nil
     }
 
-    private func callbackElementRejection(_ t: TypeAnnotation) -> String? {
+    private func callbackElementRejection(_ t: TypeAnnotation) -> DiagnosticText? {
         switch t {
         case .simple(let name, _):
-            if name == "Bool" { return "不能是 Bool：`i1` 与 `_Bool` 的约定不同，改用 I32" }
+            if name == "Bool" { return DiagnosticText("E4-026_r18") }
             if let scalar = cScalarName(name) {
-                if scalar == "Bool" { return "不能是底层 Bool：`i1` 与 `_Bool` 的约定不同，改用 I32" }
+                if scalar == "Bool" { return DiagnosticText("E4-026_r19") }
                 return nil
             }
-            return " `\(name)` 不是 C 兼容标量"
+            return DiagnosticText("E4-026_r20", ["a0": String(describing: name)])
         case .pointer(let element, _):
-            if let why = cPointerTargetRejection(element) { return "的指针目标\(why)" }
+            if let why = cPointerTargetRejection(element) { return DiagnosticText("E4-026_r21", [:], nested: ["a0": why]) }
             return nil
         default:
-            return " `\(t.describe())` 不是 C 标量或指针"
+            return DiagnosticText("E4-026_r22", ["a0": String(describing: t.describe())])
         }
     }
 
@@ -942,39 +942,39 @@ public final class TypeChecker {
     private func validateConstantEnum(_ e: EnumDecl) -> ConstantEnumInfo? {
         let flagged = e.cases.filter { $0.constantType != nil || $0.constantValue != nil }
         guard !flagged.isEmpty else { return nil }
-        func fail(_ detail: String, at location: SourceLocation) -> ConstantEnumInfo? {
+        func fail(_ detail: DiagnosticText, at location: SourceLocation) -> ConstantEnumInfo? {
             pendingConstantEnumErrors.append(
                 TypeError.invalidConstantEnum(typeName: e.name, detail: detail, location: location))
             return nil
         }
         if !e.genericParams.isEmpty {
-            return fail("泛型枚举不得写常量用例", at: e.location)
+            return fail(DiagnosticText("E4-056_d35"), at: e.location)
         }
         if flagged.count != e.cases.count {
             let missing = e.cases.filter { $0.constantType == nil && $0.constantValue == nil }
             return fail(
-                "有任一用例写常量时全部用例都要写 `名: 类型 = 常量`（缺：\(missing.map(\.name).joined(separator: "、"))）",
+                DiagnosticText("E4-056_d36", ["a0": String(describing: missing.map(\.name).joined(separator: "、"))]),
                 at: missing.first!.location)
         }
         if let payloadCase = e.cases.first(where: { !$0.associatedParams.isEmpty }) {
-            return fail("带载荷的用例不得与常量同枚举（用例 '\(payloadCase.name)' 带载荷）", at: payloadCase.location)
+            return fail(DiagnosticText("E4-056_d37", ["a0": String(describing: payloadCase.name)]), at: payloadCase.location)
         }
         var underlying: String? = nil
         var seen: [(name: String, value: ConstantScalarValue)] = []
         for c in e.cases {
             guard let typeAnnotation = c.constantType, let valueExpr = c.constantValue else {
-                return fail("用例 '\(c.name)' 缺少底层类型或常量表达式", at: c.location)
+                return fail(DiagnosticText("E4-056_d38", ["a0": String(describing: c.name)]), at: c.location)
             }
             guard case .simple(let scalarName, _) = typeAnnotation,
                 ConstantEnumEvaluator.scalarNames.contains(scalarName)
             else {
                 return fail(
-                    "用例 '\(c.name)' 的底层类型须是七个 Raw 标量之一，实得 `\(typeAnnotation.describe())`",
+                    DiagnosticText("E4-056_d39", ["a0": String(describing: c.name), "a1": String(describing: typeAnnotation.describe())]),
                     at: c.location)
             }
             if let existing = underlying, existing != scalarName {
                 return fail(
-                    "同一枚举全部用例的底层类型须相同（已有 `\(existing)`，用例 '\(c.name)' 写 `\(scalarName)`）",
+                    DiagnosticText("E4-056_d40", ["a0": String(describing: existing), "a1": String(describing: c.name), "a2": String(describing: scalarName)]),
                     at: c.location)
             }
             underlying = scalarName
@@ -982,12 +982,13 @@ public final class TypeChecker {
             do {
                 evaluated = try ConstantEnumEvaluator.evaluate(valueExpr, as: scalarName)
             } catch {
-                let detail = (error as? ConstantEnumEvaluator.Failure)?.detail ?? "\(error)"
-                return fail("用例 '\(c.name)' 的常量不合法：\(detail)", at: valueExpr.location)
+                let detail: DiagnosticText = (error as? ConstantEnumEvaluator.Failure)?.detail ?? .raw("\(error)")
+                return fail(DiagnosticText("E4-056_d34",
+                    ["a0": String(describing: c.name)], nested: ["a1": detail]), at: valueExpr.location)
             }
             if let dup = seen.first(where: { $0.value == evaluated }) {
                 return fail(
-                    "用例 '\(c.name)' 的常量值 \(evaluated.text) 与用例 '\(dup.name)' 重复",
+                    DiagnosticText("E4-056_d41", ["a0": String(describing: c.name), "a1": String(describing: evaluated.text), "a2": String(describing: dup.name)]),
                     at: valueExpr.location)
             }
             seen.append((c.name, evaluated))
@@ -1098,8 +1099,8 @@ public final class TypeChecker {
         if unsafeContextDepth == 0 {
             try report(
                 TypeError.mismatch(
-                    expected: "unsafe 上下文（`|unsafe` 函数体或 `unsafe (...)` 消耗点）",
-                    got: "UnownedRef 构造在非 unsafe 上下文",
+                    expected: DiagnosticText("E4-001_t06"),
+                    got: DiagnosticText("E4-001_t07"),
                     location: location))
         }
         if let operandType = inference.infer(expression: operand) {
@@ -1118,14 +1119,14 @@ public final class TypeChecker {
     }
 
     /// 无主引用的访问门禁：解引用、调用与字段读写都要在 unsafe 上下文；持有、传递与比较不受限。
-    private func enforceUnownedAccess(_ object: Expression, at location: SourceLocation, what: String) throws {
+    private func enforceUnownedAccess(_ object: Expression, at location: SourceLocation, what: DiagnosticText) throws {
         guard let raw = inference.infer(expression: object) else { return }
         guard unwrapUnownedReceiver(raw).viaUnowned else { return }
         guard unsafeContextDepth == 0 else { return }
         try report(
             TypeError.mismatch(
-                expected: "unsafe 上下文（`|unsafe` 函数体或 `unsafe (...)` 消耗点）",
-                got: "无主引用的\(what)在非 unsafe 上下文",
+                expected: DiagnosticText("E4-001_t06"),
+                got: DiagnosticText("E4-001_t08", nested: ["a0": what]),
                 location: location))
     }
 
@@ -1313,11 +1314,12 @@ public final class TypeChecker {
     }
 
     /// Raw 失败项的文案片段；`path` 为空时是类型自身不成立，否则指到首个不满足的字段 / 成员。
-    private func rawFailureDetail(_ failure: RawConformance.Failure) -> String {
-        if failure.path.isEmpty {
-            return "成员类型 \(failure.typeName) 不是 Raw 类型"
+    private func rawFailureDetail(_ failure: RawConformance.Failure) -> DiagnosticText {
+        if failure.path.literal == "" {
+            return DiagnosticText("E4-055_d01", nested: ["a0": failure.typeName])
         }
-        return "字段 / 成员 \(failure.path) 的类型 \(failure.typeName) 不是 Raw 类型"
+        return DiagnosticText("E4-055_d02",
+            nested: ["a0": failure.path, "a1": failure.typeName])
     }
 
     /// 类型层 trait 约束求解：声明 `traits: [T]` 的类型必须满足 T 的全部抽象方法
@@ -1372,7 +1374,7 @@ public final class TypeChecker {
                     try report(
                         TypeError.traitMethodSignatureMismatch(
                             typeName: typeName, traitName: traitName, methodName: req.name,
-                            detail: "参数个数不符：期望 \(reqParams.count)，实际 \(provided.params.count)",
+                            detail: DiagnosticText("E4-008_d04", ["a0": String(describing: reqParams.count), "a1": String(describing: provided.params.count)]),
                             location: location
                         ))
                     continue
@@ -1384,7 +1386,10 @@ public final class TypeChecker {
                         try report(
                             TypeError.traitMethodSignatureMismatch(
                                 typeName: typeName, traitName: traitName, methodName: req.name,
-                                detail: "第 \(i + 1) 个参数的标签面不符：特征\(rp.takesLabel ? "要求标签" : "按位置")，实现\(pp.takesLabel ? "要求标签" : "按位置")",
+                                detail: DiagnosticText("E4-008_d03",
+                                ["a0": String(describing: i + 1)],
+                                nested: ["a1": rp.takesLabel ? DiagnosticText("E4-008_d01") : DiagnosticText("E4-008_d02"),
+                                         "a2": pp.takesLabel ? DiagnosticText("E4-008_d01") : DiagnosticText("E4-008_d02")]),
                                 location: location
                             ))
                     }
@@ -1396,7 +1401,7 @@ public final class TypeChecker {
                         try report(
                             TypeError.traitMethodSignatureMismatch(
                                 typeName: typeName, traitName: traitName, methodName: req.name,
-                                detail: "第 \(i + 1) 个参数类型不符：期望 \(rp.describe())，实际 \(pp.describe())",
+                                detail: DiagnosticText("E4-008_d05", ["a0": String(describing: i + 1), "a1": String(describing: rp.describe()), "a2": String(describing: pp.describe())]),
                                 location: location
                             ))
                     }
@@ -1408,7 +1413,7 @@ public final class TypeChecker {
                     try report(
                         TypeError.traitMethodSignatureMismatch(
                             typeName: typeName, traitName: traitName, methodName: req.name,
-                            detail: "返回个数不符：期望 \(reqReturns.count)，实际 \(provided.returns.count)",
+                            detail: DiagnosticText("E4-008_d06", ["a0": String(describing: reqReturns.count), "a1": String(describing: provided.returns.count)]),
                             location: location
                         ))
                     continue
@@ -1419,7 +1424,7 @@ public final class TypeChecker {
                         try report(
                             TypeError.traitMethodSignatureMismatch(
                                 typeName: typeName, traitName: traitName, methodName: req.name,
-                                detail: "第 \(i + 1) 个返回类型不符：期望 \(rr.describe())，实际 \(pr.describe())",
+                                detail: DiagnosticText("E4-008_d07", ["a0": String(describing: i + 1), "a1": String(describing: rr.describe()), "a2": String(describing: pr.describe())]),
                                 location: location
                             ))
                     }
@@ -1499,32 +1504,32 @@ public final class TypeChecker {
             guard !parts.traitName.isEmpty else { continue }
             if parts.traitName == "Collection" {
                 guard let actualElem = collectionElementType(of: actual) else {
-                    let expected = parts.args.first.map { "Collection<\($0.describe())> 的遵循者" } ?? "Collection 的遵循者"
+                    let expected: DiagnosticText = parts.args.first.map { DiagnosticText("E4-001_t01", ["a0": String(describing: $0.describe())]) } ?? DiagnosticText("E4-001_t02")
                     try report(
-                        TypeError.mismatch(expected: expected, got: actual.describe(), location: location))
+                        TypeError.mismatch(expected: expected, got: .raw(actual.describe()), location: location))
                     continue
                 }
                 if let expectedElem = parts.args.first, actualElem.describe() != expectedElem.describe() {
                     try report(
                         TypeError.mismatch(
-                            expected: "Collection<\(expectedElem.describe())> 的元素类型",
-                            got: "\(actual.describe())（元素 \(actualElem.describe())）",
+                            expected: DiagnosticText("E4-001_t09", ["a0": String(describing: expectedElem.describe())]),
+                            got: DiagnosticText("E4-001_t10", ["a0": String(describing: actual.describe()), "a1": String(describing: actualElem.describe())]),
                             location: location))
                 }
             } else if parts.traitName == Self.rawTraitName {
                 if rawConformance().failure(for: actual) != nil {
                     try report(
                         TypeError.mismatch(
-                            expected: "遵循 Raw 的类型（Raw 标量闭包）",
-                            got: actual.describe(), location: location))
+                            expected: DiagnosticText("E4-001_t11"),
+                            got: .raw(actual.describe()), location: location))
                 }
             } else if let base = baseTypeName(of: actual),
                 !typeEnv.conformsTo(typeName: base, traitName: parts.traitName)
             {
                 try report(
                     TypeError.mismatch(
-                        expected: "遵循 \(parts.traitName) 的类型",
-                        got: actual.describe(), location: location))
+                        expected: DiagnosticText("E4-001_t12", ["a0": String(describing: parts.traitName)]),
+                        got: .raw(actual.describe()), location: location))
             }
         }
     }
@@ -1538,14 +1543,14 @@ public final class TypeChecker {
         guard isEnum else {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "`稳定码` 只用于 enum：非 enum 载体没有用例名，固定码请写 `码() -> (I32,)`",
+                    reason: DiagnosticText("E4-026_r49"),
                     location: location))
             return
         }
         guard traits.contains(Self.errorTraitName) else {
             try report(
                 TypeError.exportCInvalid(
-                    reason: "`稳定码` 只对错误类型有意义：`实现:` 里同时写 `Error`",
+                    reason: DiagnosticText("E4-026_r50"),
                     location: location))
             return
         }
@@ -1589,15 +1594,15 @@ public final class TypeChecker {
             if isDotForm {
                 try report(
                     TypeError.mismatch(
-                        expected: "期望类型标注或限定形式 枚举名.\(n)(...)（点号构造 .\(n) 同名用例歧义）",
-                        got: ".\(n)",
+                        expected: DiagnosticText("E4-001_t13", ["a0": String(describing: n), "a1": String(describing: n)]),
+                        got: .raw(".\(n)"),
                         location: location
                     ))
             } else {
                 try report(
                     TypeError.mismatch(
-                        expected: "限定形式 枚举名.\(n)(...)（同名用例歧义）",
-                        got: n,
+                        expected: DiagnosticText("E4-001_t14", ["a0": String(describing: n)]),
+                        got: .raw(n),
                         location: location
                     ))
             }
@@ -1823,8 +1828,8 @@ public final class TypeChecker {
                 if !isAssignable(actual: actual, expected: fields[i]) {
                     try report(
                         TypeError.mismatch(
-                            expected: fields[i].describe(),
-                            got: actual.describe(),
+                            expected: .raw(fields[i].describe()),
+                            got: .raw(actual.describe()),
                             location: location
                         ))
                 }
@@ -1853,7 +1858,7 @@ public final class TypeChecker {
             if !isAssignable(actual: actual, expected: expected) {
                 try report(
                     TypeError.mismatch(
-                        expected: info.underlying, got: actual.describe(), location: location))
+                        expected: .raw(info.underlying), got: .raw(actual.describe()), location: location))
             }
             return
         }
@@ -1903,8 +1908,8 @@ public final class TypeChecker {
                 if !isAssignable(actual: actual, expected: fields[i]) {
                     try report(
                         TypeError.mismatch(
-                            expected: fields[i].describe(),
-                            got: actual.describe(),
+                            expected: .raw(fields[i].describe()),
+                            got: .raw(actual.describe()),
                             location: location
                         ))
                 }
@@ -1929,8 +1934,8 @@ public final class TypeChecker {
             if !isAssignable(actual: actual, expected: elementType) {
                 try report(
                     TypeError.mismatch(
-                        expected: elementType.describe(),
-                        got: actual.describe(),
+                        expected: .raw(elementType.describe()),
+                        got: .raw(actual.describe()),
                         location: location
                     ))
                 return false
@@ -2242,7 +2247,7 @@ public final class TypeChecker {
             if let failure = pointerTargetFailure(in: element) {
                 try report(
                     TypeError.mismatch(
-                        expected: "C 兼容的 `*T` 目标（标量 / 常量枚举 / 另一层指针）",
+                        expected: DiagnosticText("E4-001_t15"),
                         got: pointerTargetMessage(element: element, failure: failure),
                         location: loc
                     ))
@@ -2280,7 +2285,7 @@ public final class TypeChecker {
         /// Raw 成立但表示未落地：聚合值指针尚未实现。
         case rawWithoutRepresentation(name: String)
         /// 名字本身作不了目标：未登记、宽度不在 IR、有运行时表示、已是句柄。
-        case notRepresentable(name: String, reason: String)
+        case notRepresentable(name: String, reason: DiagnosticText, displayName: DiagnosticText? = nil)
     }
 
     /// `*T` 目标成立当且仅当它是白名单里的标量、或另一层指针；其余形状一律不合格。
@@ -2296,41 +2301,43 @@ public final class TypeChecker {
                     return nil
                 }
                 return .notRepresentable(
-                    name: name, reason: "常量枚举 \(name) 的底层须为 Raw 标量且声明实现 Raw")
+                    name: name, reason: DiagnosticText("E4-001_r01", ["a0": String(describing: name)]))
             }
             if referenceTypeNames.contains(name) { return .arcObject(name: name) }
             if rawConformance().failure(for: type) == nil {
                 return .rawWithoutRepresentation(name: name)
             }
             return .notRepresentable(
-                name: name, reason: CPointerTarget.rejection(for: name) ?? "不在 C 兼容白名单里")
+                name: name, reason: CPointerTarget.rejection(for: name) ?? DiagnosticText("E4-028_r05"))
         case .pointer:
             return nil
         case .function:
-            return .notRepresentable(name: "函数类型", reason: "C 边界没有可承载它的值布局")
+            return .notRepresentable(
+                name: "函数类型", reason: DiagnosticText("E4-001_r02"), displayName: DiagnosticText("E4-001_r03"))
         case .tuple, .generic:
             if rawConformance().failure(for: type) == nil {
                 return .rawWithoutRepresentation(name: type.describe())
             }
             return .notRepresentable(
-                name: type.describe(), reason: "不是标量名；`*T` 的目标只能是标量、常量枚举或另一层指针")
+                name: type.describe(), reason: DiagnosticText("E4-001_r04"))
         }
     }
 
     /// 失败原因的成句。点名出问题的那个名字：嵌套位（`[*Foo]`）里只报外层拼写等于没说。
     private func pointerTargetMessage(
         element: TypeAnnotation, failure: PointerTargetFailure
-    ) -> String {
+    ) -> DiagnosticText {
         let target = element.describe()
         switch failure {
         case .arcObject(let name):
-            return "`\(name)` 不能作 `*T` 的目标：它是 object，受 ARC 隔离"
+            return DiagnosticText("E4-001_r05", ["a0": String(describing: name)])
         case .rawWithoutRepresentation(let name):
-            return "`\(name)` 不能作 `*T` 的目标：Raw 成立但表示未落地（聚合值指针尚未实现）"
-        case .notRepresentable(let name, let reason):
+            return DiagnosticText("E4-001_r06", ["a0": String(describing: name)])
+        case .notRepresentable(let name, let reason, let displayName):
             if target == name, typeEnv.constantEnumInfo(name: name) == nil,
                 let sentence = CPointerTarget.sentence(for: name) { return sentence }
-            return "`\(target)` 里的 `\(name)` 不能作 `*T` 的目标：\(reason)"
+            return DiagnosticText("E4-001_r07",
+                ["a0": String(describing: target)], nested: ["a1": displayName ?? .raw(name), "a2": reason])
         }
     }
 
@@ -2479,23 +2486,23 @@ public final class TypeChecker {
         guard method.name == "deinit" else { return }
         guard referenceTypeNames.contains(owner) else {
             throw TypeError.lifecycleShapeInvalid(
-                reason: "`deinit` 只挂在对象类型（`{\(owner)}`）上", location: method.location)
+                reason: DiagnosticText("E4-040_r01", ["a0": String(describing: owner)]), location: method.location)
         }
         guard method.params.isEmpty else {
             throw TypeError.lifecycleShapeInvalid(
-                reason: "`deinit` 不带形参", location: method.location)
+                reason: DiagnosticText("E4-040_r02"), location: method.location)
         }
         guard method.returnTypes.isEmpty else {
             throw TypeError.lifecycleShapeInvalid(
-                reason: "`deinit` 不返回值", location: method.location)
+                reason: DiagnosticText("E4-040_r03"), location: method.location)
         }
         guard !method.isAsync else {
             throw TypeError.lifecycleShapeInvalid(
-                reason: "`deinit` 不能是异步函数；异步清理写 `asyncDeinit`", location: method.location)
+                reason: DiagnosticText("E4-040_r04"), location: method.location)
         }
         guard lifecycleOwners.insert(owner).inserted else {
             throw TypeError.lifecycleShapeInvalid(
-                reason: "`\(owner)` 已有 `deinit`，每个类型只能一个", location: method.location)
+                reason: DiagnosticText("E4-040_r05", ["a0": String(describing: owner)]), location: method.location)
         }
     }
 
@@ -2706,9 +2713,8 @@ public final class TypeChecker {
             case .callbackOutsideParameter:
                 try report(
                     TypeError.foreignTypeNotRepresentable(
-                        type: "函数",
-                        reason: "函数指针只作形参：返回位需要一个可持有、可比较的一等值，当前没有这种值；"
-                            + "要动态取符号走 `build --shared` 的静态导出",
+                        type: DiagnosticText("E4-028_t01"),
+                        reason: DiagnosticText("E4-028_r22"),
                         location: symbol.location))
             case .booleanInCallback:
                 try report(TypeError.foreignCallbackBoolean(location: symbol.location))
@@ -2732,32 +2738,32 @@ public final class TypeChecker {
         guard arguments.count == signature.params.count else { return }
         for (index, param) in signature.params.enumerated() {
             guard case .function(let callbackParams, let callbackReturns, _, _, _) = param else { continue }
-            let position = "第 \(index + 1) 个实参"
+            let position = DiagnosticText("E4-031_t01", ["a0": String(describing: index + 1)])
             guard case .identifier(let name, let argumentLocation) = arguments[index].expression else {
                 try report(
                     TypeError.foreignCallbackNotFreeFunction(
-                        reason: "\(position)是表达式，不是顶层自由函数的名字；C 只接一个可调用的地址",
+                        reason: DiagnosticText("E4-031_r01", [:], nested: ["a0": position]),
                         location: location))
                 return
             }
             guard typeEnv.lookupVariable(name: name) == nil else {
                 try report(
                     TypeError.foreignCallbackNotFreeFunction(
-                        reason: "`\(name)` 在这是变量，不是函数；变量里装的可能是闭包，取址只能取到胖指针的一半",
+                        reason: DiagnosticText("E4-031_r02", ["a0": String(describing: name)]),
                         location: argumentLocation))
                 return
             }
             guard let candidate = callbackFunctions[name] else {
                 try report(
                     TypeError.foreignCallbackNotFreeFunction(
-                        reason: "`\(name)` 不是本模块的顶层自由函数；方法、`main`、`|test` 与泛型函数都没有可交给 C 的地址",
+                        reason: DiagnosticText("E4-031_r03", ["a0": String(describing: name)]),
                         location: argumentLocation))
                 return
             }
             guard candidate.usingIndices.isEmpty else {
                 try report(
                     TypeError.foreignCallbackNotFreeFunction(
-                        reason: "`\(name)` 带 using 形参；C 侧不会替它补给定块",
+                        reason: DiagnosticText("E4-031_r04", ["a0": String(describing: name)]),
                         location: argumentLocation))
                 return
             }
@@ -2772,8 +2778,7 @@ public final class TypeChecker {
                     + "(" + callbackReturns.map { $0.describe() }.joined(separator: ", ") + ")"
                 try report(
                     TypeError.foreignCallbackNotFreeFunction(
-                        reason: "`\(name)` 的签名与形参位声明的 `\(declared)` 不是逐位相同；"
-                            + "C 会按声明调用它，差一位就是读错寄存器",
+                        reason: DiagnosticText("E4-031_r05", ["a0": String(describing: name), "a1": String(describing: declared)]),
                         location: argumentLocation))
                 return
             }
@@ -2801,8 +2806,8 @@ public final class TypeChecker {
             {
                 try report(
                     TypeError.foreignVariadicArgument(
-                        position: index + 1, type: "函数 `\(name)`",
-                        reason: "变参尾不带类型标记，C 看不出这里要一个函数指针；要传回调就写进声明的形参位",
+                        position: index + 1, type: DiagnosticText("E4-034_t01", ["a0": String(describing: name)]),
+                        reason: DiagnosticText("E4-034_r01"),
                         location: location))
                 continue
             }
@@ -2811,8 +2816,8 @@ public final class TypeChecker {
             if case .simple(let name, _) = type, name == stringHandleTypeName {
                 try report(
                     TypeError.foreignVariadicArgument(
-                        position: index + 1, type: type.describe(),
-                        reason: "变参尾不收 StringHandle：C 从签名看不出这里要一个句柄，创建即复制的时机没有着落",
+                        position: index + 1, type: .raw(type.describe()),
+                        reason: DiagnosticText("E4-034_r02"),
                         location: location))
                 continue
             }
@@ -2820,8 +2825,8 @@ public final class TypeChecker {
             if case .function = type {
                 try report(
                     TypeError.foreignVariadicArgument(
-                        position: index + 1, type: type.describe(),
-                        reason: "变参尾不带类型标记，C 看不出这里要一个函数指针；要传回调就写进声明的形参位",
+                        position: index + 1, type: .raw(type.describe()),
+                        reason: DiagnosticText("E4-034_r01"),
                         location: location))
                 continue
             }
@@ -2832,20 +2837,20 @@ public final class TypeChecker {
             } catch let error as FFITypeError {
                 try report(
                     TypeError.foreignVariadicArgument(
-                        position: index + 1, type: type.describe(),
+                        position: index + 1, type: .raw(type.describe()),
                         reason: Self.variadicRejectionReason(error), location: location))
             }
         }
     }
 
     /// 归一失败的原因原样搬给变参诊断：它已经是一句自足的说明，这一层不再改写。
-    private static func variadicRejectionReason(_ error: FFITypeError) -> String {
+    private static func variadicRejectionReason(_ error: FFITypeError) -> DiagnosticText {
         switch error {
         case .notRepresentable(_, let reason): return reason
-        case .widthNotInIR(let name): return "`\(name)` 在 IR 里没有对应宽度"
-        case .cStringInReturnPosition: return "`String` 只能作形参借出"
-        case .callbackOutsideParameter: return "函数类型只能出现在声明的形参位"
-        case .booleanInCallback: return "回调签名里不收 Bool"
+        case .widthNotInIR(let name): return DiagnosticText("E4-034_r03", ["a0": String(describing: name)])
+        case .cStringInReturnPosition: return DiagnosticText("E4-034_r04")
+        case .callbackOutsideParameter: return DiagnosticText("E4-034_r05")
+        case .booleanInCallback: return DiagnosticText("E4-034_r06")
         }
     }
 
@@ -2925,7 +2930,7 @@ public final class TypeChecker {
                 if !f.hasValue {
                     // 非 void 函数中裸 return（返回 void）→ 期望返回类型，实际 void
                     let expectedDesc = expected.map { $0.describe() }.joined(separator: ", ")
-                    try report(TypeError.mismatch(expected: expectedDesc, got: "()", location: f.location))
+                    try report(TypeError.mismatch(expected: .raw(expectedDesc), got: "()", location: f.location))
                 }
                 // 判别联合：`return ok(v)` / `return err(e)` / `return 圆(r)` 这类「枚举用例构造」
                 // 在期望类型为该枚举（或其特化）时，按期望类型下推校验实参，
@@ -2940,31 +2945,31 @@ public final class TypeChecker {
                 if let e = f.expr, isVoidCall(e) {
                     let expectedDesc = expected.map { $0.describe() }.joined(separator: ", ")
                     try report(
-                        TypeError.mismatch(expected: expectedDesc, got: "()", location: f.location))
+                        TypeError.mismatch(expected: .raw(expectedDesc), got: "()", location: f.location))
                     continue
                 }
                 guard let actual = f.type else { continue }  // 无法推断则跳过
                 if expected.count == 1 {
                     if !isAssignable(actual: actual, expected: expected[0]) {
-                        try report(TypeError.mismatch(expected: expected[0].describe(), got: actual.describe(), location: f.location))
+                        try report(TypeError.mismatch(expected: .raw(expected[0].describe()), got: .raw(actual.describe()), location: f.location))
                     }
                 } else {
                     // 多返回：actual 须为同长度元组且逐分量可赋值
                     if case .tuple(_, let actualElems, _) = actual, actualElems.count == expected.count {
                         for (i, exp) in expected.enumerated() {
                             if !isAssignable(actual: actualElems[i], expected: exp) {
-                                try report(TypeError.mismatch(expected: exp.describe(), got: actualElems[i].describe(), location: f.location))
+                                try report(TypeError.mismatch(expected: .raw(exp.describe()), got: .raw(actualElems[i].describe()), location: f.location))
                             }
                         }
                     } else {
                         let expectedDesc = expected.map { $0.describe() }.joined(separator: ", ")
-                        try report(TypeError.mismatch(expected: expectedDesc, got: actual.describe(), location: f.location))
+                        try report(TypeError.mismatch(expected: .raw(expectedDesc), got: .raw(actual.describe()), location: f.location))
                     }
                 }
             }
             // 出口完整性：值返回体的每条路径都要交出值，函数级报一次即可（不看具体哪条缺）。
             if !bodyDeliversValue(body) {
-                let displayName = funcDecl.name.isEmpty ? "匿名函数" : funcDecl.name
+                let displayName: DiagnosticText = funcDecl.name.isEmpty ? DiagnosticText("E4-041_t01") : .raw(funcDecl.name)
                 try report(TypeError.missingReturn(function: displayName, location: funcDecl.location))
             }
         }
@@ -3318,7 +3323,7 @@ public final class TypeChecker {
                 if isVoidCall(initExpr) {
                     try report(
                         TypeError.mismatch(
-                            expected: annot?.describe() ?? "值", got: "()", location: location))
+                            expected: annot.map { .raw($0.describe()) } ?? DiagnosticText("E4-001_t03"), got: "()", location: location))
                 }
                 if let annot = annot {
                     if (try refineEnumCaseConstruction(expr: initExpr, expected: annot)) {
@@ -3331,7 +3336,7 @@ public final class TypeChecker {
                             if !isAssignable(actual: actual, expected: annot) {
                                 try report(
                                     TypeError.mismatch(
-                                        expected: annot.describe(), got: actual.describe(), location: initExpr.location
+                                        expected: .raw(annot.describe()), got: .raw(actual.describe()), location: initExpr.location
                                     ))
                             }
                         } else if let actual = functionValueType(of: initExpr, location: location) {
@@ -3340,7 +3345,7 @@ public final class TypeChecker {
                             if !isAssignable(actual: actual, expected: annot) {
                                 try report(
                                     TypeError.mismatch(
-                                        expected: annot.describe(), got: actual.describe(), location: initExpr.location
+                                        expected: .raw(annot.describe()), got: .raw(actual.describe()), location: initExpr.location
                                     ))
                             }
                         }
@@ -3373,14 +3378,14 @@ public final class TypeChecker {
             case .tuple(_, let elems, _):
                 elemTypes = elems
             default:
-                try report(TypeError.mismatch(expected: "tuple", got: tupleType.describe(), location: location))
+                try report(TypeError.mismatch(expected: "tuple", got: .raw(tupleType.describe()), location: location))
                 break
             }
             if names.count != elemTypes.count {
                 try report(
                     TypeError.mismatch(
-                        expected: "tuple(\(elemTypes.count))",
-                        got: "bind \(names.count)",
+                        expected: .raw("tuple(\(elemTypes.count))"),
+                        got: .raw("bind \(names.count)"),
                         location: location
                     ))
                 break
@@ -3393,7 +3398,7 @@ public final class TypeChecker {
             try checkExpression(value)
             // 值位：无返回值调用不能做赋值右值（推断返 nil，下文各分支的比对会跳过）。
             if isVoidCall(value) {
-                try report(TypeError.mismatch(expected: "值", got: "()", location: location))
+                try report(TypeError.mismatch(expected: DiagnosticText("E4-001_t03"), got: "()", location: location))
             }
             switch target {
             case .identifier(let name):
@@ -3411,13 +3416,13 @@ public final class TypeChecker {
                         // 集合字面量已逐元素校验
                     } else if let valType = inference.infer(expression: value) {
                         if !isAssignable(actual: valType, expected: varType) {
-                            try report(TypeError.mismatch(expected: typeName(from: varType), got: typeName(from: valType), location: location))
+                            try report(TypeError.mismatch(expected: .raw(typeName(from: varType)), got: .raw(typeName(from: valType)), location: location))
                         }
                     }
                 }
             case .member(let object, let name):
                 // 无主引用的字段写同样要 unsafe：它是解引用的一种，不能靠「持有安全」绕过。
-                try enforceUnownedAccess(object, at: location, what: "字段写")
+                try enforceUnownedAccess(object, at: location, what: DiagnosticText("E4-001_t36"))
                 // 字段写同样受 type-private 约束（与读对称）；写入方须为声明类型自身的方法。
                 try enforceFieldVisibility(object: object, fieldName: name, location: location)
                 try enforceWritableRoot(object, location: location)
@@ -3430,7 +3435,7 @@ public final class TypeChecker {
                     } else if let valType = inference.infer(expression: value),
                         !isAssignable(actual: valType, expected: fieldType)
                     {
-                        try report(TypeError.mismatch(expected: typeName(from: fieldType), got: typeName(from: valType), location: location))
+                        try report(TypeError.mismatch(expected: .raw(typeName(from: fieldType)), got: .raw(typeName(from: valType)), location: location))
                     }
                 }
             case .subscript(let containerExpr, let indexExpr):
@@ -3522,10 +3527,15 @@ public final class TypeChecker {
             let failure = foreignConstantFailures[macroName]
         {
             let declaration = macroDeclarationLocations[macroName]
-            let at = declaration.map { "（声明在 \($0.fileName):\($0.line)）" } ?? ""
+            let at: DiagnosticText =
+                declaration.map {
+                    DiagnosticText("E4-044_r08", ["a0": String(describing: $0.fileName), "a1": String(describing: $0.line)])
+                } ?? .raw("")
             try report(
                 TypeError.foreignMacroUnavailable(
-                    name: macroName, reason: failure.reasonText + at, location: macroLoc))
+                    name: macroName,
+                    reason: DiagnosticText("E4-044_r07", nested: ["a0": failure.reasonText, "a1": at]),
+                    location: macroLoc))
             return
         }
         // 读外部数据符号与调 foreign 函数是同一条门禁：两者都触碰宿主内存，只应在 unsafe 上下文里发生。
@@ -3537,8 +3547,8 @@ public final class TypeChecker {
         {
             try report(
                 TypeError.mismatch(
-                    expected: "unsafe 上下文（`|unsafe` 函数体或 `unsafe (...)` 消耗点）",
-                    got: "外部数据符号 `\(foreignName)` 出现在非 unsafe 上下文",
+                    expected: DiagnosticText("E4-001_t06"),
+                    got: DiagnosticText("E4-001_t16", ["a0": String(describing: foreignName)]),
                     location: foreignLoc
                 ))
             return
@@ -3559,8 +3569,8 @@ public final class TypeChecker {
                 default:
                     try report(
                         TypeError.mismatch(
-                            expected: "可赋值目标（变量 / 成员 / 下标）",
-                            got: "不可赋值目标（`++`/`--` 仅前缀形态）",
+                            expected: DiagnosticText("E4-001_t17"),
+                            got: DiagnosticText("E4-001_t18"),
                             location: location
                         ))
                 }
@@ -3570,8 +3580,8 @@ public final class TypeChecker {
                 guard unsafeContextDepth > 0 else {
                     try report(
                         TypeError.mismatch(
-                            expected: "unsafe 上下文（`|unsafe` 函数体或 `unsafe (...)` 消耗点）",
-                            got: "强制解包 `!` 出现在非 unsafe 上下文",
+                            expected: DiagnosticText("E4-001_t06"),
+                            got: DiagnosticText("E4-001_t19"),
                             location: location
                         ))
                     return
@@ -3585,7 +3595,7 @@ public final class TypeChecker {
                         try report(
                             TypeError.mismatch(
                                 expected: "Optional<T>",
-                                got: operandType.describe(),
+                                got: .raw(operandType.describe()),
                                 location: location
                             ))
                     }
@@ -3609,7 +3619,7 @@ public final class TypeChecker {
                 default: isResult = false
                 }
                 if !isResult {
-                    try report(TypeError.mismatch(expected: "Result<T, E>", got: t.describe(), location: location))
+                    try report(TypeError.mismatch(expected: "Result<T, E>", got: .raw(t.describe()), location: location))
                 }
             }
             // handler：errorVar 绑定子作用域 + 块校验；块形式须以控制流语句终止。
@@ -3648,7 +3658,7 @@ public final class TypeChecker {
                     if !isPointerOrWildcard {
                         try report(
                             TypeError.mismatch(
-                                expected: "*T 指针", got: argumentType.describe(), location: location))
+                                expected: DiagnosticText("E4-001_t20"), got: .raw(argumentType.describe()), location: location))
                         return
                     }
                 }
@@ -3661,8 +3671,8 @@ public final class TypeChecker {
                 {
                     try report(
                         TypeError.mismatch(
-                            expected: "可写的外部符号",
-                            got: "`\(symbolName)` 声明为 |readonly",
+                            expected: DiagnosticText("E4-001_t21"),
+                            got: DiagnosticText("E4-001_t22", ["a0": String(describing: symbolName)]),
                             location: location))
                     return
                 }
@@ -3674,8 +3684,8 @@ public final class TypeChecker {
                     {
                         try report(
                             TypeError.mismatch(
-                                expected: "Collection（数组 / 字典 / 集合 / 字符串 / 切片）",
-                                got: argType.describe(),
+                                expected: DiagnosticText("E4-001_t23"),
+                                got: .raw(argType.describe()),
                                 location: location))
                     }
                 }
@@ -3691,7 +3701,7 @@ public final class TypeChecker {
                             try report(
                                 TypeError.mismatch(
                                     expected: "capacity: I32",
-                                    got: argument.label.map { "\($0):" } ?? "无标签实参",
+                                    got: argument.label.map { DiagnosticText.raw("\($0):") } ?? DiagnosticText("E4-001_t04"),
                                     location: location))
                         } else if let argType = inference.infer(expression: argument.expression),
                             !isAssignable(
@@ -3700,7 +3710,7 @@ public final class TypeChecker {
                         {
                             try report(
                                 TypeError.mismatch(
-                                    expected: "I32", got: argType.describe(), location: location))
+                                    expected: "I32", got: .raw(argType.describe()), location: location))
                         }
                     }
                     return
@@ -3710,8 +3720,8 @@ public final class TypeChecker {
                     if arguments.count != 1 {
                         try report(
                             TypeError.mismatch(
-                                expected: "LazyRef 的一个初值闭包实参",
-                                got: "\(arguments.count) 个实参",
+                                expected: DiagnosticText("E4-001_t24"),
+                                got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
                                 location: location))
                     }
                     return
@@ -3721,8 +3731,8 @@ public final class TypeChecker {
                     if arguments.count != 1 {
                         try report(
                             TypeError.mismatch(
-                                expected: "UnownedRef 的一个对象实参",
-                                got: "\(arguments.count) 个实参",
+                                expected: DiagnosticText("E4-001_t26"),
+                                got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
                                 location: location))
                         return
                     }
@@ -3745,8 +3755,8 @@ public final class TypeChecker {
                     if foreignSymbolNames.contains(calleeName), unsafeContextDepth == 0 {
                         try report(
                             TypeError.mismatch(
-                                expected: "unsafe 上下文（`|unsafe` 函数体或 `unsafe (...)` 消耗点）",
-                                got: "foreign 调用 `\(calleeName)` 出现在非 unsafe 上下文",
+                                expected: DiagnosticText("E4-001_t06"),
+                                got: DiagnosticText("E4-001_t27", ["a0": String(describing: calleeName)]),
                                 location: calleeLocation
                             ))
                         return
@@ -3761,7 +3771,7 @@ public final class TypeChecker {
                             callee: calleeName, arguments: arguments, signature: sig, location: location)
                     }
                     try validateCallArguments(
-                        arguments: arguments, signature: sig, location: location, callee: calleeName,
+                        arguments: arguments, signature: sig, location: location, callee: .raw(calleeName),
                         arityLocation: calleeLocation)
                     // 并发进程调用点的任务隔离：引用类型不得越过 `=>` 边界。
                     if let paramNames = asyncFunctionParamNames[calleeName] {
@@ -3787,7 +3797,7 @@ public final class TypeChecker {
                 {
                     try validateCallArguments(
                         arguments: arguments, signature: sig, location: location,
-                        callee: "\(typeName).\(memberName)")
+                        callee: .raw("\(typeName).\(memberName)"))
                 } else if case .identifier(let parentName, _) = object,
                     typeEnv.lookupEnumCase(enumName: parentName, caseName: memberName) != nil
                 {
@@ -3797,7 +3807,7 @@ public final class TypeChecker {
                     for arg in arguments { try checkExpression(arg.expression) }
                 } else if let sig = lookupMethodSignature(for: object, memberName: memberName) {
                     try validateCallArguments(
-                        arguments: arguments, signature: sig, location: location, callee: memberName)
+                        arguments: arguments, signature: sig, location: location, callee: .raw(memberName))
                     try enforceReadonlyReceiver(object: object, methodName: memberName, location: object.location)
                     // 通道发送实参同样受元素边界约束：接收者为推断出通配元素的 `Chan` 时，
                     // 实参类型（含嵌套字段 / 容器 / 元组 / 泛型实参）不得含 object。
@@ -3840,13 +3850,13 @@ public final class TypeChecker {
                         TypeChecker.builtinTypesWithMembers.contains(typeName),
                         typeEnv.lookupMethod(typeName: typeName, methodName: memberName) == nil
                     {
-                        try report(TypeError.unknownMember(typeName: typeName, memberName: memberName, location: location))
+                        try report(TypeError.unknownMember(typeName: .raw(typeName), memberName: memberName, location: location))
                     }
                 } else if case .identifier(let typeName, _) = object,
                     typeEnv.lookupFieldTypes(typeName: typeName) != nil
                 {
                     // 类型名不是值，推断为空；已登记类型上的未知成员在这里点名，不落到降载期。
-                    try report(TypeError.unknownMember(typeName: typeName, memberName: memberName, location: location))
+                    try report(TypeError.unknownMember(typeName: .raw(typeName), memberName: memberName, location: location))
                 }
             case .dotCaseRef(let caseName, _):
                 // 点号用例构造（成员意图）：期望类型无关的 arity 校验与裸名同轨
@@ -3877,12 +3887,12 @@ public final class TypeChecker {
                 break
             }
             try checkExpression(object)
-            try enforceUnownedAccess(object, at: location, what: "成员访问")
+            try enforceUnownedAccess(object, at: location, what: DiagnosticText("E4-001_t37"))
             // 命名元组 `.名称` 标签访问——object 为元组类型时，name 必须在 labels 中存在，
             // 未知标签报 unknownMember；命中则跳过字段可见性检查。
             if let t = inference.infer(expression: object), case .tuple(let labels, _, _) = t {
                 if !labels.contains(where: { $0 == name }) {
-                    try report(TypeError.unknownMember(typeName: t.describe(), memberName: name, location: location))
+                    try report(TypeError.unknownMember(typeName: .raw(t.describe()), memberName: name, location: location))
                 }
                 break
             }
@@ -3903,8 +3913,8 @@ public final class TypeChecker {
                     if index < 0 || index >= elements.count {
                         try report(
                             TypeError.mismatch(
-                                expected: "tuple(\(elements.count))",
-                                got: "index \(index)",
+                                expected: .raw("tuple(\(elements.count))"),
+                                got: .raw("index \(index)"),
                                 location: location
                             ))
                     }
@@ -3912,7 +3922,7 @@ public final class TypeChecker {
                     try report(
                         TypeError.mismatch(
                             expected: "tuple",
-                            got: t.describe(),
+                            got: .raw(t.describe()),
                             location: location
                         ))
                 }
@@ -3932,8 +3942,8 @@ public final class TypeChecker {
                 {
                     try report(
                         TypeError.mismatch(
-                            expected: declared.describe(),
-                            got: actual.describe(),
+                            expected: .raw(declared.describe()),
+                            got: .raw(actual.describe()),
                             location: location
                         ))
                 }
@@ -3959,7 +3969,7 @@ public final class TypeChecker {
                         ))
                 } else if let sig = typeEnv.lookupSpecializedFunctionSignature(name: typeName, typeArgs: typeArgs) {
                     try validateCallArguments(
-                        arguments: arguments, signature: sig, location: location, callee: typeName)
+                        arguments: arguments, signature: sig, location: location, callee: .raw(typeName))
                     try checkGenericFunctionConstraints(
                         functionName: typeName, typeArgs: typeArgs, at: location)
                 }
@@ -3994,8 +4004,8 @@ public final class TypeChecker {
                 } else if arguments.count != 1 {
                     try report(
                         TypeError.mismatch(
-                            expected: "LazyRef 的一个初值闭包实参",
-                            got: "\(arguments.count) 个实参",
+                            expected: DiagnosticText("E4-001_t24"),
+                            got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
                             location: location))
                 } else if case .funcLiteral(let decl, _) = arguments[0].expression,
                     decl.returnTypes.count == 1,
@@ -4003,8 +4013,8 @@ public final class TypeChecker {
                 {
                     try report(
                         TypeError.mismatch(
-                            expected: typeArgs[0].describe(),
-                            got: decl.returnTypes[0].describe(),
+                            expected: .raw(typeArgs[0].describe()),
+                            got: .raw(decl.returnTypes[0].describe()),
                             location: location))
                 }
             } else if typeName == "UnownedRef" {
@@ -4016,8 +4026,8 @@ public final class TypeChecker {
                 } else if arguments.count != 1 {
                     try report(
                         TypeError.mismatch(
-                            expected: "UnownedRef 的一个对象实参",
-                            got: "\(arguments.count) 个实参",
+                            expected: DiagnosticText("E4-001_t26"),
+                            got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
                             location: location))
                 } else {
                     try checkUnownedConstruction(arguments[0].expression, at: location)
@@ -4041,14 +4051,14 @@ public final class TypeChecker {
                         try report(
                             TypeError.mismatch(
                                 expected: "capacity: I32",
-                                got: argument.label.map { "\($0):" } ?? "无标签实参",
+                                got: argument.label.map { DiagnosticText.raw("\($0):") } ?? DiagnosticText("E4-001_t04"),
                                 location: location))
                     } else if let argType = inference.infer(expression: argument.expression),
                         !isAssignable(actual: argType, expected: .simple(name: "I32", location: location))
                     {
                         try report(
                             TypeError.mismatch(
-                                expected: "I32", got: argType.describe(), location: location))
+                                expected: "I32", got: .raw(argType.describe()), location: location))
                     }
                 }
             } else if typeEnv.lookupVariable(name: typeName) == nil,
@@ -4079,8 +4089,8 @@ public final class TypeChecker {
             if name != "some", name != "none", typeEnv.parentEnums(of: name).isEmpty {
                 try report(
                     TypeError.mismatch(
-                        expected: "枚举用例（点号构造 .\(name) 的成员意图）",
-                        got: name,
+                        expected: DiagnosticText("E4-001_t28", ["a0": String(describing: name)]),
+                        got: .raw(name),
                         location: location
                     ))
             }
@@ -4114,7 +4124,7 @@ public final class TypeChecker {
                 try report(
                     TypeError.mismatch(
                         expected: "Future<T, Error>",
-                        got: operandType?.describe() ?? "无法推断的操作数类型",
+                        got: operandType.map { .raw($0.describe()) } ?? DiagnosticText("E4-001_t05"),
                         location: location
                     ))
             }
@@ -4147,8 +4157,8 @@ public final class TypeChecker {
             guard unsafeContextDepth > 0 else {
                 try report(
                     TypeError.mismatch(
-                        expected: "unsafe 上下文（`|unsafe` 函数体或 `unsafe (...)` 消耗点）",
-                        got: "& 取地址在非 unsafe 上下文",
+                        expected: DiagnosticText("E4-001_t06"),
+                        got: DiagnosticText("E4-001_t29"),
                         location: location
                     ))
                 return
@@ -4165,8 +4175,8 @@ public final class TypeChecker {
             if case .identifier(let macroName, _) = operand, macroForeignNames.contains(macroName) {
                 try report(
                     TypeError.mismatch(
-                        expected: "有存储的外部符号",
-                        got: "`\(macroName)` 是 |macro 宏常量，没有地址可取",
+                        expected: DiagnosticText("E4-001_t30"),
+                        got: DiagnosticText("E4-001_t31", ["a0": String(describing: macroName)]),
                         location: location))
             }
 
@@ -4177,8 +4187,8 @@ public final class TypeChecker {
             guard isCastableAnnotation(target) else {
                 try report(
                     TypeError.mismatch(
-                        expected: "数值标量类型（`as` 的目标）",
-                        got: target.describe(),
+                        expected: DiagnosticText("E4-001_t32"),
+                        got: .raw(target.describe()),
                         location: location))
                 return
             }
@@ -4190,8 +4200,8 @@ public final class TypeChecker {
                     guard case .simple(let targetName, _) = target, targetName == info.underlying else {
                         try report(
                             TypeError.mismatch(
-                                expected: "\(info.underlying)（常量枚举 `\(enumName)` 的底层标量）",
-                                got: target.describe(),
+                                expected: DiagnosticText("E4-001_t33", ["a0": String(describing: info.underlying), "a1": String(describing: enumName)]),
+                                got: .raw(target.describe()),
                                 location: location))
                         return
                     }
@@ -4200,8 +4210,8 @@ public final class TypeChecker {
                 if !isCastableAnnotation(operandType) {
                     try report(
                         TypeError.mismatch(
-                            expected: "数值标量（`as` 的操作数）",
-                            got: operandType.describe(),
+                            expected: DiagnosticText("E4-001_t34"),
+                            got: .raw(operandType.describe()),
                             location: location))
                 } else if case .simple(let operandName, _) = operandType,
                     case .simple(let targetName, _) = target, operandName == targetName
@@ -4223,12 +4233,12 @@ public final class TypeChecker {
         // 逻辑运算两侧都必须是 Bool：结果由运算本身定，不随操作数类型变。
         // 只看能推断成简单类型名的一侧；复杂类型与推不出的留给降载层兜底。
         if op == .and || op == .or {
-            for (side, operand) in [("左", left), ("右", right)] {
+            for (side, operand) in [(DiagnosticText("E4-001_t38"), left), (DiagnosticText("E4-001_t39"), right)] {
                 guard case .some(.simple(let name, _)) = inference.infer(expression: operand),
                     name != "Bool"
                 else { continue }
                 try report(
-                    TypeError.mismatch(expected: "Bool（\(side)操作数）", got: name, location: location))
+                    TypeError.mismatch(expected: DiagnosticText("E4-001_t35", nested: ["a0": side]), got: .raw(name), location: location))
             }
             return
         }
@@ -4271,14 +4281,14 @@ public final class TypeChecker {
             let ordering = !(op == .equal || op == .notEqual)
             if leftElements.count != rightElements.count {
                 try report(TypeError.mismatch(
-                    expected: leftType.describe(), got: rightType.describe(), location: location))
+                    expected: .raw(leftType.describe()), got: .raw(rightType.describe()), location: location))
                 return
             }
             for (leftElement, rightElement) in zip(leftElements, rightElements)
             where !tupleComponentComparable(leftElement, rightElement, ordering: ordering)
             {
                 try report(TypeError.mismatch(
-                    expected: leftElement.describe(), got: rightElement.describe(), location: location))
+                    expected: .raw(leftElement.describe()), got: .raw(rightElement.describe()), location: location))
                 return
             }
             return
@@ -4293,7 +4303,7 @@ public final class TypeChecker {
         if leftName != rightName, !isCharStringPair(leftName, rightName),
             NumericPromotion.widerName(leftName, rightName) == nil
         {
-            try report(TypeError.mismatch(expected: leftName, got: rightName, location: location))
+            try report(TypeError.mismatch(expected: .raw(leftName), got: .raw(rightName), location: location))
         }
     }
 
@@ -4363,13 +4373,13 @@ public final class TypeChecker {
         arguments: [CallArgument],
         signature sig: TypeEnvironment.FunctionSignature,
         location: SourceLocation,
-        callee: String = "函数",
+        callee: DiagnosticText = DiagnosticText("E4-028_t01"),
         arityLocation: SourceLocation? = nil
     ) throws {
         // 值位：无返回值调用不能做实参 —— 形参宽松（`_` / `Any`）不等于值位宽松。
         // 独立成一轮，不依赖形参位置映射：变参溢出位的实参不在下方下标循环里。
         for arg in arguments where isVoidCall(arg.expression) {
-            try report(TypeError.mismatch(expected: "值", got: "()", location: location))
+            try report(TypeError.mismatch(expected: DiagnosticText("E4-001_t03"), got: "()", location: location))
         }
         // `using` 形参的实参可由编译器插入 ⇒ 除「全显式」外「省略式」也合法（实参个数 = 形参个数 −
         // using 个数）。映射助手把两种形态统一成「形参位置序列」，标签与位置两条通路共用它。
@@ -4391,7 +4401,7 @@ public final class TypeChecker {
             let index: Int
             if let label = arg.label, !labels.isEmpty {
                 guard let at = labels.firstIndex(where: { $0.name == label }) else {
-                    try report(TypeError.unknownMember(typeName: "函数", memberName: label, location: location))
+                    try report(TypeError.unknownMember(typeName: DiagnosticText("E4-028_t01"), memberName: label, location: location))
                     continue
                 }
                 if filled[at] {
@@ -4429,7 +4439,7 @@ public final class TypeChecker {
                 continue
             }
             if !isAssignable(actual: argType, expected: paramType) {
-                try report(TypeError.mismatch(expected: paramType.describe(), got: argType.describe(), location: location))
+                try report(TypeError.mismatch(expected: .raw(paramType.describe()), got: .raw(argType.describe()), location: location))
             }
         }
     }

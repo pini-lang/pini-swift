@@ -271,7 +271,7 @@ struct ConstantEnumTests: Sendable {
             Issue.record("期望指针目标不匹配，实际 \(String(describing: rawStructPointer.first))")
             return
         }
-        #expect(got.contains("Raw 成立但表示未落地"))
+        #expect(got.key == "E4-001_r06")
 
         let boolCallback = try typeErrors(
             """

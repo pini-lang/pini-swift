@@ -62,10 +62,10 @@ public enum ErrorCodeSpace {
 /// 码表发现的问题。校验与分配同源：只有真的排过码，才知道区间满没满、载体写没写对。
 /// `reason` 是一句自成句子的说明，诊断头由格式化层加。
 public struct ErrorCodeIssue: Equatable, Sendable {
-    public let reason: String
+    public let reason: DiagnosticText
     public let location: SourceLocation
 
-    public init(reason: String, location: SourceLocation) {
+    public init(reason: DiagnosticText, location: SourceLocation) {
         self.reason = reason
         self.location = location
     }
@@ -144,8 +144,7 @@ public struct ErrorCodePlan: Equatable, Sendable {
             issues.append(
                 ErrorCodeIssue(
                     reason:
-                        "`码()` 在 enum 上不生效：用例码由类型序与用例 tag 派生，"
-                        + "要跨版本稳定请改写 `实现: 稳定码`",
+                        DiagnosticText("E4-027_r01"),
                     location: ext.location))
         }
 
@@ -157,16 +156,14 @@ public struct ErrorCodePlan: Equatable, Sendable {
                 issues.append(
                     ErrorCodeIssue(
                         reason:
-                            "派生区只容 \(ErrorCodeSpace.derivedCapacity) 个错误类型，"
-                            + "从 '\(entry.name)' 起与自动区重叠：多出的类型改用 `稳定码` 或手写码",
+                            DiagnosticText("E4-027_r02", ["a0": String(describing: ErrorCodeSpace.derivedCapacity), "a1": String(describing: entry.name)]),
                         location: entry.location))
             }
             if entry.cases.count > ErrorCodeSpace.casesPerType {
                 issues.append(
                     ErrorCodeIssue(
                         reason:
-                            "'\(entry.name)' 有 \(entry.cases.count) 个用例，超出一个字节的 tag 空间"
-                            + "（\(ErrorCodeSpace.casesPerType)）：多出的用例码会溢到下一个类型的基址",
+                            DiagnosticText("E4-027_r03", ["a0": String(describing: entry.name), "a1": String(describing: entry.cases.count), "a2": String(describing: ErrorCodeSpace.casesPerType)]),
                         location: entry.location))
             }
             let base = Int32(index + 1) << 8
@@ -326,7 +323,7 @@ public struct ErrorCodePlan: Equatable, Sendable {
     /// 写了却没写对时报出来， 行不通  不能当作未申报 —— 作者会以为码已固定，实际拿到的是自动码。
     private enum DeclaredCode {
         case absent
-        case invalid(String)
+        case invalid(DiagnosticText)
         case value(Int32)
     }
 
@@ -337,18 +334,18 @@ public struct ErrorCodePlan: Equatable, Sendable {
             guard case .implDecl(let ext) = decl, ext.targetType == typeName else { continue }
             for method in ext.methods where method.name == "码" && method.params.isEmpty {
                 guard let body = method.body else {
-                    return .invalid("`码()` 需要函数体：一条 `return <整数字面量>`")
+                    return .invalid(DiagnosticText("E4-027_r04"))
                 }
                 guard body.statements.count == 1,
                     case .returnStatement(.integerLiteral(let value, _), _) = body.statements[0]
                 else {
-                    return .invalid("`码()` 的函数体只能是一条 `return <整数字面量>`：表达式算不出稳定码")
+                    return .invalid(DiagnosticText("E4-027_r05"))
                 }
                 guard value >= Int(ErrorCodeSpace.reservedBelow) else {
-                    return .invalid("手写码 \(value) 与固定码相撞：0 是成功、1 未归类、2 取消，三者不可占用")
+                    return .invalid(DiagnosticText("E4-027_r06", ["a0": String(describing: value)]))
                 }
                 guard value <= Int(Int32.max) else {
-                    return .invalid("手写码 \(value) 超出 i32 范围")
+                    return .invalid(DiagnosticText("E4-027_r07", ["a0": String(describing: value)]))
                 }
                 return .value(Int32(value))
             }

@@ -695,3 +695,639 @@ message = "differs at line {a0}"
 
 [E3-016_r03]
 message = "pattern names are replaced by literals and cannot be assignment targets"
+
+[E4-001_r01]
+message = "the underlying type of constant enum {a0} must be a Raw scalar and it must declare Raw"
+
+[E4-001_r02]
+message = "the C boundary has no value layout that can carry it"
+
+[E4-001_r03]
+message = "function type"
+
+[E4-001_r04]
+message = "not a scalar name; the target of `*T` can only be a scalar, a constant enum, or another pointer"
+
+[E4-001_r05]
+message = "`{a0}` cannot be the target of `*T`: it is an object, isolated by ARC"
+
+[E4-001_r06]
+message = "`{a0}` cannot be the target of `*T`: it is Raw but has no representation yet (aggregate pointers are not implemented)"
+
+[E4-001_r07]
+message = "`{a1}` inside `{a0}` cannot be the target of `*T`: {a2}"
+
+[E4-001_t01]
+message = "Collection<{a0}> conformer"
+
+[E4-001_t02]
+message = "Collection conformer"
+
+[E4-001_t03]
+message = "value"
+
+[E4-001_t04]
+message = "unlabeled argument"
+
+[E4-001_t05]
+message = "operand type cannot be inferred"
+
+[E4-001_t06]
+message = "an unsafe context (`|unsafe` function body or an `unsafe (...)` consumption point)"
+
+[E4-001_t07]
+message = "UnownedRef constructed outside an unsafe context"
+
+[E4-001_t08]
+message = "unowned reference {a0} outside an unsafe context"
+
+[E4-001_t09]
+message = "element type of Collection<{a0}>"
+
+[E4-001_t10]
+message = "{a0} (element {a1})"
+
+[E4-001_t11]
+message = "a type conforming to Raw (Raw scalar closure)"
+
+[E4-001_t12]
+message = "a type conforming to {a0}"
+
+[E4-001_t13]
+message = "expected a type annotation or qualified form Enum.{a0}(...) (dot construction .{a1} is ambiguous with a same-named case)"
+
+[E4-001_t14]
+message = "qualified form Enum.{a0}(...) (same-named case ambiguity)"
+
+[E4-001_t15]
+message = "a C-compatible `*T` target (scalar / constant enum / another pointer)"
+
+[E4-001_t16]
+message = "foreign data symbol `{a0}` appears outside an unsafe context"
+
+[E4-001_t17]
+message = "assignable target (variable / member / subscript)"
+
+[E4-001_t18]
+message = "non-assignable target (`++`/`--` only exist in prefix form)"
+
+[E4-001_t19]
+message = "forced unwrap `!` outside an unsafe context"
+
+[E4-001_t20]
+message = "*T pointer"
+
+[E4-001_t21]
+message = "writable foreign symbol"
+
+[E4-001_t22]
+message = "`{a0}` is declared |readonly"
+
+[E4-001_t23]
+message = "Collection (array / dictionary / set / string / slice)"
+
+[E4-001_t24]
+message = "an initial-closure argument of LazyRef"
+
+[E4-001_t25]
+message = "{a0} argument(s)"
+
+[E4-001_t26]
+message = "an object argument of UnownedRef"
+
+[E4-001_t27]
+message = "foreign call `{a0}` outside an unsafe context"
+
+[E4-001_t28]
+message = "an enum case (dot construction .{a0} as member intent)"
+
+[E4-001_t29]
+message = "`&` address-of outside an unsafe context"
+
+[E4-001_t30]
+message = "a foreign symbol with storage"
+
+[E4-001_t31]
+message = "`{a0}` is a |macro constant and has no address"
+
+[E4-001_t32]
+message = "a numeric scalar type (target of `as`)"
+
+[E4-001_t33]
+message = "{a0} (underlying scalar of constant enum `{a1}`)"
+
+[E4-001_t34]
+message = "a numeric scalar (operand of `as`)"
+
+[E4-001_t35]
+message = "Bool ({a0} operand)"
+
+[E4-001_t36]
+message = "field write"
+
+[E4-001_t37]
+message = "member access"
+
+[E4-001_t38]
+message = "left"
+
+[E4-001_t39]
+message = "right"
+
+[E4-008_d01]
+message = "requires labels"
+
+[E4-008_d02]
+message = "is positional"
+
+[E4-008_d03]
+message = "label surface of parameter #{a0} differs: trait {a1}, impl {a2}"
+
+[E4-008_d04]
+message = "wrong number of parameters: expected {a0}, got {a1}"
+
+[E4-008_d05]
+message = "parameter #{a0} type differs: expected {a1}, got {a2}"
+
+[E4-008_d06]
+message = "wrong number of return values: expected {a0}, got {a1}"
+
+[E4-008_d07]
+message = "return type #{a0} differs: expected {a1}, got {a2}"
+
+[E4-026_r01]
+message = "`{a0}` cannot be the target of `*T`: a constant enum must declare Raw and have a Raw scalar underlying type"
+
+[E4-026_r02]
+message = "`{a0}` is not a C scalar or pointer"
+
+[E4-026_r03]
+message = "`{a0}.{a1}` is not a C-compatible scalar: the export surface takes bare names only"
+
+[E4-026_r04]
+message = "`StringHandle` cannot be a given-block field: the field area is process-wide storage, with no place to account for handle refcounts"
+
+[E4-026_r05]
+message = "`String` is only valid in exported function parameters; on the C side it is a borrowed `const char*`"
+
+[E4-026_r06]
+message = "`{a0}` is not a C-compatible scalar"
+
+[E4-026_r07]
+message = "`^T` is only valid as a return type"
+
+[E4-026_r08]
+message = "`^T` is missing its payload type"
+
+[E4-026_r09]
+message = "the error position of `Result` must be a type implementing `错误`"
+
+[E4-026_r10]
+message = "the payload of `^T` must be a C-compatible scalar"
+
+[E4-026_r11]
+message = "tuples cannot cross the C boundary"
+
+[E4-026_r12]
+message = "a function type is only valid as an exported function parameter: the return position has no C shape that can carry it"
+
+[E4-026_r13]
+message = "a callback cannot capture variables or have using parameters: the C side only has a bare address"
+
+[E4-026_r14]
+message = "`{a0}` cannot cross the C boundary"
+
+[E4-026_r15]
+message = "a callback returns at most one value"
+
+[E4-026_r16]
+message = "callback parameter #{a0}{a1}"
+
+[E4-026_r17]
+message = "callback return{a0}"
+
+[E4-026_r18]
+message = "cannot be Bool: `i1` and `_Bool` use different conventions; use I32"
+
+[E4-026_r19]
+message = "cannot have Bool underlying type: `i1` and `_Bool` use different conventions; use I32"
+
+[E4-026_r20]
+message = " `{a0}` is not a C-compatible scalar"
+
+[E4-026_r21]
+message = " has a pointer target{a0}"
+
+[E4-026_r22]
+message = " `{a0}` is not a C scalar or pointer"
+
+[E4-026_r23]
+message = "it is a struct and cannot provide module-level storage"
+
+[E4-026_r24]
+message = "not declared as a function or given block"
+
+[E4-026_r25]
+message = "is a struct, not a given block"
+
+[E4-026_r26]
+message = "not declared as a given block"
+
+[E4-026_r27]
+message = "`{a0}` and `{a1}` both carry `|c` entries; a module has only one C surface"
+
+[E4-026_r28]
+message = "file name `{a0}` escapes to `{a1}`, which is not a legal C identifier (must start with a letter or underscore)"
+
+[E4-026_r29]
+message = "`{a0}` collides with a generated lifecycle symbol; pick another name"
+
+[E4-026_r30]
+message = "`{a0}` and `{a1}` both escape to the C name `{a2}`"
+
+[E4-026_r31]
+message = "`{a0}` is already taken by an imported foreign symbol; exporting it would define the same symbol"
+
+[E4-026_r32]
+message = "`{a0}` cannot be exported: {a1}; the C surface accepts only free functions and given blocks"
+
+[E4-026_r33]
+message = "`{a0}` contains `_u` plus 6 hex digits, indistinguishable from an escape output; pick another name"
+
+[E4-026_r34]
+message = "`{a0}` falls into the C reserved area (`__` or `_` followed by an uppercase letter); pick another name"
+
+[E4-026_r35]
+message = "`{a0}` is not a free function of this module (methods, foreign symbols and builtins do not enter the C surface)"
+
+[E4-026_r36]
+message = "`main` is the program entry and does not enter the C surface"
+
+[E4-026_r37]
+message = "`|test` functions do not enter the C surface"
+
+[E4-026_r38]
+message = "generic functions do not enter the C surface"
+
+[E4-026_r39]
+message = "async functions do not enter the C surface"
+
+[E4-026_r40]
+message = "multiple return values cannot cross the C boundary: `{a0}` has {a1} return positions"
+
+[E4-026_r41]
+message = "parameter `{a0}` has no type annotation, so no C prototype can be written"
+
+[E4-026_r42]
+message = "parameter `{a0}`: {a1}"
+
+[E4-026_r43]
+message = "return position: {a0}"
+
+[E4-026_r44]
+message = "`{a0}` {a1}; a C-surface value can only come from a given block"
+
+[E4-026_r45]
+message = "given block `{a0}` has no fields, so the C struct has no members"
+
+[E4-026_r46]
+message = "generic given block `{a0}` requires specialization and does not enter the C surface yet"
+
+[E4-026_r47]
+message = "fields `{a0}` and `{a1}` both escape to `{a2}`"
+
+[E4-026_r48]
+message = "field `{a0}.{a1}`: {a2}"
+
+[E4-026_r49]
+message = "`稳定码` only applies to an enum: non-enum carriers have no case names; for a fixed code write `码() -> (I32,)`"
+
+[E4-026_r50]
+message = "`稳定码` only makes sense for error types: also write `Error` in `实现:`"
+
+[E4-026_r51]
+message = "another file"
+
+[E4-027_r01]
+message = "`码()` has no effect on an enum: case codes are derived from type order and case tag; for cross-version stability write `实现: 稳定码`"
+
+[E4-027_r02]
+message = "the derived region holds only {a0} error types; starting at '{a1}' it overlaps the automatic region: use `稳定码` or handwritten codes for the extra types"
+
+[E4-027_r03]
+message = "'{a0}' has {a1} cases, exceeding one byte of tag space ({a2}): extra case codes spill into the next type's base"
+
+[E4-027_r04]
+message = "`码()` needs a body: a single `return <integer literal>`"
+
+[E4-027_r05]
+message = "the body of `码()` can only be a single `return <integer literal>`: an expression cannot yield a stable code"
+
+[E4-027_r06]
+message = "handwritten code {a0} collides with fixed codes: 0 is success, 1 is unclassified, 2 is cancellation, and none may be taken"
+
+[E4-027_r07]
+message = "handwritten code {a0} is outside the i32 range"
+
+[E4-028_r01]
+message = "the language has this width, but IR has no matching type"
+
+[E4-028_r02]
+message = "single-byte characters have no separate IR representation; use `U8` instead"
+
+[E4-028_r03]
+message = "it has a runtime representation, but no matching C layout; use `*U8` for a byte buffer"
+
+[E4-028_r04]
+message = "it is already an opaque handle and cannot be wrapped in another layer"
+
+[E4-028_r05]
+message = "not on the C-compatible whitelist"
+
+[E4-028_r06]
+message = "`{a0}` cannot be the target of `*T`: {a1}"
+
+[E4-028_r07]
+message = "qualified type names do not enter the C surface: foreign symbols use bare names only"
+
+[E4-028_r08]
+message = "a foreign data symbol can only be a scalar or a pointer"
+
+[E4-028_r09]
+message = "not a C-compatible scalar or pointer"
+
+[E4-028_r10]
+message = "the C boundary accepts only scalars, pointers and borrowed String parameters"
+
+[E4-028_r11]
+message = "closure"
+
+[E4-028_r12]
+message = "a callback can only be a top-level free function: captures and using parameters cannot cross to C"
+
+[E4-028_r13]
+message = "multiple returns"
+
+[E4-028_r14]
+message = "a C function returns at most one value"
+
+[E4-028_r15]
+message = "parameter"
+
+[E4-028_r16]
+message = "return"
+
+[E4-028_r17]
+message = "a callback {a0} cannot use String: C passes raw bytes while a Pini string is a heap object with a header, so the two representations differ"
+
+[E4-028_r18]
+message = "a callback {a0} cannot use StringHandle: refcounts must sit on the side C and Pini agree on, and callbacks have no such convention"
+
+[E4-028_r19]
+message = "a callback {a0} can only be a C scalar or pointer"
+
+[E4-028_r20]
+message = "cannot be the target of `*T`"
+
+[E4-028_r21]
+message = "a pointer target can only be a C scalar or pointer"
+
+[E4-028_r22]
+message = "a function pointer is only valid as a parameter: the return position needs a first-class value that can be held and compared, which does not exist yet; to pick symbols dynamically use static exports from `build --shared`"
+
+[E4-028_t01]
+message = "function"
+
+[E4-031_r01]
+message = "{a0} is an expression, not the name of a top-level free function; C only takes a callable address"
+
+[E4-031_r02]
+message = "`{a0}` is a variable here, not a function; the variable may hold a closure, and taking its address only yields half of the fat pointer"
+
+[E4-031_r03]
+message = "`{a0}` is not a top-level free function of this module; methods, `main`, `|test` and generic functions have no address to give C"
+
+[E4-031_r04]
+message = "`{a0}` has using parameters; the C side will not fill in a given block for it"
+
+[E4-031_r05]
+message = "the signature of `{a0}` is not position-wise identical to the declared `{a1}`; C calls it per the declaration, and one position off reads the wrong register"
+
+[E4-031_t01]
+message = "argument #{a0}"
+
+[E4-034_r01]
+message = "the variadic tail has no type tag, so C cannot tell a function pointer is wanted here; declare the callback in the parameter list"
+
+[E4-034_r02]
+message = "the variadic tail does not accept StringHandle: C cannot tell from the signature that a handle is wanted, so there is no point to copy-on-create"
+
+[E4-034_r03]
+message = "`{a0}` has no matching width in IR"
+
+[E4-034_r04]
+message = "`String` can only be borrowed as a parameter"
+
+[E4-034_r05]
+message = "a function type can only appear in a declared parameter position"
+
+[E4-034_r06]
+message = "callback signatures do not accept Bool"
+
+[E4-034_t01]
+message = "function `{a0}`"
+
+[E4-040_r01]
+message = "`deinit` can only be declared on an object type (`{{a0}}`)"
+
+[E4-040_r02]
+message = "`deinit` takes no parameters"
+
+[E4-040_r03]
+message = "`deinit` returns no value"
+
+[E4-040_r04]
+message = "`deinit` cannot be async; write `asyncDeinit` for async cleanup"
+
+[E4-040_r05]
+message = "`{a0}` already has a `deinit`; a type can have only one"
+
+[E4-041_t01]
+message = "anonymous function"
+
+[E4-044_r01]
+message = "no usable header: the package's `[ffi].headers` is empty, and single-file mode has no `pini.toml`"
+
+[E4-044_r02]
+message = "the header does not define this macro"
+
+[E4-044_r03]
+message = "it is a function-like macro and Pini does not expand macros; call it through a C shim"
+
+[E4-044_r04]
+message = "it expands to `{a0}`, which is not a constant expression: {a1}"
+
+[E4-044_r05]
+message = "value {a0} is out of range for the declared type {a1}"
+
+[E4-044_r06]
+message = "the local build plan has no evaluated result for it; run `pini build` to generate the plan"
+
+[E4-044_r07]
+message = "{a0}{a1}"
+
+[E4-044_r08]
+message = " (declared at {a0}:{a1})"
+
+[E4-055_d01]
+message = "member type {a0} is not a Raw type"
+
+[E4-055_d02]
+message = "field or member {a0} has type {a1}, which is not a Raw type"
+
+[E4-055_t01]
+message = "pointer target {a0}"
+
+[E4-055_t02]
+message = "pointer target"
+
+[E4-055_t03]
+message = "element #{a0}"
+
+[E4-055_t04]
+message = "argument #{a1} of {a0}"
+
+[E4-055_t05]
+message = "object {a0}"
+
+[E4-055_t06]
+message = "enum {a0}"
+
+[E4-055_t07]
+message = "{a0} (does not declare Raw)"
+
+[E4-055_t99]
+message = "{a0}.{a1}"
+
+[E4-056_d01]
+message = "an integer literal cannot be a `Bool` constant"
+
+[E4-056_d02]
+message = "a float literal belongs only to `F64` constants"
+
+[E4-056_d03]
+message = "a boolean literal belongs only to `Bool` constants"
+
+[E4-056_d04]
+message = "the target of `as` must be one of the seven Raw scalars"
+
+[E4-056_d05]
+message = "constant expressions accept only scalar literals, parentheses, scalar operators and `as` casts; no variables, calls or case references"
+
+[E4-056_d06]
+message = "constant expression overflows"
+
+[E4-056_d07]
+message = "`Bool` constants do not support unary `-`"
+
+[E4-056_d08]
+message = "bitwise NOT applies only to integer scalars"
+
+[E4-056_d09]
+message = "logical NOT applies only to `Bool`"
+
+[E4-056_d10]
+message = "constant expressions do not support this unary operator"
+
+[E4-056_d11]
+message = "both sides of a logical operator must be `Bool`"
+
+[E4-056_d12]
+message = "a comparison yields `Bool` and cannot be a `{a0}` constant"
+
+[E4-056_d13]
+message = "constant expression divides by zero"
+
+[E4-056_d14]
+message = "`F64` constants do not support this binary operator"
+
+[E4-056_d15]
+message = "both sides of a binary operator must have the same type"
+
+[E4-056_d16]
+message = "constant expression overflow in {a0}"
+
+[E4-056_d17]
+message = "constant expression division overflows"
+
+[E4-056_d18]
+message = "constant expression modulo by zero"
+
+[E4-056_d19]
+message = "constant expression modulo overflows"
+
+[E4-056_d20]
+message = "constant expression shift count out of range"
+
+[E4-056_d21]
+message = "constant expression shift overflows"
+
+[E4-056_d22]
+message = "constant expressions do not support this binary operator"
+
+[E4-056_d23]
+message = "both sides of a comparison must be numeric scalars"
+
+[E4-056_d24]
+message = "constant expressions do not support this comparison"
+
+[E4-056_d25]
+message = "a `Bool` constant must be a boolean literal or a comparison result"
+
+[E4-056_d26]
+message = "`F64` constant is not finite"
+
+[E4-056_d27]
+message = "an `F64` constant cannot be a boolean"
+
+[E4-056_d28]
+message = "a `{a0}` constant value must be an integer"
+
+[E4-056_d29]
+message = "constant value {a0} is out of range for `{a1}`"
+
+[E4-056_d30]
+message = "underlying type `{a0}` is not one of the seven Raw scalars"
+
+[E4-056_d31]
+message = "addition"
+
+[E4-056_d32]
+message = "subtraction"
+
+[E4-056_d33]
+message = "multiplication"
+
+[E4-056_d34]
+message = "constant of case '{a0}' is invalid: {a1}"
+
+[E4-056_d35]
+message = "a generic enum cannot have constant cases"
+
+[E4-056_d36]
+message = "when any case is a constant, every case must be written `name: Type = constant` (missing: {a0})"
+
+[E4-056_d37]
+message = "cases with payloads cannot share an enum with constants (case '{a0}' has a payload)"
+
+[E4-056_d38]
+message = "case '{a0}' is missing its underlying type or constant expression"
+
+[E4-056_d39]
+message = "the underlying type of case '{a0}' must be one of the seven Raw scalars, got `{a1}`"
+
+[E4-056_d40]
+message = "all cases of an enum must share one underlying type (already `{a0}`, but case '{a1}' writes `{a2}`)"
+
+[E4-056_d41]
+message = "the constant {a1} of case '{a0}' duplicates case '{a2}'"

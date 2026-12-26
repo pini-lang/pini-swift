@@ -5,10 +5,10 @@ import PiniSyntax
 public struct RawConformance {
     /// 首个不满足的字段 / 成员；`path` 为空表示类型自身就不是 Raw。
     public struct Failure: Equatable, Sendable {
-        public let path: String
-        public let typeName: String
+        public let path: DiagnosticText
+        public let typeName: DiagnosticText
 
-        public init(path: String, typeName: String) {
+        public init(path: DiagnosticText, typeName: DiagnosticText) {
             self.path = path
             self.typeName = typeName
         }
@@ -49,11 +49,11 @@ public struct RawConformance {
 
     public func failure(for type: TypeAnnotation) -> Failure? {
         var visiting = Set<String>()
-        return failure(for: type.unqualified, path: "", visiting: &visiting)
+        return failure(for: type.unqualified, path: .raw(""), visiting: &visiting)
     }
 
     private func failure(
-        for type: TypeAnnotation, path: String, visiting: inout Set<String>
+        for type: TypeAnnotation, path: DiagnosticText, visiting: inout Set<String>
     ) -> Failure? {
         switch type {
         case .simple(let name, _):
@@ -62,16 +62,16 @@ public struct RawConformance {
             return failure(for: type.unqualified, path: path, visiting: &visiting)
         case .pointer(let element, _):
             guard context.pointerTargetAllowed(element.unqualified) else {
-                return Failure(path: path, typeName: "指针目标 \(element.describe())")
+                return Failure(path: path, typeName: DiagnosticText("E4-055_t01", ["a0": String(describing: element.describe())]))
             }
             if case .pointer = element.unqualified {
-                return failure(for: element.unqualified, path: joined(path, "指针目标"), visiting: &visiting)
+                return failure(for: element.unqualified, path: joined(path, DiagnosticText("E4-055_t02")), visiting: &visiting)
             }
             return nil
         case .tuple(_, let elements, _):
             for (index, element) in elements.enumerated() {
                 if let failed = failure(
-                    for: element.unqualified, path: joined(path, "第 \(index + 1) 个元素"),
+                    for: element.unqualified, path: joined(path, DiagnosticText("E4-055_t03", ["a0": String(describing: index + 1)])),
                     visiting: &visiting)
                 {
                     return failed
@@ -82,7 +82,7 @@ public struct RawConformance {
             if name == "Optional" || name == "Result" {
                 for (index, param) in params.enumerated() {
                     if let failed = failure(
-                        for: param.unqualified, path: joined(path, "\(name) 第 \(index + 1) 个实参"),
+                        for: param.unqualified, path: joined(path, DiagnosticText("E4-055_t04", ["a0": String(describing: name), "a1": String(describing: index + 1)])),
                         visiting: &visiting)
                     {
                         return failed
@@ -90,36 +90,36 @@ public struct RawConformance {
                 }
                 return nil
             }
-            return Failure(path: path, typeName: type.describe())
+            return Failure(path: path, typeName: .raw(type.describe()))
         case .function:
-            return Failure(path: path, typeName: type.describe())
+            return Failure(path: path, typeName: .raw(type.describe()))
         }
     }
 
     private func failure(
-        forSimple name: String, path: String, visiting: inout Set<String>
+        forSimple name: String, path: DiagnosticText, visiting: inout Set<String>
     ) -> Failure? {
         if CPointerTarget.scalarNames.contains(name) { return nil }
         if context.isReferenceType(name) {
-            return Failure(path: path, typeName: "object \(name)")
+            return Failure(path: path, typeName: DiagnosticText("E4-055_t05", ["a0": String(describing: name)]))
         }
         if let underlying = context.constantEnumUnderlying(name) {
             if !CPointerTarget.scalarNames.contains(underlying) {
-                return Failure(path: path, typeName: "枚举 \(name)")
+                return Failure(path: path, typeName: DiagnosticText("E4-055_t06", ["a0": String(describing: name)]))
             }
             guard context.conformsTo(name, Self.traitName) else {
-                return Failure(path: path, typeName: "\(name)（未声明实现 Raw）")
+                return Failure(path: path, typeName: DiagnosticText("E4-055_t07", ["a0": String(describing: name)]))
             }
             return nil
         }
         if context.isEnum(name) {
-            return Failure(path: path, typeName: "枚举 \(name)")
+            return Failure(path: path, typeName: DiagnosticText("E4-055_t06", ["a0": String(describing: name)]))
         }
         guard let fields = context.namedFields(name) else {
-            return Failure(path: path, typeName: name)
+            return Failure(path: path, typeName: .raw(name))
         }
         guard context.conformsTo(name, Self.traitName) else {
-            return Failure(path: path, typeName: "\(name)（未声明实现 Raw）")
+            return Failure(path: path, typeName: DiagnosticText("E4-055_t07", ["a0": String(describing: name)]))
         }
         // 经指针形成的递归回到自身时按成立处理，避免结构判定无限下钻。
         if visiting.contains(name) { return nil }
@@ -127,7 +127,7 @@ public struct RawConformance {
         defer { visiting.remove(name) }
         for field in fields {
             if let failed = failure(
-                for: field.type.unqualified, path: joined(path, field.name), visiting: &visiting)
+                for: field.type.unqualified, path: joined(path, .raw(field.name)), visiting: &visiting)
             {
                 return failed
             }
@@ -135,7 +135,8 @@ public struct RawConformance {
         return nil
     }
 
-    private func joined(_ prefix: String, _ suffix: String) -> String {
-        return prefix.isEmpty ? suffix : "\(prefix).\(suffix)"
+    private func joined(_ prefix: DiagnosticText, _ suffix: DiagnosticText) -> DiagnosticText {
+        if prefix.literal == "" { return suffix }
+        return DiagnosticText("E4-055_t99", nested: ["a0": prefix, "a1": suffix])
     }
 }

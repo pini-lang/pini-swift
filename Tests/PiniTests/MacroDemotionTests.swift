@@ -57,7 +57,7 @@ struct MacroDemotionTests: Sendable {
             return
         }
         #expect(name == "EOF")
-        #expect(reason.contains("声明在"))
+        #expect(reason.nested["a1"]?.key == "E4-044_r08")
         #expect(location.line == 5)
         #expect(errors[0].diagnosticCode == "E4-044")
     }

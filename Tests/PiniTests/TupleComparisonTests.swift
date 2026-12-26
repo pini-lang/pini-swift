@@ -81,12 +81,12 @@ struct TupleComparisonTests: Sendable {
             let module = try FrontEnd.passes(module: parsed.module)
             try SemanticAnalyzer().analyze(module: module)
             let errors = TypeChecker().checkCollecting(module: module, foreignConstantFailures: [:])
-            let mismatch = errors.compactMap { error -> (String, String)? in
+            let mismatch = errors.compactMap { error -> (DiagnosticText, DiagnosticText)? in
                 if case .mismatch(let expected, let got, _) = error { return (expected, got) }
                 return nil
             }.first
-            #expect(mismatch?.0 == item.expected)
-            #expect(mismatch?.1 == item.got)
+            #expect(mismatch?.0.literal == item.expected)
+            #expect(mismatch?.1.literal == item.got)
         }
     }
 }
