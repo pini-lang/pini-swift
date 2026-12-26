@@ -18,7 +18,7 @@
 |---|---|---|
 | 切口 | 已收口（宿主） | 默认英语；缺码补齐；建议接表；三处绕行入口并回统一渲染；规范 §11.4 与注释同改口径；码面覆盖门禁上线；宿主 7 条诊断语言测试通过 |
 | 载荷键化 | 已收口（宿主） | `DiagnosticText`（键 + 参数 + 嵌套内嵌句 + 原样文本）与 `DiagnosticResources.render` 覆盖全部宿主诊断载荷：解析、语义与外部接口、类型与 FFI、常量枚举与错误码、IR 校验与降载、运行时与字节码缺口、警告；跳过理由经计划可逆存储随语言解析；`expected` / `got` 同类自由文本位已并入 |
-| 自举对齐 | 进行中（全量同判） | 通路已通：宿主 `main` 推到远端，自举种子钉到 `f55a1c0a`（码表 146 码、对照依据与处置补 15 行、对照夹具宿主期望按英语重取；容器 full 档 478s 全绿、自洽 7m21s 通过）。待办见第四节 |
+| 自举对齐 | 进行中（全量同判） | 通路与文案模型已收口：种子钉 `f55a1c0a`（146 码）；自举 `diagnostics` 包有 `Language` / `Text` 模型与双语目录，词头、类别名、标签名、码表模板按语言取词；CLI `--lang en\|zh` 默认英语，check 报告缓存键含语言；容器 full 档全绿。待办为按包键化消息正文，见第四节 |
 | 门禁收口 | 部分 | `tools/diagnostics-parity-check.py` 守两表一致与码面覆盖；`tools/diagnostics-cjk-scan.py` 守诊断链路无未登记中文文案、键句不被字面量截断、键面已登记；已接预提交与 CI，白名单只收非诊断中文；两仓对照口径与中英断言样例待补 |
 
 ## 三、切口批改动面
@@ -34,8 +34,7 @@
 
 ## 四、待办细节
 
-- 自举对齐（全量同判，按「通路 → 文案模型与语言开关 → 按包键化」推进）：
-  - 文案模型：自举诊断文案现为各包发码处内联中文整句（非测试中文串 2275 条，semantics 760、driver 388、ir 291、diagnostics 225、syntax 182、backend-eval 144、backend-llvm 125、package 53、module-loader 29、testkit 29、support 24、backend-c 12、unicode 10、backend-dump 2、backend-json 1）。需在 `diagnostics` 包引入键 + 参数的文本类型与双语目录（默认英语、缺条目退回键、不跨语言回退），渲染函数按语言取词。
-  - 语言开关：自举 CLI 增 `--lang en|zh`（默认 en），LSP 诊断语言跟随 `_server.locale`（`zh` 前缀走中文）。
-  - 按包键化：先 `diagnostics` 渲染词与码表双语生成（生成器改读宿主两表），再 syntax、semantics、ir、driver 发码点；测试与 `fixtures/cli-parity/golden/self`、`tests/parity/cli.tsv` 按语言重取。
+- 自举对齐（全量同判；通路与文案模型已收口，余下按包键化）：
+  - 现状：诊断词头、类别名、标签名、码表模板已按语言取词（默认英语、缺条目退回键、不跨语言），CLI `--lang en|zh` 已通；消息正文仍是各包发码点的内联中文整句（非测试中文串 2275 条，semantics 760、driver 388、ir 291、diagnostics 225、syntax 182 等），默认英语下呈英语词头配中文正文的过渡态。
+  - 待办：syntax、semantics、ir、driver 发码点的消息正文改键 + 参数并补双语目录；`diagnostics` 模型不变量文案同改；LSP 诊断按 `_server.locale` 解析语言并渲染；测试与 `fixtures/cli-parity/golden/self`、`tests/parity/cli.tsv` 随键化按语言重取。
 - 门禁收口：接入新校验后的两仓对照读数；按语言固定对照口径。
