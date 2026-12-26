@@ -179,9 +179,8 @@ public struct WorkspaceInterfaceDriftError: Error, Equatable, DiagnosticProvidin
 
     public var diagnosticCode: String { "E3-021" }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
-    public var suggestion: String? {
-        "确认这次接口变化是有意的；有意则更新下游记录，无意说明包内公开面被意外改动"
-    }
+    /// 建议由资源表给出，代码内不写第二份文案。
+    public var suggestion: String? { nil }
     public var diagnosticLocation: SourceLocation {
         SourceLocation(line: 0, column: 0, fileName: "")
     }

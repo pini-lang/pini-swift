@@ -11,6 +11,7 @@ braces. Both failures are invisible in the language you happen to be running.
 CHECKS
 ------
     key-missing-en / key-missing-zh   one table has a section the other never got
+    code-missing-en / code-missing-zh a table lacks a code the Swift sources can emit
     field-missing-*                   same code, different field set
     placeholder-mismatch              same code, different `{name}` set
     empty-field                       a field that says nothing
@@ -36,6 +37,12 @@ TABLES = {
 }
 PLACEHOLDER = re.compile(r"\{([A-Za-z0-9_]+)\}")
 FLOOR = 10
+DOMAINS = {"general": "E0", "lexer": "E1", "parser": "E2", "semantic": "E3",
+           "type": "E4", "runtime": "E5", "irgen": "E6", "warning": "E7"}
+DOMAIN_CODE = re.compile(r"DiagnosticDomain\.(\w+)\.rawValue\)-(\d{3})")
+LITERAL_CODE = re.compile(r'"(E\d-\d{3})"')
+# PiniError 包装码无构造点，不要求登记；它们只留在旧类型面上。
+DORMANT_CODES = {"E0-101", "E0-102", "E0-103", "E0-104", "E0-105", "E0-106"}
 
 
 def load(path):
@@ -75,6 +82,32 @@ def compare(zh, en):
     return failures
 
 
+def emitted_codes(root):
+    """Swift sources' diagnostic codes: domain expressions plus literal code strings."""
+    codes = set()
+    for dirpath, _, files in os.walk(os.path.join(root, "Sources")):
+        for name in files:
+            if not name.endswith(".swift"):
+                continue
+            with open(os.path.join(dirpath, name), encoding="utf-8") as handle:
+                text = handle.read()
+            for domain, number in DOMAIN_CODE.findall(text):
+                if domain in DOMAINS:
+                    codes.add("%s-%s" % (DOMAINS[domain], number))
+            codes.update(LITERAL_CODE.findall(text))
+    return codes
+
+
+def coverage_failures(codes, tables):
+    """Every emitted code (minus dormant wrappers) must be registered in both tables."""
+    failures = []
+    for code in sorted(codes - DORMANT_CODES):
+        for lang in ("en", "zh"):
+            if code not in tables[lang]:
+                failures.append("code-missing-%s: %s" % (lang, code))
+    return failures
+
+
 def self_test():
     ok = True
     base = {"E1-001": {"message": "x {a}", "suggestion": "s"},
@@ -97,6 +130,15 @@ def self_test():
             print("self-test FAIL: %s was not caught, got %s" % (want, got))
             ok = False
 
+    got = coverage_failures({"E1-001", "E9-999"}, {"en": base, "zh": twin})
+    for want in ("code-missing-en: E9-999", "code-missing-zh: E9-999"):
+        if want not in got:
+            print("self-test FAIL: coverage did not report %s" % want)
+            ok = False
+    if any("E1-001" in line for line in got):
+        print("self-test FAIL: coverage flagged a registered code")
+        ok = False
+
     print("self-test %s" % ("PASS" if ok else "FAIL"))
     return ok
 
@@ -118,10 +160,12 @@ def main():
             failures.append(
                 "suspiciously-small: %s 只解析出 %d 节（下限 %d）" % (lang, len(table), FLOOR))
     failures += compare(tables["zh"], tables["en"])
+    codes = emitted_codes(ROOT)
+    failures += coverage_failures(codes, tables)
 
     if not quiet:
-        print("zh: %d 节 · en: %d 节 · 差异 %d 处"
-              % (len(tables["zh"]), len(tables["en"]), len(failures)))
+        print("zh: %d 节 · en: %d 节 · 源码发码 %d 个 · 差异 %d 处"
+              % (len(tables["zh"]), len(tables["en"]), len(codes - DORMANT_CODES), len(failures)))
     for line in failures:
         print("FAIL: %s" % line)
     if failures:

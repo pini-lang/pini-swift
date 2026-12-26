@@ -1,8 +1,8 @@
 import Foundation
 
-/// TOML 资源驱动的诊断消息：`Resources/Diagnostics.{zh,en}.toml` 经 `Bundle.module` 加载，
-/// 模板占位 `{param}` 取错误 case 关联值 label。目标语言未覆盖则回退 zh，再回退调用方硬编码。
-/// 错误码表 append-only，TOML 为权威映射；新增码只须登记 TOML。
+/// TOML 资源驱动的诊断消息：`Resources/Diagnostics.{en,zh}.toml` 经 `Bundle.module` 加载，
+/// 模板占位 `{param}` 取错误 case 关联值 label 或格式化器的显式映射。默认 en；所选语言缺条目时
+/// 返回调用方兜底文本，不跨语言回退。错误码表 append-only，TOML 为权威映射；新增码只须登记 TOML。
 
 public enum DiagnosticLanguage: String {
     case zh
@@ -27,7 +27,7 @@ public final class DiagnosticResources: @unchecked Sendable {
         load(.en)
     }
 
-    /// 切换诊断语言（`--lang` CLI 参数入口）。未覆盖的码自动回退 zh。
+    /// 切换诊断语言（`--lang` CLI 参数入口）。查表只按所选语言，缺条目由调用方兜底。
     public func setLanguage(_ lang: DiagnosticLanguage) {
         language = lang
     }
@@ -39,7 +39,7 @@ public final class DiagnosticResources: @unchecked Sendable {
         lang ?? language
     }
 
-    /// 取消息：目标语言 → zh → 兜底 fallback（硬编码）。`language` 缺省用全局当前语言。
+    /// 取消息：所选语言查表，缺条目返回 fallback（不跨语言回退）。`language` 缺省用全局当前语言。
     public func message(code: String, args: [String: String], language: DiagnosticLanguage? = nil, fallback: String) -> String {
         guard let tpl = entry(code: code, language: resolveLanguage(language))?.message else { return fallback }
         return fill(tpl, args: args)
@@ -53,17 +53,16 @@ public final class DiagnosticResources: @unchecked Sendable {
         return filled
     }
 
-    /// 错误类型标签（`language` 缺省用全局当前语言；fallback 为硬编码兜底）。
+    /// 错误类型标签（`language` 缺省用全局当前语言；缺条目返回 fallback）。
     public func label(key: String, language: DiagnosticLanguage? = nil, fallback: String) -> String {
         let lang = resolveLanguage(language)
-        let value = tables[lang]?[key]?.message ?? tables[.zh]?[key]?.message
-        return value ?? fallback
+        return tables[lang]?[key]?.message ?? fallback
     }
 
     // MARK: - 内部
 
     private func entry(code: String, language: DiagnosticLanguage) -> MessageEntry? {
-        tables[language]?[code] ?? tables[.zh]?[code]
+        tables[language]?[code]
     }
 
     private func load(_ lang: DiagnosticLanguage) {
