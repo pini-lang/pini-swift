@@ -200,10 +200,19 @@ public enum ErrorFormatter {
             if let expected = e.expected, let got = e.got {
                 return ["expected": expected, "got": got]
             }
-            return ["feature": e.message]
+            return ["feature": resolveText(e.message, language: language)]
         }
-        // 验证器的违约同理：整份报告进 {feature}，一处不落地带在消息里。
-        if let e = error as? IRValidator.Failure { return ["feature": e.report] }
+        // 验证器的违约逐条按键取词后拼成整份报告，进 {feature}。
+        if let e = error as? IRValidator.Failure {
+            let sep = DiagnosticResources.shared.message(code: "E6-011_t08", args: [:], language: language, fallback: "; ")
+            let lines = e.issues.map { issue -> String in
+                let detail = resolveText(issue.detail, language: language)
+                return DiagnosticResources.shared.message(
+                    code: "E6-011_t07", args: ["a0": issue.rule.rawValue, "a1": issue.function, "a2": detail],
+                    language: language, fallback: detail)
+            }
+            return ["feature": lines.joined(separator: sep)]
+        }
         // 环路径是名字列表，Mirror 会印成 `["甲块", "乙块"]` ⇒ 按展示形填 {path}。
         if let w = error as? SemanticWarning, let path = w.cyclePathText { return ["path": path] }
         guard let child = Mirror(reflecting: error).children.first else { return [:] }

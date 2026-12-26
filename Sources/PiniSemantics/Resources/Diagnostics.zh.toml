@@ -1330,3 +1330,636 @@ message = "同一枚举全部用例的底层类型须相同（已有 `{a0}`，�
 
 [E4-056_d41]
 message = "用例 '{a0}' 的常量值 {a1} 与用例 '{a2}' 重复"
+
+[E4-001_r08]
+message = "等待目标不是 Future 任务句柄：`await` / `wait` 的操作数必须是 Future<T, Error>。"
+
+[E6-004_r01]
+message = "外部数据符号 '{a0}' 没有可解析的类型"
+
+[E6-004_r02]
+message = "模块内最多一个文件带 `|c` 条目；`{a0}` 是第二个"
+
+[E6-004_r03]
+message = "导出函数 '{a0}' 的形参 '{a1}' 没有可解析的类型"
+
+[E6-004_r04]
+message = "导出项 '{a0}' 不是本模块的自由函数或给定块"
+
+[E6-004_r05]
+message = "C 面的量 '{a0}' 的字段 '{a1}' 没有可解析的类型"
+
+[E6-004_r06]
+message = "导出函数 '{a0}' 的返回类型无法解析"
+
+[E6-004_r07]
+message = "句柄形参只收 String 或另一个句柄，实际得到 `{a0}`"
+
+[E6-004_r08]
+message = "宏常量 '{a0}' 没有求值结果（check 应已报未求值）"
+
+[E6-004_r09]
+message = "`as` 的目标类型不在 IR 类型面"
+
+[E6-004_r10]
+message = "weak 的操作数必须是对象，实得 {a0}"
+
+[E6-004_r11]
+message = "`&{a0}`：宏常量是构建期的值，没有地址可取"
+
+[E6-004_r12]
+message = "同步成员：接收者不是原子"
+
+[E6-004_r13]
+message = "同步成员：未知名字 {a0}"
+
+[E6-004_r14]
+message = "外部符号 '{a0}' 的类型 `{a1}` 不可用：{a2}"
+
+[E6-004_r15]
+message = "外部符号 '{a0}' 的类型 `{a1}` 在 IR 里没有对应宽度"
+
+[E6-004_r16]
+message = "外部符号 '{a0}' 不能用 String 作返回类型：C 返回的指针归属不明"
+
+[E6-004_r17]
+message = "外部符号 '{a0}' 的函数指针不在形参位：返回位没有可承载它的值类型"
+
+[E6-004_r18]
+message = "外部符号 '{a0}' 的回调签名含 Bool：`i1` 与 `_Bool` 的寄存器约定不同"
+
+[E6-006_r01]
+message = "impl block `{a0}`：目标 `{a1}` 未声明为可归并的类型（结构 / 对象 / 给定块），或指向特征 —— 方法无处可归"
+
+[E6-007_r01]
+message = "给定块 `{a0}` 的字段 `{a1}` 缺初值 ⇒ 无完整默认实例（ADR-001：默认实例 = 各字段初值合起来）"
+
+[E6-007_r02]
+message = "'{a0}' 的取用参数：类型 '{a1}' 无默认实例（默认实例只由给定块 `[名|given]` 提供 —— ADR-001）"
+
+[E6-009_r01]
+message = "`await` 只能写在异步函数体（`=>`）里：这里不在异步体内。同步上下文里等待请写 `wait`"
+
+[E6-009_r02]
+message = "`wait` 只能写在同步函数体（`->`）里：它会占住当前线程直到子任务结束，而异步体内这样写会让任务池里的槽位各等各自的子任务、子任务排不到线程。异步体里等待请写 `await`"
+
+[E6-011_d01]
+message = "异步函数的返回类型是 {a0}，不是 Result"
+
+[E6-011_d02]
+message = "帧槽号应从 1 起连续，第 {a0} 条是 '{a1}' 的槽 {a2}"
+
+[E6-011_d03]
+message = "帧槽表重复登记了变量 '{a0}'"
+
+[E6-011_d04]
+message = "帧槽表缺形参 '{a0}'"
+
+[E6-011_d05]
+message = "形参 '{a0}' 的类型是 {a1}，帧槽是 {a2}"
+
+[E6-011_d06]
+message = "续跑表的站点 {a0} 不是唯一正整数"
+
+[E6-011_d07]
+message = "续跑表的站点未按升序排列：{a0}"
+
+[E6-011_d08]
+message = "成形后的体须以 markBlock(0) 开头"
+
+[E6-011_d09]
+message = "入口块必须是首条 markBlock(0)"
+
+[E6-011_d10]
+message = "块号 {a0} 重复出现"
+
+[E6-011_d100]
+message = "用例 '{a0}.{a1}' 有 {a2} 个载荷槽，节点带 {a3} 个值 / {a4} 个类型"
+
+[E6-011_d101]
+message = "枚举 '{a0}' 未登记"
+
+[E6-011_d102]
+message = "判别式读的对象是 {a0}，不是枚举 / Optional / Result"
+
+[E6-011_d103]
+message = "用例 '{a0}.{a1}' 有 {a2} 个载荷槽，节点读第 {a3} 个"
+
+[E6-011_d104]
+message = "载荷 '{a0}.{a1}.{a2}' 是 {a3}，节点写 {a4}"
+
+[E6-011_d105]
+message = "Optional 的载荷只属于 some，节点写 '{a0}'"
+
+[E6-011_d106]
+message = "Optional 只有一个载荷槽，节点读第 {a0} 个"
+
+[E6-011_d107]
+message = "Optional 的载荷是 {a0}，节点写 {a1}"
+
+[E6-011_d108]
+message = "ok 载荷是 {a0}，节点写 {a1}"
+
+[E6-011_d109]
+message = "错误载荷是类型擦除后的 i64，节点写 {a0}"
+
+[E6-011_d11]
+message = "块号 0 重复出现"
+
+[E6-011_d110]
+message = "Result 的用例只有 ok / err，节点写 '{a0}'"
+
+[E6-011_d111]
+message = "Result 的每个用例只有一个载荷槽，节点读第 {a0} 个"
+
+[E6-011_d112]
+message = "载荷读的对象是 {a0}，不是枚举 / Optional / Result"
+
+[E6-011_d113]
+message = "字典字面量的 type 是 {a0}，不是 Dict"
+
+[E6-011_d114]
+message = "集合字面量的 type 是 {a0}，不是 Set"
+
+[E6-011_d115]
+message = "元组有 {a0} 个标签、{a1} 个元素"
+
+[E6-011_d116]
+message = "元组的 type 有 {a0} 个字段，节点带 {a1} 个元素"
+
+[E6-011_d117]
+message = "元组构造的 type 是 {a0}，不是 Tuple"
+
+[E6-011_d118]
+message = "元组下标 {a0} 越过了 {a1} 个字段"
+
+[E6-011_d119]
+message = "元组下标的 type 是 {a0}，第 {a1} 个字段是 {a2}"
+
+[E6-011_d12]
+message = "块 {a0} 的 jumpBlock 目标 {a1} 不存在"
+
+[E6-011_d120]
+message = "元组下标的基类型是 {a0}，不是 Tuple"
+
+[E6-011_d121]
+message = "函数值引用了未知函数 '{a0}'"
+
+[E6-011_d122]
+message = "C 函数指针引用了未知函数 '{a0}'"
+
+[E6-011_d123]
+message = "C 函数指针节点的类型是 {a0}"
+
+[E6-011_d124]
+message = "间接调用的被调者是 {a0}，不是函数值"
+
+[E6-011_d125]
+message = "指针读的 type 是 {a0}，指针的元素类型是 {a1}"
+
+[E6-011_d126]
+message = "指针读的对象是 {a0}，不是指针"
+
+[E6-011_d127]
+message = "指针写的 type 是 {a0}，指针的元素类型是 {a1}"
+
+[E6-011_d128]
+message = "指针写的对象是 {a0}，不是指针"
+
+[E6-011_d129]
+message = "指针写的值是 {a0}，目标元素类型是 {a1}"
+
+[E6-011_d13]
+message = "块 {a0} 的 branchBlock 真支目标 {a1} 不存在"
+
+[E6-011_d130]
+message = "split 的 type 是 {a0}，不是 Array<String>"
+
+[E6-011_d131]
+message = "LazyRef 构造的 type 是 {a0}，不是 LazyRef"
+
+[E6-011_d132]
+message = "LazyRef 的初值是 {a0}，不是闭包"
+
+[E6-011_d133]
+message = "LazyRef 取值的 type 是 {a0}，元素类型是 {a1}"
+
+[E6-011_d134]
+message = "LazyRef 取值的手柄是 {a0}，不是 LazyRef"
+
+[E6-011_d135]
+message = "弱引用目标的类型是 {a0}，元素类型是 {a1}"
+
+[E6-011_d136]
+message = "弱引用目标 {a0} 不是对象"
+
+[E6-011_d137]
+message = "弱引用构造的 type 是 {a0}，不是 WeakRef"
+
+[E6-011_d138]
+message = "弱引用读的载荷是 {a0}，元素类型是 {a1}"
+
+[E6-011_d139]
+message = "弱引用读的 type 是 {a0}，不是 Optional"
+
+[E6-011_d14]
+message = "块 {a0} 的 branchBlock 假支目标 {a1} 不存在"
+
+[E6-011_d140]
+message = "弱引用读的手柄是 {a0}，不是 WeakRef"
+
+[E6-011_d141]
+message = "无主引用目标的类型是 {a0}，元素类型是 {a1}"
+
+[E6-011_d142]
+message = "无主引用目标 {a0} 不是对象"
+
+[E6-011_d143]
+message = "无主引用构造的 type 是 {a0}，不是 UnownedRef"
+
+[E6-011_d144]
+message = "无主引用解出的类型是 {a0}，元素类型是 {a1}"
+
+[E6-011_d145]
+message = "无主引用解引用的手柄是 {a0}，不是 UnownedRef"
+
+[E6-011_d146]
+message = "等待站点的 type 是 {a0}，不是 Result"
+
+[E6-011_d147]
+message = "等待站点的 ok 载荷是 {a0}，句柄携带的是 {a1}"
+
+[E6-011_d148]
+message = "等待的操作数是 {a0}，不是任务句柄"
+
+[E6-011_d149]
+message = "taskCancelled 只出现在成形后的可恢复体顶层平铺序列里"
+
+[E6-011_d15]
+message = "挂起站点 {a0} 不是唯一正整数"
+
+[E6-011_d150]
+message = "{a0} 引用了不可见的名字 '{a1}'"
+
+[E6-011_d151]
+message = "{a0} '{a1}' 用的类型是 {a2}，声明是 {a3}"
+
+[E6-011_d152]
+message = "{a0} 的 type 是 {a1}，不是名义类型"
+
+[E6-011_d153]
+message = "{a0} 引用了未登记的具名类型 '{a1}'"
+
+[E6-011_d154]
+message = "闭包有 {a0} 个形参类型、{a1} 个形参名"
+
+[E6-011_d155]
+message = "闭包值的 type 是 {a0}，不是函数类型"
+
+[E6-011_d156]
+message = "捕获 '{a0}' 记作 {a1}，外层是 {a2}"
+
+[E6-011_d157]
+message = "捕获 '{a0}' 在闭包创建点不可见"
+
+[E6-011_d158]
+message = "成形后的可恢复体内不得出现 await 形态的 join"
+
+[E6-011_d159]
+message = "异步体内不得出现 wait 形态的 join"
+
+[E6-011_d16]
+message = "续跑取回站点 {a0} 重复出现"
+
+[E6-011_d17]
+message = "resumeBind #{a0} 不是所在块 {a1} 的首条语句"
+
+[E6-011_d18]
+message = "块 {a0} 的终结语句之后仍有同块语句"
+
+[E6-011_d19]
+message = "块 {a0} 没有终结语句"
+
+[E6-011_d20]
+message = "续跑表站点 #{a0} 指向不存在的块 {a1}"
+
+[E6-011_d21]
+message = "续跑表站点 #{a0} 没有对应的 suspend"
+
+[E6-011_d22]
+message = "续跑表站点 #{a0} 的续跑块是 {a1}，实际 resumeBind 在 {a2}"
+
+[E6-011_d23]
+message = "挂起点 #{a0} 不在续跑表里"
+
+[E6-011_d24]
+message = "resumeBind #{a0} 不在续跑表里"
+
+[E6-011_d25]
+message = "下标位的元素类型是 {a0}，容器元素类型是 {a1}"
+
+[E6-011_d26]
+message = "下标位的容器是 {a0}，既不是 Array、Slice 也不是 Dict"
+
+[E6-011_d27]
+message = "块有 {a0} 条语句、{a1} 个位置"
+
+[E6-011_d28]
+message = "变量 '{a0}' 的初值是 {a1}，槽类型是 {a2}"
+
+[E6-011_d29]
+message = "赋值给 '{a0}' 的槽类型是 {a1}，声明是 {a2}"
+
+[E6-011_d30]
+message = "赋值的目标 '{a0}' 不可见"
+
+[E6-011_d31]
+message = "赋给 '{a0}' 的值是 {a1}，槽类型是 {a2}"
+
+[E6-011_d32]
+message = "释放 '{a0}' 的槽类型是 {a1}，声明是 {a2}"
+
+[E6-011_d33]
+message = "释放的目标 '{a0}' 不可见"
+
+[E6-011_d34]
+message = "if 的条件是 {a0}，不是 Boolean"
+
+[E6-011_d35]
+message = "while 的条件是 {a0}，不是 Boolean"
+
+[E6-011_d36]
+message = "for 模式有 {a0} 个名字、{a1} 个元素类型"
+
+[E6-011_d37]
+message = "返回值的类型是 {a0}，函数声明的返回类型是 {a1}"
+
+[E6-011_d38]
+message = "无返回值的函数里出现了带值的 return"
+
+[E6-011_d39]
+message = "返回类型是 {a0}，这条 return 却没带值"
+
+[E6-011_d40]
+message = "try 的操作数是 {a0}，不是 Result"
+
+[E6-011_d41]
+message = "tryStmt 的 type 是 {a0}，不是 Result"
+
+[E6-011_d42]
+message = "try 的 ok 目标 '{a0}' 不可见"
+
+[E6-011_d43]
+message = "break 的深度是 {a0}，外围只有 {a1} 层可中断帧"
+
+[E6-011_d44]
+message = "continue 的深度是 {a0}，外围只有 {a1} 层循环"
+
+[E6-011_d45]
+message = "match 的判别式是 {a0}，节点写的判别类型是 {a1}"
+
+[E6-011_d46]
+message = "字段第 {a0} 槽的值是 {a1}，字段类型是 {a2}"
+
+[E6-011_d47]
+message = "detach 的操作数是 {a0}，不是任务句柄"
+
+[E6-011_d48]
+message = "块节点只出现在成形后的可恢复体顶层平铺序列里"
+
+[E6-011_d49]
+message = "branchBlock 的条件是 {a0}，不是 Boolean"
+
+[E6-011_d50]
+message = "挂起节点只出现在成形后的可恢复体顶层平铺序列里"
+
+[E6-011_d51]
+message = "续跑取回节点只出现在成形后的可恢复体顶层平铺序列里"
+
+[E6-011_d52]
+message = "suspend 的 resultType 是 {a0}，不是 Result"
+
+[E6-011_d53]
+message = "句柄变量 '{a0}' 不在帧槽表里"
+
+[E6-011_d54]
+message = "结果槽 '{a0}' 的类型是 {a1}，站点类型是 {a2}"
+
+[E6-011_d55]
+message = "结果变量 '{a0}' 不在帧槽表里"
+
+[E6-011_d56]
+message = "句柄槽 '{a0}' 的载荷是 {a1}，站点 ok 是 {a2}"
+
+[E6-011_d57]
+message = "句柄槽 '{a0}' 的类型是 {a1}，不是任务句柄"
+
+[E6-011_d58]
+message = "future 的载荷是 {a0}，站点 ok 是 {a1}"
+
+[E6-011_d59]
+message = "句柄槽类型 {a0} 与 future 的 {a1} 不一致"
+
+[E6-011_d60]
+message = "suspend 的 future 是 {a0}，不是任务句柄"
+
+[E6-011_d61]
+message = "resumeBind 的 resultType 是 {a0}，不是 Result"
+
+[E6-011_d62]
+message = "resumeBind 的句柄槽 '{a0}' 类型是 {a1}，不是任务句柄"
+
+[E6-011_d63]
+message = "resumeBind 的句柄变量 '{a0}' 不在帧槽表里"
+
+[E6-011_d64]
+message = "resumeBind 的结果槽 '{a0}' 类型是 {a1}，站点类型是 {a2}"
+
+[E6-011_d65]
+message = "resumeBind 的结果变量 '{a0}' 不在帧槽表里"
+
+[E6-011_d66]
+message = "match 的判别类型是未登记的枚举 '{a0}'"
+
+[E6-011_d67]
+message = "枚举 '{a0}' 没有用例 '{a1}'"
+
+[E6-011_d68]
+message = "分支 '{a0}' 有 {a1} 个绑定，用例只有 {a2} 个载荷槽"
+
+[E6-011_d69]
+message = "Optional 分支 '{a0}' 有 {a1} 个绑定，只有一个载荷"
+
+[E6-011_d70]
+message = "Result 的分支名是 '{a0}'，只认 ok / err / _"
+
+[E6-011_d71]
+message = "Result 分支 '{a0}' 有 {a1} 个绑定，只有一个载荷"
+
+[E6-011_d72]
+message = "for 的遍历种类与之不符，容器是 {a0}"
+
+[E6-011_d73]
+message = "字段位的基类型是 {a0}，不是名义类型"
+
+[E6-011_d74]
+message = "字段位的基类型 '{a0}' 未登记"
+
+[E6-011_d75]
+message = "具名类型 '{a0}' 只有 {a1} 个字段，节点要读第 {a2} 个"
+
+[E6-011_d76]
+message = "字段 '{a0}' 的第 {a1} 槽声明为 {a2}，节点写的是 {a3}"
+
+[E6-011_d77]
+message = "取址引用了未声明的外部符号 '{a0}'"
+
+[E6-011_d78]
+message = "外部符号 '{a0}' 的类型是 {a1}，取址写成 {a2}"
+
+[E6-011_d79]
+message = "短路运算的结果类型写成 {a0}，应为 Bool"
+
+[E6-011_d80]
+message = "短路运算的{a0}操作数类型是 {a1}，应为 Bool"
+
+[E6-011_d81]
+message = "常量枚举文本节点引用了非常量枚举 '{a0}'"
+
+[E6-011_d82]
+message = "常量枚举 '{a0}' 的文本输入类型是 {a1}，应为底层标量 {a2}"
+
+[E6-011_d83]
+message = "ok/err 构造成员的 type 是 {a0}，不是 Result"
+
+[E6-011_d84]
+message = "Optional 构造成员的 type 是 {a0}，不是 Optional"
+
+[E6-011_d85]
+message = "数组字面量的 type 是 {a0}，不是 Array"
+
+[E6-011_d86]
+message = "下标读的结果类型是 {a0}，容器元素类型是 {a1}"
+
+[E6-011_d87]
+message = "字典下标读的结果类型是 {a0}，值类型是 {a1}"
+
+[E6-011_d88]
+message = "字符串下标读的结果类型是 {a0}，元素应是 Char"
+
+[E6-011_d89]
+message = "下标读的容器是 {a0}，既不是 Array 也不是 Dict"
+
+[E6-011_d90]
+message = "宽松下标读的 type 是 {a0}，元素类型是 {a1}"
+
+[E6-011_d91]
+message = "字符串宽松下标读的 type 是 {a0}，元素应是 Char"
+
+[E6-011_d92]
+message = "字典宽松下标读的 type 是 {a0}，值类型是 {a1}"
+
+[E6-011_d93]
+message = "宽松下标读的容器是 {a0}，既不是 Array 也不是 String"
+
+[E6-011_d94]
+message = "切片的 type 是 {a0}，容器的元素类型是 {a1}"
+
+[E6-011_d95]
+message = "字符串切片的 type 是 {a0}"
+
+[E6-011_d96]
+message = "切片的对象是 {a0}，既不是 Array、Slice 也不是 String"
+
+[E6-011_d97]
+message = "枚举构造的 type 是 {a0}，节点写的枚举是 '{a1}'"
+
+[E6-011_d98]
+message = "枚举构造的 type 是 {a0}，不是枚举"
+
+[E6-011_d99]
+message = "用例 '{a0}.{a1}' 的标签是 {a2}，节点写 {a3}"
+
+[E6-011_s01]
+message = "语句位置表与语句表等长（否则诊断拿不到行号）"
+
+[E6-011_s02]
+message = "读、写、取址的名字都在词法作用域内声明过"
+
+[E6-011_s03]
+message = "try 的 ok 目标已分配"
+
+[E6-011_s04]
+message = "节点自称的类型与它的节点种类相符"
+
+[E6-011_s05]
+message = "引用的具名类型与枚举已在模块里登记"
+
+[E6-011_s06]
+message = "字段名在该类型的声明里"
+
+[E6-011_s07]
+message = "用例名与标签对得上枚举声明"
+
+[E6-011_s08]
+message = "载荷槽数、绑定数与用例元数相容"
+
+[E6-011_s09]
+message = "match 的分支名与判别式种类相符"
+
+[E6-011_s10]
+message = "break / continue 的深度不越过外围帧"
+
+[E6-011_s11]
+message = "闭包捕获的名字在创建点可见"
+
+[E6-011_s12]
+message = "闭包的形参名与形参类型等长"
+
+[E6-011_s13]
+message = "等待与剪枝的操作数是任务句柄，站点类型是 Result"
+
+[E6-011_s14]
+message = "值位的类型与接收位的类型可赋值"
+
+[E6-011_s15]
+message = "异步函数的返回类型是 Result"
+
+[E6-011_s16]
+message = "帧槽号唯一连续、覆盖全部局部与形参且类型与读写一致"
+
+[E6-011_s17]
+message = "续跑表与挂起点一一对应且续跑块首条为匹配的 resumeBind"
+
+[E6-011_s18]
+message = "块号唯一、跳转目标存在、块有终结语句且终结后无同块语句"
+
+[E6-011_s19]
+message = "成形后的可恢复体只含块节点与简单语句，同步体不含可恢复节点"
+
+[E6-011_s20]
+message = "挂起点的 future、句柄槽与结果槽类型相容且都在帧槽表内"
+
+[E6-011_t01]
+message = "空"
+
+[E6-011_t02]
+message = "无"
+
+[E6-011_t03]
+message = "读"
+
+[E6-011_t04]
+message = "取址"
+
+[E6-011_t05]
+message = "构造"
+
+[E6-011_t06]
+message = "默认实例取用"
+
+[E6-011_t07]
+message = "[{a0}] {a1}: {a2}"
+
+[E6-011_t08]
+message = "；"

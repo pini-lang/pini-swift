@@ -1331,3 +1331,636 @@ message = "all cases of an enum must share one underlying type (already `{a0}`, 
 
 [E4-056_d41]
 message = "the constant {a1} of case '{a0}' duplicates case '{a2}'"
+
+[E4-001_r08]
+message = "the wait target is not a Future task handle: the operand of `await` / `wait` must be Future<T, Error>."
+
+[E6-004_r01]
+message = "foreign data symbol '{a0}' has no resolvable type"
+
+[E6-004_r02]
+message = "at most one file in a module may carry `|c` entries; `{a0}` is the second"
+
+[E6-004_r03]
+message = "exported function '{a0}' parameter '{a1}' has no resolvable type"
+
+[E6-004_r04]
+message = "export entry '{a0}' is not a free function or given block of this module"
+
+[E6-004_r05]
+message = "C-surface value '{a0}' field '{a1}' has no resolvable type"
+
+[E6-004_r06]
+message = "the return type of exported function '{a0}' cannot be resolved"
+
+[E6-004_r07]
+message = "handle parameters accept only String or another handle, got `{a0}`"
+
+[E6-004_r08]
+message = "macro constant '{a0}' has no evaluated result (check should have reported it)"
+
+[E6-004_r09]
+message = "the target type of `as` is not on the IR type surface"
+
+[E6-004_r10]
+message = "the operand of weak must be an object, got {a0}"
+
+[E6-004_r11]
+message = "`&{a0}`: a macro constant is a build-time value and has no address"
+
+[E6-004_r12]
+message = "sync member: receiver is not atomic"
+
+[E6-004_r13]
+message = "sync member: unknown name {a0}"
+
+[E6-004_r14]
+message = "foreign symbol '{a0}' has type `{a1}`, which is unusable: {a2}"
+
+[E6-004_r15]
+message = "foreign symbol '{a0}' has type `{a1}`, which has no matching width in IR"
+
+[E6-004_r16]
+message = "foreign symbol '{a0}' cannot use String as its return type: ownership of the C-returned pointer is unclear"
+
+[E6-004_r17]
+message = "foreign symbol '{a0}' has a function pointer outside a parameter position: the return position has no value type that can carry it"
+
+[E6-004_r18]
+message = "foreign symbol '{a0}' callback signature contains Bool: `i1` and `_Bool` use different register conventions"
+
+[E6-006_r01]
+message = "impl block `{a0}`: target `{a1}` is not declared as a mergeable type (struct / object / given block) or points to a trait — the methods have nowhere to go"
+
+[E6-007_r01]
+message = "given block `{a0}` field `{a1}` has no initial value ⇒ no complete default instance (ADR-001: the default instance is the combination of field initial values)"
+
+[E6-007_r02]
+message = "'{a0}' given parameter: type '{a1}' has no default instance (default instances come only from given blocks `[name|given]` — ADR-001)"
+
+[E6-009_r01]
+message = "`await` is only allowed in an async function body (`=>`): this is not inside an async body. Use `wait` to wait in a synchronous context"
+
+[E6-009_r02]
+message = "`wait` is only allowed in a synchronous function body (`->`): it holds the current thread until the child task finishes, while writing it in an async body makes task-pool slots each wait on their own child tasks and those children cannot get a thread. Use `await` to wait in an async body"
+
+[E6-011_d01]
+message = "async function's return type is {a0}, not Result"
+
+[E6-011_d02]
+message = "frame slot numbers must be contiguous from 1; entry {a0} is the slot {a2} of '{a1}'"
+
+[E6-011_d03]
+message = "frame slot table registers variable '{a0}' twice"
+
+[E6-011_d04]
+message = "frame slot table is missing parameter '{a0}'"
+
+[E6-011_d05]
+message = "parameter '{a0}' has type {a1} but its frame slot has {a2}"
+
+[E6-011_d06]
+message = "resume table site {a0} is not a unique positive integer"
+
+[E6-011_d07]
+message = "resume table sites are not in ascending order: {a0}"
+
+[E6-011_d08]
+message = "a formed body must start with markBlock(0)"
+
+[E6-011_d09]
+message = "the entry block must be the first markBlock(0)"
+
+[E6-011_d10]
+message = "block number {a0} appears more than once"
+
+[E6-011_d100]
+message = "case '{a0}.{a1}' has {a2} payload slots, while the node carries {a3} values / {a4} types"
+
+[E6-011_d101]
+message = "enum '{a0}' is not registered"
+
+[E6-011_d102]
+message = "scrutinee read object is {a0}, not enum / Optional / Result"
+
+[E6-011_d103]
+message = "case '{a0}.{a1}' has {a2} payload slots, while the node reads slot {a3}"
+
+[E6-011_d104]
+message = "payload '{a0}.{a1}.{a2}' is {a3}, while the node writes {a4}"
+
+[E6-011_d105]
+message = "Optional payload only belongs to some, while the node writes '{a0}'"
+
+[E6-011_d106]
+message = "Optional has only one payload slot, while the node reads slot {a0}"
+
+[E6-011_d107]
+message = "Optional payload is {a0}, while the node writes {a1}"
+
+[E6-011_d108]
+message = "ok payload is {a0}, while the node writes {a1}"
+
+[E6-011_d109]
+message = "the error payload is the type-erased i64, while the node writes {a0}"
+
+[E6-011_d11]
+message = "block number 0 appears more than once"
+
+[E6-011_d110]
+message = "Result cases are only ok / err, while the node writes '{a0}'"
+
+[E6-011_d111]
+message = "each Result case has only one payload slot, while the node reads slot {a0}"
+
+[E6-011_d112]
+message = "payload read object is {a0}, not enum / Optional / Result"
+
+[E6-011_d113]
+message = "dictionary literal has type {a0}, not Dict"
+
+[E6-011_d114]
+message = "set literal has type {a0}, not Set"
+
+[E6-011_d115]
+message = "tuple has {a0} labels and {a1} elements"
+
+[E6-011_d116]
+message = "tuple type has {a0} fields, while the node carries {a1} elements"
+
+[E6-011_d117]
+message = "tuple construction has type {a0}, not Tuple"
+
+[E6-011_d118]
+message = "tuple index {a0} exceeds the {a1} fields"
+
+[E6-011_d119]
+message = "tuple index has type {a0}, while field {a1} is {a2}"
+
+[E6-011_d12]
+message = "block {a0}'s jumpBlock target {a1} does not exist"
+
+[E6-011_d120]
+message = "tuple index base type is {a0}, not Tuple"
+
+[E6-011_d121]
+message = "function value references unknown function '{a0}'"
+
+[E6-011_d122]
+message = "C function pointer references unknown function '{a0}'"
+
+[E6-011_d123]
+message = "C function pointer node has type {a0}"
+
+[E6-011_d124]
+message = "indirect call callee is {a0}, not a function value"
+
+[E6-011_d125]
+message = "pointer read has type {a0}, while the pointer element type is {a1}"
+
+[E6-011_d126]
+message = "pointer read object is {a0}, not a pointer"
+
+[E6-011_d127]
+message = "pointer write has type {a0}, while the pointer element type is {a1}"
+
+[E6-011_d128]
+message = "pointer write object is {a0}, not a pointer"
+
+[E6-011_d129]
+message = "pointer write value is {a0}, while the target element type is {a1}"
+
+[E6-011_d13]
+message = "block {a0}'s branchBlock then-target {a1} does not exist"
+
+[E6-011_d130]
+message = "split has type {a0}, not Array<String>"
+
+[E6-011_d131]
+message = "LazyRef construction has type {a0}, not LazyRef"
+
+[E6-011_d132]
+message = "LazyRef initial value is {a0}, not a closure"
+
+[E6-011_d133]
+message = "LazyRef read has type {a0}, while element type is {a1}"
+
+[E6-011_d134]
+message = "LazyRef read handle is {a0}, not LazyRef"
+
+[E6-011_d135]
+message = "weak reference target has type {a0}, while element type is {a1}"
+
+[E6-011_d136]
+message = "weak reference target {a0} is not an object"
+
+[E6-011_d137]
+message = "weak reference construction has type {a0}, not WeakRef"
+
+[E6-011_d138]
+message = "weak reference read payload is {a0}, while element type is {a1}"
+
+[E6-011_d139]
+message = "weak reference read has type {a0}, not Optional"
+
+[E6-011_d14]
+message = "block {a0}'s branchBlock else-target {a1} does not exist"
+
+[E6-011_d140]
+message = "weak reference read handle is {a0}, not WeakRef"
+
+[E6-011_d141]
+message = "unowned reference target has type {a0}, while element type is {a1}"
+
+[E6-011_d142]
+message = "unowned reference target {a0} is not an object"
+
+[E6-011_d143]
+message = "unowned reference construction has type {a0}, not UnownedRef"
+
+[E6-011_d144]
+message = "unowned reference resolution has type {a0}, while element type is {a1}"
+
+[E6-011_d145]
+message = "unowned reference dereference handle is {a0}, not UnownedRef"
+
+[E6-011_d146]
+message = "wait site has type {a0}, not Result"
+
+[E6-011_d147]
+message = "wait site ok payload is {a0}, while the handle carries {a1}"
+
+[E6-011_d148]
+message = "wait operand is {a0}, not a task handle"
+
+[E6-011_d149]
+message = "taskCancelled only appears in the flattened top-level sequence of a formed resumable body"
+
+[E6-011_d15]
+message = "suspend site {a0} is not a unique positive integer"
+
+[E6-011_d150]
+message = "{a0} references invisible name '{a1}'"
+
+[E6-011_d151]
+message = "{a0} '{a1}' has type {a2}, while the declaration is {a3}"
+
+[E6-011_d152]
+message = "{a0} has type {a1}, not a nominal type"
+
+[E6-011_d153]
+message = "{a0} references unregistered nominal type '{a1}'"
+
+[E6-011_d154]
+message = "closure has {a0} parameter types and {a1} parameter names"
+
+[E6-011_d155]
+message = "closure value has type {a0}, not a function type"
+
+[E6-011_d156]
+message = "capture '{a0}' is recorded as {a1}, while the outer type is {a2}"
+
+[E6-011_d157]
+message = "capture '{a0}' is not visible at the closure creation point"
+
+[E6-011_d158]
+message = "a formed resumable body must not contain an await-form join"
+
+[E6-011_d159]
+message = "an async body must not contain a wait-form join"
+
+[E6-011_d16]
+message = "resume retrieval site {a0} appears more than once"
+
+[E6-011_d17]
+message = "resumeBind #{a0} is not the first statement of block {a1}"
+
+[E6-011_d18]
+message = "block {a0} still has statements after its terminator"
+
+[E6-011_d19]
+message = "block {a0} has no terminator"
+
+[E6-011_d20]
+message = "resume table site #{a0} points to a nonexistent block {a1}"
+
+[E6-011_d21]
+message = "resume table site #{a0} has no corresponding suspend"
+
+[E6-011_d22]
+message = "resume table site #{a0} names resume block {a1}, but resumeBind is actually at {a2}"
+
+[E6-011_d23]
+message = "suspend site #{a0} is not in the resume table"
+
+[E6-011_d24]
+message = "resumeBind #{a0} is not in the resume table"
+
+[E6-011_d25]
+message = "the element type at the index position is {a0}, while the container element type is {a1}"
+
+[E6-011_d26]
+message = "the container at the index position is {a0}, which is neither Array, Slice nor Dict"
+
+[E6-011_d27]
+message = "block has {a0} statements and {a1} positions"
+
+[E6-011_d28]
+message = "variable '{a0}' has initial value type {a1} while its slot type is {a2}"
+
+[E6-011_d29]
+message = "the assigned slot for '{a0}' has type {a1} while the declaration is {a2}"
+
+[E6-011_d30]
+message = "assignment target '{a0}' is not visible"
+
+[E6-011_d31]
+message = "the value assigned to '{a0}' has type {a1} while the slot type is {a2}"
+
+[E6-011_d32]
+message = "the release slot for '{a0}' has type {a1} while the declaration is {a2}"
+
+[E6-011_d33]
+message = "release target '{a0}' is not visible"
+
+[E6-011_d34]
+message = "if condition is {a0}, not Boolean"
+
+[E6-011_d35]
+message = "while condition is {a0}, not Boolean"
+
+[E6-011_d36]
+message = "for pattern has {a0} names and {a1} element types"
+
+[E6-011_d37]
+message = "return value has type {a0}, while the declared return type is {a1}"
+
+[E6-011_d38]
+message = "a return with a value appears in a function with no return value"
+
+[E6-011_d39]
+message = "the return type is {a0}, but this return has no value"
+
+[E6-011_d40]
+message = "try operand is {a0}, not Result"
+
+[E6-011_d41]
+message = "tryStmt's type is {a0}, not Result"
+
+[E6-011_d42]
+message = "try ok target '{a0}' is not visible"
+
+[E6-011_d43]
+message = "break depth is {a0}, but only {a1} breakable frames enclose it"
+
+[E6-011_d44]
+message = "continue depth is {a0}, but only {a1} loops enclose it"
+
+[E6-011_d45]
+message = "match scrutinee is {a0}, while the node declares scrutinee type {a1}"
+
+[E6-011_d46]
+message = "field slot {a0} holds a value of type {a1}, while the field type is {a2}"
+
+[E6-011_d47]
+message = "detach operand is {a0}, not a task handle"
+
+[E6-011_d48]
+message = "block nodes only appear in the flattened top-level sequence of a formed resumable body"
+
+[E6-011_d49]
+message = "branchBlock condition is {a0}, not Boolean"
+
+[E6-011_d50]
+message = "suspend nodes only appear in the flattened top-level sequence of a formed resumable body"
+
+[E6-011_d51]
+message = "resume retrieval nodes only appear in the flattened top-level sequence of a formed resumable body"
+
+[E6-011_d52]
+message = "suspend resultType is {a0}, not Result"
+
+[E6-011_d53]
+message = "handle variable '{a0}' is not in the frame slot table"
+
+[E6-011_d54]
+message = "result slot '{a0}' has type {a1} while the site type is {a2}"
+
+[E6-011_d55]
+message = "result variable '{a0}' is not in the frame slot table"
+
+[E6-011_d56]
+message = "handle slot '{a0}' payload is {a1} while the site ok is {a2}"
+
+[E6-011_d57]
+message = "handle slot '{a0}' has type {a1}, not a task handle"
+
+[E6-011_d58]
+message = "future payload is {a0} while the site ok is {a1}"
+
+[E6-011_d59]
+message = "handle slot type {a0} disagrees with the future's {a1}"
+
+[E6-011_d60]
+message = "suspend future is {a0}, not a task handle"
+
+[E6-011_d61]
+message = "resumeBind resultType is {a0}, not Result"
+
+[E6-011_d62]
+message = "resumeBind handle slot '{a0}' has type {a1}, not a task handle"
+
+[E6-011_d63]
+message = "resumeBind handle variable '{a0}' is not in the frame slot table"
+
+[E6-011_d64]
+message = "resumeBind result slot '{a0}' has type {a1} while the site type is {a2}"
+
+[E6-011_d65]
+message = "resumeBind result variable '{a0}' is not in the frame slot table"
+
+[E6-011_d66]
+message = "match scrutinee type is unregistered enum '{a0}'"
+
+[E6-011_d67]
+message = "enum '{a0}' has no case '{a1}'"
+
+[E6-011_d68]
+message = "arm '{a0}' has {a1} bindings, while the case has only {a2} payload slots"
+
+[E6-011_d69]
+message = "Optional arm '{a0}' has {a1} bindings, but there is only one payload"
+
+[E6-011_d70]
+message = "Result arm name is '{a0}'; only ok / err / _ are recognized"
+
+[E6-011_d71]
+message = "Result arm '{a0}' has {a1} bindings, but there is only one payload"
+
+[E6-011_d72]
+message = "the for iteration kind does not match; container is {a0}"
+
+[E6-011_d73]
+message = "field position base type is {a0}, not a nominal type"
+
+[E6-011_d74]
+message = "field position base type '{a0}' is not registered"
+
+[E6-011_d75]
+message = "nominal type '{a0}' has only {a1} fields, but the node reads field {a2}"
+
+[E6-011_d76]
+message = "field '{a0}' slot {a1} is declared as {a2}, while the node writes {a3}"
+
+[E6-011_d77]
+message = "address-of references an undeclared foreign symbol '{a0}'"
+
+[E6-011_d78]
+message = "foreign symbol '{a0}' has type {a1}, but address-of writes {a2}"
+
+[E6-011_d79]
+message = "short-circuit result type is written as {a0}, should be Bool"
+
+[E6-011_d80]
+message = "short-circuit {a0} operand type is {a1}, should be Bool"
+
+[E6-011_d81]
+message = "constant enum text node references non-constant enum '{a0}'"
+
+[E6-011_d82]
+message = "constant enum '{a0}' has text input type {a1}, should be underlying scalar {a2}"
+
+[E6-011_d83]
+message = "ok/err constructor member has type {a0}, not Result"
+
+[E6-011_d84]
+message = "Optional constructor member has type {a0}, not Optional"
+
+[E6-011_d85]
+message = "array literal has type {a0}, not Array"
+
+[E6-011_d86]
+message = "index read result type is {a0}, while container element type is {a1}"
+
+[E6-011_d87]
+message = "dictionary index read result type is {a0}, while value type is {a1}"
+
+[E6-011_d88]
+message = "string index read result type is {a0}; element should be Char"
+
+[E6-011_d89]
+message = "index read container is {a0}, which is neither Array nor Dict"
+
+[E6-011_d90]
+message = "lenient index read has type {a0}, while element type is {a1}"
+
+[E6-011_d91]
+message = "lenient string index read has type {a0}; element should be Char"
+
+[E6-011_d92]
+message = "lenient dictionary index read has type {a0}, while value type is {a1}"
+
+[E6-011_d93]
+message = "lenient index read container is {a0}, which is neither Array nor String"
+
+[E6-011_d94]
+message = "slice has type {a0}, while container element type is {a1}"
+
+[E6-011_d95]
+message = "string slice has type {a0}"
+
+[E6-011_d96]
+message = "slice object is {a0}, which is neither Array, Slice nor String"
+
+[E6-011_d97]
+message = "enum construction has type {a0}, while the node writes enum '{a1}'"
+
+[E6-011_d98]
+message = "enum construction has type {a0}, not an enum"
+
+[E6-011_d99]
+message = "case '{a0}.{a1}' has tag {a2}, while the node writes {a3}"
+
+[E6-011_s01]
+message = "the statement position table has the same length as the statement list (otherwise diagnostics cannot get line numbers)"
+
+[E6-011_s02]
+message = "names read, written or addressed are declared within lexical scope"
+
+[E6-011_s03]
+message = "the try ok target has been allocated"
+
+[E6-011_s04]
+message = "the node's self-declared type matches its kind"
+
+[E6-011_s05]
+message = "referenced nominal types and enums are registered in the module"
+
+[E6-011_s06]
+message = "field names exist in that type's declaration"
+
+[E6-011_s07]
+message = "case names and labels match the enum declaration"
+
+[E6-011_s08]
+message = "payload slot count, binding count and case arity agree"
+
+[E6-011_s09]
+message = "match arm names match the scrutinee kind"
+
+[E6-011_s10]
+message = "break / continue depth does not cross the enclosing frame"
+
+[E6-011_s11]
+message = "names captured by a closure are visible at the creation point"
+
+[E6-011_s12]
+message = "closure parameter names and parameter types have equal length"
+
+[E6-011_s13]
+message = "operands of join and prune are task handles and the site type is Result"
+
+[E6-011_s14]
+message = "the value-slot type is assignable to the receiving-slot type"
+
+[E6-011_s15]
+message = "async function return type is Result"
+
+[E6-011_s16]
+message = "frame slot numbers are unique and contiguous, covering all locals and parameters, and reads/writes match their types"
+
+[E6-011_s17]
+message = "the resume table corresponds one-to-one with suspend sites and each resume block starts with a matching resumeBind"
+
+[E6-011_s18]
+message = "block numbers are unique, jump targets exist, blocks end with a terminator, and no statement follows a terminator in the same block"
+
+[E6-011_s19]
+message = "a formed resumable body contains only block nodes and simple statements, and a sync body contains no resumable nodes"
+
+[E6-011_s20]
+message = "a suspend site's future, handle slot and result slot types are compatible and all present in the frame slot table"
+
+[E6-011_t01]
+message = "none"
+
+[E6-011_t02]
+message = "none"
+
+[E6-011_t03]
+message = "read"
+
+[E6-011_t04]
+message = "address-of"
+
+[E6-011_t05]
+message = "construction"
+
+[E6-011_t06]
+message = "default instance access"
+
+[E6-011_t07]
+message = "[{a0}] {a1}: {a2}"
+
+[E6-011_t08]
+message = "; "
