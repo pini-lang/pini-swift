@@ -7,7 +7,7 @@ public enum ForeignConstantFailure: Equatable, Sendable {
     case noHeaders
     case notDefined
     case functionLike
-    case unparsable(text: String, detail: String)
+    case unparsable(text: String, detail: DiagnosticText)
     case outOfRange(value: String, type: String)
     case missingPlan
 
@@ -15,17 +15,17 @@ public enum ForeignConstantFailure: Equatable, Sendable {
     public var reasonText: DiagnosticText {
         switch self {
         case .noHeaders:
-            return DiagnosticText("E4-044_r01")
+            return DiagnosticText.key("E4-044_r01")
         case .notDefined:
-            return DiagnosticText("E4-044_r02")
+            return DiagnosticText.key("E4-044_r02")
         case .functionLike:
-            return DiagnosticText("E4-044_r03")
+            return DiagnosticText.key("E4-044_r03")
         case .unparsable(let text, let detail):
-            return DiagnosticText("E4-044_r04", ["a0": String(describing: text), "a1": String(describing: detail)])
+            return DiagnosticText("E4-044_r04", ["a0": String(describing: text)], nested: ["a1": detail])
         case .outOfRange(let value, let type):
             return DiagnosticText("E4-044_r05", ["a0": String(describing: value), "a1": String(describing: type)])
         case .missingPlan:
-            return DiagnosticText("E4-044_r06")
+            return DiagnosticText.key("E4-044_r06")
         }
     }
 
@@ -48,7 +48,8 @@ public enum ForeignConstantFailure: Equatable, Sendable {
         case .noHeaders, .notDefined, .functionLike, .missingPlan:
             return ""
         case .unparsable(let text, let detail):
-            return Self.planSafe("展开后是 `\(text)`：\(detail)")
+            let merged = DiagnosticText("E4-044_d01", ["a0": String(describing: text)], nested: ["a1": detail])
+            return Self.planSafe(DiagnosticResources.shared.render(merged, language: .zh))
         case .outOfRange(let value, let type):
             return Self.planSafe("值 \(value) 超出声明类型 \(type) 的范围")
         }

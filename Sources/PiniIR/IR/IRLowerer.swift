@@ -4053,7 +4053,7 @@ public enum IRLowerer {
             // `v as T`：结果类型取标注，源类型由操作数自身的 IR 类型给出。这里不把外层期望
             // 传给操作数 —— 那是转换**之后**的类型，传下去会把源侧的字面量定型带偏。
             guard let targetType = IRType(from: target) else {
-                throw unsupportedText(DiagnosticText("E6-004_r09"), at: location)
+                throw unsupportedText(DiagnosticText.key("E6-004_r09"), at: location)
             }
             let lowered = try lowerExpr(operand, expected: nil, into: &context)
             return LoweredExpr(
@@ -4110,14 +4110,14 @@ public enum IRLowerer {
             case .awaits:
                 guard context.isAsync else {
                     throw rejected(
-                        text: DiagnosticText("E6-009_r01"),
+                        text: DiagnosticText.key("E6-009_r01"),
                         code: Self.awaitOutsideAsyncBodyCode, at: joinLocation
                     )
                 }
             case .waits:
                 guard !context.isAsync else {
                     throw rejected(
-                        text: DiagnosticText("E6-009_r02"),
+                        text: DiagnosticText.key("E6-009_r02"),
                         code: Self.awaitOutsideAsyncBodyCode, at: joinLocation
                     )
                 }
@@ -4128,7 +4128,7 @@ public enum IRLowerer {
             let future = try lowerExpr(inner, expected: nil, into: &context)
             guard let siteType = future.type.joinedResultType else {
                 throw rejected(
-                    text: DiagnosticText("E4-001_r08"),
+                    text: DiagnosticText.key("E4-001_r08"),
                     code: Self.joinOperandNotFutureCode, at: joinLocation
                 )
             }
@@ -4762,7 +4762,7 @@ public enum IRLowerer {
         case .atomicI64: element = .i64
         case .atomicBool: element = .boolean
         default:
-            throw unsupportedText(DiagnosticText("E6-004_r12"), at: location)
+            throw unsupportedText(DiagnosticText.key("E6-004_r12"), at: location)
         }
         let target = receiver.node
         switch memberName {

@@ -65,7 +65,7 @@ public struct RawConformance {
                 return Failure(path: path, typeName: DiagnosticText("E4-055_t01", ["a0": String(describing: element.describe())]))
             }
             if case .pointer = element.unqualified {
-                return failure(for: element.unqualified, path: joined(path, DiagnosticText("E4-055_t02")), visiting: &visiting)
+                return failure(for: element.unqualified, path: joined(path, DiagnosticText.key("E4-055_t02")), visiting: &visiting)
             }
             return nil
         case .tuple(_, let elements, _):

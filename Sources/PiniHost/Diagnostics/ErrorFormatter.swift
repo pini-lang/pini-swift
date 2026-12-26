@@ -183,6 +183,25 @@ public enum ErrorFormatter {
             case .mixedScriptIdentifier(let name, _): return ["name": name]
             }
         }
+        // 运行时列表字段按展示形拼串：Mirror 会把数组印成括号字面量。
+        if let e = error as? RuntimeError {
+            let none = DiagnosticResources.shared.message(
+                code: "E5-016_t01", args: [:], language: language, fallback: "none")
+            switch e {
+            case .libraryNotFound(let library, let searched, _):
+                return ["library": library,
+                        "searched": searched.isEmpty ? none : searched.map { resolveText($0, language: language) }.joined(separator: ", ")]
+            case .symbolNotFound(let symbol, let searched, _):
+                return ["symbol": symbol,
+                        "searched": searched.isEmpty ? none : searched.map { resolveText($0, language: language) }.joined(separator: ", ")]
+            case .undefinedNativeFunction(let name, let available, _):
+                return ["name": name, "available": available.isEmpty ? none : available.joined(separator: ", ")]
+            case .entryMainMismatch(let entries, let declaredIn, _):
+                return ["entries": entries.joined(separator: " / "), "declaredIn": declaredIn]
+            default:
+                break
+            }
+        }
         // 接口漂移是包级诊断：模板槽是 {name} 与 {detail}，与字段名不同，故显式取槽。
         if let e = error as? WorkspaceInterfaceDriftError {
             return ["name": e.packageName, "detail": resolveText(e.detailText, language: language)]

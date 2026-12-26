@@ -58,6 +58,11 @@ run_body() {
         python3 tools/diagnostics-parity-check.py --self-test
         python3 tools/diagnostics-parity-check.py
         ;;
+    "诊断残留言门禁")
+        # 诊断链路源码只许剩白名单里的非诊断中文（标识符 / 程序值 / 工具描述）。
+        python3 tools/diagnostics-cjk-scan.py --self-test
+        python3 tools/diagnostics-cjk-scan.py
+        ;;
     "IR 契约门禁")
         python3 tools/ir-contract-check.py
         ;;
@@ -197,6 +202,7 @@ static_tasks=(
     "宿主口径门禁"
     "文档链接门禁"
     "诊断表一致性门禁"
+    "诊断残留言门禁"
     "IR 契约门禁"
     "运行时 ABI 门禁"
     "内建清单门禁"

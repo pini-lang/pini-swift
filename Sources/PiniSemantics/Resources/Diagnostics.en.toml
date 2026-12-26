@@ -2348,3 +2348,231 @@ message = "other"
 
 [E5-011_r01]
 message = "the task has been cancelled"
+
+[E3-013_r01]
+message = "injected alias {a0} and {a1} (both modules export bare names)"
+
+[E3-013_r02]
+message = "injected alias {a0} and explicit alias {a1}"
+
+[E3-013_r03]
+message = "injected alias {a0} and builtin {a1}"
+
+[E3-013_r04]
+message = "injected alias {a0} and a declaration in this file {a1}"
+
+[E4-044_d01]
+message = "expands to `{a0}`: {a1}"
+
+[E4-044_d02]
+message = "C preprocessor failed"
+
+[E4-044_d03]
+message = "still expands to itself: the header does not define it, or it is a function-like macro"
+
+[E4-044_d04]
+message = "a macro constant must have a scalar type (I8 / U8 / I32 / I64 / U64 / F64 / Bool)"
+
+[E4-044_d05]
+message = "expansion is empty"
+
+[E4-044_d06]
+message = "extra content `{a0}`"
+
+[E4-044_d07]
+message = "`~` only supports integers"
+
+[E4-044_d08]
+message = "incomplete expression"
+
+[E4-044_d09]
+message = "cannot parse integer `{a0}`"
+
+[E4-044_d10]
+message = "cannot parse floating literal `{a0}`"
+
+[E4-044_d11]
+message = "unclosed parenthesis"
+
+[E4-044_d12]
+message = "`{a0}` is not a constant — function-like macros or unexpanded identifiers cannot be baked into a constant"
+
+[E4-044_d13]
+message = "operator `{a0}` appears where it should not"
+
+[E4-044_d14]
+message = "extra `)`"
+
+[E4-044_d15]
+message = "floating values accept literals only and do not participate in operations"
+
+[E4-044_d16]
+message = "division by zero"
+
+[E4-044_d17]
+message = "modulo by zero"
+
+[E4-044_d18]
+message = "shift out of range"
+
+[E4-044_d19]
+message = "unsupported operator `{a0}`"
+
+[E4-046_r01]
+message = "duplicate declaration with the same name; keeping the first"
+
+[E4-046_r02]
+message = "struct"
+
+[E4-046_r03]
+message = "union"
+
+[E4-046_r04]
+message = "by-value {a0} is not generated: Pini's ABI surface cannot carry it"
+
+[E4-046_r05]
+message = "typedef is not generated: it is a C-side name, not a symbol"
+
+[E4-046_r06]
+message = "enum is not generated: anonymous and has no typedef name"
+
+[E4-046_r07]
+message = "enum is not generated: it has no constant cases"
+
+[E4-046_r08]
+message = "enum is not generated: underlying width is outside IR (`{a0}`)"
+
+[E4-046_r09]
+message = "enum is not generated: constant `{a0}` value is out of range for `{a1}`"
+
+[E4-046_r10]
+message = "static function has no external symbol; the linker cannot find it"
+
+[E4-046_r11]
+message = "declared = delete"
+
+[E4-046_r12]
+message = "parameter {a0} `{a1}` is outside Pini's ABI surface"
+
+[E4-046_r13]
+message = "return type `{a0}` is outside Pini's ABI surface"
+
+[E4-046_r14]
+message = "type `{a0}` is outside Pini's ABI surface"
+
+[E4-046_r15]
+message = "function-like macro needs arguments to expand and cannot be read as a constant; write a C shim to use it"
+
+[E4-046_r16]
+message = "empty macro has no value"
+
+[E4-046_r17]
+message = "expansion `{a0}` is not a numeric constant"
+
+[E5-006_g01]
+message = "block {a0} has no label"
+
+[E5-006_g02]
+message = "write variable: {a0} not found"
+
+[E5-006_g03]
+message = "suspend: result variable {a0} has no slot"
+
+[E5-006_g04]
+message = "resume retrieve: result variable {a0} has no slot"
+
+[E5-006_g05]
+message = "early release: boxed capture variables belong to closure scope"
+
+[E5-006_g06]
+message = "early release: {a0} not found"
+
+[E5-006_g07]
+message = "resumable body node: suspend and resume not wired yet"
+
+[E5-006_g08]
+message = "field write: only variable containers are supported"
+
+[E5-006_g09]
+message = "field write: writing a field through a capture box belongs to closure scope"
+
+[E5-006_g10]
+message = "field write: {a0} not found"
+
+[E5-006_g11]
+message = "nested subscript write: writing elements through a capture box belongs to closure scope"
+
+[E5-006_g12]
+message = "nested subscript write: {a0} not found"
+
+[E5-006_g13]
+message = "subscript write: only variable containers are supported"
+
+[E5-006_g14]
+message = "subscript write: modifying elements through a capture box belongs to closure scope"
+
+[E5-006_g15]
+message = "subscript write: {a0} not found"
+
+[E5-006_g16]
+message = "iteration: pattern fields do not match the container kind"
+
+[E5-006_g17]
+message = "match: case {a0} is not in the tag table of {a1}"
+
+[E5-006_g18]
+message = "try: ok payload target \\(okTarget) is not writable"
+
+[E5-006_g19]
+message = "statement not covered: {a0}"
+
+[E5-006_g20]
+message = "read variable: {a0} not found"
+
+[E5-006_g21]
+message = "address-of: {a0} is not a direct slot of this frame"
+
+[E5-006_g22]
+message = "default instance: the use site is not a nominal type"
+
+[E5-006_g23]
+message = "default instance: {a0} has no field declarations"
+
+[E5-006_g24]
+message = "call: {a0} not found"
+
+[E5-006_g25]
+message = "closure: capture {a0} is not in scope"
+
+[E5-006_g26]
+message = "closure: translator has no closure-index entry"
+
+[E5-006_g27]
+message = "function value: {a0} not found"
+
+[E5-006_g28]
+message = "function address: {a0} not found"
+
+[E5-006_g29]
+message = "construct: type {a0} is not in the lowering type table"
+
+[E5-006_g30]
+message = "field read: slot {a1} of {a0} has no field name"
+
+[E5-006_g31]
+message = "expression not covered: {a0}"
+
+[E5-006_g32]
+message = "break: depth {a0} out of range"
+
+[E5-006_g33]
+message = "continue: depth {a0} out of range"
+
+[E5-016_t01]
+message = "none"
+
+[E5-017_r01]
+message = "process image"
+
+[E5-017_r02]
+message = "system default paths"

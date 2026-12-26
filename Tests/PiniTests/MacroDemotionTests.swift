@@ -132,7 +132,7 @@ struct MacroDemotionTests: Sendable {
                 return
             }
             #expect(name == "DOUBLE")
-            #expect(reason.contains("函数式宏"))
+            #expect(reason.literal?.contains("函数式宏") == true)
             #expect(location.line == 2)
             #expect(error.diagnosticCode == "E4-046")
         }

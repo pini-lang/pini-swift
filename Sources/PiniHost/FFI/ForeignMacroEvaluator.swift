@@ -6,7 +6,7 @@ import PiniSyntax
 /// 宏常量求值的失败面。单条宏的失败进失败表，不抛；这里只剩工具链故障与解析细节。
 public enum ForeignMacroError: Error, CustomStringConvertible, LocalizedError {
     case compilerFailed(command: String, output: String)
-    case unparsable(symbol: String, text: String, reason: String)
+    case unparsable(symbol: String, text: String, reason: DiagnosticText)
     case outOfRange(symbol: String, type: String, value: String)
 
     public var errorDescription: String? { description }
@@ -16,7 +16,8 @@ public enum ForeignMacroError: Error, CustomStringConvertible, LocalizedError {
         case .compilerFailed(let command, let output):
             return "C 预处理器执行失败：`\(command)`\n\(output)"
         case .unparsable(let symbol, let text, let reason):
-            return "宏常量 `\(symbol)` 展开后是 `\(text)`，不是常量表达式：\(reason)"
+            let r = DiagnosticResources.shared.render(reason, language: .zh)
+            return "宏常量 `\(symbol)` 展开后是 `\(text)`，不是常量表达式：\(r)"
         case .outOfRange(let symbol, let type, let value):
             return "宏常量 `\(symbol)` 的值 \(value) 超出声明类型 \(type) 的范围"
         }
@@ -130,12 +131,13 @@ public enum ForeignMacroEvaluator {
     ) -> ForeignConstantFailure {
         switch error {
         case .compilerFailed:
-            return .unparsable(text: truncated(body), detail: "C 预处理器执行失败")
+            return .unparsable(
+                text: truncated(body), detail: DiagnosticText.key("E4-044_d02"))
         case .unparsable(_, let text, let reason):
             if text.trimmingCharacters(in: .whitespacesAndNewlines) == symbol {
                 return .unparsable(
                     text: truncated(text),
-                    detail: "展开后仍是它自己：头文件里没有它，或它是函数式宏")
+                    detail: DiagnosticText.key("E4-044_d03"))
             }
             return .unparsable(text: truncated(text), detail: reason)
         case .outOfRange(_, let type, let value):
@@ -254,7 +256,7 @@ public enum ForeignMacroEvaluator {
     private static func unsupportedMacroType(_ symbol: ForeignSymbol) -> ForeignMacroError {
         ForeignMacroError.unparsable(
             symbol: symbol.name, text: symbol.annotation.describe(),
-            reason: "宏常量的类型须为标量（I8 / U8 / I32 / I64 / U64 / F64 / Bool）")
+            reason: DiagnosticText.key("E4-044_d04"))
     }
 
     /// 按声明类型收敛并查范围。整数溢出即拒：C 侧的值放不进 Pini 声明的宽度，是声明写错了。
@@ -315,13 +317,13 @@ struct MacroExpressionParser {
     static func evaluate(_ text: String, symbol: String) throws -> IRForeignConstantValue {
         guard !text.isEmpty else {
             throw ForeignMacroError.unparsable(
-                symbol: symbol, text: text, reason: "展开结果为空")
+                symbol: symbol, text: text, reason: DiagnosticText.key("E4-044_d05"))
         }
         var parser = MacroExpressionParser(text: text, symbol: symbol, tokens: lex(text))
         let value = try parser.parseOr()
         guard parser.index == parser.tokens.count else {
             let rest = parser.tokens[parser.index...].map(describe).joined(separator: " ")
-            throw parser.failure("多余内容 `\(rest)`")
+            throw parser.failure(DiagnosticText("E4-044_d06", ["a0": String(describing: rest)]))
         }
         switch value {
         case .int(let v): return .integer(Int(v))
@@ -329,7 +331,7 @@ struct MacroExpressionParser {
         }
     }
 
-    private func failure(_ reason: String) -> ForeignMacroError {
+    private func failure(_ reason: DiagnosticText) -> ForeignMacroError {
         ForeignMacroError.unparsable(symbol: symbol, text: text, reason: reason)
     }
 
@@ -494,40 +496,40 @@ struct MacroExpressionParser {
         case ("-", .double(let v)): return .double(-v)
         case ("+", .double): return operand
         default:
-            throw failure("`~` 只支持整数")
+            throw failure(DiagnosticText.key("E4-044_d07"))
         }
     }
 
     private mutating func parsePrimary() throws -> Number {
         guard index < tokens.count else {
-            throw failure("表达式不完整")
+            throw failure(DiagnosticText.key("E4-044_d08"))
         }
         let token = tokens[index]
         index += 1
         switch token {
         case .integer(let literal):
             guard let v = parseIntLiteral(literal) else {
-                throw failure("无法解析整数 `\(literal)`")
+                throw failure(DiagnosticText("E4-044_d09", ["a0": String(describing: literal)]))
             }
             return .int(v)
         case .floating(let literal):
             guard let v = Double(literal) else {
-                throw failure("无法解析浮点数 `\(literal)`")
+                throw failure(DiagnosticText("E4-044_d10", ["a0": String(describing: literal)]))
             }
             return .double(v)
         case .leftParen:
             let value = try parseOr()
             guard index < tokens.count, case .rightParen = tokens[index] else {
-                throw failure("括号未闭合")
+                throw failure(DiagnosticText.key("E4-044_d11"))
             }
             index += 1
             return value
         case .other(let word):
-            throw failure("`\(word)` 不是常量——函数式宏或未展开的标识符不能烘成常量")
+            throw failure(DiagnosticText("E4-044_d12", ["a0": String(describing: word)]))
         case .op(let op):
-            throw failure("运算符 `\(op)` 出现在不该出现的位置")
+            throw failure(DiagnosticText("E4-044_d13", ["a0": String(describing: op)]))
         case .rightParen:
-            throw failure("多余的 `)`")
+            throw failure(DiagnosticText.key("E4-044_d14"))
         }
     }
 
@@ -544,29 +546,29 @@ struct MacroExpressionParser {
 
     private mutating func combine(_ lhs: Number, _ rhs: Number, _ op: String) throws -> Number {
         guard case .int(let a) = lhs, case .int(let b) = rhs else {
-            throw failure("浮点只接受字面量，不参与运算")
+            throw failure(DiagnosticText.key("E4-044_d15"))
         }
         switch op {
         case "+": return .int(a &+ b)
         case "-": return .int(a &- b)
         case "*": return .int(a &* b)
         case "/":
-            guard b != 0 else { throw failure("除以零") }
+            guard b != 0 else { throw failure(DiagnosticText.key("E4-044_d16")) }
             return .int(a / b)
         case "%":
-            guard b != 0 else { throw failure("对零取模") }
+            guard b != 0 else { throw failure(DiagnosticText.key("E4-044_d17")) }
             return .int(a % b)
         case "&": return .int(a & b)
         case "|": return .int(a | b)
         case "^": return .int(a ^ b)
         case "<<":
-            guard b >= 0, b < 64 else { throw failure("移位越界") }
+            guard b >= 0, b < 64 else { throw failure(DiagnosticText.key("E4-044_d18")) }
             return .int(a << b)
         case ">>":
-            guard b >= 0, b < 64 else { throw failure("移位越界") }
+            guard b >= 0, b < 64 else { throw failure(DiagnosticText.key("E4-044_d18")) }
             return .int(a >> b)
         default:
-            throw failure("不支持的运算符 `\(op)`")
+            throw failure(DiagnosticText("E4-044_d19", ["a0": String(describing: op)]))
         }
     }
 }

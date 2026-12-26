@@ -40,7 +40,7 @@ public enum FFIType: Equatable, Sendable {
         switch annotation {
         case .qualified(let owner, let name, _):
             throw FFITypeError.notRepresentable(
-                type: .raw("\(owner).\(name)"), reason: DiagnosticText("E4-028_r07"))
+                type: .raw("\(owner).\(name)"), reason: DiagnosticText.key("E4-028_r07"))
         case .simple(let name, _):
             if let scalar = scalar(named: name) { return scalar }
             if let underlying = constantEnumUnderlying(name), let scalar = scalar(named: underlying) {
@@ -49,7 +49,7 @@ public enum FFIType: Equatable, Sendable {
             if name == "String" {
                 guard position != .data else {
                     throw FFITypeError.notRepresentable(
-                        type: .raw(name), reason: DiagnosticText("E4-028_r08"))
+                        type: .raw(name), reason: DiagnosticText.key("E4-028_r08"))
                 }
                 guard position == .parameter else { throw FFITypeError.cStringInReturnPosition }
                 return .cString
@@ -58,12 +58,12 @@ public enum FFIType: Equatable, Sendable {
                 // 数据符号是存储，不是值：句柄的计数归运行时段，读写一个存储位说不清归属。
                 guard position != .data else {
                     throw FFITypeError.notRepresentable(
-                        type: .raw(name), reason: DiagnosticText("E4-028_r08"))
+                        type: .raw(name), reason: DiagnosticText.key("E4-028_r08"))
                 }
                 return .stringHandle
             }
             if CPointerTarget.widthsOutsideIR.contains(name) { throw FFITypeError.widthNotInIR(type: name) }
-            throw FFITypeError.notRepresentable(type: .raw(name), reason: DiagnosticText("E4-028_r09"))
+            throw FFITypeError.notRepresentable(type: .raw(name), reason: DiagnosticText.key("E4-028_r09"))
         case .pointer(let element, _):
             return .pointer(try pointerTarget(element, constantEnumUnderlying: constantEnumUnderlying))
         case .function(let params, let returns, let captured, let usingIndices, _):
@@ -77,7 +77,7 @@ public enum FFIType: Equatable, Sendable {
                 constantEnumUnderlying: constantEnumUnderlying)
         case .tuple, .generic:
             throw FFITypeError.notRepresentable(
-                type: .raw(annotation.describe()), reason: DiagnosticText("E4-028_r10"))
+                type: .raw(annotation.describe()), reason: DiagnosticText.key("E4-028_r10"))
         }
     }
 
@@ -90,17 +90,17 @@ public enum FFIType: Equatable, Sendable {
     ) throws -> FFIType {
         guard captured.isEmpty, usingIndices.isEmpty else {
             throw FFITypeError.notRepresentable(
-                type: DiagnosticText("E4-028_r11"), reason: DiagnosticText("E4-028_r12"))
+                type: DiagnosticText.key("E4-028_r11"), reason: DiagnosticText.key("E4-028_r12"))
         }
         guard returns.count <= 1 else {
             throw FFITypeError.notRepresentable(
-                type: DiagnosticText("E4-028_r13"), reason: DiagnosticText("E4-028_r14"))
+                type: DiagnosticText.key("E4-028_r13"), reason: DiagnosticText.key("E4-028_r14"))
         }
         let paramTypes = try params.map {
-            try callbackElement($0, position: DiagnosticText("E4-028_r15"), constantEnumUnderlying: constantEnumUnderlying)
+            try callbackElement($0, position: DiagnosticText.key("E4-028_r15"), constantEnumUnderlying: constantEnumUnderlying)
         }
         let returnType = try returns.first.map {
-            try callbackElement($0, position: DiagnosticText("E4-028_r16"), constantEnumUnderlying: constantEnumUnderlying)
+            try callbackElement($0, position: DiagnosticText.key("E4-028_r16"), constantEnumUnderlying: constantEnumUnderlying)
         }
         return .callback(params: paramTypes, returnType: returnType)
     }
@@ -155,12 +155,12 @@ public enum FFIType: Equatable, Sendable {
                 throw FFITypeError.widthNotInIR(type: name)
             }
             throw FFITypeError.notRepresentable(
-                type: .raw(name), reason: CPointerTarget.sentence(for: name) ?? DiagnosticText("E4-028_r20"))
+                type: .raw(name), reason: CPointerTarget.sentence(for: name) ?? DiagnosticText.key("E4-028_r20"))
         case .pointer(let element, _):
             return .pointer(try pointerTarget(element, constantEnumUnderlying: constantEnumUnderlying))
         default:
             throw FFITypeError.notRepresentable(
-                type: .raw(annotation.describe()), reason: DiagnosticText("E4-028_r21"))
+                type: .raw(annotation.describe()), reason: DiagnosticText.key("E4-028_r21"))
         }
     }
 

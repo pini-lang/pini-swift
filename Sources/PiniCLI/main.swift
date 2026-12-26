@@ -691,7 +691,7 @@ func runBindCommand(_ arguments: [String]) {
             print(result.text, terminator: "")
         }
         for skip in result.skipped {
-            printError("跳过 \(skip.name)：\(skip.reason)")
+            printError("跳过 \(skip.name)：\(DiagnosticResources.shared.render(skip.reason))")
         }
         if result.fromIncludedHeaders > 0 {
             printError("其中 \(result.fromIncludedHeaders) 条声明来自被包含的头文件")
@@ -2186,7 +2186,7 @@ func runBuildPath(_ path: String, printPlan: Bool = false, withStdlib: Bool = tr
                 if outcome.translated {
                     print("已翻译 \(output)（跳过 \(outcome.skipped.count) 条）")
                     for skip in outcome.skipped {
-                        printError("  跳过 \(skip.name)：\(skip.reason)")
+                        printError("  跳过 \(skip.name)：\(DiagnosticResources.shared.render(skip.reason))")
                     }
                 } else {
                     print("未变 \(output)")
@@ -2571,7 +2571,7 @@ private func checkWorkspace(_ plan: WorkspaceBuildPlan, withStdlib: Bool) {
             let detail =
                 WorkspaceInterfaceLedger.diffDetail(
                     recorded: oldText, current: texts[package.name] ?? "")
-                ?? DiagnosticText("E3-021_d01")
+                ?? DiagnosticText.key("E3-021_d01")
             reportInterfaceDrift(package: package.name, detail: detail)
             drifted += 1
         }

@@ -72,7 +72,7 @@ public enum RuntimeOps {
         guard isEquality || isOrdering else { return nil }
         guard left.count == right.count else {
             throw RuntimeError.typeMismatch(
-                expected: DiagnosticText("E5-003_t04"), got: DiagnosticText("E5-003_t05", ["a0": String(describing: left.count), "a1": String(describing: right.count)]),
+                expected: DiagnosticText.key("E5-003_t04"), got: DiagnosticText("E5-003_t05", ["a0": String(describing: left.count), "a1": String(describing: right.count)]),
                 location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
         if isEquality {
@@ -199,7 +199,7 @@ public enum RuntimeOps {
         case .float(let v): return .float(abs(v))
         default:
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r80"),
+                reason: DiagnosticText.key("E5-006_r80"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -213,7 +213,7 @@ public enum RuntimeOps {
         case .int(let i): return .float(Double(i))
         default:
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r81"),
+                reason: DiagnosticText.key("E5-006_r81"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -229,7 +229,7 @@ public enum RuntimeOps {
         case (.float(let x), .float(let y)): return .float(Swift.max(x, y))
         default:
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r82"),
+                reason: DiagnosticText.key("E5-006_r82"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -241,7 +241,7 @@ public enum RuntimeOps {
         case (.float(let x), .float(let y)): return .float(Swift.min(x, y))
         default:
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r82"),
+                reason: DiagnosticText.key("E5-006_r82"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -257,7 +257,7 @@ public enum RuntimeOps {
         case .float(let v): return .float(sqrt(v))
         default:
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r83"),
+                reason: DiagnosticText.key("E5-006_r83"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -269,7 +269,7 @@ public enum RuntimeOps {
         if case .null = value { return .string("") }
         guard case .rawPointer(let rp) = value else {
             throw RuntimeError.typeMismatch(
-                expected: DiagnosticText("E5-003_t06"), got: .raw(String(describing: value)),
+                expected: DiagnosticText.key("E5-003_t06"), got: .raw(String(describing: value)),
                 location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
         let length = strlen(rp.pointer.assumingMemoryBound(to: CChar.self))
@@ -282,7 +282,7 @@ public enum RuntimeOps {
         let loc = SourceLocation(line: 0, column: 0, fileName: "<builtin>")
         guard let elem = rp.elemType else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r84"), location: loc)
+                reason: DiagnosticText.key("E5-006_r84"), location: loc)
         }
         switch elem {
         case .simple(let name, _):
@@ -328,7 +328,7 @@ public enum RuntimeOps {
     static func encode(_ value: Value, to ptr: UnsafeMutableRawPointer, type: TypeAnnotation?) throws {
         let loc = SourceLocation(line: 0, column: 0, fileName: "<builtin>")
         guard let elem = type else {
-            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r87"), location: loc)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r87"), location: loc)
         }
         switch elem {
         case .simple(let name, _):
@@ -421,7 +421,7 @@ public enum RuntimeOps {
             shims["malloc"] = LibcShim(shape: [.integer]) { args in
                 let n = try RuntimeOps.intArg(args, name: "malloc")
                 guard let p = malloc(n) else {
-                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r91"), location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r91"), location: loc)
                 }
                 return .rawPointer(
                     RawPointerValue(
@@ -441,7 +441,7 @@ public enum RuntimeOps {
             // pini_parse_double(text: String) -> F64：编译期浮点字面量取值，与宿主 `Double(text)` 同舍入。
             shims["pini_parse_double"] = LibcShim(shape: [.string]) { args in
                 guard case .string(let text) = args[0] else {
-                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r92"), location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r92"), location: loc)
                 }
                 guard let value = Double(text) else {
                     throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r93", ["a0": String(describing: text)]), location: loc)
@@ -452,7 +452,7 @@ public enum RuntimeOps {
             // pini_double_bits(value: F64) -> I64：位模式，发射侧据此写十六进制常量。
             shims["pini_double_bits"] = LibcShim(shape: [.floating]) { args in
                 guard case .float(let value) = args[0] else {
-                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r94"), location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r94"), location: loc)
                 }
                 return .int(Int(bitPattern: UInt(value.bitPattern)))
             }
@@ -460,8 +460,8 @@ public enum RuntimeOps {
             // memcpy(dst: *U8, src: *U8, n: U64) -> *U8：复制 n 个字节，返回 dst。
             shims["memcpy"] = LibcShim(shape: [.pointer, .pointer, .integer]) { args in
                 guard args.count >= 3 else { throw RuntimeError.argumentCountMismatch(name: "memcpy", expected: 3, got: args.count, location: loc) }
-                guard case .rawPointer(let dst) = args[0] else { throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r95"), location: loc) }
-                guard case .rawPointer(let src) = args[1] else { throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r96"), location: loc) }
+                guard case .rawPointer(let dst) = args[0] else { throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r95"), location: loc) }
+                guard case .rawPointer(let src) = args[1] else { throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r96"), location: loc) }
                 let n = try RuntimeOps.intArg(args, name: "memcpy", offset: 2)
                 memcpy(dst.pointer, src.pointer, n)
                 return args[0]
@@ -470,7 +470,7 @@ public enum RuntimeOps {
             // memset(p: *U8, v: I32, n: U64) -> *U8：把 n 个字节置为 v 的低 8 位，返回 p。
             shims["memset"] = LibcShim(shape: [.pointer, .integer, .integer]) { args in
                 guard args.count >= 3 else { throw RuntimeError.argumentCountMismatch(name: "memset", expected: 3, got: args.count, location: loc) }
-                guard case .rawPointer(let p) = args[0] else { throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r97"), location: loc) }
+                guard case .rawPointer(let p) = args[0] else { throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r97"), location: loc) }
                 let v = try RuntimeOps.intArg(args, name: "memset", offset: 1)
                 let n = try RuntimeOps.intArg(args, name: "memset", offset: 2)
                 memset(p.pointer, Int32(truncatingIfNeeded: v), n)
@@ -495,8 +495,8 @@ public enum RuntimeOps {
             // strcmp(a: *U8, b: *U8) -> I32：按字节序比较，返回负、零或正。
             shims["strcmp"] = LibcShim(shape: [.pointer, .pointer]) { args in
                 guard args.count >= 2 else { throw RuntimeError.argumentCountMismatch(name: "strcmp", expected: 2, got: args.count, location: loc) }
-                guard case .rawPointer(let a) = args[0] else { throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r98"), location: loc) }
-                guard case .rawPointer(let b) = args[1] else { throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r99"), location: loc) }
+                guard case .rawPointer(let a) = args[0] else { throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r98"), location: loc) }
+                guard case .rawPointer(let b) = args[1] else { throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r99"), location: loc) }
                 let r = strcmp(
                     a.pointer.assumingMemoryBound(to: CChar.self),
                     b.pointer.assumingMemoryBound(to: CChar.self))
@@ -507,11 +507,11 @@ public enum RuntimeOps {
             shims["toCString"] = LibcShim(shape: [.string]) { args in
                 guard args.count >= 1 else { throw RuntimeError.argumentCountMismatch(name: "toCString", expected: 1, got: args.count, location: loc) }
                 guard case .string(let s) = args[0] else {
-                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r100"), location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r100"), location: loc)
                 }
                 let bytes = Array(s.utf8)
                 guard let ptr = malloc(bytes.count + 1) else {
-                    throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r101"), location: loc)
+                    throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r101"), location: loc)
                 }
                 if bytes.count > 0 { memcpy(ptr, bytes, bytes.count) }
                 ptr.advanced(by: bytes.count).storeBytes(of: 0, as: UInt8.self)  // null terminator
@@ -862,7 +862,7 @@ public enum RuntimeOps {
         case (.plus, .float(let a)): return .float(a)
         default:
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r112"), location: SourceLocation(line: 0, column: 0, fileName: ""))
+                reason: DiagnosticText.key("E5-006_r112"), location: SourceLocation(line: 0, column: 0, fileName: ""))
         }
     }
 
@@ -873,8 +873,8 @@ public enum RuntimeOps {
         case .bool: return .raw("bool")
         case .string: return .raw("string")
         case .char: return .raw("char")
-        case .rawPointer: return DiagnosticText("E5-003_t02")
-        default: return DiagnosticText("E5-006_t01")
+        case .rawPointer: return DiagnosticText.key("E5-003_t02")
+        default: return DiagnosticText.key("E5-006_t01")
         }
     }
 
@@ -882,7 +882,7 @@ public enum RuntimeOps {
     static func builtinTempByteToInt(_ args: [Value]) throws -> Value {
         guard case .int(let value) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r113"),
+                reason: DiagnosticText.key("E5-006_r113"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -893,7 +893,7 @@ public enum RuntimeOps {
     static func builtinTempIntToByte(_ args: [Value]) throws -> Value {
         guard case .int(let value) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r114"),
+                reason: DiagnosticText.key("E5-006_r114"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -906,7 +906,7 @@ public enum RuntimeOps {
     static func builtinChr(_ args: [Value]) throws -> Value {
         guard case .int(let code) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r115"),
+                reason: DiagnosticText.key("E5-006_r115"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -926,7 +926,7 @@ public enum RuntimeOps {
     static func builtinOrd(_ args: [Value]) throws -> Value {
         guard case .char(let c) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r116"),
+                reason: DiagnosticText.key("E5-006_r116"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -939,7 +939,7 @@ public enum RuntimeOps {
     static func builtinIsLetter(_ args: [Value]) throws -> Value {
         guard case .char(let c) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r117"),
+                reason: DiagnosticText.key("E5-006_r117"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -952,7 +952,7 @@ public enum RuntimeOps {
     static func builtinIsNumber(_ args: [Value]) throws -> Value {
         guard case .char(let c) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r118"),
+                reason: DiagnosticText.key("E5-006_r118"),
                 location: SourceLocation(line: 0, column: 0, fileName: "")
             )
         }
@@ -1123,7 +1123,7 @@ public enum RuntimeOps {
     static func builtinSleep(_ args: [Value]) throws -> Value {
         guard args.count == 1, case .int(let ms) = args[0] else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r119"), location: taskLocation)
+                reason: DiagnosticText.key("E5-006_r119"), location: taskLocation)
         }
         var remaining = max(0, Double(ms)) / 1000.0
         while remaining > 0 {

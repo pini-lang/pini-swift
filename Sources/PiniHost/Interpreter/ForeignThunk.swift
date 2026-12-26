@@ -342,7 +342,7 @@ enum ForeignThunk {
         let bytes = Array(s.utf8)
         guard let buffer = malloc(bytes.count + 1) else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r68"), location: location)
+                reason: DiagnosticText.key("E5-006_r68"), location: location)
         }
         if !bytes.isEmpty { memcpy(buffer, bytes, bytes.count) }
         buffer.advanced(by: bytes.count).storeBytes(of: 0, as: UInt8.self)
@@ -375,7 +375,7 @@ enum ForeignThunk {
         switch kind {
         case .ptr:
             guard case .rawPointer(let rp) = v else {
-                throw RuntimeError.typeMismatch(expected: DiagnosticText("E5-003_t02"), got: .raw(String(describing: v)), location: location)
+                throw RuntimeError.typeMismatch(expected: DiagnosticText.key("E5-003_t02"), got: .raw(String(describing: v)), location: location)
             }
             return UInt64(UInt(bitPattern: rp.pointer))
         case .bool:
@@ -389,17 +389,17 @@ enum ForeignThunk {
         case .i64: return UInt64(bitPattern: Int64(try intVal(v, location: location)))
         case .u64: return UInt64(bitPattern: Int64(try intVal(v, location: location)))
         case .f32, .f64:
-            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r69"), location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r69"), location: location)
         case .cString:
-            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r70"), location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r70"), location: location)
         case .callback:
-            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r71"), location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r71"), location: location)
         }
     }
 
     private static func intVal(_ v: Value, location: SourceLocation) throws -> Int {
         guard case .int(let i) = v else {
-            throw RuntimeError.typeMismatch(expected: DiagnosticText("E5-003_t03"), got: .raw(String(describing: v)), location: location)
+            throw RuntimeError.typeMismatch(expected: DiagnosticText.key("E5-003_t03"), got: .raw(String(describing: v)), location: location)
         }
         return i
     }
@@ -422,11 +422,11 @@ enum ForeignThunk {
         case .i64: return .int(Int(Int64(bitPattern: bits)))
         case .u64: return .int(Int(Int64(bitPattern: bits)))
         case .f32, .f64:
-            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r72"), location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r72"), location: location)
         case .cString:
-            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r73"), location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r73"), location: location)
         case .callback:
-            throw RuntimeError.invalidOperation(reason: DiagnosticText("E5-006_r74"), location: location)
+            throw RuntimeError.invalidOperation(reason: DiagnosticText.key("E5-006_r74"), location: location)
         }
     }
 }

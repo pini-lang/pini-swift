@@ -318,7 +318,7 @@ public class Parser {
                     // 每个文件一张发布表：第二块并进去，不另起一套条目。
                     guard exports.isEmpty else {
                         throw ParserError.invalidDeclaration(
-                            reason: DiagnosticText("E2-005_r18"),
+                            reason: DiagnosticText.key("E2-005_r18"),
                             location: exp.location)
                     }
                     exports.append(exp)
@@ -507,14 +507,14 @@ public class Parser {
             advance()  // =
             guard case .stringLiteral(let path, _) = currentToken else {
                 throw ParserError.invalidDeclaration(
-                    reason: DiagnosticText("E2-005_r16"), location: currentLocation)
+                    reason: DiagnosticText.key("E2-005_r16"), location: currentLocation)
             }
             advance()
             items.append((alias: alias, path: path, location: itemLocation))
             skipNewlines()
         }
         guard let first = items.first else {
-            throw ParserError.invalidDeclaration(reason: DiagnosticText("E2-005_r15"), location: location)
+            throw ParserError.invalidDeclaration(reason: DiagnosticText.key("E2-005_r15"), location: location)
         }
         // 多项 `别名 = "包路径"` 各自成一条 ImportDecl：首项直接返回，余项入 pending
         // 缓冲，由 parseModuleImpl 在本声明位排干（保持声明顺序）。
@@ -578,7 +578,7 @@ public class Parser {
         }
         guard !entries.isEmpty else {
             throw ParserError.invalidDeclaration(
-                reason: DiagnosticText("E2-005_r09"), location: location)
+                reason: DiagnosticText.key("E2-005_r09"), location: location)
         }
         return ExportDecl(name: headerName, entries: entries, location: location)
     }
@@ -637,7 +637,7 @@ public class Parser {
                 _ = try expectBlockEnd(.rightBracket(loc))
                 return .exportDecl(try parseExportBlock(headerName: name, location: loc))
             } else {
-                throw ParserError.invalidDeclaration(reason: DiagnosticText("E2-005_r08"), location: loc)
+                throw ParserError.invalidDeclaration(reason: DiagnosticText.key("E2-005_r08"), location: loc)
             }
         } else {
             // 缺省关键字，默认为枚举
@@ -830,7 +830,7 @@ public class Parser {
         case .leftBracket(_): delimiterKind = .universalImpl
         case .lessThan(_): delimiterKind = .traitImpl
         default:
-            throw ParserError.invalidDeclaration(reason: DiagnosticText("E2-005_r07"), location: loc)
+            throw ParserError.invalidDeclaration(reason: DiagnosticText.key("E2-005_r07"), location: loc)
         }
         let isUniversalSyntax = delimiterKind == .universalImpl
         var kind = delimiterKind
@@ -852,7 +852,7 @@ public class Parser {
         if case .pipe(_) = currentToken {
             guard isUniversalSyntax else {
                 throw ParserError.invalidDeclaration(
-                    reason: DiagnosticText("E2-005_r06"),
+                    reason: DiagnosticText.key("E2-005_r06"),
                     location: currentLocation)
             }
             advance()
@@ -889,7 +889,7 @@ public class Parser {
                 }
             } else {
                 throw ParserError.invalidDeclaration(
-                    reason: DiagnosticText("E2-005_r05"),
+                    reason: DiagnosticText.key("E2-005_r05"),
                     location: currentLocation)
             }
             // 头后约束只能约束本块声明的泛型形参；悬空名字在解析期拦下。
@@ -950,7 +950,7 @@ public class Parser {
                 throw ParserError.missingMethodName(location: currentLocation)
             } else {
                 throw ParserError.invalidStatement(
-                    reason: DiagnosticText("E2-007_r21"),
+                    reason: DiagnosticText.key("E2-007_r21"),
                     location: currentLocation
                 )
             }
@@ -1215,7 +1215,7 @@ public class Parser {
                 advance()
                 guard case .identifier(let traitName, _) = currentToken else {
                     throw ParserError.invalidDeclaration(
-                        reason: DiagnosticText("E2-005_r03"), location: currentLocation)
+                        reason: DiagnosticText.key("E2-005_r03"), location: currentLocation)
                 }
                 traits.append(traitName)
                 advance()
@@ -1293,7 +1293,7 @@ public class Parser {
                 switch currentToken {
                 case .integerLiteral, .floatLiteral, .stringLiteral, .boolLiteral:
                     throw ParserError.invalidStatement(
-                        reason: DiagnosticText("E2-007_r14"),
+                        reason: DiagnosticText.key("E2-007_r14"),
                         location: currentLocation
                     )
                 default:
@@ -1302,7 +1302,7 @@ public class Parser {
                 // `IDENT '('` 在类型位置永不合法（泛型写 `T<U>`、数组写 `[T]`），只可能是调用表达式默认值（如 `iota()`）。
                 if case .identifier(_, let cl) = currentToken, case .leftParen(_) = peek(offset: 1) {
                     throw ParserError.invalidStatement(
-                        reason: DiagnosticText("E2-007_r13"),
+                        reason: DiagnosticText.key("E2-007_r13"),
                         location: cl
                     )
                 }
@@ -2001,14 +2001,14 @@ public class Parser {
         // 位置合法性：仅匿名函数缩进体的顶层语句位（深度恰为 1）
         guard let depth = anonCaptureDepth, depth == 1 else {
             throw ParserError.invalidStatement(
-                reason: DiagnosticText("E2-007_r10"),
+                reason: DiagnosticText.key("E2-007_r10"),
                 location: currentLocation
             )
         }
         advance()  // 跳过 capture
         guard case .identifier(let name, let nameLoc) = currentToken else {
             throw ParserError.invalidStatement(
-                reason: DiagnosticText("E2-007_r09"),
+                reason: DiagnosticText.key("E2-007_r09"),
                 location: currentLocation
             )
         }
@@ -2020,7 +2020,7 @@ public class Parser {
             break
         default:
             throw ParserError.invalidStatement(
-                reason: DiagnosticText("E2-007_r08"),
+                reason: DiagnosticText.key("E2-007_r08"),
                 location: currentLocation
             )
         }
@@ -2199,9 +2199,9 @@ public class Parser {
             // elif/else 是 if 专属的延续关键字——走到此处必为「孤儿」：
             // 无同级 if 可匹配（跨级被 dedent 拦截、其他块关键字不消费它们）。明确报错，
             // 而非落入表达式解析给出笼统的「无效的表达式」。
-            throw ParserError.invalidStatement(reason: DiagnosticText("E2-007_r07"), location: l)
+            throw ParserError.invalidStatement(reason: DiagnosticText.key("E2-007_r07"), location: l)
         case .keyword(.else, let l):
-            throw ParserError.invalidStatement(reason: DiagnosticText("E2-007_r06"), location: l)
+            throw ParserError.invalidStatement(reason: DiagnosticText.key("E2-007_r06"), location: l)
         default:
             return try parseAssignOrExpr()
         }
@@ -2221,7 +2221,7 @@ public class Parser {
                 typeAnnotation = try parseTypeAnnotation()
             }
             guard case .assign(_) = currentToken else {
-                throw ParserError.invalidStatement(reason: DiagnosticText("E2-007_r05"), location: loc)
+                throw ParserError.invalidStatement(reason: DiagnosticText.key("E2-007_r05"), location: loc)
             }
             advance()
             let initializer = try parseExpression()
@@ -2281,7 +2281,7 @@ public class Parser {
             case .subscript(let container, let index, _):
                 target = .subscript(expr: container, index: index)
             default:
-                throw ParserError.invalidStatement(reason: DiagnosticText("E2-007_r04"), location: loc)
+                throw ParserError.invalidStatement(reason: DiagnosticText.key("E2-007_r04"), location: loc)
             }
 
             // 复合赋值运算符：x op= y 等价于 x = x op y
@@ -2438,7 +2438,7 @@ public class Parser {
     /// `_` 占位保留在数组中原样返回，由上层语义按「忽略」处理。
     private func parsePatternTuple() throws -> [String] {
         guard case .leftParen(_) = currentToken else {
-            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r11"), location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText.key("E2-006_r11"), location: currentLocation)
         }
         advance()
         var pattern: [String] = []
@@ -2447,7 +2447,7 @@ public class Parser {
                 pattern.append(name)
                 advance()
             } else {
-                throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r10"), location: currentLocation)
+                throw ParserError.invalidExpression(reason: DiagnosticText.key("E2-006_r10"), location: currentLocation)
             }
             if case .comma(_) = currentToken {
                 advance()
@@ -2457,7 +2457,7 @@ public class Parser {
             break
         }
         guard case .rightParen(_) = currentToken else {
-            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r09"), location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText.key("E2-006_r09"), location: currentLocation)
         }
         advance()
         return pattern
@@ -2477,7 +2477,7 @@ public class Parser {
 
         // in 关键字
         guard checkKeyword(.in) else {
-            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r08"), location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText.key("E2-006_r08"), location: currentLocation)
         }
         advance()
 
@@ -2507,7 +2507,7 @@ public class Parser {
         let pattern = try parsePatternTuple()
 
         guard checkKeyword(.in) else {
-            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r07"), location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText.key("E2-006_r07"), location: currentLocation)
         }
         advance()
 
@@ -2533,7 +2533,7 @@ public class Parser {
         // 通配写作 `case _:`。
         guard case .indent(_) = currentToken else {
             throw ParserError.invalidStatement(
-                reason: DiagnosticText("E2-007_r03"),
+                reason: DiagnosticText.key("E2-007_r03"),
                 location: loc
             )
         }
@@ -2546,7 +2546,7 @@ public class Parser {
 
             guard checkKeyword(.case) else {
                 throw ParserError.invalidStatement(
-                    reason: DiagnosticText("E2-007_r02"),
+                    reason: DiagnosticText.key("E2-007_r02"),
                     location: currentLocation
                 )
             }
@@ -2860,7 +2860,7 @@ public class Parser {
         case .lessThanOrEqual(_): return .lessThanOrEqual
         case .greaterThanOrEqual(_): return .greaterThanOrEqual
         default:
-            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r06"), location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText.key("E2-006_r06"), location: currentLocation)
         }
     }
 
@@ -2897,7 +2897,7 @@ public class Parser {
         case .rightShift(_): return .rightShift
         case .pipe(_): return .bitwiseOr
         default:
-            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r05"), location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText.key("E2-006_r05"), location: currentLocation)
         }
     }
 
@@ -3157,7 +3157,7 @@ public class Parser {
             if isAtFileEnd() {
                 throw ParserError.unexpectedEOF(location: loc)
             }
-            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r04"), location: loc)
+            throw ParserError.invalidExpression(reason: DiagnosticText.key("E2-006_r04"), location: loc)
         }
     }
 
@@ -3377,12 +3377,12 @@ public class Parser {
             // 集合中途出现 `=` / `:` ⇒ 集合与字典混写，按字典条目提示，不静默吞成集合元素。
             if case .assign(_) = currentToken {
                 throw ParserError.invalidExpression(
-                    reason: DiagnosticText("E2-006_r03"),
+                    reason: DiagnosticText.key("E2-006_r03"),
                     location: currentLocation)
             }
             if case .colon(_) = currentToken {
                 throw ParserError.invalidExpression(
-                    reason: DiagnosticText("E2-006_r02"),
+                    reason: DiagnosticText.key("E2-006_r02"),
                     location: currentLocation)
             }
             elements.append(element)
@@ -3403,7 +3403,7 @@ public class Parser {
             }
             guard case .assign(_) = currentToken else {
                 throw ParserError.invalidExpression(
-                    reason: DiagnosticText("E2-006_r01"),
+                    reason: DiagnosticText.key("E2-006_r01"),
                     location: currentLocation)
             }
             advance()
@@ -3603,7 +3603,7 @@ public class Parser {
             advance()
             if case .rightBrace(_) = currentToken {
                 throw ParserError.invalidType(
-                    reason: DiagnosticText("E2-008_r05"),
+                    reason: DiagnosticText.key("E2-008_r05"),
                     location: loc)
             }
             let first = try parseTypeAnnotation()
@@ -3627,12 +3627,12 @@ public class Parser {
             if case .dot = currentToken {
                 advance()
                 guard case .identifier(let member, _) = currentToken else {
-                    throw ParserError.invalidType(reason: DiagnosticText("E2-008_r04"), location: currentLocation)
+                    throw ParserError.invalidType(reason: DiagnosticText.key("E2-008_r04"), location: currentLocation)
                 }
                 advance()
                 if case .lessThan = currentToken {
                     throw ParserError.invalidType(
-                        reason: DiagnosticText("E2-008_r03"),
+                        reason: DiagnosticText.key("E2-008_r03"),
                         location: loc)
                 }
                 return .qualified(owner: name, name: member, location: loc)
@@ -3737,7 +3737,7 @@ public class Parser {
             return .simple(name: "own", location: loc)
         }
 
-        throw ParserError.invalidType(reason: DiagnosticText("E2-008_r02"), location: loc)
+        throw ParserError.invalidType(reason: DiagnosticText.key("E2-008_r02"), location: loc)
     }
 
     private func parseGenericParams() throws -> [GenericParam] {
@@ -3761,7 +3761,7 @@ public class Parser {
                 constraint = try parseTypeAnnotation()
             } else if case .pipe(_) = currentToken {
                 throw ParserError.invalidType(
-                    reason: DiagnosticText("E2-008_r01"),
+                    reason: DiagnosticText.key("E2-008_r01"),
                     location: currentLocation
                 )
             }
@@ -3811,13 +3811,13 @@ public class Parser {
             case .freeFunction, .typeBodyMethod, .anonymousFunction:
                 return nil
             case .mainEntry:
-                return DiagnosticText("E2-025_r02")
+                return DiagnosticText.key("E2-025_r02")
             case .testBlock:
-                return DiagnosticText("E2-025_r03")
+                return DiagnosticText.key("E2-025_r03")
             case .foreignBlock:
-                return DiagnosticText("E2-025_r04")
+                return DiagnosticText.key("E2-025_r04")
             case .traitSignature:
-                return DiagnosticText("E2-025_r05")
+                return DiagnosticText.key("E2-025_r05")
             }
         }
     }
@@ -3835,7 +3835,7 @@ public class Parser {
                 if firstUsingLocation == nil { firstUsingLocation = paramLocation }
             } else if let usingAt = firstUsingLocation {
                 throw ParserError.usingParameterNotAllowed(
-                    reason: DiagnosticText("E2-025_r01"), location: usingAt)
+                    reason: DiagnosticText.key("E2-025_r01"), location: usingAt)
             }
             params.append(param)
             if case .comma(_) = currentToken {

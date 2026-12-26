@@ -89,18 +89,18 @@ public enum ConstantEnumEvaluator {
         switch expression {
         case .integerLiteral(let value, _):
             guard target != "Bool" else {
-                throw Failure(detail: DiagnosticText("E4-056_d01"))
+                throw Failure(detail: DiagnosticText.key("E4-056_d01"))
             }
             if target == "F64" { return .float(Double(value)) }
             return .int(Int64(value))
         case .floatLiteral(let value, _):
             guard target == "F64" else {
-                throw Failure(detail: DiagnosticText("E4-056_d02"))
+                throw Failure(detail: DiagnosticText.key("E4-056_d02"))
             }
             return .float(value)
         case .boolLiteral(let value, _):
             guard target == "Bool" else {
-                throw Failure(detail: DiagnosticText("E4-056_d03"))
+                throw Failure(detail: DiagnosticText.key("E4-056_d03"))
             }
             return .bool(value)
         case .unary(let op, let operand, let location):
@@ -112,7 +112,7 @@ public enum ConstantEnumEvaluator {
             return try applyBinary(op, l, r, target: target, at: location)
         case .cast(let operand, let type, let location):
             guard case .simple(let castName, _) = type, scalarNames.contains(castName) else {
-                throw Failure(detail: DiagnosticText("E4-056_d04"))
+                throw Failure(detail: DiagnosticText.key("E4-056_d04"))
             }
             let inner = try eval(operand, target: castName)
             let casted = try normalize(inner, to: castName, at: location)
@@ -123,7 +123,7 @@ public enum ConstantEnumEvaluator {
             case .bool(let v): return .bool(v)
             }
         default:
-            throw Failure(detail: DiagnosticText("E4-056_d05"))
+            throw Failure(detail: DiagnosticText.key("E4-056_d05"))
         }
     }
 
@@ -136,25 +136,25 @@ public enum ConstantEnumEvaluator {
         case .minus:
             switch value {
             case .int(let v):
-                guard v != Int64.min else { throw Failure(detail: DiagnosticText("E4-056_d06")) }
+                guard v != Int64.min else { throw Failure(detail: DiagnosticText.key("E4-056_d06")) }
                 return .int(-v)
             case .float(let v):
                 return .float(-v)
             case .bool:
-                throw Failure(detail: DiagnosticText("E4-056_d07"))
+                throw Failure(detail: DiagnosticText.key("E4-056_d07"))
             }
         case .bitwiseNot:
             guard case .int(let v) = value, isIntegerScalar(target) else {
-                throw Failure(detail: DiagnosticText("E4-056_d08"))
+                throw Failure(detail: DiagnosticText.key("E4-056_d08"))
             }
             return .int(~v)
         case .logicalNot, .not:
             guard case .bool(let v) = value else {
-                throw Failure(detail: DiagnosticText("E4-056_d09"))
+                throw Failure(detail: DiagnosticText.key("E4-056_d09"))
             }
             return .bool(!v)
         default:
-            throw Failure(detail: DiagnosticText("E4-056_d10"))
+            throw Failure(detail: DiagnosticText.key("E4-056_d10"))
         }
     }
 
@@ -164,7 +164,7 @@ public enum ConstantEnumEvaluator {
         switch op {
         case .and, .or:
             guard case .bool(let l) = left, case .bool(let r) = right else {
-                throw Failure(detail: DiagnosticText("E4-056_d11"))
+                throw Failure(detail: DiagnosticText.key("E4-056_d11"))
             }
             return .bool(op == .and ? (l && r) : (l || r))
         case .equal, .notEqual, .lessThan, .lessThanOrEqual, .greaterThan, .greaterThanOrEqual:
@@ -182,14 +182,14 @@ public enum ConstantEnumEvaluator {
             case .minus: return .float(l - r)
             case .multiply: return .float(l * r)
             case .divide:
-                guard r != 0 else { throw Failure(detail: DiagnosticText("E4-056_d13")) }
+                guard r != 0 else { throw Failure(detail: DiagnosticText.key("E4-056_d13")) }
                 return .float(l / r)
             default:
-                throw Failure(detail: DiagnosticText("E4-056_d14"))
+                throw Failure(detail: DiagnosticText.key("E4-056_d14"))
             }
         }
         guard case .int(let l) = left, case .int(let r) = right else {
-            throw Failure(detail: DiagnosticText("E4-056_d15"))
+            throw Failure(detail: DiagnosticText.key("E4-056_d15"))
         }
         func checked(_ result: (Int64, Bool), _ name: DiagnosticText) throws -> Raw {
             guard !result.1 else { throw Failure(detail: DiagnosticText("E4-056_d16", nested: ["a0": name])) }
@@ -197,18 +197,18 @@ public enum ConstantEnumEvaluator {
         }
         switch op {
         case .plus:
-            return try checked(l.addingReportingOverflow(r), DiagnosticText("E4-056_d31"))
+            return try checked(l.addingReportingOverflow(r), DiagnosticText.key("E4-056_d31"))
         case .minus:
-            return try checked(l.subtractingReportingOverflow(r), DiagnosticText("E4-056_d32"))
+            return try checked(l.subtractingReportingOverflow(r), DiagnosticText.key("E4-056_d32"))
         case .multiply:
-            return try checked(l.multipliedReportingOverflow(by: r), DiagnosticText("E4-056_d33"))
+            return try checked(l.multipliedReportingOverflow(by: r), DiagnosticText.key("E4-056_d33"))
         case .divide:
-            guard r != 0 else { throw Failure(detail: DiagnosticText("E4-056_d13")) }
-            guard !(l == Int64.min && r == -1) else { throw Failure(detail: DiagnosticText("E4-056_d17")) }
+            guard r != 0 else { throw Failure(detail: DiagnosticText.key("E4-056_d13")) }
+            guard !(l == Int64.min && r == -1) else { throw Failure(detail: DiagnosticText.key("E4-056_d17")) }
             return .int(l / r)
         case .modulo:
-            guard r != 0 else { throw Failure(detail: DiagnosticText("E4-056_d18")) }
-            guard !(l == Int64.min && r == -1) else { throw Failure(detail: DiagnosticText("E4-056_d19")) }
+            guard r != 0 else { throw Failure(detail: DiagnosticText.key("E4-056_d18")) }
+            guard !(l == Int64.min && r == -1) else { throw Failure(detail: DiagnosticText.key("E4-056_d19")) }
             return .int(l % r)
         case .bitwiseAnd:
             return .int(l & r)
@@ -217,15 +217,15 @@ public enum ConstantEnumEvaluator {
         case .bitwiseXor:
             return .int(l ^ r)
         case .leftShift:
-            guard r >= 0, r < 64 else { throw Failure(detail: DiagnosticText("E4-056_d20")) }
+            guard r >= 0, r < 64 else { throw Failure(detail: DiagnosticText.key("E4-056_d20")) }
             let shifted = l << r
-            guard (shifted >> r) == l else { throw Failure(detail: DiagnosticText("E4-056_d21")) }
+            guard (shifted >> r) == l else { throw Failure(detail: DiagnosticText.key("E4-056_d21")) }
             return .int(shifted)
         case .rightShift:
-            guard r >= 0, r < 64 else { throw Failure(detail: DiagnosticText("E4-056_d20")) }
+            guard r >= 0, r < 64 else { throw Failure(detail: DiagnosticText.key("E4-056_d20")) }
             return .int(l >> r)
         default:
-            throw Failure(detail: DiagnosticText("E4-056_d22"))
+            throw Failure(detail: DiagnosticText.key("E4-056_d22"))
         }
     }
 
@@ -234,7 +234,7 @@ public enum ConstantEnumEvaluator {
             return try orderedResult(op, l < r, l == r)
         }
         guard case .int(let l) = left, case .int(let r) = right else {
-            throw Failure(detail: DiagnosticText("E4-056_d23"))
+            throw Failure(detail: DiagnosticText.key("E4-056_d23"))
         }
         return try orderedResult(op, l < r, l == r)
     }
@@ -247,7 +247,7 @@ public enum ConstantEnumEvaluator {
         case .lessThanOrEqual: return less || equal
         case .greaterThan: return !less && !equal
         case .greaterThanOrEqual: return !less
-        default: throw Failure(detail: DiagnosticText("E4-056_d24"))
+        default: throw Failure(detail: DiagnosticText.key("E4-056_d24"))
         }
     }
 
@@ -257,17 +257,17 @@ public enum ConstantEnumEvaluator {
     ) throws -> ConstantScalarValue {
         switch typeName {
         case "Bool":
-            guard case .bool(let v) = raw else { throw Failure(detail: DiagnosticText("E4-056_d25")) }
+            guard case .bool(let v) = raw else { throw Failure(detail: DiagnosticText.key("E4-056_d25")) }
             return .bool(v)
         case "F64":
             switch raw {
             case .float(let v):
-                guard v.isFinite else { throw Failure(detail: DiagnosticText("E4-056_d26")) }
+                guard v.isFinite else { throw Failure(detail: DiagnosticText.key("E4-056_d26")) }
                 return .float(v)
             case .int(let v):
                 return .float(Double(v))
             case .bool:
-                throw Failure(detail: DiagnosticText("E4-056_d27"))
+                throw Failure(detail: DiagnosticText.key("E4-056_d27"))
             }
         case "I8", "U8", "I32", "I64", "U64":
             guard case .int(let v) = raw else { throw Failure(detail: DiagnosticText("E4-056_d28", ["a0": String(describing: typeName)])) }

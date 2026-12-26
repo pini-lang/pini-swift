@@ -69,7 +69,7 @@ public final class IRExecutor: DebugHookHost {
     private func invoke(index: Int, args: [Value]) throws -> Value {
         guard let module else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r62"), location: IRExecutor.noLocation)
+                reason: DiagnosticText.key("E5-006_r62"), location: IRExecutor.noLocation)
         }
         let machine = Dispatch(
             module: module, program: program, foreign: foreign,

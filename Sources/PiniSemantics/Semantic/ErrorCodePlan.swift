@@ -144,7 +144,7 @@ public struct ErrorCodePlan: Equatable, Sendable {
             issues.append(
                 ErrorCodeIssue(
                     reason:
-                        DiagnosticText("E4-027_r01"),
+                        DiagnosticText.key("E4-027_r01"),
                     location: ext.location))
         }
 
@@ -334,12 +334,12 @@ public struct ErrorCodePlan: Equatable, Sendable {
             guard case .implDecl(let ext) = decl, ext.targetType == typeName else { continue }
             for method in ext.methods where method.name == "码" && method.params.isEmpty {
                 guard let body = method.body else {
-                    return .invalid(DiagnosticText("E4-027_r04"))
+                    return .invalid(DiagnosticText.key("E4-027_r04"))
                 }
                 guard body.statements.count == 1,
                     case .returnStatement(.integerLiteral(let value, _), _) = body.statements[0]
                 else {
-                    return .invalid(DiagnosticText("E4-027_r05"))
+                    return .invalid(DiagnosticText.key("E4-027_r05"))
                 }
                 guard value >= Int(ErrorCodeSpace.reservedBelow) else {
                     return .invalid(DiagnosticText("E4-027_r06", ["a0": String(describing: value)]))

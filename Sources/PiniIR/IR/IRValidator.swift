@@ -39,26 +39,26 @@ public enum IRValidator {
         /// 这条规则守的是什么，一句话。
         public var summary: DiagnosticText {
             switch self {
-            case .blockPositions: return DiagnosticText("E6-011_s01")
-            case .undeclaredVariable: return DiagnosticText("E6-011_s02")
-            case .undeclaredTarget: return DiagnosticText("E6-011_s03")
-            case .nodeShape: return DiagnosticText("E6-011_s04")
-            case .unknownNominal: return DiagnosticText("E6-011_s05")
-            case .unknownField: return DiagnosticText("E6-011_s06")
-            case .unknownEnumCase: return DiagnosticText("E6-011_s07")
-            case .enumPayloadArity: return DiagnosticText("E6-011_s08")
-            case .matchCase: return DiagnosticText("E6-011_s09")
-            case .controlFlowDepth: return DiagnosticText("E6-011_s10")
-            case .captureVisibility: return DiagnosticText("E6-011_s11")
-            case .closureShape: return DiagnosticText("E6-011_s12")
-            case .joinShape: return DiagnosticText("E6-011_s13")
-            case .typeMismatch: return DiagnosticText("E6-011_s14")
-            case .asyncBody: return DiagnosticText("E6-011_s15")
-            case .frameSlotTable: return DiagnosticText("E6-011_s16")
-            case .resumeEntry: return DiagnosticText("E6-011_s17")
-            case .blockShape: return DiagnosticText("E6-011_s18")
-            case .asyncForm: return DiagnosticText("E6-011_s19")
-            case .suspendSite: return DiagnosticText("E6-011_s20")
+            case .blockPositions: return DiagnosticText.key("E6-011_s01")
+            case .undeclaredVariable: return DiagnosticText.key("E6-011_s02")
+            case .undeclaredTarget: return DiagnosticText.key("E6-011_s03")
+            case .nodeShape: return DiagnosticText.key("E6-011_s04")
+            case .unknownNominal: return DiagnosticText.key("E6-011_s05")
+            case .unknownField: return DiagnosticText.key("E6-011_s06")
+            case .unknownEnumCase: return DiagnosticText.key("E6-011_s07")
+            case .enumPayloadArity: return DiagnosticText.key("E6-011_s08")
+            case .matchCase: return DiagnosticText.key("E6-011_s09")
+            case .controlFlowDepth: return DiagnosticText.key("E6-011_s10")
+            case .captureVisibility: return DiagnosticText.key("E6-011_s11")
+            case .closureShape: return DiagnosticText.key("E6-011_s12")
+            case .joinShape: return DiagnosticText.key("E6-011_s13")
+            case .typeMismatch: return DiagnosticText.key("E6-011_s14")
+            case .asyncBody: return DiagnosticText.key("E6-011_s15")
+            case .frameSlotTable: return DiagnosticText.key("E6-011_s16")
+            case .resumeEntry: return DiagnosticText.key("E6-011_s17")
+            case .blockShape: return DiagnosticText.key("E6-011_s18")
+            case .asyncForm: return DiagnosticText.key("E6-011_s19")
+            case .suspendSite: return DiagnosticText.key("E6-011_s20")
             }
         }
     }
@@ -240,7 +240,7 @@ private struct Walker {
         if function.isAsync, function.returnType?.resultOkType == nil {
             report(
                 .asyncBody,
-                DiagnosticText("E6-011_d01", nested: ["a0": function.returnType.map { .raw($0.display) } ?? DiagnosticText("E6-011_t01")]),
+                DiagnosticText("E6-011_d01", nested: ["a0": function.returnType.map { .raw($0.display) } ?? DiagnosticText.key("E6-011_t01")]),
                 at: nil)
         }
         let recoverable =
@@ -326,7 +326,7 @@ private struct Walker {
     mutating func validateFormedBody(_ function: IRFunction) {
         let statements = function.body.statements
         guard case .markBlock(let head)? = statements.first, head == 0 else {
-            report(.blockShape, DiagnosticText("E6-011_d08"), at: nil)
+            report(.blockShape, DiagnosticText.key("E6-011_d08"), at: nil)
             return
         }
         var blockRanges: [Int: Range<Int>] = [:]
@@ -337,13 +337,13 @@ private struct Walker {
             if let previous = currentBlock {
                 blockRanges[previous] = (currentStart + 1)..<index
             } else if id != 0 || index != 0 {
-                report(.blockShape, DiagnosticText("E6-011_d09"), at: nil)
+                report(.blockShape, DiagnosticText.key("E6-011_d09"), at: nil)
             }
             if blockRanges[id] != nil || currentBlock == id {
                 report(.blockShape, DiagnosticText("E6-011_d10", ["a0": String(describing: id)]), at: nil)
             }
             if index != 0, id == 0 {
-                report(.blockShape, DiagnosticText("E6-011_d11"), at: nil)
+                report(.blockShape, DiagnosticText.key("E6-011_d11"), at: nil)
             }
             currentBlock = id
             currentStart = index
@@ -410,7 +410,7 @@ private struct Walker {
                 report(.resumeEntry, DiagnosticText("E6-011_d21", ["a0": String(describing: entry.site)]), at: nil)
             }
             if resumeBindBlocks[entry.site] != entry.block {
-                let actual: DiagnosticText = resumeBindBlocks[entry.site].map { .raw(String($0)) } ?? DiagnosticText("E6-011_t02")
+                let actual: DiagnosticText = resumeBindBlocks[entry.site].map { .raw(String($0)) } ?? DiagnosticText.key("E6-011_t02")
                 report(
                     .resumeEntry,
                     DiagnosticText("E6-011_d22", ["a0": String(describing: entry.site), "a1": String(describing: entry.block)], nested: ["a2": actual]),
@@ -595,7 +595,7 @@ private struct Walker {
                             at: location)
                     }
                 } else {
-                    report(.typeMismatch, DiagnosticText("E6-011_d38"), at: location)
+                    report(.typeMismatch, DiagnosticText.key("E6-011_d38"), at: location)
                 }
                 walk(value, at: location)
             } else if let declared = returnType {
@@ -682,19 +682,19 @@ private struct Walker {
             if let innerType = effectiveType(of: inner), case .future = innerType {} else {
                 report(
                     .joinShape,
-                    DiagnosticText("E6-011_d47", nested: ["a0": effectiveType(of: inner).map { .raw($0.display) } ?? DiagnosticText("E6-011_t01")]),
+                    DiagnosticText("E6-011_d47", nested: ["a0": effectiveType(of: inner).map { .raw($0.display) } ?? DiagnosticText.key("E6-011_t01")]),
                     at: location)
             }
             walk(inner, at: location)
 
         case .markBlock, .jumpBlock:
             if !formedAsync || structuredNesting > 0 {
-                report(.asyncForm, DiagnosticText("E6-011_d48"), at: location)
+                report(.asyncForm, DiagnosticText.key("E6-011_d48"), at: location)
             }
 
         case .branchBlock(let condition, _, _):
             if !formedAsync || structuredNesting > 0 {
-                report(.asyncForm, DiagnosticText("E6-011_d48"), at: location)
+                report(.asyncForm, DiagnosticText.key("E6-011_d48"), at: location)
             }
             if let conditionType = effectiveType(of: condition), conditionType != .boolean {
                 report(.typeMismatch, DiagnosticText("E6-011_d49", ["a0": String(describing: conditionType.display)]), at: location)
@@ -704,7 +704,7 @@ private struct Walker {
         case .suspend(_, let future, let handleVar, let resultVar, let resultType):
             walk(future, at: location)
             if !formedAsync || structuredNesting > 0 {
-                report(.asyncForm, DiagnosticText("E6-011_d50"), at: location)
+                report(.asyncForm, DiagnosticText.key("E6-011_d50"), at: location)
                 break
             }
             checkSuspendSite(
@@ -713,7 +713,7 @@ private struct Walker {
 
         case .resumeBind(_, let handleVar, let resultVar, let resultType):
             if !formedAsync || structuredNesting > 0 {
-                report(.asyncForm, DiagnosticText("E6-011_d51"), at: location)
+                report(.asyncForm, DiagnosticText.key("E6-011_d51"), at: location)
                 break
             }
             checkResumeBind(
@@ -957,10 +957,10 @@ private struct Walker {
             break
 
         case .load(let name, let type):
-            checkName(name, declaredType: type, node: DiagnosticText("E6-011_t03"), at: location)
+            checkName(name, declaredType: type, node: DiagnosticText.key("E6-011_t03"), at: location)
 
         case .addressOfVar(let name, let type):
-            checkName(name, declaredType: type, node: DiagnosticText("E6-011_t04"), at: location)
+            checkName(name, declaredType: type, node: DiagnosticText.key("E6-011_t04"), at: location)
 
         case .foreignDataAddress(let name, let type):
             guard let declared = foreignData[name] else {
@@ -986,7 +986,7 @@ private struct Walker {
             if type != .boolean {
                 report(.nodeShape, DiagnosticText("E6-011_d79", ["a0": String(describing: type.display)]), at: location)
             }
-            for (side, operand) in [(DiagnosticText("E4-001_t38"), lhs), (DiagnosticText("E4-001_t39"), rhs)] {
+            for (side, operand) in [(DiagnosticText.key("E4-001_t38"), lhs), (DiagnosticText.key("E4-001_t39"), rhs)] {
                 guard let operandType = effectiveType(of: operand), operandType != .boolean else { continue }
                 report(.typeMismatch, DiagnosticText("E6-011_d80", ["a1": String(describing: operandType.display)], nested: ["a0": side]), at: location)
             }
@@ -1130,7 +1130,7 @@ private struct Walker {
             walk(end, at: location)
 
         case .construct(let type):
-            requireNominal(type, node: DiagnosticText("E6-011_t05"), at: location)
+            requireNominal(type, node: DiagnosticText.key("E6-011_t05"), at: location)
 
         case .enumConstruct(let enumName, let caseName, let tag, let payloads, let payloadTypes, let type):
             if case .enumeration(let named) = type {
@@ -1323,7 +1323,7 @@ private struct Walker {
             if let calleeType = effectiveType(of: callee), case .function = calleeType {} else {
                 report(
                     .closureShape,
-                    DiagnosticText("E6-011_d124", nested: ["a0": effectiveType(of: callee).map { .raw($0.display) } ?? DiagnosticText("E6-011_t01")]),
+                    DiagnosticText("E6-011_d124", nested: ["a0": effectiveType(of: callee).map { .raw($0.display) } ?? DiagnosticText.key("E6-011_t01")]),
                     at: location)
             }
             walk(callee, at: location)
@@ -1420,7 +1420,7 @@ private struct Walker {
             if let closureType = effectiveType(of: closure), case .function = closureType {} else {
                 report(
                     .closureShape,
-                    DiagnosticText("E6-011_d132", nested: ["a0": effectiveType(of: closure).map { .raw($0.display) } ?? DiagnosticText("E6-011_t01")]),
+                    DiagnosticText("E6-011_d132", nested: ["a0": effectiveType(of: closure).map { .raw($0.display) } ?? DiagnosticText.key("E6-011_t01")]),
                     at: location)
             }
             walk(closure, at: location)
@@ -1535,18 +1535,18 @@ private struct Walker {
                 report(
                     .asyncForm,
                     form == .awaits
-                        ? DiagnosticText("E6-011_d158")
-                        : DiagnosticText("E6-011_d159"),
+                        ? DiagnosticText.key("E6-011_d158")
+                        : DiagnosticText.key("E6-011_d159"),
                     at: location)
             }
 
         case .taskCancelled:
             if !formedAsync || structuredNesting > 0 {
-                report(.asyncForm, DiagnosticText("E6-011_d149"), at: location)
+                report(.asyncForm, DiagnosticText.key("E6-011_d149"), at: location)
             }
 
         case .givenInstance(let type):
-            requireNominal(type, node: DiagnosticText("E6-011_t06"), at: location)
+            requireNominal(type, node: DiagnosticText.key("E6-011_t06"), at: location)
         }
     }
 

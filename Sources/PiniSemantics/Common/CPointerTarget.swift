@@ -29,18 +29,18 @@ public enum CPointerTarget {
     public static func rejection(for name: String) -> DiagnosticText? {
         if scalarNames.contains(name) { return nil }
         if widthsOutsideIR.contains(name) {
-            return DiagnosticText("E4-028_r01")
+            return DiagnosticText.key("E4-028_r01")
         }
         if name == "CChar" {
-            return DiagnosticText("E4-028_r02")
+            return DiagnosticText.key("E4-028_r02")
         }
         if name == "String" || name == "Char" {
-            return DiagnosticText("E4-028_r03")
+            return DiagnosticText.key("E4-028_r03")
         }
         if name == "StringHandle" {
-            return DiagnosticText("E4-028_r04")
+            return DiagnosticText.key("E4-028_r04")
         }
-        return DiagnosticText("E4-028_r05")
+        return DiagnosticText.key("E4-028_r05")
     }
 
     /// 三面共用的整句：导入、导出、声明级原样带上这一句，前置语各自不同。

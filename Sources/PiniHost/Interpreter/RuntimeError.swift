@@ -46,10 +46,10 @@ public enum RuntimeError: Error, CustomStringConvertible {
     /// `[名称|foreign]` 声明的 C 函数不在原生函数表里（未预注册）。
     case undefinedNativeFunction(name: String, available: [String], location: SourceLocation)
     /// `[名称|foreign]` 块名对应的库在搜索路径中找不到（解释器经 dlsym 加载）。
-    case libraryNotFound(library: String, searched: [String], location: SourceLocation)
+    case libraryNotFound(library: String, searched: [DiagnosticText], location: SourceLocation)
     /// 符号在 `[ffi].libs` 预加载的库与进程映像里都找不到。`searched` 是查过的库标签，
     /// 顺序与解析顺序一致 —— 报错要能回答「到底找过哪些地方」。
-    case symbolNotFound(symbol: String, searched: [String], location: SourceLocation)
+    case symbolNotFound(symbol: String, searched: [DiagnosticText], location: SourceLocation)
     /// 变参调用落到解释器上：转发靠把地址位转成固定槽位，而 Apple arm64 把变参放在栈上。
     /// 这不是「还没实现」，是这条路本身走不通 —— 文案给两条能走的路。
     case variadicCallUnsupported(name: String, location: SourceLocation)
@@ -105,9 +105,11 @@ public enum RuntimeError: Error, CustomStringConvertible {
         case .undefinedNativeFunction(let name, let available, let loc):
             return "未注册的原生函数 '\(name)'（`[名称|foreign]` 声明的 C 函数须在原生函数表内）；可用: \(available.isEmpty ? "（无）" : available.joined(separator: ", ")) at \(loc)"
         case .libraryNotFound(let library, let searched, let loc):
-            return "FFI 库 '\(library)' 未找到（已搜索：\(searched.isEmpty ? "（无搜索路径）" : searched.joined(separator: ", "))）at \(loc)"
+            let list = searched.isEmpty ? "（无搜索路径）" : searched.map { DiagnosticResources.shared.render($0, language: .zh) }.joined(separator: ", ")
+            return "FFI 库 '\(library)' 未找到（已搜索：\(list)）at \(loc)"
         case .symbolNotFound(let symbol, let searched, let loc):
-            return "未找到外部符号 '\(symbol)'（已查：\(searched.isEmpty ? "（无）" : searched.joined(separator: ", "))）at \(loc)"
+            let list = searched.isEmpty ? "（无）" : searched.map { DiagnosticResources.shared.render($0, language: .zh) }.joined(separator: ", ")
+            return "未找到外部符号 '\(symbol)'（已查：\(list)）at \(loc)"
         case .variadicCallUnsupported(let name, let loc):
             return "变参调用 '\(name)' 需要 C 变参 ABI：解释器只能按固定签名转发，"
                 + "变参在 Apple arm64 上走栈而不走寄存器。改用 `pini run-llvm`，"

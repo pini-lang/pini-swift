@@ -472,7 +472,7 @@ public final class TypeChecker {
         guard !cEntries.isEmpty else { return }
         cSurfaceCount += 1
         if cSurfaceCount > 1 {
-            let first = cSurfaceFile.map { DiagnosticText.raw($0) } ?? DiagnosticText("E4-026_r51")
+            let first = cSurfaceFile.map { DiagnosticText.raw($0) } ?? DiagnosticText.key("E4-026_r51")
             try report(
                 TypeError.exportCInvalid(
                     reason: DiagnosticText("E4-026_r27", ["a1": String(describing: block.location.fileName)], nested: ["a0": first]),
@@ -544,7 +544,7 @@ public final class TypeChecker {
             try checkExportCStorage(typeName: symbolName, location: location)
             return
         }
-        let hint = typeFieldsByName[symbolName] != nil ? DiagnosticText("E4-026_r23") : DiagnosticText("E4-026_r24")
+        let hint = typeFieldsByName[symbolName] != nil ? DiagnosticText.key("E4-026_r23") : DiagnosticText.key("E4-026_r24")
         try report(
             TypeError.exportCInvalid(
                 reason: DiagnosticText("E4-026_r32", ["a0": String(describing: symbolName)], nested: ["a1": hint]), location: location))
@@ -578,16 +578,16 @@ public final class TypeChecker {
             return
         }
         if pinName == "main" {
-            try report(TypeError.exportCInvalid(reason: DiagnosticText("E4-026_r36"), location: location))
+            try report(TypeError.exportCInvalid(reason: DiagnosticText.key("E4-026_r36"), location: location))
         }
         if function.modifiers.contains("test") {
-            try report(TypeError.exportCInvalid(reason: DiagnosticText("E4-026_r37"), location: location))
+            try report(TypeError.exportCInvalid(reason: DiagnosticText.key("E4-026_r37"), location: location))
         }
         if !function.genericParams.isEmpty {
-            try report(TypeError.exportCInvalid(reason: DiagnosticText("E4-026_r38"), location: location))
+            try report(TypeError.exportCInvalid(reason: DiagnosticText.key("E4-026_r38"), location: location))
         }
         if function.isAsync {
-            try report(TypeError.exportCInvalid(reason: DiagnosticText("E4-026_r39"), location: location))
+            try report(TypeError.exportCInvalid(reason: DiagnosticText.key("E4-026_r39"), location: location))
         }
         if function.returnTypes.count > 1 {
             try report(
@@ -617,7 +617,7 @@ public final class TypeChecker {
     /// 有一个字段不合格就整块拒，不留半布局。
     private func checkExportCStorage(typeName: String, location: SourceLocation) throws {
         guard let given = exportCGivenBlocks[typeName] else {
-            let hint = typeFieldsByName[typeName] != nil ? DiagnosticText("E4-026_r25") : DiagnosticText("E4-026_r26")
+            let hint = typeFieldsByName[typeName] != nil ? DiagnosticText.key("E4-026_r25") : DiagnosticText.key("E4-026_r26")
             try report(
                 TypeError.exportCInvalid(
                     reason: DiagnosticText("E4-026_r44", ["a0": String(describing: typeName)], nested: ["a1": hint]), location: location))
@@ -698,38 +698,38 @@ public final class TypeChecker {
             if name == "StringHandle" {
                 // 形参与返回位都成立：两侧在 C 侧都是不透明指针，计数归 C 自己管。
                 return position == .field
-                    ? DiagnosticText("E4-026_r04") : nil
+                    ? DiagnosticText.key("E4-026_r04") : nil
             }
             if name == "String" {
                 return position == .parameter
-                    ? nil : DiagnosticText("E4-026_r05")
+                    ? nil : DiagnosticText.key("E4-026_r05")
             }
             return cScalarName(name) != nil ? nil : DiagnosticText("E4-026_r06", ["a0": String(describing: name)])
         case .pointer(let element, _):
             return cPointerTargetRejection(element)
         case .generic(let name, let params, _)
         where name == "Result" && (params.count == 1 || params.count == 2):
-            guard position == .result else { return DiagnosticText("E4-026_r07") }
-            guard let payload = params.first else { return DiagnosticText("E4-026_r08") }
+            guard position == .result else { return DiagnosticText.key("E4-026_r07") }
+            guard let payload = params.first else { return DiagnosticText.key("E4-026_r08") }
             if params.count == 2 {
                 // 两参数形态是「带错误集的 Result」：E 必须实现 `错误`，否则 C 侧没有错误码可回填。
                 guard case .simple(let errorType, _) = params[1], errorTypes.contains(errorType) else {
-                    return DiagnosticText("E4-026_r09")
+                    return DiagnosticText.key("E4-026_r09")
                 }
             }
             if case .simple(let scalar, _) = payload, cScalarName(scalar) != nil { return nil }
-            return DiagnosticText("E4-026_r10")
+            return DiagnosticText.key("E4-026_r10")
         case .tuple(_, let elements, _) where elements.isEmpty:
             return nil
         case .tuple:
-            return DiagnosticText("E4-026_r11")
+            return DiagnosticText.key("E4-026_r11")
         case .function(let params, let returns, let captured, let usingIndices, _):
             // 函数类型只在形参位成立：C 侧写成 `ret (*)(params)`，转发层把裸地址包成 Pini 函数值。
             guard position == .parameter else {
-                return DiagnosticText("E4-026_r12")
+                return DiagnosticText.key("E4-026_r12")
             }
             guard captured.isEmpty, usingIndices.isEmpty else {
-                return DiagnosticText("E4-026_r13")
+                return DiagnosticText.key("E4-026_r13")
             }
             return callbackExportRejection(params: params, returns: returns)
         case .generic(let name, _, _):
@@ -742,7 +742,7 @@ public final class TypeChecker {
     private func callbackExportRejection(
         params: [TypeAnnotation], returns: [TypeAnnotation]
     ) -> DiagnosticText? {
-        guard returns.count <= 1 else { return DiagnosticText("E4-026_r15") }
+        guard returns.count <= 1 else { return DiagnosticText.key("E4-026_r15") }
         for (index, param) in params.enumerated() {
             if let why = callbackElementRejection(param) {
                 return DiagnosticText("E4-026_r16", ["a0": String(describing: index + 1)], nested: ["a1": why])
@@ -757,9 +757,9 @@ public final class TypeChecker {
     private func callbackElementRejection(_ t: TypeAnnotation) -> DiagnosticText? {
         switch t {
         case .simple(let name, _):
-            if name == "Bool" { return DiagnosticText("E4-026_r18") }
+            if name == "Bool" { return DiagnosticText.key("E4-026_r18") }
             if let scalar = cScalarName(name) {
-                if scalar == "Bool" { return DiagnosticText("E4-026_r19") }
+                if scalar == "Bool" { return DiagnosticText.key("E4-026_r19") }
                 return nil
             }
             return DiagnosticText("E4-026_r20", ["a0": String(describing: name)])
@@ -948,7 +948,7 @@ public final class TypeChecker {
             return nil
         }
         if !e.genericParams.isEmpty {
-            return fail(DiagnosticText("E4-056_d35"), at: e.location)
+            return fail(DiagnosticText.key("E4-056_d35"), at: e.location)
         }
         if flagged.count != e.cases.count {
             let missing = e.cases.filter { $0.constantType == nil && $0.constantValue == nil }
@@ -1099,8 +1099,8 @@ public final class TypeChecker {
         if unsafeContextDepth == 0 {
             try report(
                 TypeError.mismatch(
-                    expected: DiagnosticText("E4-001_t06"),
-                    got: DiagnosticText("E4-001_t07"),
+                    expected: DiagnosticText.key("E4-001_t06"),
+                    got: DiagnosticText.key("E4-001_t07"),
                     location: location))
         }
         if let operandType = inference.infer(expression: operand) {
@@ -1125,7 +1125,7 @@ public final class TypeChecker {
         guard unsafeContextDepth == 0 else { return }
         try report(
             TypeError.mismatch(
-                expected: DiagnosticText("E4-001_t06"),
+                expected: DiagnosticText.key("E4-001_t06"),
                 got: DiagnosticText("E4-001_t08", nested: ["a0": what]),
                 location: location))
     }
@@ -1388,8 +1388,8 @@ public final class TypeChecker {
                                 typeName: typeName, traitName: traitName, methodName: req.name,
                                 detail: DiagnosticText("E4-008_d03",
                                 ["a0": String(describing: i + 1)],
-                                nested: ["a1": rp.takesLabel ? DiagnosticText("E4-008_d01") : DiagnosticText("E4-008_d02"),
-                                         "a2": pp.takesLabel ? DiagnosticText("E4-008_d01") : DiagnosticText("E4-008_d02")]),
+                                nested: ["a1": rp.takesLabel ? DiagnosticText.key("E4-008_d01") : DiagnosticText.key("E4-008_d02"),
+                                         "a2": pp.takesLabel ? DiagnosticText.key("E4-008_d01") : DiagnosticText.key("E4-008_d02")]),
                                 location: location
                             ))
                     }
@@ -1504,7 +1504,7 @@ public final class TypeChecker {
             guard !parts.traitName.isEmpty else { continue }
             if parts.traitName == "Collection" {
                 guard let actualElem = collectionElementType(of: actual) else {
-                    let expected: DiagnosticText = parts.args.first.map { DiagnosticText("E4-001_t01", ["a0": String(describing: $0.describe())]) } ?? DiagnosticText("E4-001_t02")
+                    let expected: DiagnosticText = parts.args.first.map { DiagnosticText("E4-001_t01", ["a0": String(describing: $0.describe())]) } ?? DiagnosticText.key("E4-001_t02")
                     try report(
                         TypeError.mismatch(expected: expected, got: .raw(actual.describe()), location: location))
                     continue
@@ -1520,7 +1520,7 @@ public final class TypeChecker {
                 if rawConformance().failure(for: actual) != nil {
                     try report(
                         TypeError.mismatch(
-                            expected: DiagnosticText("E4-001_t11"),
+                            expected: DiagnosticText.key("E4-001_t11"),
                             got: .raw(actual.describe()), location: location))
                 }
             } else if let base = baseTypeName(of: actual),
@@ -1543,14 +1543,14 @@ public final class TypeChecker {
         guard isEnum else {
             try report(
                 TypeError.exportCInvalid(
-                    reason: DiagnosticText("E4-026_r49"),
+                    reason: DiagnosticText.key("E4-026_r49"),
                     location: location))
             return
         }
         guard traits.contains(Self.errorTraitName) else {
             try report(
                 TypeError.exportCInvalid(
-                    reason: DiagnosticText("E4-026_r50"),
+                    reason: DiagnosticText.key("E4-026_r50"),
                     location: location))
             return
         }
@@ -2247,7 +2247,7 @@ public final class TypeChecker {
             if let failure = pointerTargetFailure(in: element) {
                 try report(
                     TypeError.mismatch(
-                        expected: DiagnosticText("E4-001_t15"),
+                        expected: DiagnosticText.key("E4-001_t15"),
                         got: pointerTargetMessage(element: element, failure: failure),
                         location: loc
                     ))
@@ -2308,18 +2308,18 @@ public final class TypeChecker {
                 return .rawWithoutRepresentation(name: name)
             }
             return .notRepresentable(
-                name: name, reason: CPointerTarget.rejection(for: name) ?? DiagnosticText("E4-028_r05"))
+                name: name, reason: CPointerTarget.rejection(for: name) ?? DiagnosticText.key("E4-028_r05"))
         case .pointer:
             return nil
         case .function:
             return .notRepresentable(
-                name: "函数类型", reason: DiagnosticText("E4-001_r02"), displayName: DiagnosticText("E4-001_r03"))
+                name: "函数类型", reason: DiagnosticText.key("E4-001_r02"), displayName: DiagnosticText.key("E4-001_r03"))
         case .tuple, .generic:
             if rawConformance().failure(for: type) == nil {
                 return .rawWithoutRepresentation(name: type.describe())
             }
             return .notRepresentable(
-                name: type.describe(), reason: DiagnosticText("E4-001_r04"))
+                name: type.describe(), reason: DiagnosticText.key("E4-001_r04"))
         }
     }
 
@@ -2490,15 +2490,15 @@ public final class TypeChecker {
         }
         guard method.params.isEmpty else {
             throw TypeError.lifecycleShapeInvalid(
-                reason: DiagnosticText("E4-040_r02"), location: method.location)
+                reason: DiagnosticText.key("E4-040_r02"), location: method.location)
         }
         guard method.returnTypes.isEmpty else {
             throw TypeError.lifecycleShapeInvalid(
-                reason: DiagnosticText("E4-040_r03"), location: method.location)
+                reason: DiagnosticText.key("E4-040_r03"), location: method.location)
         }
         guard !method.isAsync else {
             throw TypeError.lifecycleShapeInvalid(
-                reason: DiagnosticText("E4-040_r04"), location: method.location)
+                reason: DiagnosticText.key("E4-040_r04"), location: method.location)
         }
         guard lifecycleOwners.insert(owner).inserted else {
             throw TypeError.lifecycleShapeInvalid(
@@ -2713,8 +2713,8 @@ public final class TypeChecker {
             case .callbackOutsideParameter:
                 try report(
                     TypeError.foreignTypeNotRepresentable(
-                        type: DiagnosticText("E4-028_t01"),
-                        reason: DiagnosticText("E4-028_r22"),
+                        type: DiagnosticText.key("E4-028_t01"),
+                        reason: DiagnosticText.key("E4-028_r22"),
                         location: symbol.location))
             case .booleanInCallback:
                 try report(TypeError.foreignCallbackBoolean(location: symbol.location))
@@ -2807,7 +2807,7 @@ public final class TypeChecker {
                 try report(
                     TypeError.foreignVariadicArgument(
                         position: index + 1, type: DiagnosticText("E4-034_t01", ["a0": String(describing: name)]),
-                        reason: DiagnosticText("E4-034_r01"),
+                        reason: DiagnosticText.key("E4-034_r01"),
                         location: location))
                 continue
             }
@@ -2817,7 +2817,7 @@ public final class TypeChecker {
                 try report(
                     TypeError.foreignVariadicArgument(
                         position: index + 1, type: .raw(type.describe()),
-                        reason: DiagnosticText("E4-034_r02"),
+                        reason: DiagnosticText.key("E4-034_r02"),
                         location: location))
                 continue
             }
@@ -2826,7 +2826,7 @@ public final class TypeChecker {
                 try report(
                     TypeError.foreignVariadicArgument(
                         position: index + 1, type: .raw(type.describe()),
-                        reason: DiagnosticText("E4-034_r01"),
+                        reason: DiagnosticText.key("E4-034_r01"),
                         location: location))
                 continue
             }
@@ -2848,9 +2848,9 @@ public final class TypeChecker {
         switch error {
         case .notRepresentable(_, let reason): return reason
         case .widthNotInIR(let name): return DiagnosticText("E4-034_r03", ["a0": String(describing: name)])
-        case .cStringInReturnPosition: return DiagnosticText("E4-034_r04")
-        case .callbackOutsideParameter: return DiagnosticText("E4-034_r05")
-        case .booleanInCallback: return DiagnosticText("E4-034_r06")
+        case .cStringInReturnPosition: return DiagnosticText.key("E4-034_r04")
+        case .callbackOutsideParameter: return DiagnosticText.key("E4-034_r05")
+        case .booleanInCallback: return DiagnosticText.key("E4-034_r06")
         }
     }
 
@@ -2969,7 +2969,7 @@ public final class TypeChecker {
             }
             // 出口完整性：值返回体的每条路径都要交出值，函数级报一次即可（不看具体哪条缺）。
             if !bodyDeliversValue(body) {
-                let displayName: DiagnosticText = funcDecl.name.isEmpty ? DiagnosticText("E4-041_t01") : .raw(funcDecl.name)
+                let displayName: DiagnosticText = funcDecl.name.isEmpty ? DiagnosticText.key("E4-041_t01") : .raw(funcDecl.name)
                 try report(TypeError.missingReturn(function: displayName, location: funcDecl.location))
             }
         }
@@ -3323,7 +3323,7 @@ public final class TypeChecker {
                 if isVoidCall(initExpr) {
                     try report(
                         TypeError.mismatch(
-                            expected: annot.map { .raw($0.describe()) } ?? DiagnosticText("E4-001_t03"), got: "()", location: location))
+                            expected: annot.map { .raw($0.describe()) } ?? DiagnosticText.key("E4-001_t03"), got: "()", location: location))
                 }
                 if let annot = annot {
                     if (try refineEnumCaseConstruction(expr: initExpr, expected: annot)) {
@@ -3398,7 +3398,7 @@ public final class TypeChecker {
             try checkExpression(value)
             // 值位：无返回值调用不能做赋值右值（推断返 nil，下文各分支的比对会跳过）。
             if isVoidCall(value) {
-                try report(TypeError.mismatch(expected: DiagnosticText("E4-001_t03"), got: "()", location: location))
+                try report(TypeError.mismatch(expected: DiagnosticText.key("E4-001_t03"), got: "()", location: location))
             }
             switch target {
             case .identifier(let name):
@@ -3422,7 +3422,7 @@ public final class TypeChecker {
                 }
             case .member(let object, let name):
                 // 无主引用的字段写同样要 unsafe：它是解引用的一种，不能靠「持有安全」绕过。
-                try enforceUnownedAccess(object, at: location, what: DiagnosticText("E4-001_t36"))
+                try enforceUnownedAccess(object, at: location, what: DiagnosticText.key("E4-001_t36"))
                 // 字段写同样受 type-private 约束（与读对称）；写入方须为声明类型自身的方法。
                 try enforceFieldVisibility(object: object, fieldName: name, location: location)
                 try enforceWritableRoot(object, location: location)
@@ -3547,7 +3547,7 @@ public final class TypeChecker {
         {
             try report(
                 TypeError.mismatch(
-                    expected: DiagnosticText("E4-001_t06"),
+                    expected: DiagnosticText.key("E4-001_t06"),
                     got: DiagnosticText("E4-001_t16", ["a0": String(describing: foreignName)]),
                     location: foreignLoc
                 ))
@@ -3569,8 +3569,8 @@ public final class TypeChecker {
                 default:
                     try report(
                         TypeError.mismatch(
-                            expected: DiagnosticText("E4-001_t17"),
-                            got: DiagnosticText("E4-001_t18"),
+                            expected: DiagnosticText.key("E4-001_t17"),
+                            got: DiagnosticText.key("E4-001_t18"),
                             location: location
                         ))
                 }
@@ -3580,8 +3580,8 @@ public final class TypeChecker {
                 guard unsafeContextDepth > 0 else {
                     try report(
                         TypeError.mismatch(
-                            expected: DiagnosticText("E4-001_t06"),
-                            got: DiagnosticText("E4-001_t19"),
+                            expected: DiagnosticText.key("E4-001_t06"),
+                            got: DiagnosticText.key("E4-001_t19"),
                             location: location
                         ))
                     return
@@ -3658,7 +3658,7 @@ public final class TypeChecker {
                     if !isPointerOrWildcard {
                         try report(
                             TypeError.mismatch(
-                                expected: DiagnosticText("E4-001_t20"), got: .raw(argumentType.describe()), location: location))
+                                expected: DiagnosticText.key("E4-001_t20"), got: .raw(argumentType.describe()), location: location))
                         return
                     }
                 }
@@ -3671,7 +3671,7 @@ public final class TypeChecker {
                 {
                     try report(
                         TypeError.mismatch(
-                            expected: DiagnosticText("E4-001_t21"),
+                            expected: DiagnosticText.key("E4-001_t21"),
                             got: DiagnosticText("E4-001_t22", ["a0": String(describing: symbolName)]),
                             location: location))
                     return
@@ -3684,7 +3684,7 @@ public final class TypeChecker {
                     {
                         try report(
                             TypeError.mismatch(
-                                expected: DiagnosticText("E4-001_t23"),
+                                expected: DiagnosticText.key("E4-001_t23"),
                                 got: .raw(argType.describe()),
                                 location: location))
                     }
@@ -3701,7 +3701,7 @@ public final class TypeChecker {
                             try report(
                                 TypeError.mismatch(
                                     expected: "capacity: I32",
-                                    got: argument.label.map { DiagnosticText.raw("\($0):") } ?? DiagnosticText("E4-001_t04"),
+                                    got: argument.label.map { DiagnosticText.raw("\($0):") } ?? DiagnosticText.key("E4-001_t04"),
                                     location: location))
                         } else if let argType = inference.infer(expression: argument.expression),
                             !isAssignable(
@@ -3720,7 +3720,7 @@ public final class TypeChecker {
                     if arguments.count != 1 {
                         try report(
                             TypeError.mismatch(
-                                expected: DiagnosticText("E4-001_t24"),
+                                expected: DiagnosticText.key("E4-001_t24"),
                                 got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
                                 location: location))
                     }
@@ -3731,7 +3731,7 @@ public final class TypeChecker {
                     if arguments.count != 1 {
                         try report(
                             TypeError.mismatch(
-                                expected: DiagnosticText("E4-001_t26"),
+                                expected: DiagnosticText.key("E4-001_t26"),
                                 got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
                                 location: location))
                         return
@@ -3755,7 +3755,7 @@ public final class TypeChecker {
                     if foreignSymbolNames.contains(calleeName), unsafeContextDepth == 0 {
                         try report(
                             TypeError.mismatch(
-                                expected: DiagnosticText("E4-001_t06"),
+                                expected: DiagnosticText.key("E4-001_t06"),
                                 got: DiagnosticText("E4-001_t27", ["a0": String(describing: calleeName)]),
                                 location: calleeLocation
                             ))
@@ -3887,7 +3887,7 @@ public final class TypeChecker {
                 break
             }
             try checkExpression(object)
-            try enforceUnownedAccess(object, at: location, what: DiagnosticText("E4-001_t37"))
+            try enforceUnownedAccess(object, at: location, what: DiagnosticText.key("E4-001_t37"))
             // 命名元组 `.名称` 标签访问——object 为元组类型时，name 必须在 labels 中存在，
             // 未知标签报 unknownMember；命中则跳过字段可见性检查。
             if let t = inference.infer(expression: object), case .tuple(let labels, _, _) = t {
@@ -4004,7 +4004,7 @@ public final class TypeChecker {
                 } else if arguments.count != 1 {
                     try report(
                         TypeError.mismatch(
-                            expected: DiagnosticText("E4-001_t24"),
+                            expected: DiagnosticText.key("E4-001_t24"),
                             got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
                             location: location))
                 } else if case .funcLiteral(let decl, _) = arguments[0].expression,
@@ -4026,7 +4026,7 @@ public final class TypeChecker {
                 } else if arguments.count != 1 {
                     try report(
                         TypeError.mismatch(
-                            expected: DiagnosticText("E4-001_t26"),
+                            expected: DiagnosticText.key("E4-001_t26"),
                             got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
                             location: location))
                 } else {
@@ -4051,7 +4051,7 @@ public final class TypeChecker {
                         try report(
                             TypeError.mismatch(
                                 expected: "capacity: I32",
-                                got: argument.label.map { DiagnosticText.raw("\($0):") } ?? DiagnosticText("E4-001_t04"),
+                                got: argument.label.map { DiagnosticText.raw("\($0):") } ?? DiagnosticText.key("E4-001_t04"),
                                 location: location))
                     } else if let argType = inference.infer(expression: argument.expression),
                         !isAssignable(actual: argType, expected: .simple(name: "I32", location: location))
@@ -4124,7 +4124,7 @@ public final class TypeChecker {
                 try report(
                     TypeError.mismatch(
                         expected: "Future<T, Error>",
-                        got: operandType.map { .raw($0.describe()) } ?? DiagnosticText("E4-001_t05"),
+                        got: operandType.map { .raw($0.describe()) } ?? DiagnosticText.key("E4-001_t05"),
                         location: location
                     ))
             }
@@ -4157,8 +4157,8 @@ public final class TypeChecker {
             guard unsafeContextDepth > 0 else {
                 try report(
                     TypeError.mismatch(
-                        expected: DiagnosticText("E4-001_t06"),
-                        got: DiagnosticText("E4-001_t29"),
+                        expected: DiagnosticText.key("E4-001_t06"),
+                        got: DiagnosticText.key("E4-001_t29"),
                         location: location
                     ))
                 return
@@ -4175,7 +4175,7 @@ public final class TypeChecker {
             if case .identifier(let macroName, _) = operand, macroForeignNames.contains(macroName) {
                 try report(
                     TypeError.mismatch(
-                        expected: DiagnosticText("E4-001_t30"),
+                        expected: DiagnosticText.key("E4-001_t30"),
                         got: DiagnosticText("E4-001_t31", ["a0": String(describing: macroName)]),
                         location: location))
             }
@@ -4187,7 +4187,7 @@ public final class TypeChecker {
             guard isCastableAnnotation(target) else {
                 try report(
                     TypeError.mismatch(
-                        expected: DiagnosticText("E4-001_t32"),
+                        expected: DiagnosticText.key("E4-001_t32"),
                         got: .raw(target.describe()),
                         location: location))
                 return
@@ -4210,7 +4210,7 @@ public final class TypeChecker {
                 if !isCastableAnnotation(operandType) {
                     try report(
                         TypeError.mismatch(
-                            expected: DiagnosticText("E4-001_t34"),
+                            expected: DiagnosticText.key("E4-001_t34"),
                             got: .raw(operandType.describe()),
                             location: location))
                 } else if case .simple(let operandName, _) = operandType,
@@ -4233,7 +4233,7 @@ public final class TypeChecker {
         // 逻辑运算两侧都必须是 Bool：结果由运算本身定，不随操作数类型变。
         // 只看能推断成简单类型名的一侧；复杂类型与推不出的留给降载层兜底。
         if op == .and || op == .or {
-            for (side, operand) in [(DiagnosticText("E4-001_t38"), left), (DiagnosticText("E4-001_t39"), right)] {
+            for (side, operand) in [(DiagnosticText.key("E4-001_t38"), left), (DiagnosticText.key("E4-001_t39"), right)] {
                 guard case .some(.simple(let name, _)) = inference.infer(expression: operand),
                     name != "Bool"
                 else { continue }
@@ -4373,13 +4373,13 @@ public final class TypeChecker {
         arguments: [CallArgument],
         signature sig: TypeEnvironment.FunctionSignature,
         location: SourceLocation,
-        callee: DiagnosticText = DiagnosticText("E4-028_t01"),
+        callee: DiagnosticText = DiagnosticText.key("E4-028_t01"),
         arityLocation: SourceLocation? = nil
     ) throws {
         // 值位：无返回值调用不能做实参 —— 形参宽松（`_` / `Any`）不等于值位宽松。
         // 独立成一轮，不依赖形参位置映射：变参溢出位的实参不在下方下标循环里。
         for arg in arguments where isVoidCall(arg.expression) {
-            try report(TypeError.mismatch(expected: DiagnosticText("E4-001_t03"), got: "()", location: location))
+            try report(TypeError.mismatch(expected: DiagnosticText.key("E4-001_t03"), got: "()", location: location))
         }
         // `using` 形参的实参可由编译器插入 ⇒ 除「全显式」外「省略式」也合法（实参个数 = 形参个数 −
         // using 个数）。映射助手把两种形态统一成「形参位置序列」，标签与位置两条通路共用它。
@@ -4401,7 +4401,7 @@ public final class TypeChecker {
             let index: Int
             if let label = arg.label, !labels.isEmpty {
                 guard let at = labels.firstIndex(where: { $0.name == label }) else {
-                    try report(TypeError.unknownMember(typeName: DiagnosticText("E4-028_t01"), memberName: label, location: location))
+                    try report(TypeError.unknownMember(typeName: DiagnosticText.key("E4-028_t01"), memberName: label, location: location))
                     continue
                 }
                 if filled[at] {

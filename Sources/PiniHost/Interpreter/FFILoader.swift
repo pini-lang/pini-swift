@@ -79,24 +79,25 @@ final class FFILoader {
         }
         if let address = SystemDL.symbol(processImage, symbol) { return address }
         throw RuntimeError.symbolNotFound(
-            symbol: symbol, searched: preloaded.map(\.label) + ["进程映像"], location: location)
+            symbol: symbol, searched: preloaded.map { .raw($0.label) } + [DiagnosticText.key("E5-017_r01")],
+            location: location)
     }
 
     /// 开一个库：含 `/` 的按路径，否则先按 `search_paths` 找 `lib<名>.<ext>`，
     /// 再退回系统搜索路径 —— `libm` 这类不落在项目目录里的库由 dyld / ld.so 找。
     private func open(
         _ library: String, searchPaths: [String]
-    ) -> (handle: UnsafeMutableRawPointer?, searched: [String]) {
+    ) -> (handle: UnsafeMutableRawPointer?, searched: [DiagnosticText]) {
         if library.contains("/") {
-            return (SystemDL.open(library), [library])
+            return (SystemDL.open(library), [.raw(library)])
         }
         if let handle = openBySearch(name: library, searchPaths: searchPaths) {
-            return (handle, searchPaths)
+            return (handle, searchPaths.map { .raw($0) })
         }
         for ext in ["dylib", "so"] {
             if let handle = SystemDL.open("lib\(library).\(ext)") { return (handle, []) }
         }
-        return (nil, searchPaths + ["系统默认路径"])
+        return (nil, searchPaths.map { .raw($0) } + [DiagnosticText.key("E5-017_r02")])
     }
 
     /// 按 `search_paths` 搜 `lib<名>.<ext>`；找到即 `dlopen` 并回句柄。

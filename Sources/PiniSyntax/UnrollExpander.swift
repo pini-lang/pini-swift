@@ -410,11 +410,11 @@ extension UnrollExpander.Worker {
         if names.contains(name) {
             errors.append(
                 .bodyNameConflict(
-                    name: name, reason: DiagnosticText("E3-016_r01"), location: loc))
+                    name: name, reason: DiagnosticText.key("E3-016_r01"), location: loc))
         } else if topLevel {
             errors.append(
                 .bodyNameConflict(
-                    name: name, reason: DiagnosticText("E3-016_r02"), location: loc))
+                    name: name, reason: DiagnosticText.key("E3-016_r02"), location: loc))
         }
     }
 
@@ -430,7 +430,7 @@ extension UnrollExpander.Worker {
             if case .identifier(let name) = target, names.contains(name) {
                 errors.append(
                     .bodyNameConflict(
-                        name: name, reason: DiagnosticText("E3-016_r03"), location: loc))
+                        name: name, reason: DiagnosticText.key("E3-016_r03"), location: loc))
             }
             if case .member(let object, _) = target { scan(object, names: names) }
             if case .subscript(let expr, let index) = target {

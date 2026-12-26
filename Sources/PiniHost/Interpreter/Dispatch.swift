@@ -169,7 +169,7 @@ final class Dispatch {
         let code = program[function]
         if let gap = code.gapMessage {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r04", ["a0": String(describing: gap)]), location: IRExecutor.noLocation)
+                reason: DiagnosticText("E5-006_r04", nested: ["a0": gap]), location: IRExecutor.noLocation)
         }
         // 槽表按预算封顶：帧数上限由同一个预算推出，两处不各拍一个数。
         guard slots.top + code.frameSize <= FrameLimits.slots else {
@@ -412,14 +412,14 @@ final class Dispatch {
                     read: { [weak self] in
                         guard let self else {
                             throw RuntimeError.invalidOperation(
-                                reason: DiagnosticText("E5-006_r07"), location: IRExecutor.noLocation)
+                                reason: DiagnosticText.key("E5-006_r07"), location: IRExecutor.noLocation)
                         }
                         return self.slots.read(target)
                     },
                     write: { [weak self] value in
                         guard let self else {
                             throw RuntimeError.invalidOperation(
-                                reason: DiagnosticText("E5-006_r07"), location: IRExecutor.noLocation)
+                                reason: DiagnosticText.key("E5-006_r07"), location: IRExecutor.noLocation)
                         }
                         self.slots.write(target, value)
                     },
@@ -480,7 +480,7 @@ final class Dispatch {
         if let cached = functionPointers[index] { return cached }
         guard case .cFunction(let params, let returnType) = type else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r09"), location: IRExecutor.noLocation)
+                reason: DiagnosticText.key("E5-006_r09"), location: IRExecutor.noLocation)
         }
         guard let convention = CallbackBridge.convention(params: params, returnType: returnType)
         else {
@@ -494,7 +494,7 @@ final class Dispatch {
                 body: { [weak self] values in
                     guard let self else {
                         throw RuntimeError.invalidOperation(
-                            reason: DiagnosticText("E5-006_r11"), location: IRExecutor.noLocation)
+                            reason: DiagnosticText.key("E5-006_r11"), location: IRExecutor.noLocation)
                     }
                     return try self.callNested(function: index, args: values)
                 })
@@ -583,7 +583,7 @@ final class Dispatch {
                 case .record(let right) = slots.read(base + rhs)
             else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r13"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r13"), location: IRExecutor.noLocation)
             }
             slots.write(base + slot, .bool(negate ? left != right : left == right))
         case .unary(let op, let slot, let operand, let type):
@@ -740,7 +740,7 @@ final class Dispatch {
         case .pointerLoad(let slot, let pointer, _):
             guard case .rawPointer(let raw) = slots.read(base + pointer) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r14"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r14"), location: IRExecutor.noLocation)
             }
             if let access = raw.slot {
                 slots.write(base + slot, try access.read())
@@ -750,7 +750,7 @@ final class Dispatch {
         case .pointerStore(let slot, let pointer, let value, _):
             guard case .rawPointer(let raw) = slots.read(base + pointer) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r15"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r15"), location: IRExecutor.noLocation)
             }
             let incoming = slots.read(base + value)
             if let access = raw.slot {
@@ -892,7 +892,7 @@ final class Dispatch {
                     // 本帧的局部量已装盒：共用槽里那只，创建点与闭包看见同一份。
                     guard case .cell(let cell) = slots.read(base + address) else {
                         throw RuntimeError.invalidOperation(
-                            reason: DiagnosticText("E5-006_r19"), location: IRExecutor.noLocation)
+                            reason: DiagnosticText.key("E5-006_r19"), location: IRExecutor.noLocation)
                     }
                     captured.append(cell)
                 }
@@ -909,13 +909,13 @@ final class Dispatch {
         case .cellDeref(let slot, let holder):
             guard let value = cellHeld(in: base + holder) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r20"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r20"), location: IRExecutor.noLocation)
             }
             slots.write(base + slot, value)
         case .cellWrite(let holder, let value, let adopt, let releaseOld):
             guard case .cell(let cell) = slots.read(base + holder) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r21"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r21"), location: IRExecutor.noLocation)
             }
             if releaseOld, let old = tables.cellValue(cell) { tables.release(old) }
             tables.setCellValue(cell, adoptFrom(adopt, at: base + value))
@@ -944,7 +944,7 @@ final class Dispatch {
                 let function = tables.closureFunction(index)
             else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r24"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r24"), location: IRExecutor.noLocation)
             }
             var arguments: [Value] = []
             arguments.reserveCapacity(count)
@@ -957,13 +957,13 @@ final class Dispatch {
         case .makeLazy(let slot, let initializer):
             guard case .closure(let index) = slots.read(base + initializer) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r25"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r25"), location: IRExecutor.noLocation)
             }
             slots.write(base + slot, tables.makeLazy(initializer: index))
         case .lazyValue(let slot, let source):
             guard case .lazyRef(let index) = slots.read(base + source) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r26"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r26"), location: IRExecutor.noLocation)
             }
             if let cached = tables.lazyCached(index) {
                 slots.write(base + slot, tables.adopt(.retain, on: cached))
@@ -973,7 +973,7 @@ final class Dispatch {
                 let function = tables.closureFunction(closure)
             else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r27"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r27"), location: IRExecutor.noLocation)
             }
             try pushFrame(
                 function: function, args: [], returnSlot: base + slot,
@@ -1028,7 +1028,7 @@ final class Dispatch {
             let value = slots.read(base + receiver)
             guard case .collection = value, let items = tables.items(of: value) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r28"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r28"), location: IRExecutor.noLocation)
             }
             var out: [Value] = []
             if isDict {
@@ -1071,7 +1071,7 @@ final class Dispatch {
                 case .int(let count) = slots.read(base + length)
             else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r29"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r29"), location: IRExecutor.noLocation)
             }
             guard from >= 0, count >= 0, from + count <= haystack.count else {
                 throw RuntimeError.indexOutOfRange(location: IRExecutor.noLocation)
@@ -1129,7 +1129,7 @@ final class Dispatch {
         case .weakValue(let slot, let source):
             guard case .weakRef(let index) = slots.read(base + source) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r30"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r30"), location: IRExecutor.noLocation)
             }
             if let target = tables.weakTarget(index) {
                 slots.write(
@@ -1140,13 +1140,13 @@ final class Dispatch {
         case .mutexLock(let slot):
             guard case .mutex(let handle) = slots.read(base + slot) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r31"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r31"), location: IRExecutor.noLocation)
             }
             handle.lock()
         case .mutexUnlock(let slot):
             guard case .mutex(let handle) = slots.read(base + slot) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r32"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r32"), location: IRExecutor.noLocation)
             }
             handle.unlock()
         case .builtinCall(let slot, let name, let argumentBase, let count):
@@ -1182,7 +1182,7 @@ final class Dispatch {
                 builtin = { [programBase] args in
                     guard args.isEmpty else {
                         throw RuntimeError.invalidOperation(
-                            reason: DiagnosticText("E5-006_r33"), location: IRExecutor.noLocation)
+                            reason: DiagnosticText.key("E5-006_r33"), location: IRExecutor.noLocation)
                     }
                     return .string(programBase ?? FileManager.default.currentDirectoryPath)
                 }
@@ -1229,7 +1229,7 @@ final class Dispatch {
             let record = fromCell ? (cellHeld(in: base + slot) ?? .null) : slots.read(base + slot)
             guard case .record = record else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r36"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r36"), location: IRExecutor.noLocation)
             }
             if releaseOld, let old = tables.fields(of: record)?[name] {
                 tables.release(old)
@@ -1264,7 +1264,7 @@ final class Dispatch {
             case .enumValue(_, let tag, _): slots.write(base + slot, .int(tag))
             default:
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r37"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r37"), location: IRExecutor.noLocation)
             }
         case .payloadOf(let slot, let source, let index):
             let payloads: [Value]
@@ -1273,7 +1273,7 @@ final class Dispatch {
             case .enumValue(_, _, let list): payloads = list
             default:
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r38"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r38"), location: IRExecutor.noLocation)
             }
             guard payloads.indices.contains(index) else {
                 throw RuntimeError.invalidOperation(
@@ -1299,7 +1299,7 @@ final class Dispatch {
             throw RuntimeError.panic(message: message, location: IRExecutor.noLocation)
         case .gap(let message):
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r04", ["a0": String(describing: message)]), location: IRExecutor.noLocation)
+                reason: DiagnosticText("E5-006_r04", nested: ["a0": message]), location: IRExecutor.noLocation)
         }
     }
 
@@ -1338,7 +1338,7 @@ final class Dispatch {
         case .string(let text), .char(let text): return text
         default:
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r40"), location: IRExecutor.noLocation)
+                reason: DiagnosticText.key("E5-006_r40"), location: IRExecutor.noLocation)
         }
     }
 
@@ -1372,11 +1372,11 @@ final class Dispatch {
     private func updatePath(_ container: Value, _ keys: [Value], value: Value) throws -> Value {
         guard case .collection(let box) = container, let items = tables.items(of: container) else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r41"), location: IRExecutor.noLocation)
+                reason: DiagnosticText.key("E5-006_r41"), location: IRExecutor.noLocation)
         }
         guard let key = keys.first else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r42"), location: IRExecutor.noLocation)
+                reason: DiagnosticText.key("E5-006_r42"), location: IRExecutor.noLocation)
         }
         let kind = tables.containerKind(box)
         let rest = Array(keys.dropFirst())
@@ -1412,7 +1412,7 @@ final class Dispatch {
         }
         guard case .int(let raw) = key else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r44"), location: IRExecutor.noLocation)
+                reason: DiagnosticText.key("E5-006_r44"), location: IRExecutor.noLocation)
         }
         let at = raw < 0 ? items.count + raw : raw
         guard at >= 0, at < items.count else {
@@ -1439,7 +1439,7 @@ final class Dispatch {
             let items = tables.items(of: value)
         else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r45"), location: IRExecutor.noLocation)
+                reason: DiagnosticText.key("E5-006_r45"), location: IRExecutor.noLocation)
         }
         return items
     }
@@ -1467,7 +1467,7 @@ final class Dispatch {
             let hi = sliceBound(end, total: total, fallback: total)
             guard let view = tables.makeSliceView(of: container, lo: lo, hi: hi) else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r46"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r46"), location: IRExecutor.noLocation)
             }
             return view
         }
@@ -1479,7 +1479,7 @@ final class Dispatch {
             return .string(String(characters[lo..<hi]))
         }
         throw RuntimeError.invalidOperation(
-            reason: DiagnosticText("E5-006_r46"), location: IRExecutor.noLocation)
+            reason: DiagnosticText.key("E5-006_r46"), location: IRExecutor.noLocation)
     }
 
     /// 账上只记按份额计数的值。函数值在 IR 里是聚合但不握份额（胖指针），宿主按槽持有即释放，
@@ -1609,7 +1609,7 @@ final class Dispatch {
             }
             guard case .int(let raw) = index else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r44"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r44"), location: IRExecutor.noLocation)
             }
             // 负下标从尾部数；折完仍在界外即越界 —— 直接下标不答 `none`，那是 `.get` 的事。
             let at = raw < 0 ? items.count + raw : raw
@@ -1621,7 +1621,7 @@ final class Dispatch {
         if case .string(let text) = container {
             guard case .int(let raw) = index else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r44"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r44"), location: IRExecutor.noLocation)
             }
             let total = GraphemeCursor.count(of: text)
             let at = raw < 0 ? total + raw : raw
@@ -1631,7 +1631,7 @@ final class Dispatch {
             return .char(String(GraphemeCursor.character(in: text, at: at)))
         }
         throw RuntimeError.invalidOperation(
-            reason: DiagnosticText("E5-006_r48"),
+            reason: DiagnosticText.key("E5-006_r48"),
             location: IRExecutor.noLocation)
     }
 
@@ -1642,12 +1642,12 @@ final class Dispatch {
         var container = fromCell ? (cellHeld(in: address) ?? .null) : slots.read(address)
         guard case .collection(let box) = container, let current = tables.items(of: container) else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r49"), location: IRExecutor.noLocation)
+                reason: DiagnosticText.key("E5-006_r49"), location: IRExecutor.noLocation)
         }
         if tables.containerKind(box) != ValueTables.kindDict {
             guard case .int(let raw) = index else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r44"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r44"), location: IRExecutor.noLocation)
             }
             let at = raw < 0 ? current.count + raw : raw
             guard at >= 0, at < current.count else {
@@ -1675,7 +1675,7 @@ final class Dispatch {
         } else {
             guard case .int(let raw) = index else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r44"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r44"), location: IRExecutor.noLocation)
             }
             let at = raw < 0 ? items.count + raw : raw
             tables.release(items[at])
@@ -1688,7 +1688,7 @@ final class Dispatch {
     private func lenientElement(at index: Value, of container: Value) throws -> Value {
         guard case .int(let raw) = index else {
             throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r44"), location: IRExecutor.noLocation)
+                reason: DiagnosticText.key("E5-006_r44"), location: IRExecutor.noLocation)
         }
         if case .collection(let box) = container, tables.containerKind(box) != ValueTables.kindDict {
             let items = tables.items(of: container) ?? []
@@ -1704,7 +1704,7 @@ final class Dispatch {
             return .tagged(tag: 0, payloads: [.char(character)], name: "some")
         }
         throw RuntimeError.invalidOperation(
-            reason: DiagnosticText("E5-006_r50"), location: IRExecutor.noLocation)
+            reason: DiagnosticText.key("E5-006_r50"), location: IRExecutor.noLocation)
     }
 
     private func count(of value: Value) throws -> Int {
@@ -1803,7 +1803,7 @@ extension Dispatch {
             if name == "Chan.sendWithin" {
                 guard args.count == 3, case .int(let ms) = args[2] else {
                     throw RuntimeError.invalidOperation(
-                        reason: DiagnosticText("E5-006_r56"), location: IRExecutor.noLocation)
+                        reason: DiagnosticText.key("E5-006_r56"), location: IRExecutor.noLocation)
                 }
                 timeout = Int32(clamping: ms)
             }
@@ -1832,7 +1832,7 @@ extension Dispatch {
             if name == "Chan.recvWithin" {
                 guard args.count == 2, case .int(let ms) = args[1] else {
                     throw RuntimeError.invalidOperation(
-                        reason: DiagnosticText("E5-006_r57"), location: IRExecutor.noLocation)
+                        reason: DiagnosticText.key("E5-006_r57"), location: IRExecutor.noLocation)
                 }
                 timeout = Int32(clamping: ms)
             }
@@ -1868,7 +1868,7 @@ extension Dispatch {
                 case .mutex(let mutex) = args[1]
             else {
                 throw RuntimeError.typeMismatch(
-                    expected: "Condvar.wait(Mutex)", got: DiagnosticText("E5-003_t01"), location: IRExecutor.noLocation)
+                    expected: "Condvar.wait(Mutex)", got: DiagnosticText.key("E5-003_t01"), location: IRExecutor.noLocation)
             }
             if name == "Condvar.wait" {
                 condvar.wait(mutex: mutex)
@@ -1876,7 +1876,7 @@ extension Dispatch {
             }
             guard args.count == 3, case .int(let ms) = args[2] else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r58"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r58"), location: IRExecutor.noLocation)
             }
             let clampedMs = Int32(clamping: ms)
             if clampedMs <= 0 { return .bool(false) }
@@ -1885,7 +1885,7 @@ extension Dispatch {
         case "Condvar.notify", "Condvar.notifyAll":
             guard args.count == 1, case .condvar(let condvar) = args[0] else {
                 throw RuntimeError.typeMismatch(
-                    expected: "Condvar", got: DiagnosticText("E5-003_t01"), location: IRExecutor.noLocation)
+                    expected: "Condvar", got: DiagnosticText.key("E5-003_t01"), location: IRExecutor.noLocation)
             }
             if name == "Condvar.notify" {
                 condvar.notify()
@@ -1896,7 +1896,7 @@ extension Dispatch {
         case "select":
             guard args.count == 2, case .int(let timeoutMs) = args[1] else {
                 throw RuntimeError.invalidOperation(
-                    reason: DiagnosticText("E5-006_r59"), location: IRExecutor.noLocation)
+                    reason: DiagnosticText.key("E5-006_r59"), location: IRExecutor.noLocation)
             }
             guard case .collection(let index) = args[0],
                 let items = tables.items(of: .collection(index))

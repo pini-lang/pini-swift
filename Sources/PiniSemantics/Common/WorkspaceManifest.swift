@@ -41,11 +41,11 @@ public struct WorkspaceManifest: Equatable, Sendable {
         let table = document.plain("workspace")
         let members = MiniTOML.parseArray(table["members"] ?? "[]")
         guard !members.isEmpty, members.allSatisfy({ !$0.isEmpty }) else {
-            throw LoaderError.invalidWorkspace(path: path, reason: DiagnosticText("E0-005_r01"))
+            throw LoaderError.invalidWorkspace(path: path, reason: DiagnosticText.key("E0-005_r01"))
         }
         let profile = table["profile"] ?? "debug"
         guard !profile.isEmpty, !profile.contains("/"), !profile.contains("\\") else {
-            throw LoaderError.invalidWorkspace(path: path, reason: DiagnosticText("E0-005_r02"))
+            throw LoaderError.invalidWorkspace(path: path, reason: DiagnosticText.key("E0-005_r02"))
         }
         return WorkspaceManifest(members: members, profile: profile)
     }

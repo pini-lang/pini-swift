@@ -118,7 +118,9 @@ public enum BuildRunner {
                 skips += translation.skipped.filter(\.isMacro).map {
                     PlannedSkip(
                         package: step.planned.package, step: step.planned.name,
-                        name: $0.name, reason: $0.reason)
+                        name: $0.name,
+                        reason: DiagnosticResources.shared.render($0.reason, language: .zh),
+                        reasonText: $0.reason)
                 }
             }
             steps.append(step.planned.with(inputHash: digest))

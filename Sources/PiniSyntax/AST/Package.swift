@@ -31,7 +31,7 @@ public struct Package: Equatable, ASTNode, Sendable {
     public let rootPath: String?
     /// 已登记但不产符号的名字与原因（生成面的宏跳过项）。名字解析失败时先查它，
     /// 命中即报「头文件里有、翻译没产出」，不退回泛泛的未定义名。
-    public let unavailableNames: [String: String]
+    public let unavailableNames: [String: DiagnosticText]
 
     public var location: SourceLocation {
         fileUnits.first?.location ?? SourceLocation(line: 0, column: 0, fileName: name)
@@ -44,7 +44,7 @@ public struct Package: Equatable, ASTNode, Sendable {
 
     public init(
         name: String, fileUnits: [FileUnit], rootPath: String? = nil,
-        unavailableNames: [String: String] = [:]
+        unavailableNames: [String: DiagnosticText] = [:]
     ) {
         self.name = name
         self.fileUnits = fileUnits
