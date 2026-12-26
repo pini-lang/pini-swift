@@ -2034,7 +2034,7 @@ public final class IREmitter {
     /// 硬造运算数只会发出发不出的 IR。
     private func emitLiteralComparison(_ literal: IRMatchLiteral, scrutinee: IRValue) -> String? {
         switch (scrutinee.llvmType, literal) {
-        case ("ptr", .string(let value)):
+        case ("i8*", .string(let value)):
             // 字面量的长度编译期已知，只需读被测值头里的长度：不等即不匹配，等才 `memcmp`。
             // 语义与 `==` 同一条（长度加字节），故 `match` 与 `==` 不会给出相反答案。
             usesMemCmp = true
