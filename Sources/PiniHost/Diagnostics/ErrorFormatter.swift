@@ -158,15 +158,25 @@ public enum ErrorFormatter {
             return message(of: first, language: language)
         }
         if let d = error as? any DiagnosticProviding {
-            let args = diagnosticArgs(of: error)
+            let args = diagnosticArgs(of: error, language: language)
             return DiagnosticResources.shared.message(
                 code: d.diagnosticCode, args: args, language: language, fallback: d.diagnosticCode)
         }
         return error.localizedDescription
     }
 
+    /// 把内嵌句按键取词并填参；嵌套内嵌句先按同一语言解析，再进外层模板。
+    private static func resolveText(_ text: DiagnosticText, language: DiagnosticLanguage?) -> String {
+        var args = text.args
+        for (name, inner) in text.nested {
+            args[name] = resolveText(inner, language: language)
+        }
+        return DiagnosticResources.shared.message(
+            code: text.key, args: args, language: language, fallback: text.key)
+    }
+
     /// 从错误 case 关联值提取模板参数（label → String）。位置参数不入参。
-    static func diagnosticArgs(of error: Error) -> [String: String] {
+    static func diagnosticArgs(of error: Error, language: DiagnosticLanguage? = nil) -> [String: String] {
         // 词法错误均为无标签关联值，Mirror 取不到名字，逐 case 显式映射到模板槽。
         if let e = error as? LexerError {
             switch e {
@@ -180,7 +190,7 @@ public enum ErrorFormatter {
         }
         // 接口漂移是包级诊断：模板槽是 {name} 与 {detail}，与字段名不同，故显式取槽。
         if let e = error as? WorkspaceInterfaceDriftError {
-            return ["name": e.packageName, "detail": e.detailText]
+            return ["name": e.packageName, "detail": resolveText(e.detailText, language: language)]
         }
         // IR 门控错误按字段显式取槽 —— 模板槽名与字段名不同（{feature} ← message），反射猜不出来。
         if let e = error as? IRLowerer.IRLoweringError {
@@ -198,7 +208,11 @@ public enum ErrorFormatter {
         guard let child = Mirror(reflecting: error).children.first else { return [:] }
         var args: [String: String] = [:]
         for case let (label?, value) in Mirror(reflecting: child.value).children where label != "location" {
-            args[label] = String(describing: value)
+            if let text = value as? DiagnosticText {
+                args[label] = resolveText(text, language: language)
+            } else {
+                args[label] = String(describing: value)
+            }
         }
         return args
     }

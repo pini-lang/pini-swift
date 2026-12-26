@@ -101,7 +101,7 @@ public final class DiagnosticResources: @unchecked Sendable {
             } else if let eq = line.firstIndex(of: "=") {
                 let key = line[..<eq].trimmingCharacters(in: .whitespaces)
                 let rawValue = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-                let value = rawValue.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+                let value = unescape(String(rawValue.trimmingCharacters(in: CharacterSet(charactersIn: "\""))))
                 if isLabels {
                     // [labels] 段：label 名 → 文案（typeLabel 查表用）。
                     result[key] = MessageEntry(message: value, suggestion: nil)
@@ -116,6 +116,28 @@ public final class DiagnosticResources: @unchecked Sendable {
         }
         flush()
         return result
+    }
+
+    /// 资源值里的转义：只认 `\\` `\"` `\n` `\t` 四个，其余原样保留。
+    private func unescape(_ raw: String) -> String {
+        var out = ""
+        var iterator = raw.makeIterator()
+        while let ch = iterator.next() {
+            guard ch == "\\", let next = iterator.next() else {
+                out.append(ch)
+                continue
+            }
+            switch next {
+            case "n": out.append("\n")
+            case "t": out.append("\t")
+            case "\"": out.append("\"")
+            case "\\": out.append("\\")
+            default:
+                out.append("\\")
+                out.append(next)
+            }
+        }
+        return out
     }
 
     private func fill(_ template: String, args: [String: String]) -> String {

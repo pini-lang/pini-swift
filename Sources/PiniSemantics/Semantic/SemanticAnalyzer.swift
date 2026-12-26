@@ -913,16 +913,16 @@ public final class SemanticAnalyzer {
             // 解析器已把 capture 限制在匿名函数体缩进体顶层；此处防御非常规构造路径
             guard !captureContexts.isEmpty else {
                 throw SemanticError.invalidCaptureTarget(
-                    name: name, reason: "capture 仅允许出现在匿名函数体顶层语句位", location: location)
+                    name: name, reason: DiagnosticText("E3-009_r01"), location: location)
             }
             // ②捕获一致性：目标必须是创建点外层的局部变量
             if name == "self" {
                 throw SemanticError.invalidCaptureTarget(
-                    name: name, reason: "self 由 |self 修饰符表达，不进 capture 列表（A2）", location: location)
+                    name: name, reason: DiagnosticText("E3-009_r02"), location: location)
             }
             if symbolTable.isDefinedInCurrentScope(name) {
                 throw SemanticError.invalidCaptureTarget(
-                    name: name, reason: "已是本匿名函数的参数或体内已声明局部", location: location)
+                    name: name, reason: DiagnosticText("E3-009_r03"), location: location)
             }
             let boundary = captureContexts[captureContexts.count - 1].boundary
             guard let hit = symbolTable.resolveWithScope(name),
@@ -930,7 +930,7 @@ public final class SemanticAnalyzer {
                 !hit.scope.isWithin(boundary)
             else {
                 throw SemanticError.invalidCaptureTarget(
-                    name: name, reason: "须是创建点外层的局部变量（参数/体内局部/内建函数/类型/不可见名不可捕获）", location: location)
+                    name: name, reason: DiagnosticText("E3-009_r04"), location: location)
             }
             captureContexts[captureContexts.count - 1].captured.insert(name)
             usedSymbols.insert(name)  // capture 即引用（B2 未使用判定）
@@ -1046,7 +1046,7 @@ public final class SemanticAnalyzer {
 
         case .deferStatement(let statement, _):
             if let exit = Self.firstExit(in: statement) {
-                throw SemanticError.deferBodyExit(reason: "延迟体不得 \(exit.keyword)", location: exit.location)
+                throw SemanticError.deferBodyExit(reason: DiagnosticText("E2-007_r27", ["a0": String(describing: exit.keyword)]), location: exit.location)
             }
             try checkStatement(statement)
         case .passStatement(_):

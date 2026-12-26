@@ -270,7 +270,7 @@ public enum LoaderError: Error, Equatable {
     /// 单文件解析产生的多个错误（聚合一次性抛出，避免只报首个而吞没其余）。
     case parseErrors(file: String, errors: [ParserError])
     /// 工作区根清单存在，但成员或共享配置形状非法。
-    case invalidWorkspace(path: String, reason: String)
+    case invalidWorkspace(path: String, reason: DiagnosticText)
 }
 
 extension LoaderError: LocalizedError {

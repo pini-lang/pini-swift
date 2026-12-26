@@ -458,3 +458,240 @@ suggestion = "Raw only accepts scalars, pointers and pure-value structs whose fi
 [E4-056]
 message = "constant enum '{typeName}' declaration is invalid: {detail}"
 suggestion = "write every case as `name: underlying-scalar = explicit-constant`; the underlying type must be one of I8/U8/I32/I64/U64/F64/Bool and identical for all cases; values must be unique"
+
+[E2-005_r01]
+message = "a function with an executable block always opens it with `:` (H-4/A8 option B): the signature line of `{a0}` must end with a colon"
+
+[E2-005_r02]
+message = "a function with an executable block always opens it with `:` (H-4/A8 option B): the signature line of `{a0}` must end with a colon"
+
+[E2-005_r03]
+message = "`实现:` must be followed by a trait name"
+
+[E2-005_r04]
+message = "generic constraint `{a0}` is not a generic parameter declared by this impl block"
+
+[E2-005_r05]
+message = "invalid impl block modifier: expected `struct`, `object`, `trait`, or `impl`"
+
+[E2-005_r06]
+message = "only the general form `[[name|keyword]]` accepts a `|` modifier; `(( ))` / `{{ }}` / `<< >>` are sugar forms"
+
+[E2-005_r07]
+message = "unrecognized impl block opening delimiter"
+
+[E2-005_r08]
+message = "invalid bracketed declaration modifier"
+
+[E2-005_r09]
+message = "an export block needs at least one entry `name = symbol` or `name|target = symbol`"
+
+[E2-005_r10]
+message = "the right-hand side of an export entry must be a symbol of this module: `{a0}`"
+
+[E2-005_r11]
+message = "`{a0}|{a1}` must be followed by `= symbol`"
+
+[E2-005_r12]
+message = "`|{a0}` is not a usable export target; the target must be `pini` or `c`"
+
+[E2-005_r13]
+message = "`{a0}|` must be followed by a target: `c` or `pini`"
+
+[E2-005_r14]
+message = "the export block header must be the current file name `{a0}` (the header is the file name, and the C artifact name uses it too), got `{a1}`"
+
+[E2-005_r15]
+message = "an import block needs at least one entry `alias = \"package-path\"`"
+
+[E2-005_r16]
+message = "an import entry must be `alias = package-path-string`"
+
+[E2-005_r17]
+message = "the import block header must be the current file name `{a0}` (D-1: self-identifying label), got `{a1}`"
+
+[E2-005_r18]
+message = "at most one export block per file; merge the second block's entries into the first"
+
+[E2-006_r01]
+message = "a dictionary entry must be `key = value` or `key: Type = value`; this entry lacks `=`"
+
+[E2-006_r02]
+message = "a collection literal must not contain explicitly typed entries (`:`); collections and dictionaries cannot be mixed"
+
+[E2-006_r03]
+message = "a collection literal must not contain key-value pairs (`=`); collections and dictionaries cannot be mixed"
+
+[E2-006_r04]
+message = "invalid expression"
+
+[E2-006_r05]
+message = "invalid bitwise operator"
+
+[E2-006_r06]
+message = "invalid comparison operator"
+
+[E2-006_r07]
+message = "`in` must follow an unroll pattern tuple"
+
+[E2-006_r08]
+message = "`in` must follow a pattern tuple"
+
+[E2-006_r09]
+message = "`)` must follow a pattern tuple"
+
+[E2-006_r10]
+message = "a pattern tuple must contain identifiers or `_`"
+
+[E2-006_r11]
+message = "expected a pattern tuple `( ... )`"
+
+[E2-007_r01]
+message = "an enum case must be written as `Enum.case` or inferred `.case`; bare `{a0}` is no longer a match pattern"
+
+[E2-007_r02]
+message = "a match body only accepts `case` branches"
+
+[E2-007_r03]
+message = "a match must indent its body block: `case` branches must sit one indent level deeper than `match`"
+
+[E2-007_r04]
+message = "invalid assignment target"
+
+[E2-007_r05]
+message = "a destructuring declaration must have an initial value: `var (a, b) = ...`"
+
+[E2-007_r06]
+message = "`else` must be preceded by an `if` at the same level (else only pairs with a same-level if)"
+
+[E2-007_r07]
+message = "`elif` must be preceded by an `if` at the same level (elif only pairs with a same-level if/elif)"
+
+[E2-007_r08]
+message = "capture allows only one identifier per line (write multiple captures on separate lines)"
+
+[E2-007_r09]
+message = "capture must be followed by exactly one identifier: `capture name`"
+
+[E2-007_r10]
+message = "capture is only allowed at the top-level statement position of an anonymous function body (H-1)"
+
+[E2-007_r11]
+message = "a function body must be indented at least one level (draft intent adopted): indent the statements of `{a0}`, e.g. ` return ...`"
+
+[E2-007_r12]
+message = "`|unsafe` is limited to free functions (top-level functions or `[name|foreign]` block signatures): `{a0}` is not one"
+
+[E2-007_r13]
+message = "enum case associated values do not allow expression defaults (e.g. `iota()`); only type annotations (e.g. `F64`, `I32`) are accepted"
+
+[E2-007_r14]
+message = "enum case associated values do not allow bare literals; only type annotations (e.g. `F64`, `I32`) are accepted"
+
+[E2-007_r15]
+message = "enum case associated values do not allow defaults (`{a0} = ...`); positional type annotations do not support defaults"
+
+[E2-007_r16]
+message = "an enum case payload writes only the type, not a payload name (rewrite `{a0}: Type` as just the type)"
+
+[E2-007_r17]
+message = "a payload-less case takes no empty parentheses: write `{a0}` or `{a1}|case`"
+
+[E2-007_r18]
+message = "a constant enum case must state its underlying type first: `{a0}: Type = value`"
+
+[E2-007_r19]
+message = "after typing an enum case, write `= constant-expression`: `{a0}: Type = value`"
+
+[E2-007_r20]
+message = "an enum case's `|` must be followed by `case`: `{a0}|case`"
+
+[E2-007_r21]
+message = "an impl block only allows method declarations (rule 3.14): move free functions to the module top level"
+
+[E2-007_r22]
+message = "`|{a0}` applies only to data symbols; function-type entries cannot carry it: `{a1}`"
+
+[E2-007_r23]
+message = "a foreign symbol entry is missing `:` and its type: `{a0}`"
+
+[E2-007_r24]
+message = "duplicate foreign symbol flag `|{a0}`: `{a1}`"
+
+[E2-007_r25]
+message = "unknown foreign symbol flag `|{a0}`; available flags: {a1}"
+
+[E2-007_r26]
+message = "a foreign block only allows external symbol entries `name: Type`: block name `{a0}`"
+
+[E2-008_r01]
+message = "the generic constraint separator is now `:` (H-2/A9): write `<T: Constraint,>`"
+
+[E2-008_r02]
+message = "invalid type annotation"
+
+[E2-008_r03]
+message = "a qualified type name does not take generic arguments; move the arguments to the type-name side, or use an injected import"
+
+[E2-008_r04]
+message = "missing type name after the dot of a qualified type name"
+
+[E2-008_r05]
+message = "an empty type position `{}` has no component type; write `{T,}` for a collection or `{K: V,}` for a dictionary"
+
+[E2-025_r01]
+message = "`using` parameters must come after positional and labelled parameters"
+
+[E2-025_r02]
+message = "`main` is called directly by the runtime; no Pini caller can insert a default instance at the call site"
+
+[E2-025_r03]
+message = "a `|test` block is called directly by the test driver; no Pini caller can insert a default instance at the call site"
+
+[E2-025_r04]
+message = "a `|foreign` signature is called with the C ABI; no Pini caller can insert a default instance at the call site"
+
+[E2-025_r05]
+message = "a trait abstract signature has no function body, so there is no use site to insert into"
+
+[E2-007_r27]
+message = "a defer body must not contain {a0}"
+
+[E3-009_r01]
+message = "capture is only allowed at the top-level statement position of an anonymous function body"
+
+[E3-009_r02]
+message = "`self` is expressed by the `|self` modifier and does not go in the capture list (A2)"
+
+[E3-009_r03]
+message = "already a parameter or a body local of this anonymous function"
+
+[E3-009_r04]
+message = "must be a local variable from outside the creation point (parameters, body locals, builtins, types, and invisible names cannot be captured)"
+
+[E0-005_r01]
+message = "members must be a non-empty array of paths"
+
+[E0-005_r02]
+message = "profile must be a single path component"
+
+[E3-016_r01]
+message = "it has the same name as a pattern name; replacement would silently shadow it"
+
+[E3-016_r02]
+message = "all rounds share one statement list, so local declarations collide across rounds"
+
+[E3-021_d01]
+message = "the interface text changed"
+
+[E3-021_d02]
+message = "the interface of dependency {a0} differs from the record"
+
+[E3-021_d03]
+message = "differs from line {a0} (missing {a1} line(s), extra {a2} line(s))"
+
+[E3-021_d04]
+message = "differs at line {a0}"
+
+[E3-016_r03]
+message = "pattern names are replaced by literals and cannot be assignment targets"

@@ -59,7 +59,7 @@ struct MatchCaseSpellingTests: Sendable {
             Issue.record("首条诊断应为无效语句，实际 \(String(describing: 诊断.first))")
             return
         }
-        #expect(理由.contains("裸名"))
+        #expect(理由 == DiagnosticText("E2-007_r01", ["a0": "圆"]))
     }
 
     @Test func 显式case与省略写法等价() {
@@ -93,7 +93,7 @@ struct MatchCaseSpellingTests: Sendable {
             Issue.record("首条诊断应为无效语句，实际 \(String(describing: 诊断.first))")
             return
         }
-        #expect(理由.contains("载荷名"))
+        #expect(理由 == DiagnosticText("E2-007_r16", ["a0": "半径"]))
     }
 
     @Test func given是关键字() {

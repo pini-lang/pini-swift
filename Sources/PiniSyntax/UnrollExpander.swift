@@ -7,7 +7,7 @@ public enum UnrollError: Error, Equatable {
     /// 某一行分量数与模式长度不符。
     case rowMismatch(row: Int, expected: Int, actual: Int, location: SourceLocation)
     /// 体内对某个名字的用法展开后不成立：与模式同名、跨轮重名、或把模式名当赋值目标。
-    case bodyNameConflict(name: String, reason: String, location: SourceLocation)
+    case bodyNameConflict(name: String, reason: DiagnosticText, location: SourceLocation)
     /// 表里一行也没有。
     case emptyTable(location: SourceLocation)
     /// 行数超过上限。
@@ -410,11 +410,11 @@ extension UnrollExpander.Worker {
         if names.contains(name) {
             errors.append(
                 .bodyNameConflict(
-                    name: name, reason: "与模式同名，替换后会被静默覆盖", location: loc))
+                    name: name, reason: DiagnosticText("E3-016_r01"), location: loc))
         } else if topLevel {
             errors.append(
                 .bodyNameConflict(
-                    name: name, reason: "各轮铺在同一条语句列表里，局部声明会跨轮重名", location: loc))
+                    name: name, reason: DiagnosticText("E3-016_r02"), location: loc))
         }
     }
 
@@ -430,7 +430,7 @@ extension UnrollExpander.Worker {
             if case .identifier(let name) = target, names.contains(name) {
                 errors.append(
                     .bodyNameConflict(
-                        name: name, reason: "模式名会被替换成字面量，不能作赋值目标", location: loc))
+                        name: name, reason: DiagnosticText("E3-016_r03"), location: loc))
             }
             if case .member(let object, _) = target { scan(object, names: names) }
             if case .subscript(let expr, let index) = target {

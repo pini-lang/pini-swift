@@ -318,7 +318,7 @@ public class Parser {
                     // 每个文件一张发布表：第二块并进去，不另起一套条目。
                     guard exports.isEmpty else {
                         throw ParserError.invalidDeclaration(
-                            reason: "每个文件最多一个 export 块；把第二个块的条目并进第一个块",
+                            reason: DiagnosticText("E2-005_r18"),
                             location: exp.location)
                     }
                     exports.append(exp)
@@ -493,7 +493,7 @@ public class Parser {
     private func parseImportBlock(headerName: String, location: SourceLocation) throws -> ImportDecl {
         guard headerName == currentFileBaseName else {
             throw ParserError.invalidDeclaration(
-                reason: "import 块头名须为当前文件名 `\(currentFileBaseName)`（D-1：自识性标签），实际 `\(headerName)`",
+                reason: DiagnosticText("E2-005_r17", ["a0": String(describing: currentFileBaseName), "a1": String(describing: headerName)]),
                 location: location
             )
         }
@@ -507,14 +507,14 @@ public class Parser {
             advance()  // =
             guard case .stringLiteral(let path, _) = currentToken else {
                 throw ParserError.invalidDeclaration(
-                    reason: "import 项须为 `别名 = 包路径字符串`", location: currentLocation)
+                    reason: DiagnosticText("E2-005_r16"), location: currentLocation)
             }
             advance()
             items.append((alias: alias, path: path, location: itemLocation))
             skipNewlines()
         }
         guard let first = items.first else {
-            throw ParserError.invalidDeclaration(reason: "import 块至少需要一项 `别名 = \"包路径\"`", location: location)
+            throw ParserError.invalidDeclaration(reason: DiagnosticText("E2-005_r15"), location: location)
         }
         // 多项 `别名 = "包路径"` 各自成一条 ImportDecl：首项直接返回，余项入 pending
         // 缓冲，由 parseModuleImpl 在本声明位排干（保持声明顺序）。
@@ -530,7 +530,7 @@ public class Parser {
     private func parseExportBlock(headerName: String, location: SourceLocation) throws -> ExportDecl {
         guard headerName == currentFileBaseName else {
             throw ParserError.invalidDeclaration(
-                reason: "export 块头名须为当前文件名 `\(currentFileBaseName)`（块头名即文件名，C 产物名也取它），实际 `\(headerName)`",
+                reason: DiagnosticText("E2-005_r14", ["a0": String(describing: currentFileBaseName), "a1": String(describing: headerName)]),
                 location: location
             )
         }
@@ -550,18 +550,18 @@ public class Parser {
                 advance()
                 guard case .identifier(let targetName, _) = currentToken else {
                     throw ParserError.invalidDeclaration(
-                        reason: "`\(name)|` 后要写目标：`c` 或 `pini`", location: currentLocation)
+                        reason: DiagnosticText("E2-005_r13", ["a0": String(describing: name)]), location: currentLocation)
                 }
                 guard let parsed = ExportTarget(name: targetName) else {
                     throw ParserError.invalidDeclaration(
-                        reason: "`|\(targetName)` 不是可用的导出目标；目标只能写 `pini` 或 `c`",
+                        reason: DiagnosticText("E2-005_r12", ["a0": String(describing: targetName)]),
                         location: currentLocation)
                 }
                 target = parsed
                 advance()
                 guard case .assign(_) = currentToken else {
                     throw ParserError.invalidDeclaration(
-                        reason: "`\(name)|\(targetName)` 后须写 `= 原符号`", location: currentLocation)
+                        reason: DiagnosticText("E2-005_r11", ["a0": String(describing: name), "a1": String(describing: targetName)]), location: currentLocation)
                 }
                 advance()
             default:
@@ -569,7 +569,7 @@ public class Parser {
             }
             guard case .identifier(let symbol, _) = currentToken else {
                 throw ParserError.invalidDeclaration(
-                    reason: "export 项的右端须是本模块的符号名：`\(name)`", location: currentLocation)
+                    reason: DiagnosticText("E2-005_r10", ["a0": String(describing: name)]), location: currentLocation)
             }
             advance()
             entries.append(
@@ -578,7 +578,7 @@ public class Parser {
         }
         guard !entries.isEmpty else {
             throw ParserError.invalidDeclaration(
-                reason: "export 块至少需要一项 `名 = 原符号` 或 `名|目标 = 原符号`", location: location)
+                reason: DiagnosticText("E2-005_r09"), location: location)
         }
         return ExportDecl(name: headerName, entries: entries, location: location)
     }
@@ -637,7 +637,7 @@ public class Parser {
                 _ = try expectBlockEnd(.rightBracket(loc))
                 return .exportDecl(try parseExportBlock(headerName: name, location: loc))
             } else {
-                throw ParserError.invalidDeclaration(reason: "无效的方括号声明修饰符", location: loc)
+                throw ParserError.invalidDeclaration(reason: DiagnosticText("E2-005_r08"), location: loc)
             }
         } else {
             // 缺省关键字，默认为枚举
@@ -690,7 +690,7 @@ public class Parser {
             if isForeignBlockEndMarker() { break }
             guard case .identifier = currentToken else {
                 throw ParserError.invalidStatement(
-                    reason: "foreign 块内只允许外部符号条目 `名: 类型`：块名 `\(name)`",
+                    reason: DiagnosticText("E2-007_r26", ["a0": String(describing: name)]),
                     location: currentLocation
                 )
             }
@@ -712,20 +712,22 @@ public class Parser {
             let flag = try parseName()
             guard ForeignSymbol.knownFlags.contains(flag) else {
                 throw ParserError.invalidStatement(
-                    reason: "未知的外部符号标志 `|\(flag)`：可用的是 "
-                        + ForeignSymbol.knownFlags.map { "|\($0)" }.joined(separator: " / "),
+                    reason: DiagnosticText("E2-007_r25", [
+                        "a0": String(describing: flag),
+                        "a1": ForeignSymbol.knownFlags.map { "|\($0)" }.joined(separator: " / "),
+                    ]),
                     location: flagLoc
                 )
             }
             guard !flags.contains(flag) else {
                 throw ParserError.invalidStatement(
-                    reason: "外部符号标志 `|\(flag)` 重复：`\(symbolName)`", location: flagLoc)
+                    reason: DiagnosticText("E2-007_r24", ["a0": String(describing: flag), "a1": String(describing: symbolName)]), location: flagLoc)
             }
             flags.append(flag)
         }
         guard case .colon(_) = currentToken else {
             throw ParserError.invalidStatement(
-                reason: "外部符号条目缺少 `:` 与类型：`\(symbolName)`", location: currentLocation)
+                reason: DiagnosticText("E2-007_r23", ["a0": String(describing: symbolName)]), location: currentLocation)
         }
         advance()
         let annotation = try parseTypeAnnotation()
@@ -734,7 +736,7 @@ public class Parser {
         // 数据标志落在函数上由这一层挡（读不到存储）；变参落在数据上由语义层报 E4-033。
         if symbol.isFunction, let misplaced = flags.first(where: { $0 != "varargs" }) {
             throw ParserError.invalidStatement(
-                reason: "`|\(misplaced)` 只适用于数据符号，函数类型条目不可带它：`\(symbolName)`",
+                reason: DiagnosticText("E2-007_r22", ["a0": String(describing: misplaced), "a1": String(describing: symbolName)]),
                 location: loc
             )
         }
@@ -828,7 +830,7 @@ public class Parser {
         case .leftBracket(_): delimiterKind = .universalImpl
         case .lessThan(_): delimiterKind = .traitImpl
         default:
-            throw ParserError.invalidDeclaration(reason: "无法识别的实现块起始定界符", location: loc)
+            throw ParserError.invalidDeclaration(reason: DiagnosticText("E2-005_r07"), location: loc)
         }
         let isUniversalSyntax = delimiterKind == .universalImpl
         var kind = delimiterKind
@@ -850,7 +852,7 @@ public class Parser {
         if case .pipe(_) = currentToken {
             guard isUniversalSyntax else {
                 throw ParserError.invalidDeclaration(
-                    reason: "只有通用写法 `[[名称|关键字]]` 可写 `|` 修饰符；`(( ))` / `{{ }}` / `<< >>` 是糖形",
+                    reason: DiagnosticText("E2-005_r06"),
                     location: currentLocation)
             }
             advance()
@@ -887,14 +889,14 @@ public class Parser {
                 }
             } else {
                 throw ParserError.invalidDeclaration(
-                    reason: "无效的实现块修饰符：应为 `struct`、`object`、`trait` 或 `impl`",
+                    reason: DiagnosticText("E2-005_r05"),
                     location: currentLocation)
             }
             // 头后约束只能约束本块声明的泛型形参；悬空名字在解析期拦下。
             let declaredGenerics = Set(genericParams.map(\.name))
             for constraint in genericConstraints where !declaredGenerics.contains(constraint.name) {
                 throw ParserError.invalidDeclaration(
-                    reason: "泛型约束 `\(constraint.name)` 不是本实现块声明的泛型形参",
+                    reason: DiagnosticText("E2-005_r04", ["a0": String(describing: constraint.name)]),
                     location: currentLocation)
             }
         }
@@ -948,7 +950,7 @@ public class Parser {
                 throw ParserError.missingMethodName(location: currentLocation)
             } else {
                 throw ParserError.invalidStatement(
-                    reason: "实现块内只允许方法声明（规则 3.14）：自由函数应移至模块顶层",
+                    reason: DiagnosticText("E2-007_r21"),
                     location: currentLocation
                 )
             }
@@ -1213,7 +1215,7 @@ public class Parser {
                 advance()
                 guard case .identifier(let traitName, _) = currentToken else {
                     throw ParserError.invalidDeclaration(
-                        reason: "`实现:` 后须跟特征名", location: currentLocation)
+                        reason: DiagnosticText("E2-005_r03"), location: currentLocation)
                 }
                 traits.append(traitName)
                 advance()
@@ -1239,7 +1241,7 @@ public class Parser {
             advance()
             guard case .keyword(.case, _) = currentToken else {
                 throw ParserError.invalidStatement(
-                    reason: "枚举用例的 `|` 后须写 `case`：`\(name)|case`",
+                    reason: DiagnosticText("E2-007_r20", ["a0": String(describing: name)]),
                     location: currentLocation
                 )
             }
@@ -1255,7 +1257,7 @@ public class Parser {
             constantType = try parseTypeAnnotation()
             guard case .assign(_) = currentToken else {
                 throw ParserError.invalidStatement(
-                    reason: "枚举用例标注类型后须写 `= 常量表达式`：`\(name): 类型 = 值`",
+                    reason: DiagnosticText("E2-007_r19", ["a0": String(describing: name)]),
                     location: currentLocation
                 )
             }
@@ -1263,14 +1265,14 @@ public class Parser {
             constantValue = try parseExpression()
         } else if case .assign(_) = currentToken {
             throw ParserError.invalidStatement(
-                reason: "枚举常量用例须先标底层类型：`\(name): 类型 = 值`",
+                reason: DiagnosticText("E2-007_r18", ["a0": String(describing: name)]),
                 location: currentLocation
             )
         } else if case .leftParen(_) = currentToken {
             advance()
             if check(.rightParen(loc)) {
                 throw ParserError.invalidStatement(
-                    reason: "无载荷用例不带空括号：写 `\(name)` 或 `\(name)|case`",
+                    reason: DiagnosticText("E2-007_r17", ["a0": String(describing: name), "a1": String(describing: name)]),
                     location: currentLocation
                 )
             }
@@ -1278,20 +1280,20 @@ public class Parser {
                 // 载荷只写类型；`名: 类型` 与默认值、裸字面量、表达式默认值一律拒绝。
                 if case .identifier(let badName, let al) = currentToken, peekIsColon() {
                     throw ParserError.invalidStatement(
-                        reason: "枚举用例载荷只写类型，不写载荷名（`\(badName): 类型` 请改为只写类型）",
+                        reason: DiagnosticText("E2-007_r16", ["a0": String(describing: badName)]),
                         location: al
                     )
                 }
                 if case .identifier(let badName, let al) = currentToken, peekIsAssign() {
                     throw ParserError.invalidStatement(
-                        reason: "枚举用例关联值不允许默认值（`\(badName) = ...`）；位置类型注解不支持默认值",
+                        reason: DiagnosticText("E2-007_r15", ["a0": String(describing: badName)]),
                         location: al
                     )
                 }
                 switch currentToken {
                 case .integerLiteral, .floatLiteral, .stringLiteral, .boolLiteral:
                     throw ParserError.invalidStatement(
-                        reason: "枚举用例关联值不允许裸字面量；仅接受类型注解（如 `F64`、`I32`）",
+                        reason: DiagnosticText("E2-007_r14"),
                         location: currentLocation
                     )
                 default:
@@ -1300,7 +1302,7 @@ public class Parser {
                 // `IDENT '('` 在类型位置永不合法（泛型写 `T<U>`、数组写 `[T]`），只可能是调用表达式默认值（如 `iota()`）。
                 if case .identifier(_, let cl) = currentToken, case .leftParen(_) = peek(offset: 1) {
                     throw ParserError.invalidStatement(
-                        reason: "枚举用例关联值不允许表达式默认值（如 `iota()`）；仅接受类型注解（如 `F64`、`I32`）",
+                        reason: DiagnosticText("E2-007_r13"),
                         location: cl
                     )
                 }
@@ -1586,7 +1588,7 @@ public class Parser {
         if case .indent(_) = currentToken {
             guard sawColon else {
                 throw ParserError.invalidDeclaration(
-                    reason: "带执行块的函数一律以 `:` 开块（H-4/A8 选项 B）：`\(name)` 的签名行需以冒号结尾",
+                    reason: DiagnosticText("E2-005_r02", ["a0": String(describing: name)]),
                     location: currentLocation
                 )
             }
@@ -1707,7 +1709,7 @@ public class Parser {
             // 禁止用于类型实现块方法与 trait 签名。
             if modifier == "unsafe" && !allowUnsafeModifier {
                 throw ParserError.invalidStatement(
-                    reason: "`|unsafe` 仅限自由函数（顶层函数或 `[名称|foreign]` 块签名）：`\(name)` 不在此列",
+                    reason: DiagnosticText("E2-007_r12", ["a0": String(describing: name)]),
                     location: loc
                 )
             }
@@ -1799,7 +1801,7 @@ public class Parser {
         if case .indent(_) = currentToken {
             guard sawColon else {
                 throw ParserError.invalidDeclaration(
-                    reason: "带执行块的函数一律以 `:` 开块（H-4/A8 选项 B）：`\(name)` 的签名行需以冒号结尾",
+                    reason: DiagnosticText("E2-005_r01", ["a0": String(describing: name)]),
                     location: currentLocation
                 )
             }
@@ -1809,7 +1811,7 @@ public class Parser {
             // （`func-body` 只有缩进块一条路）。
             // trait 抽象方法（`allowEmptyBody`）除外——签名可以无 body。
             throw ParserError.invalidStatement(
-                reason: "函数体必须缩进至少一层（草稿意图已采纳）：`\(name)` 的语句请缩进书写，如 ` return ...`",
+                reason: DiagnosticText("E2-007_r11", ["a0": String(describing: name)]),
                 location: currentLocation
             )
         }
@@ -1999,14 +2001,14 @@ public class Parser {
         // 位置合法性：仅匿名函数缩进体的顶层语句位（深度恰为 1）
         guard let depth = anonCaptureDepth, depth == 1 else {
             throw ParserError.invalidStatement(
-                reason: "capture 仅允许出现在匿名函数体的缩进体顶层语句位（H-1）",
+                reason: DiagnosticText("E2-007_r10"),
                 location: currentLocation
             )
         }
         advance()  // 跳过 capture
         guard case .identifier(let name, let nameLoc) = currentToken else {
             throw ParserError.invalidStatement(
-                reason: "capture 后须恰有一个标识符：`capture 名字`",
+                reason: DiagnosticText("E2-007_r09"),
                 location: currentLocation
             )
         }
@@ -2018,7 +2020,7 @@ public class Parser {
             break
         default:
             throw ParserError.invalidStatement(
-                reason: "capture 每行仅允许一个标识符（多条捕获请分行书写）",
+                reason: DiagnosticText("E2-007_r08"),
                 location: currentLocation
             )
         }
@@ -2197,9 +2199,9 @@ public class Parser {
             // elif/else 是 if 专属的延续关键字——走到此处必为「孤儿」：
             // 无同级 if 可匹配（跨级被 dedent 拦截、其他块关键字不消费它们）。明确报错，
             // 而非落入表达式解析给出笼统的「无效的表达式」。
-            throw ParserError.invalidStatement(reason: "elif 前必须有同级 if（elif 只与同级 if/elif 匹配）", location: l)
+            throw ParserError.invalidStatement(reason: DiagnosticText("E2-007_r07"), location: l)
         case .keyword(.else, let l):
-            throw ParserError.invalidStatement(reason: "else 前必须有同级 if（else 只与同级 if 匹配）", location: l)
+            throw ParserError.invalidStatement(reason: DiagnosticText("E2-007_r06"), location: l)
         default:
             return try parseAssignOrExpr()
         }
@@ -2219,7 +2221,7 @@ public class Parser {
                 typeAnnotation = try parseTypeAnnotation()
             }
             guard case .assign(_) = currentToken else {
-                throw ParserError.invalidStatement(reason: "解构声明必须有初始值 `var (a, b) = ...`", location: loc)
+                throw ParserError.invalidStatement(reason: DiagnosticText("E2-007_r05"), location: loc)
             }
             advance()
             let initializer = try parseExpression()
@@ -2279,7 +2281,7 @@ public class Parser {
             case .subscript(let container, let index, _):
                 target = .subscript(expr: container, index: index)
             default:
-                throw ParserError.invalidStatement(reason: "无效的赋值目标", location: loc)
+                throw ParserError.invalidStatement(reason: DiagnosticText("E2-007_r04"), location: loc)
             }
 
             // 复合赋值运算符：x op= y 等价于 x = x op y
@@ -2436,7 +2438,7 @@ public class Parser {
     /// `_` 占位保留在数组中原样返回，由上层语义按「忽略」处理。
     private func parsePatternTuple() throws -> [String] {
         guard case .leftParen(_) = currentToken else {
-            throw ParserError.invalidExpression(reason: "应为 ( 模式元组 )", location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r11"), location: currentLocation)
         }
         advance()
         var pattern: [String] = []
@@ -2445,7 +2447,7 @@ public class Parser {
                 pattern.append(name)
                 advance()
             } else {
-                throw ParserError.invalidExpression(reason: "模式元组应含标识符或 _", location: currentLocation)
+                throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r10"), location: currentLocation)
             }
             if case .comma(_) = currentToken {
                 advance()
@@ -2455,7 +2457,7 @@ public class Parser {
             break
         }
         guard case .rightParen(_) = currentToken else {
-            throw ParserError.invalidExpression(reason: "模式元组后应为 )", location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r09"), location: currentLocation)
         }
         advance()
         return pattern
@@ -2475,7 +2477,7 @@ public class Parser {
 
         // in 关键字
         guard checkKeyword(.in) else {
-            throw ParserError.invalidExpression(reason: "模式元组后应为 in", location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r08"), location: currentLocation)
         }
         advance()
 
@@ -2505,7 +2507,7 @@ public class Parser {
         let pattern = try parsePatternTuple()
 
         guard checkKeyword(.in) else {
-            throw ParserError.invalidExpression(reason: "unroll 模式元组后应为 in", location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r07"), location: currentLocation)
         }
         advance()
 
@@ -2531,7 +2533,7 @@ public class Parser {
         // 通配写作 `case _:`。
         guard case .indent(_) = currentToken else {
             throw ParserError.invalidStatement(
-                reason: "match 后必须缩进子块：`case` 分支须与 `match` 差一级缩进",
+                reason: DiagnosticText("E2-007_r03"),
                 location: loc
             )
         }
@@ -2544,7 +2546,7 @@ public class Parser {
 
             guard checkKeyword(.case) else {
                 throw ParserError.invalidStatement(
-                    reason: "match 子块内只允许 `case` 分支",
+                    reason: DiagnosticText("E2-007_r02"),
                     location: currentLocation
                 )
             }
@@ -2585,7 +2587,7 @@ public class Parser {
                 // 名字处；游标留在名字上，恢复时的重同步从这一行起跳，不牵连后续分支。
                 guard case .dot(_) = peek(offset: 1), case .identifier(let leaf, _) = peek(offset: 2) else {
                     throw ParserError.invalidStatement(
-                        reason: "枚举项须写限定名 `枚举.项` 或点号推断 `.项`；裸名 `\(first)` 不再是 match 模式",
+                        reason: DiagnosticText("E2-007_r01", ["a0": String(describing: first)]),
                         location: firstLoc)
                 }
                 advance()
@@ -2858,7 +2860,7 @@ public class Parser {
         case .lessThanOrEqual(_): return .lessThanOrEqual
         case .greaterThanOrEqual(_): return .greaterThanOrEqual
         default:
-            throw ParserError.invalidExpression(reason: "无效的比较运算符", location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r06"), location: currentLocation)
         }
     }
 
@@ -2895,7 +2897,7 @@ public class Parser {
         case .rightShift(_): return .rightShift
         case .pipe(_): return .bitwiseOr
         default:
-            throw ParserError.invalidExpression(reason: "无效的位运算符", location: currentLocation)
+            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r05"), location: currentLocation)
         }
     }
 
@@ -3155,7 +3157,7 @@ public class Parser {
             if isAtFileEnd() {
                 throw ParserError.unexpectedEOF(location: loc)
             }
-            throw ParserError.invalidExpression(reason: "无效的表达式", location: loc)
+            throw ParserError.invalidExpression(reason: DiagnosticText("E2-006_r04"), location: loc)
         }
     }
 
@@ -3375,12 +3377,12 @@ public class Parser {
             // 集合中途出现 `=` / `:` ⇒ 集合与字典混写，按字典条目提示，不静默吞成集合元素。
             if case .assign(_) = currentToken {
                 throw ParserError.invalidExpression(
-                    reason: "集合字面量中不得出现键值对（`=`）；集合与字典不可混写",
+                    reason: DiagnosticText("E2-006_r03"),
                     location: currentLocation)
             }
             if case .colon(_) = currentToken {
                 throw ParserError.invalidExpression(
-                    reason: "集合字面量中不得出现显式类型条目（`:`）；集合与字典不可混写",
+                    reason: DiagnosticText("E2-006_r02"),
                     location: currentLocation)
             }
             elements.append(element)
@@ -3401,7 +3403,7 @@ public class Parser {
             }
             guard case .assign(_) = currentToken else {
                 throw ParserError.invalidExpression(
-                    reason: "字典条目须写 `键 = 值` 或 `键: 类型 = 值`；该条目缺少 `=`",
+                    reason: DiagnosticText("E2-006_r01"),
                     location: currentLocation)
             }
             advance()
@@ -3601,7 +3603,7 @@ public class Parser {
             advance()
             if case .rightBrace(_) = currentToken {
                 throw ParserError.invalidType(
-                    reason: "空类型位 `{}` 无组件类型；集合写 `{T,}`，字典写 `{K: V,}`",
+                    reason: DiagnosticText("E2-008_r05"),
                     location: loc)
             }
             let first = try parseTypeAnnotation()
@@ -3625,12 +3627,12 @@ public class Parser {
             if case .dot = currentToken {
                 advance()
                 guard case .identifier(let member, _) = currentToken else {
-                    throw ParserError.invalidType(reason: "限定类型名的点号后缺类型名", location: currentLocation)
+                    throw ParserError.invalidType(reason: DiagnosticText("E2-008_r04"), location: currentLocation)
                 }
                 advance()
                 if case .lessThan = currentToken {
                     throw ParserError.invalidType(
-                        reason: "限定类型名后不接泛型实参；把实参移进类型名一侧，或改用注入导入",
+                        reason: DiagnosticText("E2-008_r03"),
                         location: loc)
                 }
                 return .qualified(owner: name, name: member, location: loc)
@@ -3735,7 +3737,7 @@ public class Parser {
             return .simple(name: "own", location: loc)
         }
 
-        throw ParserError.invalidType(reason: "无效的类型标注", location: loc)
+        throw ParserError.invalidType(reason: DiagnosticText("E2-008_r02"), location: loc)
     }
 
     private func parseGenericParams() throws -> [GenericParam] {
@@ -3759,7 +3761,7 @@ public class Parser {
                 constraint = try parseTypeAnnotation()
             } else if case .pipe(_) = currentToken {
                 throw ParserError.invalidType(
-                    reason: "泛型约束分隔符已改为 `:`（H-2/A9）：写作 `<T: 约束,>`",
+                    reason: DiagnosticText("E2-008_r01"),
                     location: currentLocation
                 )
             }
@@ -3804,18 +3806,18 @@ public class Parser {
         case traitSignature
 
         /// 拒绝理由（即诊断正文的载荷）；`nil` = 该位置允许。
-        var rejectionReason: String? {
+        var rejectionReason: DiagnosticText? {
             switch self {
             case .freeFunction, .typeBodyMethod, .anonymousFunction:
                 return nil
             case .mainEntry:
-                return "`main` 由运行时直接调用，没有 Pini 调用方能在调用点插入默认实例"
+                return DiagnosticText("E2-025_r02")
             case .testBlock:
-                return "`|test` 块由测试驱动直接调用，没有 Pini 调用方能在调用点插入默认实例"
+                return DiagnosticText("E2-025_r03")
             case .foreignBlock:
-                return "`|foreign` 签名按 C ABI 调用，没有 Pini 调用方能在调用点插入默认实例"
+                return DiagnosticText("E2-025_r04")
             case .traitSignature:
-                return "trait 抽象签名没有函数体，取用点无处插入"
+                return DiagnosticText("E2-025_r05")
             }
         }
     }
@@ -3833,7 +3835,7 @@ public class Parser {
                 if firstUsingLocation == nil { firstUsingLocation = paramLocation }
             } else if let usingAt = firstUsingLocation {
                 throw ParserError.usingParameterNotAllowed(
-                    reason: "`using` 形参必须排在位置参数与具名参数之后", location: usingAt)
+                    reason: DiagnosticText("E2-025_r01"), location: usingAt)
             }
             params.append(param)
             if case .comma(_) = currentToken {
