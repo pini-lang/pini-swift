@@ -10,3 +10,5 @@
 - 载荷键化完成（提交 `8cb2da00` 起至本批）：`swift build -c release` 通过；`swift test -c release --disable-sandbox` 301 条通过；`diagnostics-parity-check.py` 853 节差异 0；已迁类型 / FFI / 语义 / 常量枚举 / 错误码 / IR 校验与降载 / 运行时 / 字节码缺口 / 宏求值 / 跳过理由；`DiagnosticsLanguageTests` 8 条通过。
 - 新门禁 `tools/diagnostics-cjk-scan.py --self-test` PASS；诊断链路残留 0，白名单 89 条（均为非诊断中文）；已接 `hooks/pre-commit` 与 `ci/entrypoint.sh` 静态门禁。
 - 修复 `DiagnosticText` 字面量构造歧义：无参键句一律用 `DiagnosticText.key(...)`，门禁专门检查裸 `DiagnosticText("键")` 回归。
+- 宿主合并：`dev-agent-pini-diagnostics-payload` 以 `--no-ff` 并入本地 `main`（合并提交 `0083c00b`），提交前门禁全量 CI 通过（full 档 392s，静态门禁 11 项、测试、差分探针、格式门禁均绿）。
+- 自举试跑：以本地宿主分支为种子跑 `gen-diagnostics-table.py --check` 报码表与主机诊断表不一致（种子为旧提交 131 码，宿主现 146 码）；`parity.py --check` 报「诊断依据表缺行」（含载荷段 `_r/_d/_t/_s/_g`，脚本把 TOML 全部段当宿主码）。自举非测试中文串字面量 2377 条（semantics 760、driver 388、ir 291、diagnostics 225、syntax 182 等）。
