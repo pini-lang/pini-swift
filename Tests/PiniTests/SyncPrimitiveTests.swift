@@ -133,7 +133,7 @@ struct SyncPrimitiveTests: Sendable, PiniSourceLowering {
                 var f6 = 加(格 = 计数, 次数 = 1000)
                 var f7 = 加(格 = 计数, 次数 = 1000)
                 var f8 = 加(格 = 计数, 次数 = 1000)
-                var r = wait joinAll([f1, f2, f3, f4, f5, f6, f7, f8])
+                var r = joinAll([f1, f2, f3, f4, f5, f6, f7, f8])
                 match r:
                     case .ok(v,):
                         print("joined")

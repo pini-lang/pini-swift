@@ -205,7 +205,7 @@
 
 | # | 节点 | 语义 | 注记 |
 |---|---|---|---|
-| 52 | `join(future:type:form:)` | `await f`（异步体内等待，可以让出当前任务）/ `wait f`（任意上下文等待，占用当前线程）：求值 future，待其决后解构 `ok` / `err`；`type` 为站点所得的 `Result<T>` | `form` 记录源码写的是哪个关键字，是两个形态唯一的分野。操作数是 `future` 句柄，站点是结算值，两者不可同形 |
+| 52 | `join(future:type:form:)` | `await f`（异步体内等待，可以让出当前任务）/ `wait f`（任意上下文等待，占用当前线程）：求值 future，待其决后解构 `ok` / `err`；`type` 为站点所得的 `Result<T>` | `form` 记录源码写的是哪个关键字，是两个形态唯一的分野。操作数是 `future` 句柄，站点是结算值，两者不可同形；两形态同规，站点 `Result` 的 ok 载荷与句柄 ok 载荷一致，不符由 `join-shape` 规则以 `E6-011` 报出 |
 
 内建 `joinAll` 不进节点集：编作 `call`，实参唯一且是 `Future` 数组，结果类型为 `Result<[T]>`
 （`T` 取元素 Future 的载荷；载荷是元组时取首分量）。结算按实参次序装填结果数组；任一成员
@@ -573,6 +573,7 @@ Pini 的闭包是一等值，默认按逃逸处理。
 - `resume-entry`：站点编号唯一；`resumeEntries` 与 `suspend` / `resumeBind` 一一对应；续跑块首条是同一站点的 `resumeBind`；目标块存在。
 - `block-shape`：块号唯一且含入口块 0；`jumpBlock` / `branchBlock` 的目标存在；块有终结语句且终结语句之后无同块语句。
 - `async-form`：成形后的异步体内无 `join(form: awaits)`；`wait` 不在异步体；块节点、`suspend`、`resumeBind` 与 `taskCancelled` 只出现在成形体的顶层平铺序列，未展开的结构化语句子块里不得出现；同步体内无上述可恢复节点。
+- `join-shape`：`join` 的操作数类型是 `Future`，站点类型是与该句柄 ok 载荷一致的 `Result`；操作数不是 `Future`（含 `Result`、标量、聚合）、站点不是 `Result` 或 ok 载荷不符即报错。`await` 与 `wait` 两形态同规。
 - `suspend-site`：`suspend` 的 `future` 是任务句柄且其载荷与 `resultType` 的 ok 类型一致；`handleVar` 的类型是该句柄类型、`resultVar` 的类型是 `resultType`，两者都在帧槽表内。
 
 每条规则配阴性夹具；语料巡检（`examples/` 全量降载）证明真程序不被误伤。

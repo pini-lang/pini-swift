@@ -10,8 +10,7 @@ main|func() -> ():
     var b = 任务(2)
     var xs = [a, b]
     var all = joinAll(xs)
-    var r = wait all
-    match r:
+    match all:
         case .ok(v,):
             print(v)
         case .err(e,):

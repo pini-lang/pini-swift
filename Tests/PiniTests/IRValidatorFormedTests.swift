@@ -155,4 +155,50 @@ struct IRValidatorFormedTests: Sendable {
         ]
         #expect(规则集(成形模块(语句: 合法语句(), 槽表: 槽表)).contains(.suspendSite))
     }
+
+    @Test("wait 对已结算 Result 报 join-shape")
+    func 等待已结算值报joinShape() {
+        let 函数 = IRFunction(
+            name: "同步体", params: [], returnType: nil,
+            body: IRBlock([
+                .allocVar(name: "值", type: 结果类型, mutable: false, initializer: nil, adopt: .none),
+                .exprStmt(
+                    .join(
+                        future: .load(name: "值", type: 结果类型), type: 结果类型, form: .waits)),
+                .returnStmt(value: nil, adopt: .none),
+            ]),
+            isAsync: false)
+        #expect(规则集(IRModule(functions: [函数])).contains(.joinShape))
+    }
+
+    @Test("await 对已结算 Result 报 join-shape")
+    func 等待异步体非句柄() {
+        let 函数 = IRFunction(
+            name: "异步体", params: [], returnType: 结果类型,
+            body: IRBlock([
+                .allocVar(name: "值", type: 结果类型, mutable: false, initializer: nil, adopt: .none),
+                .exprStmt(
+                    .join(
+                        future: .load(name: "值", type: 结果类型), type: 结果类型, form: .awaits)),
+                .returnStmt(value: .load(name: "值", type: 结果类型), adopt: .none),
+            ]),
+            isAsync: true)
+        #expect(规则集(IRModule(functions: [函数])).contains(.joinShape))
+    }
+
+    @Test("join 站点 ok 载荷与句柄不符报 join-shape")
+    func 载荷不符报joinShape() {
+        let 长句柄类型 = IRType.future(ok: .i64)
+        let 函数 = IRFunction(
+            name: "同步体", params: [], returnType: nil,
+            body: IRBlock([
+                .allocVar(name: "值", type: 长句柄类型, mutable: false, initializer: nil, adopt: .none),
+                .exprStmt(
+                    .join(
+                        future: .load(name: "值", type: 长句柄类型), type: 结果类型, form: .waits)),
+                .returnStmt(value: nil, adopt: .none),
+            ]),
+            isAsync: false)
+        #expect(规则集(IRModule(functions: [函数])).contains(.joinShape))
+    }
 }
