@@ -22,3 +22,5 @@
 - 自举语义包第二批（驱动侧无载荷族）：边界（`boundaryDiagnostics`）、生命周期（`lifecycleDiagnostics`）、给定块（`givenDiagnostics` / `givenCycleDiagnostics`）与形近标识符（`confusableDiagnostics`）改键控渲染；消息表 297→316 条；`seed/bin.toml` 重登。读数：`bash tools/build.sh` 通过；`bash tools/test.sh .` 1257 条通过；`tools/conformance.py` 87 例通过。
 
 - 自举语义包第三批（符号与类型错误）：`SymbolError` / `TypeError` 的 `detail` 改 `detailText: Text`，`makeForeignError`、`rejectImpl` 等构造点改 `Text` 模板；`segment_store` 缓存按 `replayTextEncode/Decode` 编解码、`shard` 字节估算按渲染后长度；驱动 `symbolDiagnostics` / `typeDiagnostics` 与 LSP `wsSymbolDiagnostics` / `wsTypeDiagnostics` 改 `makeDiagnosticText`；消息表 316→350 条。读数：`bash tools/build.sh` 通过；`bash tools/test.sh .` 1257 条通过；`tools/conformance.py` 87 例通过。
+
+- 自举语义包第四批（外部判型与表达式检查）：`ForeignTypeError` / `ExprError` 改 `detailText: Text`，`foreignClassReason` 改返 `Text`，`makeForeignTypeError` / `appendForeignTypeError` / `makeExprError` / `appendExprError` 改收 `Text`；驱动 `foreignDiagnostics` / `exprDiagnostics` 与 LSP `wsExprDiagnostics` 改键控；消息表 350→437 条；`foreign_type_test` / `expr_check_test` 中英断言。读数：`bash tools/build.sh` 通过；`bash tools/test.sh .` 1257 条通过；`tools/conformance.py` 87 例通过（一次瞬时 86/87，复跑三次 87/87）。
