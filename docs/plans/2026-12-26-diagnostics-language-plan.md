@@ -18,8 +18,8 @@
 |---|---|---|
 | 切口 | 已收口（宿主） | 默认英语；缺码补齐；建议接表；三处绕行入口并回统一渲染；规范 §11.4 与注释同改口径；码面覆盖门禁上线；宿主 7 条诊断语言测试通过 |
 | 载荷键化 | 已收口（宿主） | `DiagnosticText`（键 + 参数 + 嵌套内嵌句 + 原样文本）与 `DiagnosticResources.render` 覆盖全部宿主诊断载荷：解析、语义与外部接口、类型与 FFI、常量枚举与错误码、IR 校验与降载、运行时与字节码缺口、警告；跳过理由经计划可逆存储随语言解析；`expected` / `got` 同类自由文本位已并入 |
-| 自举对齐 | 进行中（全量同判） | 已收口：通路、文案模型、消息目录、语法包、LSP 语言接线、清单与装载诊断（消息模板表 955 条；解析器、展开、清单、装载、词法与警告诊断按语言渲染）；语义包全部诊断面已键化：`detail` / `reason` / `expected` / `got` 字段与类别名接入目录，含导出面、常量枚举、符号、类型、外部判型、表达式、边界、生命周期、给定块、形近名、匹配、遵循、指针目标、错误码、接口漂移、跨包与外部解析（含中英断言样例）；`ir` 包全部诊断面已键化：`LowerError.detailText` 加 `owner` 归属函数名（空体对照与缺口汇总按它判，不解析文本），`LowerExpr` / `LowerStmt` / `IrOrder` 的细节改 `Text`，表达式与语句降载未支持项、实参归位、类型映射与结构校验规则改 `textOf` 模板，缺口汇总按所选语言渲染；驱动面已键化：E4-046 跳过理由由宿主计划 `reason_key` 的 `dt1:` 载荷解码为键控文本（`planTextDecode` 还原 base64/JSON 并映射 E4-046 理由码，旧计划裸理由按原样文本收），E3-011 清单错误走 `manifestErrorRichText`，严格缺口读数按语言渲染，`bind` 跳过理由与工具失败细节改 `Text`；其余驱动普通输出与断言消息按口径不入范围。自举全量 1258 测试通过。余下 `backend-*` 等包、`support` / `testkit` / `unicode`、`diagnostics` 模型不变量与门禁收口，见第四节 |
-| 门禁收口 | 部分 | `tools/diagnostics-parity-check.py` 守两表一致与码面覆盖；`tools/diagnostics-cjk-scan.py` 守诊断链路无未登记中文文案、键句不被字面量截断、键面已登记；已接预提交与 CI，白名单只收非诊断中文；两仓对照口径与中英断言样例待补 |
+| 自举对齐 | 已收口 | 消息模板表 1173 条；解析器、展开、清单、装载、词法、警告、语义、IR、驱动与 bind、后端发射缺口与失败细节、解释后端运行期诊断与诊断模型不变量全部按语言整句渲染：`Text`（键 + 参数 + 原样文本）经目录查译，缺条目退回键，不跨语言借文案；嵌套载荷逐层渲染；内层自由文本位（`detailText` / `reasonText` / `expected` / `got` / `owner`）均改 `Text` 或按归属字段存放，不解析渲染句；宿主计划跳过理由经 `dt1:` 载荷解码随语言解析。口径边界外保留中文并以白名单登记：驱动命令行普通输出与断言消息、测试运行器报告措辞、底层工具解析细节、语言关键字与占位符、生成物注释、解释面程序值消息、LSP 补全提示与性能阶段名。自举全量 1259 测试通过，中英断言样例覆盖语法、语义、IR、驱动、后端与诊断模型 |
+| 门禁收口 | 已收口 | 宿主：`tools/diagnostics-parity-check.py` 守两表一致与码面覆盖；`tools/diagnostics-cjk-scan.py` 守诊断链路无未登记中文文案、键句不被字面量截断、键面已登记，白名单只收非诊断中文。自举：`tools/gen-diagnostics-messages.py --check` 守目录与消息表同步；`tools/diagnostics-cjk-scan.py`（含 `--self-test`）守消息表两列非空且占位符对齐、字面量键全登记且非中文键只走目录前缀、未登记中文只在 432 条白名单（按类登记），已接预提交与 CI；两仓合同一套默认英语、`--lang` / `locale` 选择与缺条目回键口径 |
 
 ## 三、切口批改动面
 
@@ -32,10 +32,7 @@
 | 门禁 | `tools/diagnostics-parity-check.py` 新增码面覆盖校验：源码发出的码（除休眠的 `PiniError` 包装码）必须同时登记两表 |
 | 规范 | §11.4 默认语言改英语，登记规则加「缺条目不得回退另一语言」 |
 
-## 四、待办细节
+## 四、收口口径
 
-- 自举对齐（全量同判，按包键化）：
-  - 消息目录：`tools/gen-diagnostics-messages.py` 由 `tools/data/diagnostics-messages.tsv`（现 955 条）生成 `packages/diagnostics/src/_internal/messages.pini`，键取中文源模板、`{0}`..`{9}` 为参数位；`catalogTemplate` 先查界面词句再查消息目录；`--check` 已接 CI「诊断消息目录门禁」。
-  - 已收口面：语法（解析器 `report` / `reportAt`、展开 `UnrollFault`）；LSP（推送、拉取、工作区与缓存按 `_server.locale` 取语言）；清单与装载（`ManifestError.detailText` 与 `makeManifestErrorText`，构建脚本 / 接口记录 / 产物记录 / 清单 / 计划的混拼细节改模板；驱动 `makeCheckDiagnosticText` / `makeCheckWarningText` 接清单、装载、词法问题与词法警告）；`ir`（`LowerError` 的 `owner` 与 `detailText`、`lowerErrorText` 整句渲染，`gaps` 汇总按语言渲染，`dump` 错误表按默认语言渲染；表达式、语句、类型映射与校验模板全量登记；驱动 `printGapSummary` / `printTypeErrors` / `requireNoLowerGaps` 等补 `language` 参数）；驱动面（`package` 增 `plan_text` 解码宿主 `dt1:` 跳过理由并与 `PlanSkip.reasonText` 接线，`BindSkip.reasonText` / `BindEntry.reasonText` / `BindEnumResult.reasonText` 与 `BindResult.detailText` 等改键控，`check` 的 E4-046 与严格缺口读数、`interfaces` 的 E3-011 改键控；`catalog.pini` 增 `format.lines` 通用换行拼接模板）。
-  - 待办：`backend-llvm` / `backend-eval` / `backend-c` / `backend-dump` / `backend-json` 与 `backend-kit` 的发射缺口与失败细节（约 280 条）；`support` / `testkit` / `unicode`（约 60 条）；`diagnostics` 模型不变量文案（约 44）；LSP 剩余非诊断文案（补全提示、性能阶段名）；各包按语言重取测试与对照夹具，并清掉过渡字段。
-- 门禁收口：接入新校验后的两仓对照读数；按语言固定对照口径。
+- 自举对齐：无待办。口径边界外不键化的中文已在 `tools/data/diagnostics-cjk-allowlist.tsv` 按类登记，新增未登记中文由门禁拦截；改动边界外的文案需走白名单或迁入口径内。
+- 门禁收口：无待办。两仓门禁均已接预提交与 CI，默认语言英语；中英断言样例与对照夹具钉住回归。
