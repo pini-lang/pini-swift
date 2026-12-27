@@ -18,7 +18,7 @@
 |---|---|---|
 | 切口 | 已收口（宿主） | 默认英语；缺码补齐；建议接表；三处绕行入口并回统一渲染；规范 §11.4 与注释同改口径；码面覆盖门禁上线；宿主 7 条诊断语言测试通过 |
 | 载荷键化 | 已收口（宿主） | `DiagnosticText`（键 + 参数 + 嵌套内嵌句 + 原样文本）与 `DiagnosticResources.render` 覆盖全部宿主诊断载荷：解析、语义与外部接口、类型与 FFI、常量枚举与错误码、IR 校验与降载、运行时与字节码缺口、警告；跳过理由经计划可逆存储随语言解析；`expected` / `got` 同类自由文本位已并入 |
-| 自举对齐 | 进行中（全量同判） | 已收口：通路、文案模型、消息目录、语法包、LSP 语言接线、清单与装载诊断（消息模板表 754 条；解析器、展开、清单、装载、词法与警告诊断按语言渲染）；语义包全部诊断面已键化：`detail` / `reason` / `expected` / `got` 字段与类别名接入目录，含导出面、常量枚举、符号、类型、外部判型、表达式、边界、生命周期、给定块、形近名、匹配、遵循、指针目标、错误码、接口漂移、跨包与外部解析（含中英断言样例）；自举全量 1257 测试通过。余下 `ir`、`driver` 其余诊断面（含 bind）、`backend-*` 等包、`diagnostics` 模型不变量，见第四节 |
+| 自举对齐 | 进行中（全量同判） | 已收口：通路、文案模型、消息目录、语法包、LSP 语言接线、清单与装载诊断（消息模板表 931 条；解析器、展开、清单、装载、词法与警告诊断按语言渲染）；语义包全部诊断面已键化：`detail` / `reason` / `expected` / `got` 字段与类别名接入目录，含导出面、常量枚举、符号、类型、外部判型、表达式、边界、生命周期、给定块、形近名、匹配、遵循、指针目标、错误码、接口漂移、跨包与外部解析（含中英断言样例）；`ir` 包全部诊断面已键化：`LowerError.detailText` 加 `owner` 归属函数名（空体对照与缺口汇总按它判，不解析文本），`LowerExpr` / `LowerStmt` / `IrOrder` 的细节改 `Text`，表达式与语句降载未支持项、实参归位、类型映射与结构校验规则改 `textOf` 模板，缺口汇总按所选语言渲染；自举全量 1257 测试通过。余下 `driver` 其余诊断面（含 bind）、`backend-*` 等包、`diagnostics` 模型不变量，见第四节 |
 | 门禁收口 | 部分 | `tools/diagnostics-parity-check.py` 守两表一致与码面覆盖；`tools/diagnostics-cjk-scan.py` 守诊断链路无未登记中文文案、键句不被字面量截断、键面已登记；已接预提交与 CI，白名单只收非诊断中文；两仓对照口径与中英断言样例待补 |
 
 ## 三、切口批改动面
@@ -35,7 +35,7 @@
 ## 四、待办细节
 
 - 自举对齐（全量同判，按包键化）：
-  - 消息目录：`tools/gen-diagnostics-messages.py` 由 `tools/data/diagnostics-messages.tsv`（175 条）生成 `packages/diagnostics/src/_internal/messages.pini`，键取中文源模板、`{0}`..`{9}` 为参数位；`catalogTemplate` 先查界面词句再查消息目录；`--check` 已接 CI「诊断消息目录门禁」。
-  - 已收口面：语法（解析器 `report` / `reportAt`、展开 `UnrollFault`）；LSP（推送、拉取、工作区与缓存按 `_server.locale` 取语言）；清单与装载（`ManifestError.detailText` 与 `makeManifestErrorText`，构建脚本 / 接口记录 / 产物记录 / 清单 / 计划的混拼细节改模板；驱动 `makeCheckDiagnosticText` / `makeCheckWarningText` 接清单、装载、词法问题与词法警告）。
-  - 待办：`ir`（约 290 条，含校验 / 表达式 / 语句降载）；`driver` 其余诊断面（约 330 条，含 bind 跳过理由与清单外命令输出）；`backend-llvm` / `backend-eval` / `backend-c` / `backend-dump` / `backend-json`（约 280 条）；`support` / `testkit` / `unicode`（约 60 条）；`diagnostics` 模型不变量文案（44）；LSP 剩余非诊断文案（补全提示、性能阶段名）；各包按语言重取测试与对照夹具，并清掉过渡字段。
+  - 消息目录：`tools/gen-diagnostics-messages.py` 由 `tools/data/diagnostics-messages.tsv`（现 931 条）生成 `packages/diagnostics/src/_internal/messages.pini`，键取中文源模板、`{0}`..`{9}` 为参数位；`catalogTemplate` 先查界面词句再查消息目录；`--check` 已接 CI「诊断消息目录门禁」。
+  - 已收口面：语法（解析器 `report` / `reportAt`、展开 `UnrollFault`）；LSP（推送、拉取、工作区与缓存按 `_server.locale` 取语言）；清单与装载（`ManifestError.detailText` 与 `makeManifestErrorText`，构建脚本 / 接口记录 / 产物记录 / 清单 / 计划的混拼细节改模板；驱动 `makeCheckDiagnosticText` / `makeCheckWarningText` 接清单、装载、词法问题与词法警告）；`ir`（`LowerError` 的 `owner` 与 `detailText`、`lowerErrorText` 整句渲染，`gaps` 汇总按语言渲染，`dump` 错误表按默认语言渲染；表达式、语句、类型映射与校验模板全量登记；驱动 `printGapSummary` / `printTypeErrors` / `requireNoLowerGaps` 等补 `language` 参数）。
+  - 待办：`driver` 其余诊断面（约 330 条，含 bind 跳过理由与清单外命令输出）；`backend-llvm` / `backend-eval` / `backend-c` / `backend-dump` / `backend-json`（约 280 条）；`support` / `testkit` / `unicode`（约 60 条）；`diagnostics` 模型不变量文案（约 44）；LSP 剩余非诊断文案（补全提示、性能阶段名）；各包按语言重取测试与对照夹具，并清掉过渡字段。
 - 门禁收口：接入新校验后的两仓对照读数；按语言固定对照口径。
