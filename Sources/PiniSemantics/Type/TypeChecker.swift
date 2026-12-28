@@ -2278,19 +2278,22 @@ public final class TypeChecker {
         }
     }
 
-    /// `*T` 目标不合格的两种情形。分开是因为作者要做的事不同：换目标（ARC 对象）、还是认名字。
+    /// `*T` 目标不合格的三类情形：换目标（ARC 对象 / 含 object）、聚合未落地、或认名字。
     private enum PointerTargetFailure {
         /// 目标是 object。
         case arcObject(name: String)
+        /// 目标含 object（自身为复合类型，经字段、容器、元组或泛型实参携带）。
+        case containsObject(name: String, leaked: String)
         /// Raw 成立但表示未落地：聚合值指针尚未实现。
         case rawWithoutRepresentation(name: String)
         /// 名字本身作不了目标：未登记、宽度不在 IR、有运行时表示、已是句柄。
         case notRepresentable(name: String, reason: DiagnosticText, displayName: DiagnosticText? = nil)
     }
 
-    /// `*T` 目标成立当且仅当它是白名单里的标量、或另一层指针；其余形状一律不合格。
-    /// 不顺着结构体字段递归：目标集已收成标量，「纯值结构体」不在承诺里，字段遍历只会放过它。
+    /// `*T` 目标成立当且仅当它是白名单里的标量、合法常量枚举或另一层指针；其余形状一律不合格。
+    /// 对象禁令看整个结构：自身是 object 或经字段、容器、元组与泛型实参携带都拒。
     private func pointerTargetFailure(in type: TypeAnnotation) -> PointerTargetFailure? {
+        var visiting: Set<String> = []
         switch type {
         case .simple(let name, _), .qualified(_, let name, _):
             if CPointerTarget.scalarNames.contains(name) { return nil }
@@ -2304,6 +2307,9 @@ public final class TypeChecker {
                     name: name, reason: DiagnosticText("E4-001_r01", ["a0": String(describing: name)]))
             }
             if referenceTypeNames.contains(name) { return .arcObject(name: name) }
+            if let leaked = escapingReferenceType(in: type, visiting: &visiting) {
+                return .containsObject(name: name, leaked: leaked)
+            }
             if rawConformance().failure(for: type) == nil {
                 return .rawWithoutRepresentation(name: name)
             }
@@ -2315,6 +2321,9 @@ public final class TypeChecker {
             return .notRepresentable(
                 name: "函数类型", reason: DiagnosticText.key("E4-001_r02"), displayName: DiagnosticText.key("E4-001_r03"))
         case .tuple, .generic:
+            if let leaked = escapingReferenceType(in: type, visiting: &visiting) {
+                return .containsObject(name: type.describe(), leaked: leaked)
+            }
             if rawConformance().failure(for: type) == nil {
                 return .rawWithoutRepresentation(name: type.describe())
             }
@@ -2331,6 +2340,8 @@ public final class TypeChecker {
         switch failure {
         case .arcObject(let name):
             return DiagnosticText("E4-001_r05", ["a0": String(describing: name)])
+        case .containsObject(let name, let leaked):
+            return DiagnosticText("E4-001_r09", ["a0": String(describing: name), "a1": String(describing: leaked)])
         case .rawWithoutRepresentation(let name):
             return DiagnosticText("E4-001_r06", ["a0": String(describing: name)])
         case .notRepresentable(let name, let reason, let displayName):
@@ -4163,20 +4174,46 @@ public final class TypeChecker {
                     ))
                 return
             }
-            // 外部数据符号的裸名不再递归：unsafe 已在此处判过，它也没有子表达式要查。
-            // 递归会让未求值的宏在一条表达式上报两条诊断。
-            if case .identifier(let symbolName, _) = operand,
-                typeEnv.lookupForeignData(name: symbolName) != nil
-            {
-                // 无需递归
-            } else {
+            // 取址只收变量或外部数据符号的标识符；其余形态在语义层拒，不留给降载。
+            guard case .identifier(let symbolName, _) = operand else {
                 try checkExpression(operand)
+                try report(
+                    TypeError.mismatch(
+                        expected: DiagnosticText.key("E4-001_t40"),
+                        got: DiagnosticText.key("E4-001_t41"),
+                        location: location))
+                return
             }
-            if case .identifier(let macroName, _) = operand, macroForeignNames.contains(macroName) {
+            // 外部宏常量没有地址可取；不递归，免得未求值宏在一条表达式上再报一条。
+            if macroForeignNames.contains(symbolName) {
                 try report(
                     TypeError.mismatch(
                         expected: DiagnosticText.key("E4-001_t30"),
-                        got: DiagnosticText("E4-001_t31", ["a0": String(describing: macroName)]),
+                        got: DiagnosticText("E4-001_t31", ["a0": String(describing: symbolName)]),
+                        location: location))
+                return
+            }
+            let foreignType = typeEnv.lookupForeignData(name: symbolName)
+            let variableType = typeEnv.lookupVariable(name: symbolName)
+            guard let targetType = variableType ?? foreignType else {
+                if givenBlockTypeNames.contains(symbolName) {
+                    try checkExpression(operand)
+                    return
+                }
+                try report(
+                    TypeError.mismatch(
+                        expected: DiagnosticText.key("E4-001_t40"),
+                        got: DiagnosticText.key("E4-001_t41"),
+                        location: location))
+                return
+            }
+            // 外部数据符号的裸名不再递归：unsafe 已在此处判过，它也没有子表达式要查。
+            if variableType != nil { try checkExpression(operand) }
+            if let failure = pointerTargetFailure(in: targetType) {
+                try report(
+                    TypeError.mismatch(
+                        expected: DiagnosticText.key("E4-001_t15"),
+                        got: pointerTargetMessage(element: targetType, failure: failure),
                         location: location))
             }
 

@@ -717,6 +717,9 @@ message = "`{a0}` cannot be the target of `*T`: it is Raw but has no representat
 [E4-001_r07]
 message = "`{a1}` inside `{a0}` cannot be the target of `*T`: {a2}"
 
+[E4-001_r09]
+message = "`{a0}` cannot be the target of `*T`: it contains object `{a1}`, isolated by ARC"
+
 [E4-001_t01]
 message = "Collection<{a0}> conformer"
 
@@ -833,6 +836,12 @@ message = "left"
 
 [E4-001_t39]
 message = "right"
+
+[E4-001_t40]
+message = "a variable or foreign data symbol"
+
+[E4-001_t41]
+message = "`&` can only take the address of a variable or a foreign data symbol"
 
 [E4-008_d01]
 message = "requires labels"
