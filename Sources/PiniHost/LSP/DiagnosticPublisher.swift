@@ -152,6 +152,7 @@ public struct DiagnosticPublisher {
         case .unexpectedEOF(let loc): return loc
         case .methodDefaultAssumptionTerminated(let loc): return loc
         case .usingParameterNotAllowed(_, let loc): return loc
+        case .legacySeparator(_, _, let loc): return loc
         }
     }
 

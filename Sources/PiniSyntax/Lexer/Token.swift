@@ -286,7 +286,7 @@ public enum Keyword: String, CaseIterable {
     case `break` = "break"
     case `continue` = "continue"
     case `self` = "self"
-    // `own`：类型内自指 + 实现块方法修饰符 `|own`（与 `|self` 配对）。
+    // `own`：类型内自指 + 实现块方法修饰符 `::own`（与 `::self` 配对）。
     case `own` = "own"
     case `defer` = "defer"
     // `await` / `wait` 两个关键字都映射到 `.join` AST 节点：前者在异步体内让出，后者在同步上下文阻塞。
@@ -304,15 +304,15 @@ public enum Keyword: String, CaseIterable {
     /// detach 语句形式 `detach <expr>`（detach-expr-stmt）——保留关键字，
     /// fire-and-forget 的唯一合法出口。
     case `detach` = "detach"
-    // `unsafe` 前缀表达式 / `|unsafe` 函数修饰符与 `foreign` 块声明。关键字计数与规范侧 `KEYWORD`
+    // `unsafe` 前缀表达式 / `::unsafe` 函数修饰符与 `foreign` 块声明。关键字计数与规范侧 `KEYWORD`
     // 产生式两侧同值：改一处必须改另一处。
     case `unsafe` = "unsafe"
     case `foreign` = "foreign"
     // 测试函数块修饰符关键字——宿主词法对齐自举
-    //（自举 lexer 关键字表本就含 kw_test）；`名称|test` 修饰符位经 parseIdentifier
+    //（自举 lexer 关键字表本就含 kw_test）；`名称::test` 修饰符位经 parseIdentifier
     // 白名单接出为修饰符串 "test"（Interpreter.runTests 收集路径不变）。
     case `test` = "test"
-    /// `using` 是参数位前缀（`using 名: 类型`）；`given` 是 `[名称|given]` 块修饰符。
+    /// `using` 是参数位前缀（`using 名: 类型`）；`given` 是 `[名称::given]` 块修饰符。
     case `using` = "using"
     case `given` = "given"
     /// `unroll` 是语句位关键字：`unroll (名, …) in <表>:` 由展开器在类型检查前消掉。
@@ -322,8 +322,8 @@ public enum Keyword: String, CaseIterable {
     case `weak` = "weak"
     /// `as` 是转换算子关键字：`操作数 as 类型`，比二元运算紧、比前缀一元松；反引号转义后仍可作标识符。
     case `as` = "as"
-    /// `struct` / `trait` / `impl` 是块头修饰符关键字：`[名称|struct]` / `[名称|trait]` /
-    /// `[[名称|impl]]` 的通用块形；作名字须反引号转义。
+    /// `struct` / `trait` / `impl` 是块头修饰符关键字：`[名称::struct]` / `[名称::trait]` /
+    /// `[[名称::impl]]` 的通用块形；作名字须反引号转义。
     case `struct` = "struct"
     case `trait` = "trait"
     case `impl` = "impl"

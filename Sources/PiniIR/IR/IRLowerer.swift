@@ -299,7 +299,7 @@ public enum IRLowerer {
             default: break
             }
         }
-        // 通用实现块头 `[[名|impl 特征+特征]]` 声明遵循并入类型遵循表，供默认方法派发。
+        // 通用实现块头 `[[名::impl 特征+特征]]` 声明遵循并入类型遵循表，供默认方法派发。
         for decl in module.declarations {
             guard case .implDecl(let ext) = decl, !ext.conformsTraits.isEmpty else { continue }
             var merged = typeTraits[ext.targetType] ?? []
@@ -961,7 +961,7 @@ public enum IRLowerer {
         }
     }
 
-    /// 把 export 块的 `|c` 条目降载成发布面：函数取去掉取用位后的签名，给定块取字段表。
+    /// 把 export 块的 `::c` 条目降载成发布面：函数取去掉取用位后的签名，给定块取字段表。
     /// 名字在这里转成 C 标识符，后端只认转写后的名字，不再各自改名。
     private static func lowerExportBlock(
         _ block: ExportDecl, declarations: [TopLevelDecl], userTypes: [String: IRType],
@@ -1883,7 +1883,7 @@ public enum IRLowerer {
         return IRFunction(
             name: decl.name, params: params, returnType: bodyReturn, body: body,
             isAsync: decl.isAsync,
-            // `|test` 以修饰符字符串到达；词法器已把该块的关键字归一成这个拼写。
+            // `::test` 以修饰符字符串到达；词法器已把该块的关键字归一成这个拼写。
             isTest: decl.modifiers.contains("test"),
             sourceFile: decl.location.fileName,
             givenReferenceNames: context.givenReferenceNames,
@@ -2124,7 +2124,7 @@ public enum IRLowerer {
         return .function(params: params, returnType: returns.first, usingIndices: usingIndices)
     }
 
-    /// 一个 `using` 形参的取用点：只判该类型有默认实例，即它得是给定块（`[名|given]`）。字段是否齐全
+    /// 一个 `using` 形参的取用点：只判该类型有默认实例，即它得是给定块（`[名::given]`）。字段是否齐全
     /// 不在这里判 —— 那条判据在声明处对每个给定块执行，跑到调用点时声明早已过一遍。
     private static func givenInstanceNode(
         forParamType type: IRType,
@@ -5653,7 +5653,7 @@ public enum IRLowerer {
                 )
             }
             // 内建 len：数组/字典/集合走运行时句柄，字符串走运行时字素计数；
-            // 遵循 Collection 的用户名义类型分派到其 `len|self` 实现方法。
+            // 遵循 Collection 的用户名义类型分派到其 `len::self` 实现方法。
             if functionName == "len" {
                 guard loweredArgs.count == 1 else {
                     throw unsupported("len expects exactly one argument", at: location)
@@ -7440,7 +7440,7 @@ extension IRType {
             /// 标准库声明的错误值类型：IR 里是名义枚举箱，构造与读取都按枚举规则。
             case "ErrorValue": self = .enumeration(name: "ErrorValue")
             /// 句柄只该出现在 C 面上：语义层已把普通代码里的这个名字拦下，这里认它是为了让
-            /// `|c` 导出函数的签名与 `[..|foreign]` 声明解析得出来。
+            /// `::c` 导出函数的签名与 `[..::foreign]` 声明解析得出来。
             case "StringHandle": self = .stringHandle
             /// 同步原语四个类型名：语义层已把它们认成内建名义类型，这里给出 IR 侧的类别。
             case "Mutex": self = .mutex

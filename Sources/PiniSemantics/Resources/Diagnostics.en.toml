@@ -2590,3 +2590,6 @@ message = "system default paths"
 [temp-double-colon-warning]
 message = "the legacy `|` separator for declarations and labels is deprecated: write `{new}` instead of `{old}`; legacy `|` will be rejected in a later version"
 suggestion = "use `::` as the declaration/label separator"
+
+[temp-double-colon-error]
+message = "the legacy `|` separator for declarations and labels is deprecated: write `{new}` instead of `{old}`; legacy `|` is no longer accepted"

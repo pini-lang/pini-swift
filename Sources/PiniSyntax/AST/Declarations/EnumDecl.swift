@@ -8,7 +8,7 @@ public struct EnumDecl: Equatable, ASTNode, Sendable {
     public let methods: [FuncDecl]
     /// `实现:` 声明的特征名。枚举体只收用例，故这一项由解析器在体内单独摘出。
     public let traits: [String]
-    /// 是否写通用块形 `[名称|enum]`：`[名称]` 是缺省枚举形。
+    /// 是否写通用块形 `[名称::enum]`：`[名称]` 是缺省枚举形。
     public let generalForm: Bool
     public let location: SourceLocation
 

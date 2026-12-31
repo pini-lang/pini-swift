@@ -32,7 +32,7 @@ enum Instruction {
     case jumpIfTrue(slot: Int, target: Int)
     /// 具名调用：实参连续落在 base..<base+count，结果写 slot；slot 为 -1 表示不接返回值。
     case call(function: Int, slot: Int, base: Int, count: Int)
-    /// 外来调用：名字在 `[名称|foreign]` 声明面里，实参排布同具名调用。
+    /// 外来调用：名字在 `[名称::foreign]` 声明面里，实参排布同具名调用。
     case foreignCall(slot: Int, name: String, base: Int, count: Int)
     /// 异步调用：急切派发，返回 Future 句柄；实参排布同具名调用。
     case spawn(function: Int, slot: Int, base: Int, count: Int)

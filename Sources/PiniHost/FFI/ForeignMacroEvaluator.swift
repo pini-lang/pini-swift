@@ -36,10 +36,10 @@ public struct ForeignMacroEvaluation {
     }
 }
 
-/// 宏常量的构建期求值：每个 `|macro` 条目一行探针，一次 `cc -E` 展开，按标记行读回再解析。
+/// 宏常量的构建期求值：每个 `::macro` 条目一行探针，一次 `cc -E` 展开，按标记行读回再解析。
 /// 值只能来自 C 的头文件体系——块内写值是另一回事，那会把「来自外部」这条链路切断。
 public enum ForeignMacroEvaluator {
-    /// 求值全部 `|macro` 条目。没有宏条目时不碰工具链，模块保持零依赖。
+    /// 求值全部 `::macro` 条目。没有宏条目时不碰工具链，模块保持零依赖。
     /// 单条失败不抛：它进失败表，随声明留给读点；只有工具链故障才抛。
     public static func evaluate(
         symbols: [ForeignSymbol], config: FFIConfig

@@ -1,6 +1,6 @@
 import PiniSyntax
 
-/// `Raw` 的结构判据（对齐 Rust `Copy`）：`[[类型|impl Raw]]` 只是遵循入口，
+/// `Raw` 的结构判据（对齐 Rust `Copy`）：`[[类型::impl Raw]]` 只是遵循入口，
 /// 编译器按已解析的类型结构逐字段 / 成员校验，不全 Raw 报错。
 public struct RawConformance {
     /// 首个不满足的字段 / 成员；`path` 为空表示类型自身就不是 Raw。

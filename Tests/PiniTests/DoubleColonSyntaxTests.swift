@@ -141,29 +141,30 @@ struct DoubleColonSyntaxTests: Sendable {
         #expect(!list.isEmpty)
     }
 
-    @Test func 旧写法可编译但逐处产出警告() {
+    @Test func 旧写法定向报错并给替换片段() {
         let source = """
             main|func() -> ():
                 outer|while 假:
                     break outer
                 return
             """
-        let 扫描 = scan(source)
-        guard case .parsed(_) = 扫描.outcome else {
-            Issue.record("警告期旧写法应仍可解析")
+        let list = errors(source)
+        guard let first = list.compactMap({ error -> (String, String, Int)? in
+            if case .legacySeparator(let old, let new, let location) = error {
+                return (old, new, location.line)
+            }
+            return nil
+        }).first else {
+            Issue.record("应为定向迁移错误")
             return
         }
-        #expect(扫描.parserWarnings.count == 2)
-        let first = 扫描.parserWarnings[0]
-        #expect(first.old == "main|func")
-        #expect(first.new == "main::func")
-        #expect(first.location.line == 1)
-        let second = 扫描.parserWarnings[1]
-        #expect(second.old == "outer|while")
-        #expect(second.new == "outer::while")
+        #expect(list.contains { $0.diagnosticCode == "temp-double-colon-error" })
+        #expect(first.0 == "main|func")
+        #expect(first.1 == "main::func")
+        #expect(first.2 == 1)
     }
 
-    @Test func 旧写法警告覆盖类型块与实现块头() {
+    @Test func 旧写法在类型块与实现块头同样报错() {
         let source = """
             [点|struct]
             x: I32 = 0
@@ -172,15 +173,14 @@ struct DoubleColonSyntaxTests: Sendable {
             操作|self() -> ():
                 return
             """
-        let 扫描 = scan(source)
-        guard case .parsed(_) = 扫描.outcome else {
-            Issue.record("旧类型块与实现块应仍可解析")
-            return
+        let list = errors(source)
+        #expect(!list.isEmpty)
+        let news = list.compactMap { error -> String? in
+            if case .legacySeparator(_, let new, _) = error { return new }
+            return nil
         }
-        let olds = 扫描.parserWarnings.map(\.old)
-        #expect(olds.contains("点|struct"))
-        #expect(olds.contains(">|impl") || olds.contains("点|impl"))
-        #expect(扫描.parserWarnings.contains { $0.new.contains("::") })
+        #expect(news.contains("点::struct"))
+        #expect(news.contains("点::impl"))
     }
 
     @Test func 函数体行尾冒号规则不变() {

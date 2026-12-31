@@ -482,7 +482,7 @@ struct TypeMapper {
         return name
     }
 
-    /// 枚举翻译：判名、底层标量与每个常量值；成功给 `[名]` 与 `[[名|impl Raw]]` 块文本。
+    /// 枚举翻译：判名、底层标量与每个常量值；成功给 `[名]` 与 `[[名::impl Raw]]` 块文本。
     static func translateEnum(_ raw: RawEnumDeclaration, target: CTarget) -> EnumTranslationResult {
         guard let name = raw.name, !name.isEmpty else {
             let skipName = raw.constants.first?.name ?? "(anonymous enum)"

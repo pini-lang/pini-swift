@@ -71,7 +71,7 @@ public final class TypeChecker {
     /// 单文件模式（`check(module:)`）下恒为 `nil`，故单文件路径不受影响。
     private var packageContext: (index: PackageSymbolIndex, currentFileName: String)? = nil
 
-    /// 不安全上下文深度：`|unsafe` 函数体或 `unsafe (...)` 消耗点内大于 0。
+    /// 不安全上下文深度：`::unsafe` 函数体或 `unsafe (...)` 消耗点内大于 0。
     /// `&` 取地址与指针解引用只在深度大于 0 时放行。
     private var unsafeContextDepth: Int = 0
     /// 当前检查的函数体是否异步：`await` / `wait` 的上下文判据按它分，闭包体不继承外层。
@@ -82,9 +82,9 @@ public final class TypeChecker {
     // foreign 函数名集合，调用位据此判定是否要过不安全门禁。
     // foreignDecl 进通用函数表时没有 foreign 标记，故在这里并行登记。
     private var foreignSymbolNames: Set<String> = []
-    /// 声明了 `|readonly` 的外部数据符号：写侧禁令的判据来源。
+    /// 声明了 `::readonly` 的外部数据符号：写侧禁令的判据来源。
     private var readonlyForeignData: Set<String> = []
-    /// 声明了 `|macro` 的外部符号：构建期常量，没有存储，故取址一律拒。
+    /// 声明了 `::macro` 的外部符号：构建期常量，没有存储，故取址一律拒。
     private var macroForeignNames: Set<String> = []
     /// 宏常量的求值失败表：名字到理由。空表即「要么不是宏，要么都求值成功」。
     /// 它只在读到该名字时转成诊断，未使用不报。
@@ -92,7 +92,7 @@ public final class TypeChecker {
     /// 宏常量的声明位置：诊断文案里回指用，读者不必自己找。
     private var macroDeclarationLocations: [String: SourceLocation] = [:]
     /// 能交给 C 当回调的顶层自由函数：签名与取用位随声明记下，调用点逐位比对。
-    /// 方法、闭包、泛型、`main` 与 `|test` 都不在表里 —— 它们的地址要么不是 C ABI，要么不该外泄。
+    /// 方法、闭包、泛型、`main` 与 `::test` 都不在表里 —— 它们的地址要么不是 C ABI，要么不该外泄。
     private var callbackFunctions: [String: (params: [TypeAnnotation], returns: [TypeAnnotation], usingIndices: Set<Int>)] = [:]
 
     /// C 面的声明上下文：条目只能引用本模块已声明的自由函数与给定块。
@@ -100,7 +100,7 @@ public final class TypeChecker {
     private var exportCFunctions: [String: FuncDecl] = [:]
     private var exportCGivenBlocks: [String: GivenDecl] = [:]
     private var exportCForeignNames: Set<String> = []
-    /// 被 `|c` 条目引用的本模块自由函数名。`StringHandle` 的合法面就靠它认：只有这些函数的
+    /// 被 `::c` 条目引用的本模块自由函数名。`StringHandle` 的合法面就靠它认：只有这些函数的
     /// 签名会原样写成 C 原型，句柄在那里有确切的形状。
     private var cExportPiniNames: Set<String> = []
     private var cSurfaceCount = 0
@@ -229,7 +229,7 @@ public final class TypeChecker {
             name: Self.stableCodeTraitName,
             trait: TraitDecl(
                 name: Self.stableCodeTraitName, genericParams: [], signatures: [], location: loc))
-        // Raw：标记特征，无成员；遵循仍须显式 [[类型|impl Raw]]，结构校验在 verifyTraitConformance。
+        // Raw：标记特征，无成员；遵循仍须显式 [[类型::impl Raw]]，结构校验在 verifyTraitConformance。
         typeEnv.defineTrait(
             name: Self.rawTraitName,
             trait: TraitDecl(
@@ -465,7 +465,7 @@ public final class TypeChecker {
     /// 内置标记特征 `Raw`：C 兼容类型的结构判据，对齐 Rust `Copy`（显式 impl + 编译器字段校验）。
     public static let rawTraitName = "Raw"
 
-    /// export 块里 `|c` 条目的静态判据：引用的名字在册、形态可发布、C 名转写后不撞。
+    /// export 块里 `::c` 条目的静态判据：引用的名字在册、形态可发布、C 名转写后不撞。
     /// 类型能否跨边界在这一层定死；降载层只按同一张表求拼写，不再改判。
     private func checkExportSurface(_ block: ExportDecl) throws {
         let cEntries = block.entries.filter { $0.target == .c }
@@ -528,12 +528,12 @@ public final class TypeChecker {
         }
     }
 
-    /// `|c` 条目右端的本模块符号名。只认 C 面 —— `|pini` 条目不走 C 原型，句柄在那里没有形状。
+    /// `::c` 条目右端的本模块符号名。只认 C 面 —— `::pini` 条目不走 C 原型，句柄在那里没有形状。
     private static func cExportedPiniNames(_ blocks: [ExportDecl]) -> Set<String> {
         Set(blocks.flatMap { $0.entries }.filter { $0.target == .c }.map(\.symbol))
     }
 
-    /// 一条 `|c` 条目的右端：自由函数按函数判，给定块按量判，其余给出能落地的下一步。
+    /// 一条 `::c` 条目的右端：自由函数按函数判，给定块按量判，其余给出能落地的下一步。
     /// 模块内同名重声明已被语义层拦下，故这里的查表只有一个答案。
     private func checkExportEntryTarget(symbolName: String, location: SourceLocation) throws {
         if exportCFunctions[symbolName] != nil {
@@ -567,7 +567,7 @@ public final class TypeChecker {
         }
     }
 
-    /// 函数项的判据：必须是本模块的自由函数、无泛型、非异步、非 `main` / `|test`，
+    /// 函数项的判据：必须是本模块的自由函数、无泛型、非异步、非 `main` / `::test`，
     /// 且形参与返回都能写成 C 类型。取用位不进 C 原型，故不参与类型准入。
     private func checkExportCFunction(pinName: String, location: SourceLocation) throws {
         guard let function = exportCFunctions[pinName] else {
@@ -1063,7 +1063,7 @@ public final class TypeChecker {
         }
     }
 
-    /// `|c` 条目的给定块右端是类型名引用：跨文件可见性与其它类型引用同规。
+    /// `::c` 条目的给定块右端是类型名引用：跨文件可见性与其它类型引用同规。
     private func enforceExportBlockVisibility(_ block: ExportDecl) throws {
         for entry in block.entries where entry.target == .c {
             if exportCGivenBlocks[entry.symbol] != nil {
@@ -1736,7 +1736,7 @@ public final class TypeChecker {
     /// 两个内建标量名。集中一处，避免字面量散落。
     private var charTypeName: String { "Char" }
     private var stringTypeName: String { "String" }
-    /// C 面的不透明句柄名。它不是 Pini 的通用类型：只在 `[..|foreign]` 与 `|c` 签名里成立。
+    /// C 面的不透明句柄名。它不是 Pini 的通用类型：只在 `[..::foreign]` 与 `::c` 签名里成立。
     private var stringHandleTypeName: String { "StringHandle" }
 
     /// `_` / `Any` 通配的逐位匹配：仅当 `expected` 中出现通配位时才可能放行，
@@ -2045,8 +2045,8 @@ public final class TypeChecker {
                     paramCalls: paramCalls
                 )
             }
-            // 回调候选表：只收顶层、非泛型、非 `|test`、非 `main` 的自由函数。
-            // `main` 是进程入口，C 侧回调它没有意义；`|test` 不进发布面。
+            // 回调候选表：只收顶层、非泛型、非 `::test`、非 `main` 的自由函数。
+            // `main` 是进程入口，C 侧回调它没有意义；`::test` 不进发布面。
             if f.genericParams.isEmpty, !f.modifiers.contains("test"), f.name != "main" {
                 callbackFunctions[f.name] = (
                     params: paramTypes, returns: returnTypes,
@@ -2397,7 +2397,7 @@ public final class TypeChecker {
             implMethodIsUniversal["\(x.targetType).\(method.name)"] = isUniversal
             if method.isAsync { asyncMethodParamNames["\(x.targetType).\(method.name)"] = method.params.map { $0.name } }
         }
-        // 通用实现块头 `[[名|impl 特征+特征]]` 声明的遵循登记进类型环境。
+        // 通用实现块头 `[[名::impl 特征+特征]]` 声明的遵循登记进类型环境。
         if !x.conformsTraits.isEmpty {
             registerTraitMethods(for: x.targetType, traits: x.conformsTraits, location: x.location)
         }
@@ -2477,7 +2477,7 @@ public final class TypeChecker {
             throw TypeError.implFormRejectsTarget(
                 block: implBlockSpelling(x), location: x.location)
         }
-        // 特征遵循列表只允许出现在通用实现块 `[[名|impl ...]]` 上，且目标须是类型（特征自身不遵循特征）。
+        // 特征遵循列表只允许出现在通用实现块 `[[名::impl ...]]` 上，且目标须是类型（特征自身不遵循特征）。
         if !x.conformsTraits.isEmpty && (x.kind != .universalImpl || target == .trait) {
             throw TypeError.implFormRejectsTarget(
                 block: implBlockSpelling(x), location: x.location)
@@ -2595,7 +2595,7 @@ public final class TypeChecker {
         }
     }
 
-    /// `[名称|foreign]` 块内每一项都过闭合表：函数项按形参 / 返回两个位置判，数据项按数据位判。
+    /// `[名称::foreign]` 块内每一项都过闭合表：函数项按形参 / 返回两个位置判，数据项按数据位判。
     /// 表本身只有一份（`FFIType`），这里只负责把失败翻成诊断码。
     private func checkForeignDeclSignatures(_ fd: ForeignDecl) throws {
         for symbol in fd.symbols {
@@ -2640,8 +2640,8 @@ public final class TypeChecker {
         }
     }
 
-    /// `StringHandle` 的可用面。它不是 Pini 的通用类型：只活在两句声明里 —— `[..|foreign]` 的符号，
-    /// 以及被 `|c` 条目引用的自由函数签名（C 侧形参与返回两个方向）。其余位置一律报 E4-035：
+    /// `StringHandle` 的可用面。它不是 Pini 的通用类型：只活在两句声明里 —— `[..::foreign]` 的符号，
+    /// 以及被 `::c` 条目引用的自由函数签名（C 侧形参与返回两个方向）。其余位置一律报 E4-035：
     /// 放行会开出第三条字符串路径，而「借出 / 取回 / 句柄」三层各管一段，多一层就没人数账。
     private func rejectStringHandleOutsideCFace(_ decl: TopLevelDecl) throws {
         switch decl {
@@ -2888,7 +2888,7 @@ public final class TypeChecker {
             currentBodyIsAsync = savedIsAsync
             currentBodyDepth = savedBodyDepth
         }
-        // `|unsafe` 函数体自动处于不安全上下文。
+        // `::unsafe` 函数体自动处于不安全上下文。
         // foreign 块内声明的函数在声明期已注入 `unsafe` 修饰符（该路径没有 body，不进入这里）。
         let bodyUnsafe = funcDecl.modifiers.contains("unsafe")
         if bodyUnsafe { unsafeContextDepth += 1 }
@@ -3673,7 +3673,7 @@ public final class TypeChecker {
                         return
                     }
                 }
-                // `|readonly` 的写侧禁令：只认「取址结果直接作 store 目标」这一形。先存进变量再写追不到来源，
+                // `::readonly` 的写侧禁令：只认「取址结果直接作 store 目标」这一形。先存进变量再写追不到来源，
                 // 静态检查到这里就是边界 —— 声明方的承诺在 C 侧，Pini 侧挡的是最直白的那一笔。
                 if calleeName == "store", arguments.count == 2,
                     case .addressOf(let target, _) = arguments[0].expression,
@@ -3762,7 +3762,7 @@ public final class TypeChecker {
                     )
                 } else if let sig = typeEnv.lookupFunction(name: calleeName) {
                     // foreign 调用是「该消耗而未消耗」的反向缺口：安全上下文里裸调 foreign 必须拦截，
-                    // 与「空 unsafe 消耗点无害」正交；`|unsafe` 函数体 / `unsafe (...)` 消耗点 / 块内自动 `|unsafe` 均放行。
+                    // 与「空 unsafe 消耗点无害」正交；`::unsafe` 函数体 / `unsafe (...)` 消耗点 / 块内自动 `::unsafe` 均放行。
                     if foreignSymbolNames.contains(calleeName), unsafeContextDepth == 0 {
                         try report(
                             TypeError.mismatch(

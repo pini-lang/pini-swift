@@ -8,7 +8,7 @@ public struct StructDecl: Equatable, ASTNode, Sendable {
     public let methods: [FuncDecl]
     public let composedType: String?
     public let traits: [String]
-    /// 是否写通用块形 `[名称|struct]`：打印按它保真还原；`(名称)` 为糖形。
+    /// 是否写通用块形 `[名称::struct]`：打印按它保真还原；`(名称)` 为糖形。
     public let generalForm: Bool
     public let location: SourceLocation
 

@@ -2589,3 +2589,6 @@ message = "系统默认路径"
 [temp-double-colon-warning]
 message = "声明与标签分隔符的旧写法已废弃：`{old}` 请改写作 `{new}`；后续版本将拒绝旧的 `|` 写法"
 suggestion = "把声明/标签分隔符 `|` 改为 `::`"
+
+[temp-double-colon-error]
+message = "声明与标签分隔符的旧写法已废弃：`{old}` 请改写作 `{new}`；旧写法已不再接受"

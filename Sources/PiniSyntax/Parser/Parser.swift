@@ -204,12 +204,11 @@ public class Parser {
         return ("\(ownerLexeme)|\(nextLexeme)", "\(ownerLexeme)::\(nextLexeme)")
     }
 
-    /// 消费当前分隔符：旧 `|` 消费前登记一条迁移警告，位置指向该记号。
-    private func consumeSeparator() {
+    /// 消费当前分隔符：旧 `|` 直接报定向迁移错误，位置指向该记号。
+    private func consumeSeparator() throws {
         if case .pipe(let loc) = currentToken {
             let snippet = legacySeparatorSnippet()
-            transitionWarnings.append(
-                ParserWarning(old: snippet.old, new: snippet.new, location: loc))
+            throw ParserError.legacySeparator(old: snippet.old, new: snippet.new, location: loc)
         }
         advance()
     }
@@ -597,7 +596,7 @@ public class Parser {
                 // `名::目标 = 符号` 才是条目；`main::func(...)` 这类下一顶级声明在这里闭合。
                 guard case .assign(_) = peek(offset: 3) else { break entryLoop }
                 advance()
-                consumeSeparator()
+                try consumeSeparator()
                 guard case .identifier(let targetName, _) = currentToken else {
                     throw ParserError.invalidDeclaration(
                         reason: DiagnosticText("E2-005_r13", ["a0": String(describing: name)]), location: currentLocation)
@@ -654,7 +653,7 @@ public class Parser {
         var isGeneralEnum = false
 
         if isSeparatorToken() {
-            consumeSeparator()
+            try consumeSeparator()
             if checkKeyword(.struct) {
                 advance()
                 isStruct = true
@@ -757,7 +756,7 @@ public class Parser {
         let symbolName = try parseName()
         var flags: [String] = []
         while isSeparatorToken() {
-            consumeSeparator()
+            try consumeSeparator()
             let flagLoc = currentLocation
             let flag = try parseName()
             guard ForeignSymbol.knownFlags.contains(flag) else {
@@ -905,7 +904,7 @@ public class Parser {
                     reason: DiagnosticText.key("E2-005_r06"),
                     location: currentLocation)
             }
-            consumeSeparator()
+            try consumeSeparator()
             if checkKeyword(.struct) {
                 advance()
                 header = .struct
@@ -1288,7 +1287,7 @@ public class Parser {
         let name = try parseName(missing: ParserError.missingCaseName)
         // 显式 `名::case` 与省略写法 `名` 等价，推荐省略。
         if isSeparatorToken() {
-            consumeSeparator()
+            try consumeSeparator()
             guard case .keyword(.case, _) = currentToken else {
                 throw ParserError.invalidStatement(
                     reason: DiagnosticText("E2-007_r20", ["a0": String(describing: name)]),
@@ -1559,7 +1558,7 @@ public class Parser {
         // 解析修饰符
         var modifiers: [String] = []
         if isSeparatorToken() {
-            consumeSeparator()
+            try consumeSeparator()
             let modifier = try parseIdentifier()
             modifiers.append(modifier)
         }
@@ -1753,7 +1752,7 @@ public class Parser {
         // 解析修饰符
         var modifiers: [String] = []
         if isSeparatorToken() {
-            consumeSeparator()
+            try consumeSeparator()
             let modifier = try parseIdentifier()
             // `::unsafe` 仅限自由函数（顶层函数或 `[名称::foreign]` 块签名）；
             // 禁止用于类型实现块方法与 trait 签名。
@@ -2185,7 +2184,7 @@ public class Parser {
                     location: currentLocation)
             }
             advance()  // 跳过标签标识符
-            consumeSeparator()  // 跳过 ::
+            try consumeSeparator()  // 跳过 ::
             switch cfKeyword {
             case .if: return try parseIf(label: labelName)
             case .while: return try parseWhile(label: labelName)
@@ -2199,15 +2198,15 @@ public class Parser {
             switch cfKeyword {
             case .if:
                 advance()  // 跳过标签标识符
-                consumeSeparator()  // 旧 |，记警告
+                try consumeSeparator()  // 旧 |，记警告
                 return try parseIf(label: labelName)
             case .while:
                 advance()
-                consumeSeparator()
+                try consumeSeparator()
                 return try parseWhile(label: labelName)
             case .for:
                 advance()
-                consumeSeparator()
+                try consumeSeparator()
                 return try parseFor(label: labelName)
             default:
                 break
@@ -2472,7 +2471,7 @@ public class Parser {
         let loc = currentLocation
         advance()  // 跳过 while
 
-        // 注：标签绑在 while 本体上（`标签|while 条件:`），由 parseStatement
+        // 注：标签绑在 while 本体上（`标签::while 条件:`），由 parseStatement
         // 的 `标签|控制流关键字` 前缀解析；`scope 块标签:` 形式不接受。
 
         // 条件表达式
@@ -2534,7 +2533,7 @@ public class Parser {
         let loc = currentLocation
         advance()  // 跳过 for
 
-        // 注：标签绑在 for 本体上（`标签|for ... in ...:`），由 parseStatement
+        // 注：标签绑在 for 本体上（`标签::for ... in ...:`），由 parseStatement
         // 的 `标签|控制流关键字` 前缀解析；`scope 块标签:` 形式不接受。
 
         // 模式元组：( 标识符|_ {, 标识符|_} )

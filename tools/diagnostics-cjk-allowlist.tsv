@@ -46,7 +46,7 @@ Sources/PiniHost/Interpreter/RuntimeError.swift	无法访问私有字段 '\(type
 Sources/PiniHost/Interpreter/RuntimeError.swift	未定义变量: \(name) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
 Sources/PiniHost/Interpreter/RuntimeError.swift	未找到 main 函数 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
 Sources/PiniHost/Interpreter/RuntimeError.swift	未找到外部符号 '\(symbol)'（已查：\(list)）at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
-Sources/PiniHost/Interpreter/RuntimeError.swift	未注册的原生函数 '\(name)'（`[名称|foreign]` 声明的 C 函数须在原生函数表内）；可用: \(available.isEmpty ? 	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	未注册的原生函数 '\(name)'（`[名称::foreign]` 声明的 C 函数须在原生函数表内）；可用: \(available.isEmpty ? 	程序值：运行时错误值正文 / 内部陷阱消息
 Sources/PiniHost/Interpreter/RuntimeError.swift	类型不匹配: 期望 \(e), 得到 \(g) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
 Sources/PiniHost/Interpreter/RuntimeError.swift	索引越界 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
 Sources/PiniHost/Interpreter/RuntimeError.swift	调用 '\(name)' 要用字符串句柄：句柄由运行时段持有，`pini` 进程里没有这些符号。	程序值：运行时错误值正文 / 内部陷阱消息

@@ -5,7 +5,7 @@ public struct TraitDecl: Equatable, ASTNode, Sendable {
     public let name: String
     public let genericParams: [GenericParam]
     public let signatures: [FuncDecl]
-    /// 是否写通用块形 `[名称|trait]`：`<名称>` 为糖形。
+    /// 是否写通用块形 `[名称::trait]`：`<名称>` 为糖形。
     public let generalForm: Bool
     public let location: SourceLocation
 

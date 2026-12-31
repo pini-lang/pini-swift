@@ -167,6 +167,7 @@ extension ParserError: DiagnosticProviding {
         case .unexpectedEOF: return "\(DiagnosticDomain.parser.rawValue)-023"
         case .methodDefaultAssumptionTerminated: return "\(DiagnosticDomain.parser.rawValue)-024"
         case .usingParameterNotAllowed: return "\(DiagnosticDomain.parser.rawValue)-025"
+        case .legacySeparator: return "temp-double-colon-error"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
@@ -188,7 +189,7 @@ extension ParserError: DiagnosticProviding {
             .missingObjectName(let loc), .missingEnumName(let loc),
             .missingGenericParam(let loc), .missingLabel(let loc),
             .unexpectedEOF(let loc), .methodDefaultAssumptionTerminated(let loc),
-            .usingParameterNotAllowed(_, let loc):
+            .usingParameterNotAllowed(_, let loc), .legacySeparator(_, _, let loc):
             return loc
         }
     }

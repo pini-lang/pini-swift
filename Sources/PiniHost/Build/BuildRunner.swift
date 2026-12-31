@@ -142,7 +142,7 @@ public enum BuildRunner {
             outcomes: outcomes, plan: plan, planPath: configured.layout.planPath)
     }
 
-    /// 宏段：翻译完成后按包重算全部 `|macro`，把值与未求值理由写进计划。
+    /// 宏段：翻译完成后按包重算全部 `::macro`，把值与未求值理由写进计划。
     /// 自举侧不启动 C 编译器，值只能从这里来；这一步因此放在计划已含新版翻译步之后。
     /// 求值不依赖类型检查，源码只需解析得出声明；声明之外的一切留给 `check`。
     public static func recordMacros(_ plan: BuildPlan, layout: BuildLayout) throws -> BuildPlan {

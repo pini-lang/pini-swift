@@ -167,7 +167,7 @@ public struct BuildPlan: Equatable, Sendable {
         BuildPlan(packages: packages, steps: steps, macros: macros, skips: skips)
     }
 
-    /// 宏求值要沿翻译步的头文件走一遍：生成的 `|macro` 条目值只能来自声明它的那个头文件。
+    /// 宏求值要沿翻译步的头文件走一遍：生成的 `::macro` 条目值只能来自声明它的那个头文件。
     /// 头文件写绝对路径并加引号，包含路径与宏定义一并带上，配置与构建才看同一份输入。
     public func ffiConfig(for package: String, base: FFIConfig) -> FFIConfig {
         let steps = steps(for: package)

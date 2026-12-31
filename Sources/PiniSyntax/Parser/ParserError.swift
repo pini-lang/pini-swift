@@ -25,6 +25,8 @@ public enum ParserError: Error, Equatable {
     case unexpectedEOF(location: SourceLocation)
     case methodDefaultAssumptionTerminated(location: SourceLocation)
     /// `using` 形参出现在**没有 Pini 调用方**的位置
-    /// （`main` / `|test` / `|foreign` / trait 抽象签名）⇒ 编译器无处插入默认实例。
+    /// （`main` / `::test` / `::foreign` / trait 抽象签名）⇒ 编译器无处插入默认实例。
     case usingParameterNotAllowed(reason: DiagnosticText, location: SourceLocation)
+    /// 定向迁移错误：旧竖线声明或标签分隔符给出替换片段与位置。
+    case legacySeparator(old: String, new: String, location: SourceLocation)
 }
