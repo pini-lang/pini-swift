@@ -211,20 +211,32 @@ public enum IRLowerer {
     /// 降载已检查的多文件包：调用方须先跑包级语义与类型检查。所有文件并进一个虚拟模块，
     /// 于是每个前置扫描都成了全局扫描，跨文件引用按前向引用解析；文件序（名字升序）保证结果稳定。
     public static func lower(
-        package: Package, typeInference: TypeInference?,
+        package sourcePackage: Package, typeInference: TypeInference?,
         foreignConstants: [IRForeignConstant] = [],
         requiresMain: Bool = true
     ) throws -> IRModule {
+        let units: [FileUnit]
+        if let typeInference, !typeInference.elaboratedModulesByFile.isEmpty {
+            units = sourcePackage.fileUnits.map { unit in
+                if let expanded = typeInference.elaboratedModulesByFile[unit.fileName] {
+                    return FileUnit(fileName: unit.fileName, module: expanded, warnings: unit.warnings)
+                }
+                return unit
+            }
+        } else {
+            units = sourcePackage.fileUnits
+        }
         let base = Module(
-            declarations: package.fileUnits.flatMap { $0.module.declarations },
-            imports: package.fileUnits.flatMap { $0.module.imports },
-            exports: package.fileUnits.flatMap { $0.module.exports },
-            location: package.location
+            declarations: units.flatMap { $0.module.declarations },
+            imports: units.flatMap { $0.module.imports },
+            exports: units.flatMap { $0.module.exports },
+            location: sourcePackage.location
         )
         let (merged, aliasMap) = try mergedWithImports(base)
         return try lower(
             module: merged, typeInference: typeInference,
-            moduleAliases: aliasMap, foreignConstants: foreignConstants, requiresMain: requiresMain)
+            moduleAliases: aliasMap, foreignConstants: foreignConstants, requiresMain: requiresMain,
+            prepared: true)
     }
 
     /// 把 `import` 目标的声明并入虚拟模块，返回「别名 → 可引入符号名」表。依赖声明不在本包清单里
@@ -277,11 +289,21 @@ public enum IRLowerer {
     /// - Parameter requiresMain: `pini test` 对纯测试文件传 `false` —— 它们是合法模块，只是没有 `main`；
     ///   这条要求在运行器，不在 IR。
     public static func lower(
-        module: Module, typeInference: TypeInference?,
+        module sourceModule: Module, typeInference: TypeInference?,
         moduleAliases: [String: Set<String>] = [:],
         foreignConstants: [IRForeignConstant] = [],
-        requiresMain: Bool = true
+        requiresMain: Bool = true,
+        prepared: Bool = false
     ) throws -> IRModule {
+        let module: Module
+        if !prepared, let typeInference,
+            let original = typeInference.elaboratedOriginalModule, original == sourceModule,
+            let expanded = typeInference.elaboratedModule
+        {
+            module = expanded
+        } else {
+            module = sourceModule
+        }
         /// 码表只依赖声明与导出面，先于函数体降载建好：`err(...)` 造 Result 时要按载荷类型取码。
         /// 分配逻辑在语义层（`ErrorCodePlan`），E7-004 警告与这里共用同一份结果。
         let errorCodePlan = ErrorCodePlan.build(module: module)
@@ -2904,6 +2926,10 @@ public enum IRLowerer {
             let inner = try lowerExpr(expr, expected: nil, into: &context)
             return [.detachStmt(inner: inner.node)]
 
+        case .unrollStatement(_, _, _, let location):
+            // 展开属语义层：走到降载说明前置展开漏了，不静默丢语句。
+            throw unsupported("unroll must be expanded before lowering", at: location)
+
         default:
             throw unsupported(
                 "statement '\(statement.kindName)' is not yet lowered to IR",
@@ -3945,6 +3971,20 @@ public enum IRLowerer {
             }
             throw unsupported(
                 "unknown generic '\(typeName)' (register a struct or function template)",
+                at: location
+            )
+
+        case .atBuiltin(let name, let arguments, let location):
+            if name == "field", arguments.count == 2,
+                case .stringLiteral(let fieldName, _) = arguments[1].expression
+            {
+                // `@field(值, "名")` 静态等价于 `值.名`，复用既有成员读数降载路径。
+                return try lowerExpr(
+                    .member(object: arguments[0].expression, name: fieldName, location: location),
+                    expected: expected, into: &context)
+            }
+            throw unsupported(
+                "@\(name) must be eliminated before lowering",
                 at: location
             )
 

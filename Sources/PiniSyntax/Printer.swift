@@ -577,6 +577,10 @@ extension Printer {
             return wrapper(
                 head,
                 callArguments(arguments, indent: indent, fileName: fileName, hints: hints), ")", column: indent.column)
+        case .atBuiltin(let name, let arguments, _):
+            return wrapper(
+                "@" + Printer.name(name) + "(",
+                callArguments(arguments, indent: indent, fileName: fileName, hints: hints), ")", column: indent.column)
         case .join(let operand, _, let form):
             return "\(form.keyword) " + atom(operand, indent: indent, fileName: fileName, hints: hints)
         case .tryExpression(let operand, let errorVar, let handler, _):

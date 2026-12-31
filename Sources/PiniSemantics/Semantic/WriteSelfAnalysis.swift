@@ -210,6 +210,8 @@ public struct WriteSelfAnalysis: Sendable {
             }
         case .genericConstruct(_, _, let arguments, _):
             for arg in arguments { scanExpression(arg.expression, owner: owner, direct: &direct, deps: &deps) }
+        case .atBuiltin(_, let arguments, _):
+            for arg in arguments { scanExpression(arg.expression, owner: owner, direct: &direct, deps: &deps) }
         case .join(let inner, _, _), .unsafe(let inner, _), .addressOf(let inner, _),
             .weakRef(let inner, _), .cast(let inner, _, _):
             scanExpression(inner, owner: owner, direct: &direct, deps: &deps)

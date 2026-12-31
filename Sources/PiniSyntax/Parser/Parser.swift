@@ -3162,6 +3162,25 @@ public class Parser {
             return try parseCollectionLiteral()
         case .leftBrace(_):
             return try parseBraceLiteral()
+        case .at(_):
+            // `@` 内建表达式：`@名字(位置实参)`。名字与实参合法性交语义层，解析层只按形状收下，
+            // 未知名字也原样进树，位置错误（如 @members 作普通表达式）同样留到语义检查统一报。
+            advance()
+            let name = try parseName()
+            _ = try expect(.leftParen(loc))
+            var arguments: [CallArgument] = []
+            while !check(.rightParen(loc)) {
+                let argLocation = currentLocation
+                let value = try parseExpression()
+                arguments.append(CallArgument(label: nil, expression: value, location: argLocation))
+                if case .comma(_) = currentToken {
+                    advance()
+                } else {
+                    break
+                }
+            }
+            _ = try expect(.rightParen(loc))
+            return .atBuiltin(name: name, arguments: arguments, location: loc)
         case .dot(_):
             // 点号用例构造：前导点标记成员意图，解析期只产出携带名字的未解析节点，决议在类型检查阶段
             // 按期望类型完成（命中 → 该枚举；唯一父枚举 → 回退；歧义或无 → 报错要求限定或期望类型）。

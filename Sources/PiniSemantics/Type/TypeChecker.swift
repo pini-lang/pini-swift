@@ -771,9 +771,36 @@ public final class TypeChecker {
         }
     }
 
-    public func check(module: Module, foreignConstantFailures: [String: ForeignConstantFailure]) throws {
+    /// 展开后的模块（已消去 `unroll` 并生成实例函数）；`pini expand` 与降载取这一份。
+    public private(set) var elaboratedModule: Module?
+
+    /// 编译期展开：在签名登记前跑一遍，错误按既有诊断通道报出（收集态累积、非收集态抛首条）。
+    private func elaborate(module: Module, allDeclarations: [TopLevelDecl]? = nil) throws -> Module {
+        let outcome = CompileTimeElaborator.elaborate(module: module, allDeclarations: allDeclarations)
+        for error in outcome.errors { try report(error) }
+        elaboratedModule = outcome.module
+        typeInference.elaboratedOriginalModule = module
+        typeInference.elaboratedModule = outcome.module
+        typeInference.elaboratedModulesByFile[module.location.fileName] = outcome.module
+        return outcome.module
+    }
+
+    private func elaborate(package: Package) throws -> Package {
+        let allDeclarations = package.fileUnits.flatMap { $0.module.declarations }
+        var units: [FileUnit] = []
+        for unit in package.fileUnits {
+            let expanded = try elaborate(module: unit.module, allDeclarations: allDeclarations)
+            units.append(FileUnit(fileName: unit.fileName, module: expanded, warnings: unit.warnings))
+        }
+        return Package(
+            name: package.name, fileUnits: units, rootPath: package.rootPath,
+            unavailableNames: package.unavailableNames)
+    }
+
+    public func check(module sourceModule: Module, foreignConstantFailures: [String: ForeignConstantFailure]) throws {
         applyForeignConstantFailures(foreignConstantFailures)
         warnings = []
+        let module = try elaborate(module: sourceModule)
         setImportAliases(Set(module.imports.map { $0.alias }))
         collectGivenBlockTypeNames(module)
         collectExportCContext(module.declarations)
@@ -798,19 +825,20 @@ public final class TypeChecker {
     /// 检查包（多文件 / 单文件统一入口）。单文件包直接委托 `check(module:)`，行为等价；
     /// 多文件包把各文件顶级签名全局注册进 `typeEnv`，再逐文件在 `packageContext` 下检查函数体，
     /// 调用点据此 enforce 可见性。跨文件重声明由语义层 `PackageSymbolIndex.build` 先行拦截。
-    public func check(package: Package, foreignConstantFailures: [String: ForeignConstantFailure]) throws {
+    public func check(package sourcePackage: Package, foreignConstantFailures: [String: ForeignConstantFailure]) throws {
         applyForeignConstantFailures(foreignConstantFailures)
         warnings = []
-        if package.fileUnits.count <= 1 {
+        if sourcePackage.fileUnits.count <= 1 {
             let module =
-                package.fileUnits.first?.module
+                sourcePackage.fileUnits.first?.module
                 ?? Module(
                     declarations: [], imports: [], exports: [],
-                    location: SourceLocation(line: 0, column: 0, fileName: package.name))
+                    location: SourceLocation(line: 0, column: 0, fileName: sourcePackage.name))
             try check(module: module, foreignConstantFailures: foreignConstantFailures)
             return
         }
 
+        let package = try elaborate(package: sourcePackage)
         let index = PackageSymbolIndex(package: package)
         writeSelfAnalysis = WriteSelfAnalysis(declarations: package.fileUnits.flatMap { $0.module.declarations })
         collectExportCContext(package.fileUnits.flatMap { $0.module.declarations })
@@ -849,22 +877,28 @@ public final class TypeChecker {
     /// 整包收集模式：与 `check(package:)` 同一套注册与上下文，逐条捕获而不首错即停。
     /// 供一次收全诊断的调用方使用；单文件包委托 `checkCollecting(module:)`。
     public func checkCollecting(
-        package: Package, foreignConstantFailures: [String: ForeignConstantFailure]
+        package sourcePackage: Package, foreignConstantFailures: [String: ForeignConstantFailure]
     ) -> [TypeError] {
         applyForeignConstantFailures(foreignConstantFailures)
         warnings = []
-        if package.fileUnits.count <= 1 {
+        if sourcePackage.fileUnits.count <= 1 {
             let module =
-                package.fileUnits.first?.module
+                sourcePackage.fileUnits.first?.module
                 ?? Module(
                     declarations: [], imports: [], exports: [],
-                    location: SourceLocation(line: 0, column: 0, fileName: package.name))
+                    location: SourceLocation(line: 0, column: 0, fileName: sourcePackage.name))
             return checkCollecting(module: module, foreignConstantFailures: foreignConstantFailures)
         }
         diagnostics = []
         collecting = true
         defer { collecting = false }
 
+        let package: Package
+        do {
+            package = try elaborate(package: sourcePackage)
+        } catch {
+            return diagnostics
+        }
         let index = PackageSymbolIndex(package: package)
         writeSelfAnalysis = WriteSelfAnalysis(declarations: package.fileUnits.flatMap { $0.module.declarations })
         collectExportCContext(package.fileUnits.flatMap { $0.module.declarations })
@@ -1156,17 +1190,23 @@ public final class TypeChecker {
     /// 复用 `check` 的注册与检查逻辑；`report` 在收集态下累积并静默，
     /// 函数体内逐语句恢复（跨语句 / 跨方法 / 跨顶级声明均不中断），一次报出多错。
     public func checkCollecting(
-        module: Module, foreignConstantFailures: [String: ForeignConstantFailure]
+        module sourceModule: Module, foreignConstantFailures: [String: ForeignConstantFailure]
     ) -> [TypeError] {
         applyForeignConstantFailures(foreignConstantFailures)
         warnings = []
+        diagnostics = []
+        collecting = true
+        defer { collecting = false }
+        let module: Module
+        do {
+            module = try elaborate(module: sourceModule)
+        } catch {
+            return diagnostics
+        }
         setImportAliases(Set(module.imports.map { $0.alias }))
         collectGivenBlockTypeNames(module)
         collectExportCContext(module.declarations)
         cExportPiniNames = Self.cExportedPiniNames(module.exports)
-        diagnostics = []
-        collecting = true
-        defer { collecting = false }
         writeSelfAnalysis = WriteSelfAnalysis(declarations: module.declarations)
         preregisterTraits(module)
         registerImportedDeclarations([module])
@@ -3519,6 +3559,73 @@ public final class TypeChecker {
 
     // MARK: - 表达式检查
 
+    /// `@` 内建表达式的专项检查：`@members` 只能作 unroll 表（合法表位已在展开期消化），
+    /// `@field` 按名取字段（名须编译期字符串、接收者须结构或对象、字段须存在），未知名报 E4-065。
+    private func checkAtBuiltin(name: String, arguments: [CallArgument], location: SourceLocation) throws {
+        switch name {
+        case "members":
+            try report(TypeError.atMembersOutsideUnrollTable(location: location))
+            for argument in arguments {
+                try checkExpression(argument.expression)
+            }
+        case "field":
+            guard arguments.count == 2 else {
+                try report(
+                    TypeError.atBuiltinArgumentCountMismatch(
+                        name: name, expected: 2, got: arguments.count, location: location))
+                for argument in arguments { try checkExpression(argument.expression) }
+                return
+            }
+            try checkExpression(arguments[0].expression)
+            guard case .stringLiteral(let fieldName, _) = arguments[1].expression else {
+                try report(TypeError.atFieldNameNotCompileTime(location: arguments[1].expression.location))
+                return
+            }
+            guard let receiverType = inference.infer(expression: arguments[0].expression) else { return }
+            let typeName: String
+            let typeArgs: [TypeAnnotation]?
+            switch receiverType {
+            case .simple(let n, _):
+                typeName = n
+                typeArgs = nil
+            case .generic(let n, let args, _):
+                typeName = n
+                typeArgs = args
+            default:
+                try report(
+                    TypeError.atFieldReceiverNotStructOrObject(
+                        typeName: receiverType.describe(), location: location))
+                return
+            }
+            guard structTypeNames.contains(typeName) || referenceTypeNames.contains(typeName) else {
+                try report(
+                    TypeError.atFieldReceiverNotStructOrObject(
+                        typeName: receiverType.describe(), location: location))
+                return
+            }
+            let found: Bool
+            if let typeArgs {
+                found = typeEnv.lookupSpecializedField(
+                    typeName: typeName, typeArgs: typeArgs, fieldName: fieldName) != nil
+            } else {
+                found = typeEnv.lookupField(typeName: typeName, fieldName: fieldName) != nil
+            }
+            if !found {
+                try report(
+                    TypeError.typeHasNoField(
+                        typeName: typeName, fieldName: fieldName, location: location))
+                return
+            }
+            try enforceFieldVisibility(
+                object: arguments[0].expression, fieldName: fieldName, location: location)
+        default:
+            try report(TypeError.unknownAtBuiltin(name: name, location: location))
+            for argument in arguments {
+                try checkExpression(argument.expression)
+            }
+        }
+    }
+
     /// `allowingTry` 只在三处白名单的根节点传 true：语句位、变量初值位、返回位。
     /// 它不下传 —— 嵌进操作数或实参的 try 仍在白名单之外。
     private func checkExpression(_ expr: Expression, allowingTry: Bool = false) throws {
@@ -4092,6 +4199,9 @@ public final class TypeChecker {
         case .integerLiteral, .floatLiteral, .stringLiteral, .boolLiteral, .stringInterpolation,
             .identifier, .selfKeyword, .selfTypeKeyword:
             break
+
+        case .atBuiltin(let name, let arguments, let location):
+            try checkAtBuiltin(name: name, arguments: arguments, location: location)
 
         case .dotCaseRef(let name, let location):
             // 点号用例构造（成员意图标记）：期望类型决议在 refineEnumCaseConstruction /

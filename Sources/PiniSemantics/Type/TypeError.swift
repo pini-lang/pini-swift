@@ -107,4 +107,30 @@ public enum TypeError: Error, Equatable {
     case chanElementNotShareable(type: String, element: String, location: SourceLocation)
     /// `await` / `wait` 与所在函数体不匹配：码沿用规范 §8.2 的 E6-009，检查期即拒。
     case joinContextMismatch(location: SourceLocation)
+    /// 类型值出现在运行期位：`Type` 值只在编译期位成立，运行期没有表示。
+    case typeValueInRuntimePosition(location: SourceLocation)
+    /// `T: Type` 形参的实参不是类型值（类型名或作用域内类型值）。
+    case typeValueArgumentNotTypeValue(param: String, location: SourceLocation)
+    /// `@members` 不在 `unroll` 表位。
+    case atMembersOutsideUnrollTable(location: SourceLocation)
+    /// `@members` 的实参不是类型值。
+    case atMembersArgumentNotTypeValue(location: SourceLocation)
+    /// 类型没有成员表（标量、集合、非结构 / 对象 / 枚举，或零成员、过滤后为空）。
+    case typeHasNoMemberTable(typeName: String, location: SourceLocation)
+    /// `@field` 的字段名不是编译期已知字符串。
+    case atFieldNameNotCompileTime(location: SourceLocation)
+    /// 类型没有该字段。
+    case typeHasNoField(typeName: String, fieldName: String, location: SourceLocation)
+    /// `@field` 的接收者不是结构或对象。
+    case atFieldReceiverNotStructOrObject(typeName: String, location: SourceLocation)
+    /// 未知的 `@` 内建名。
+    case unknownAtBuiltin(name: String, location: SourceLocation)
+    /// `@` 内建实参个数不符。
+    case atBuiltinArgumentCountMismatch(name: String, expected: Int, got: Int, location: SourceLocation)
+    /// `unroll` 展开迁入语义层后的 E3 诊断：码与文案沿用既有 E3-014..018。
+    case unrollTableNotLiteral(location: SourceLocation)
+    case unrollRowMismatch(row: Int, expected: Int, actual: Int, location: SourceLocation)
+    case unrollBodyNameConflict(name: String, reason: DiagnosticText, location: SourceLocation)
+    case unrollEmptyTable(location: SourceLocation)
+    case unrollTooManyRows(count: Int, limit: Int, location: SourceLocation)
 }

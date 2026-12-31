@@ -218,6 +218,18 @@ func describeExpression(_ expr: PiniCore.Expression, indent: String = "") -> Str
             result = String(result.dropLast())
         }
         return result
+    case .atBuiltin(let name, let arguments, _):
+        var result = "\(indent)atBuiltin(@\(name)):"
+        if arguments.isEmpty {
+            result += " (none)"
+        } else {
+            result += "\n"
+            for arg in arguments {
+                result += describeExpression(arg.expression, indent: indent + " ") + "\n"
+            }
+            result = String(result.dropLast())
+        }
+        return result
     case .unsafe(let operand, _):
         return "\(indent)unsafe:\n" + describeExpression(operand, indent: indent + " ")
     case .weakRef(let operand, _):
@@ -719,7 +731,7 @@ func printHelp() {
     print(" parse <file.pini> Parse and print the AST")
     print(" parse --sig <file.pini> Parse and print statement signature (SIG) lines")
     print(" fmt <path>... Reformat sources; -w writes in place, --check lists files that need formatting")
-    print(" expand <file.pini> Print the source after constant folding and unroll expansion (comments dropped)")
+    print(" expand <file.pini> Check and print the expanded source (unroll flattened, @ builtins resolved; comments dropped)")
     print(" tokens <file.pini> Print tokens from lexical analysis")
     print(" emit <file.pini> [-o <out>] [--backend <name>] Emit a target listing to stdout or the given file")
     print(" bind <header.h> [-I <dir>]... [-D <name>]... [--block <name>] [-o <out>] Translate a C header into a [name::foreign] block")
@@ -797,13 +809,6 @@ func parseOrReport(source: String, fileName: String, withStdlib: Bool = true) ->
     case .parseFailed(_, let errors):
         for error in errors {
             FileHandle.standardError.write(Data((ErrorFormatter.formatParserError(error, source: source) + "\n").utf8))
-        }
-        exit(1)
-    case .expandFailed(let errors):
-        // 整批报出：一条 unroll 的表与体可能各错一处，只报首个会让作者改一轮跑一轮。
-        for error in errors {
-            FileHandle.standardError.write(
-                Data((ErrorFormatter.formatDiagnostic(error, source: source) + "\n").utf8))
         }
         exit(1)
     }

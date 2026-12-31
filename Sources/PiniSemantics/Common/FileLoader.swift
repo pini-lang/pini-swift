@@ -157,9 +157,6 @@ public struct FileLoader {
                 throw errors[0]
             }
             throw LoaderError.parseErrors(file: fileName, errors: errors)
-        case .expandFailed(let errors):
-            // 展开错误同样是整批：一条 unroll 里可能同时有表与体的两处问题。
-            throw UnrollExpander.Failure(errors: errors)
         }
     }
 }
