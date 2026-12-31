@@ -204,12 +204,6 @@ public final class LSPServer {
         case .parseFailed(let partial, let errors):
             module = partial
             parserErrors = errors
-        case .expandFailed(let errors):
-            // 展开失败时没有可用模块：直接发布这批诊断，不再往下走语义与类型。
-            publishDiagnostics(
-                uri: uri, parserErrors: [], semanticErrors: [], typeErrors: [],
-                unrollErrors: errors, source: text)
-            return
         }
 
         var semanticErrors: [SemanticError] = []

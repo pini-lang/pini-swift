@@ -13,6 +13,11 @@ public final class TypeInference {
     /// 当前泛型函数体的形参约束：接收者为受约束形参时，成员调用按特征方法签名推返回类型。
     public var activeGenericConstraints: [String: TypeAnnotation] = [:]
 
+    /// 类型检查前置展开产出的模块（已展开 `unroll`、已生成实例函数）；降载与 `pini expand` 取这一份。
+    public var elaboratedModule: Module?
+    /// 多文件包按文件名索引的展开后模块；单文件时与 `elaboratedModule` 同份。
+    public var elaboratedModulesByFile: [String: Module] = [:]
+
     public init(environment: TypeEnvironment? = nil) {
         self.environment = environment
     }
@@ -468,9 +473,21 @@ public final class TypeInference {
             }
             return .simple(name: name, location: loc)
 
-        case .atBuiltin:
-            // `@` 内建的类型由检查器专项处理；推断面先不猜类型。
-            return nil
+        case .atBuiltin(let name, let arguments, _):
+            // `@field(value, "name")`：结果类型即该字段类型；其余 `@` 内建不产运行期值。
+            guard name == "field", arguments.count == 2,
+                case .stringLiteral(let fieldName, _) = arguments[1].expression,
+                let receiver = infer(expression: arguments[0].expression)
+            else { return nil }
+            switch receiver {
+            case .simple(let typeName, _):
+                return environment?.lookupField(typeName: typeName, fieldName: fieldName)
+            case .generic(let typeName, let typeArgs, _):
+                return environment?.lookupSpecializedField(
+                    typeName: typeName, typeArgs: typeArgs, fieldName: fieldName)
+            default:
+                return nil
+            }
 
         case .arrayLiteral(let elements, let loc):
             guard let element = collectionElementType(

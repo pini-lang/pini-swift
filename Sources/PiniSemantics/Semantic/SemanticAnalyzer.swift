@@ -891,6 +891,10 @@ public final class SemanticAnalyzer {
                 recordDeclaredType(param.name, typeNameOfAnnotation(annotation))
             }
         }
+        // 泛型形参在体内按类型值可用（`@members(T)`、转发 `T`）：登记为不可变绑定供名字解析。
+        for param in funcDecl.genericParams {
+            symbolTable.define(Symbol(name: param.name, kind: .variable(isMutable: false), location: funcDecl.location))
+        }
 
         // 检查函数体：包一层 body scope，使局部 var 在独立作用域——未使用检测只在此与嵌套块
         // （checkBlock）执行，参数（函数 scope）、方法字段（函数 scope）、for 模式变量（for-loop scope）天然排除。
@@ -1521,10 +1525,11 @@ public final class SemanticAnalyzer {
                 throw SemanticError.undefinedVariable(name: ".\(name)", location: location)
             }
 
-        case .atBuiltin(_, let arguments, _):
-            // `@` 内建的名字与位置由类型层统一判定；名字解析层只登记实参里的引用。
-            for argument in arguments {
-                try checkExpression(argument.expression)
+        case .atBuiltin(let name, let arguments, _):
+            // `@field` 的接收者位是普通表达式；其余实参是类型名 / 编译期名字，名字解析层不查
+            // （未知 `@` 名、位置与实参合法性统一归类型层，避免先报未定义变量掩盖真诊断）。
+            if name == "field", let receiver = arguments.first {
+                try checkExpression(receiver.expression)
             }
 
         case .genericConstruct(let typeName, let typeArgs, let arguments, let location):

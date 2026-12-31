@@ -1,5 +1,6 @@
 import Foundation
 import PiniHost
+import PiniSemantics
 import PiniSyntax
 
 /// `pini fmt` 与 `pini expand` 两个出口共用 `Printer`，差别只在跑不跑 pass、传不传注释表。
@@ -77,8 +78,8 @@ func runFmtCommand(_ rest: [String]) {
     if failed { exit(1) }
 }
 
-/// `pini expand`：打印跑完 pass 清单的树，注释表传空。产物可直接当源文件喂给 `pini run`。
-/// 常量折叠也在这条清单里，故字面量运算会以结果形式出现。
+/// `pini expand`：解析后跑完整检查并打印展开后的树（`unroll` 已摊开、`@` 内建已消去），
+/// 注释表传空。检查不过按诊断报出并退出非零，不打印半成品。
 func runExpandCommand(_ rest: [String]) {
     if rest.contains("-h") || rest.contains("--help") {
         printExpandUsage()
@@ -98,7 +99,20 @@ func runExpandCommand(_ rest: [String]) {
         exit(1)
     }
     let module = parseOrReport(source: source, fileName: path, withStdlib: false)
-    FileHandle.standardOutput.write(Data(Printer.print(module: module).utf8))
+    let analyzer = SemanticAnalyzer()
+    let semanticErrors = analyzer.analyzeCollecting(module: module)
+    for error in semanticErrors {
+        printError(ErrorFormatter.formatSemanticError(error, source: source))
+    }
+    if !semanticErrors.isEmpty { exit(1) }
+    let checker = TypeChecker()
+    let typeErrors = checker.checkCollecting(module: module, foreignConstantFailures: [:])
+    for error in typeErrors {
+        printError(ErrorFormatter.formatTypeError(error, source: source))
+    }
+    if !typeErrors.isEmpty { exit(1) }
+    let expanded = checker.elaboratedModule ?? module
+    FileHandle.standardOutput.write(Data(Printer.print(module: expanded).utf8))
 }
 
 /// 解析到语法为止再打印。返回 nil 表示已把诊断写到 stderr，调用方只需记一次失败。
@@ -113,12 +127,6 @@ private func formattedText(source: String, path: String) -> String? {
     case .parseFailed(_, let errors):
         for error in errors {
             printError(ErrorFormatter.formatParserError(error, source: source))
-        }
-        return nil
-    case .expandFailed(let errors):
-        // syntaxOnly 不跑 pass；走到这里是前端接线错了，按诊断报出而不是静默继续。
-        for error in errors {
-            printError(ErrorFormatter.formatDiagnostic(error, source: source))
         }
         return nil
     }
@@ -182,7 +190,7 @@ private func printFmtUsage(toStderr: Bool = false) {
 private func printExpandUsage(toStderr: Bool = false) {
     let lines = [
         "用法: pini expand <file.pini>",
-        "  打印跑完常量折叠与 unroll 展开的源码；注释不进产物，可直接喂给 pini run",
+        "  检查通过后打印展开后的源码（unroll 已摊开、@ 内建已消去）；注释不进产物，可直接喂给 pini run",
     ]
     for line in lines {
         if toStderr { printError(line) } else { print(line) }

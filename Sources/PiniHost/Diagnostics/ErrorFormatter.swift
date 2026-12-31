@@ -116,9 +116,11 @@ public enum ErrorFormatter {
         case is WorkspaceInterfaceDriftError: key = "semantic"; fallback = "Semantic Error"
         case is SemanticWarning: key = "semanticWarning"; fallback = "Semantic Warning"
         case let e as TypeError:
-            // await/wait 的检查期诊断沿用 E6 码，标签随码域走。
+            // await/wait 的检查期诊断沿用 E6 码，标签随码域走；unroll 展开诊断沿用 E3 码。
             if e.diagnosticCode.hasPrefix("E6-") {
                 key = "irgen"; fallback = "IRGen Error"
+            } else if e.diagnosticCode.hasPrefix("E3-") {
+                key = "semantic"; fallback = "Semantic Error"
             } else {
                 key = "type"; fallback = "Type Error"
             }

@@ -8,11 +8,10 @@ public enum FrontEnd {
     /// 语言内标准库的虚拟文件名。诊断与降载都按它定位；用户源码里不存在同名文件。
     public static let stdlibFileName = "<stdlib>"
 
-    /// pass 清单。顺序即语义：常量折叠先把字面量算成结果，展开须落在类型检查之前。
-    /// 新增 pass 只在这里加一行；六个入口与全部测试助手自动跟上。
-    /// 展开失败抛 `UnrollExpander.Failure`——整批错误一起带走，不因第一处停下。
-    public static func passes(module: Module) throws(UnrollExpander.Failure) -> Module {
-        try UnrollExpander.expand(ConstantFolder.foldConstants(in: module))
+    /// pass 清单。顺序即语义：常量折叠先把字面量算成结果；`unroll` 展开与类型值处理归语义层
+    /// （`CompileTimeElaborator`，类型检查前置）。新增 pass 只在这里加一行；六个入口与全部测试助手自动跟上。
+    public static func passes(module: Module) -> Module {
+        ConstantFolder.foldConstants(in: module)
     }
 
     /// 让位主张：用户占用的顶层名与实现块方法键。装配方按整包算出，多文件包里因此跨文件同效。
@@ -133,8 +132,6 @@ public enum FrontEnd {
         case parsed(Module)
         case lexFailed(Error)
         case parseFailed(Module, [ParserError])
-        /// 语法过关、展开不过关：`unroll` 的表或体不成立，产物没有可跑的东西。
-        case expandFailed([UnrollError])
     }
 
     /// 收集模式：不抛错，一次带回全部错误。词法错误单列，因为它与语法错误的呈现方式不同。
@@ -166,15 +163,9 @@ public enum FrontEnd {
     public static func scan(source: String, fileName: String) -> Scan {
         let scan = syntaxOnly(source: source, fileName: fileName)
         guard case .parsed(let module) = scan.outcome else { return scan }
-        do {
-            return Scan(
-                outcome: .parsed(try passes(module: module)), comments: scan.comments,
-                hints: scan.hints, warnings: scan.warnings)
-        } catch {
-            return Scan(
-                outcome: .expandFailed(error.errors), comments: scan.comments,
-                hints: scan.hints, warnings: scan.warnings)
-        }
+        return Scan(
+            outcome: .parsed(passes(module: module)), comments: scan.comments,
+            hints: scan.hints, warnings: scan.warnings)
     }
 
     /// 只到语法为止，不跑 pass。`fmt` 走这条：折叠与展开都改写程序，
@@ -200,13 +191,12 @@ public enum FrontEnd {
             warnings: lexer.warnings)
     }
 
-    /// 抛出模式：词法错误原样抛，语法错误抛首条，展开失败抛整批。适用于「有错即中止」的调用点。
+    /// 抛出模式：词法错误原样抛，语法错误抛首条。适用于「有错即中止」的调用点。
     public static func parse(source: String, fileName: String) throws -> Module {
         switch collect(source: source, fileName: fileName) {
         case .parsed(let module): return module
         case .lexFailed(let error): throw error
         case .parseFailed(_, let errors): throw errors[0]
-        case .expandFailed(let errors): throw UnrollExpander.Failure(errors: errors)
         }
     }
 }

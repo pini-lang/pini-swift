@@ -212,6 +212,15 @@ public struct DiagnosticPublisher {
         case .readonlyParameterReassignment(_, let loc), .readonlyParameterWrite(_, let loc),
             .readonlyReceiverMethodCall(_, _, _, let loc), .chanElementNotShareable(_, _, let loc): return loc
         case .joinContextMismatch(let loc): return loc
+        case .typeValueInRuntimePosition(let loc), .typeValueArgumentNotTypeValue(_, let loc),
+            .atMembersOutsideUnrollTable(let loc), .atMembersArgumentNotTypeValue(let loc),
+            .typeHasNoMemberTable(_, let loc), .atFieldNameNotCompileTime(let loc),
+            .typeHasNoField(_, _, let loc), .atFieldReceiverNotStructOrObject(_, let loc),
+            .unknownAtBuiltin(_, let loc), .atBuiltinArgumentCountMismatch(_, _, _, let loc),
+            .unrollTableNotLiteral(let loc), .unrollRowMismatch(_, _, _, let loc),
+            .unrollBodyNameConflict(_, _, let loc), .unrollEmptyTable(let loc),
+            .unrollTooManyRows(_, _, let loc):
+            return loc
         }
     }
 }

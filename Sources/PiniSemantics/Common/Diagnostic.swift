@@ -311,6 +311,21 @@ extension TypeError: DiagnosticProviding {
         case .chanElementNotShareable: return "\(DiagnosticDomain.type.rawValue)-054"
         // await/wait 的位置与上下文诊断沿用规范 §8.2 的 E6 码，避免 check 与降载两层各给一种说法。
         case .joinContextMismatch: return "\(DiagnosticDomain.irgen.rawValue)-009"
+        case .typeValueInRuntimePosition: return "\(DiagnosticDomain.type.rawValue)-057"
+        case .typeValueArgumentNotTypeValue: return "\(DiagnosticDomain.type.rawValue)-058"
+        case .atMembersOutsideUnrollTable: return "\(DiagnosticDomain.type.rawValue)-059"
+        case .atMembersArgumentNotTypeValue: return "\(DiagnosticDomain.type.rawValue)-060"
+        case .typeHasNoMemberTable: return "\(DiagnosticDomain.type.rawValue)-061"
+        case .atFieldNameNotCompileTime: return "\(DiagnosticDomain.type.rawValue)-062"
+        case .typeHasNoField: return "\(DiagnosticDomain.type.rawValue)-063"
+        case .atFieldReceiverNotStructOrObject: return "\(DiagnosticDomain.type.rawValue)-064"
+        case .unknownAtBuiltin: return "\(DiagnosticDomain.type.rawValue)-065"
+        case .atBuiltinArgumentCountMismatch: return "\(DiagnosticDomain.type.rawValue)-066"
+        case .unrollTableNotLiteral: return "\(DiagnosticDomain.semantic.rawValue)-014"
+        case .unrollRowMismatch: return "\(DiagnosticDomain.semantic.rawValue)-015"
+        case .unrollBodyNameConflict: return "\(DiagnosticDomain.semantic.rawValue)-016"
+        case .unrollEmptyTable: return "\(DiagnosticDomain.semantic.rawValue)-017"
+        case .unrollTooManyRows: return "\(DiagnosticDomain.semantic.rawValue)-018"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
@@ -350,7 +365,14 @@ extension TypeError: DiagnosticProviding {
         case .readonlyParameterReassignment(_, let loc), .readonlyParameterWrite(_, let loc),
             .readonlyReceiverMethodCall(_, _, _, let loc), .chanElementNotShareable(_, _, let loc):
             return loc
-        case .joinContextMismatch(let loc):
+        case .typeValueInRuntimePosition(let loc), .typeValueArgumentNotTypeValue(_, let loc),
+            .atMembersOutsideUnrollTable(let loc), .atMembersArgumentNotTypeValue(let loc),
+            .typeHasNoMemberTable(_, let loc), .atFieldNameNotCompileTime(let loc),
+            .typeHasNoField(_, _, let loc), .atFieldReceiverNotStructOrObject(_, let loc),
+            .unknownAtBuiltin(_, let loc), .atBuiltinArgumentCountMismatch(_, _, _, let loc),
+            .unrollTableNotLiteral(let loc), .unrollRowMismatch(_, _, _, let loc),
+            .unrollBodyNameConflict(_, _, let loc), .unrollEmptyTable(let loc),
+            .unrollTooManyRows(_, _, let loc), .joinContextMismatch(let loc):
             return loc
         }
     }

@@ -79,9 +79,6 @@ public enum BuildScript {
         case .parseFailed(_, let errors):
             throw BuildScriptError.syntax(
                 path: file, reason: errors.map { "\($0)" }.joined(separator: "；"))
-        case .expandFailed(let errors):
-            throw BuildScriptError.syntax(
-                path: file, reason: errors.map { "\($0)" }.joined(separator: "；"))
         }
     }
 

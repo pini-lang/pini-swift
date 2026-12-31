@@ -146,13 +146,6 @@ public final class ReplEvaluator {
                     .map { ErrorFormatter.formatParserError($0, source: source) }
                     .joined(separator: "\n")
             )
-        case .expandFailed(let errors):
-            // 整批一次报出：一条 unroll 里表和体可能各错一处，只报首个会让作者来回跑。
-            throw ReplError.parseError(
-                errors
-                    .map { ErrorFormatter.formatDiagnostic($0, source: source) }
-                    .joined(separator: "\n")
-            )
         }
     }
 }
