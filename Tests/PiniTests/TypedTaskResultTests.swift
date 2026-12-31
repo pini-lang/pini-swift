@@ -79,7 +79,7 @@ struct TypedTaskResultTests: Sendable {
         #expect(聚合保留次数 == 1)
         #expect(聚合归还次数 == 0)
         pini_handle_release(h)
-        #expect(聚合归还次数 == 1)
+        #expect(等到 { 聚合归还次数 == 1 }, "释放句柄后应由盒销毁归还一次")
     }
 
     @Test("类型化结果无人取走时由盒销毁归还")
@@ -94,7 +94,7 @@ struct TypedTaskResultTests: Sendable {
         #expect(pini_task_join_typed(h, nil) == 0)
         #expect(聚合保留次数 == 0)
         pini_handle_release(h)
-        #expect(聚合归还次数 == 1)
+        #expect(等到 { 聚合归还次数 == 1 }, "无人取走的结果释放句柄时应由盒销毁归还一次")
     }
 
     @Test("挂起态取消：入队续跑离场体，等待方得取消错误")
