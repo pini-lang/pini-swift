@@ -389,8 +389,8 @@ message = "IR structure invariant broken: {feature}"
 suggestion = "this is a compiler defect, not a program error: report it together with the source file that reproduces it"
 
 [E3-014]
-message = "the unroll table must be a literal collection written in place: an array whose elements are scalar literals or tuple literals"
-suggestion = "write the table inline as `[(1, \"a\"), (2, \"b\")]`; a table bound to a variable is not supported yet"
+message = "the unroll table must be a literal collection written in place, or `@members(type-value)`"
+suggestion = "write the table inline as `[(1, \"a\"), (2, \"b\")]`, or write `@members(TypeName)`; a table bound to a variable is not supported yet"
 
 [E3-015]
 message = "row {row} of the unroll table has {actual} components, the pattern wants {expected}"
@@ -458,6 +458,46 @@ suggestion = "Raw only accepts scalars, pointers and pure-value structs whose fi
 [E4-056]
 message = "constant enum '{typeName}' declaration is invalid: {detail}"
 suggestion = "write every case as `name: underlying-scalar = explicit-constant`; the underlying type must be one of I8/U8/I32/I64/U64/F64/Bool and identical for all cases; values must be unique"
+
+[E4-057]
+message = "type values exist only at compile time: not allowed in this runtime position"
+suggestion = "use the type value at a `T: Type` argument, an `@members` argument or another compile-time position; runtime code takes values"
+
+[E4-058]
+message = "invalid type-value argument: `{param}` is a compile-time parameter, so the argument must be a type name or a `Type` value"
+suggestion = "pass a type name (such as `Point`), or a name holding a type value in scope"
+
+[E4-059]
+message = "`@members` can only be used as the table of an `unroll`"
+suggestion = "write `@members(type-value)` in the table position of `unroll (name, ...) in @members(T):`; it is not an ordinary expression"
+
+[E4-060]
+message = "the argument of `@members` must be a type value"
+suggestion = "pass a type name, or a type value from a `T: Type` scope"
+
+[E4-061]
+message = "type `{typeName}` has no member table"
+suggestion = "`@members` only accepts structs (field names), objects and enums (case names); scalars, collections and empty types have no member table"
+
+[E4-062]
+message = "the field name of `@field` must be a compile-time known string"
+suggestion = "write a string literal, or use an `unroll` pattern name (a compile-time string)"
+
+[E4-063]
+message = "type `{typeName}` has no field `{fieldName}`"
+suggestion = "check the field name; neither nonexistent nor inaccessible fields resolve"
+
+[E4-064]
+message = "the receiver of `@field` must be a struct or an object, got `{typeName}`"
+suggestion = "`@field(value, name)` only reads fields of structs and objects; use indexing or member access for collections, enums and scalars"
+
+[E4-065]
+message = "unknown `@` builtin `{name}`"
+suggestion = "only `@members` and `@field` are available in this version"
+
+[E4-066]
+message = "`@{name}` takes {expected} arguments, got {got}"
+suggestion = "`@members(type-value)` takes 1 argument; `@field(value, name)` takes 2 positional arguments without labels"
 
 [E2-005_r01]
 message = "a function with an executable block always opens it with `:` (H-4/A8 option B): the signature line of `{a0}` must end with a colon"

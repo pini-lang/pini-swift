@@ -133,3 +133,22 @@ zh = "Raw"
 alt_zh = ["C 兼容类型标记"]
 status = "stable"
 since = "2026-12-24"
+
+[term.type_value]
+en = "type value"
+zh = "类型值"
+alt_zh = ["Type 值"]
+status = "stable"
+since = "2027-01-01"
+
+[term.member_name_table]
+en = "member name table"
+zh = "成员名表"
+status = "stable"
+since = "2027-01-01"
+
+[term.limited_metaprogramming]
+en = "limited metaprogramming"
+zh = "有限元编程"
+status = "stable"
+since = "2027-01-01"

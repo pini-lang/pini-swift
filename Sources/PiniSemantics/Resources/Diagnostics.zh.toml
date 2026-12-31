@@ -388,8 +388,8 @@ message = "IR 结构不变量被破坏：{feature}"
 suggestion = "这是编译器缺陷，不是程序写错：把这条诊断连同复现用的源文件一并上报"
 
 [E3-014]
-message = "unroll 的表必须是写在原地的字面量集合：数组字面量，元素是标量字面量或元组字面量"
-suggestion = "把表写成 `[(1, \"甲\"), (2, \"乙\")]` 这样的字面量；表绑定到变量当前不支持"
+message = "unroll 的表必须是写在原地的字面量集合，或 `@members(类型值)`"
+suggestion = "把表写成 `[(1, \"甲\"), (2, \"乙\")]` 这样的字面量，或写 `@members(类型名)`；表绑定到变量当前不支持"
 
 [E3-015]
 message = "unroll 第 {row} 行有 {actual} 个分量，模式要 {expected} 个"
@@ -457,6 +457,46 @@ suggestion = "Raw 只接标量、指针与全字段 Raw 的纯值 struct；改�
 [E4-056]
 message = "常量枚举 '{typeName}' 声明不合法：{detail}"
 suggestion = "用例一律写 `名: 底层标量类型 = 显式常量`，底层类型取 I8 / U8 / I32 / I64 / U64 / F64 / Bool 且全枚举一致，值不可重复"
+
+[E4-057]
+message = "类型值只存在于编译期：不能用在这里（运行期位）"
+suggestion = "把类型值放在 `T: Type` 实参、`@members` 实参或其它编译期位；运行期只传值"
+
+[E4-058]
+message = "类型值实参无效：`{param}` 是编译期形参，实参必须是类型名或 `Type` 值"
+suggestion = "传类型名（如 `点`），或作用域内带类型值的名字"
+
+[E4-059]
+message = "`@members` 只能作 `unroll` 的表"
+suggestion = "把 `@members(类型值)` 写在 `unroll (名, …) in @members(T):` 的表位；它不是普通表达式"
+
+[E4-060]
+message = "`@members` 的实参必须是类型值"
+suggestion = "传类型名，或 `T: Type` 作用域内的类型值"
+
+[E4-061]
+message = "类型 `{typeName}` 没有成员表"
+suggestion = "`@members` 只收结构（字段名表）、对象与枚举（用例名表）；标量、集合与零成员类型没有成员表"
+
+[E4-062]
+message = "`@field` 的字段名必须是编译期已知字符串"
+suggestion = "写字符串字面量，或用 `unroll` 模式名（它是编译期字符串）"
+
+[E4-063]
+message = "类型 `{typeName}` 没有字段 `{fieldName}`"
+suggestion = "核对字段名；不存在的字段与不可访问的字段都查不到"
+
+[E4-064]
+message = "`@field` 的接收者必须是结构或对象，实际是 `{typeName}`"
+suggestion = "`@field(值, 名)` 只对结构体与对象取值；集合、枚举与标量请用下标或成员访问"
+
+[E4-065]
+message = "未知的 `@` 内建 `{name}`"
+suggestion = "本版只许 `@members` 与 `@field`"
+
+[E4-066]
+message = "`@{name}` 需要 {expected} 个实参，实际给出 {got} 个"
+suggestion = "`@members(类型值)` 收 1 个实参；`@field(值, 名)` 收 2 个位置实参，不带标签"
 
 [E2-005_r01]
 message = "带执行块的函数一律以 `:` 开块（H-4/A8 选项 B）：`{a0}` 的签名行需以冒号结尾"
