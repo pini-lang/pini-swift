@@ -1521,6 +1521,12 @@ public final class SemanticAnalyzer {
                 throw SemanticError.undefinedVariable(name: ".\(name)", location: location)
             }
 
+        case .atBuiltin(_, let arguments, _):
+            // `@` 内建的名字与位置由类型层统一判定；名字解析层只登记实参里的引用。
+            for argument in arguments {
+                try checkExpression(argument.expression)
+            }
+
         case .genericConstruct(let typeName, let typeArgs, let arguments, let location):
             // 名字面与普通调用同规：内建类型构造名没有源码声明，其余按未定义函数报。
             // 判据与 `.call` 共用 requireDefined，词法遮蔽、跨包可见性与注入名因此不必各判一次。

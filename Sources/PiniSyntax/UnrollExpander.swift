@@ -285,6 +285,9 @@ extension UnrollExpander {
                 return .genericConstruct(
                     typeName: typeName, typeArgs: typeArgs,
                     arguments: arguments.map { argument($0, map: map) }, location: loc)
+            case .atBuiltin(let name, let arguments, let loc):
+                return .atBuiltin(
+                    name: name, arguments: arguments.map { argument($0, map: map) }, location: loc)
             case .join(let inner, let loc, let form):
                 return .join(expression(inner, map: map), loc, form)
             case .tryExpression(let operand, let errorVar, let handler, let loc):
@@ -516,6 +519,8 @@ extension UnrollExpander.Worker {
             scan(expr, names: names)
             scan(index, names: names)
         case .genericConstruct(_, _, let arguments, _):
+            for item in arguments { scan(item.expression, names: names) }
+        case .atBuiltin(_, let arguments, _):
             for item in arguments { scan(item.expression, names: names) }
         case .join(let inner, _, _), .unsafe(let inner, _), .addressOf(let inner, _),
             .weakRef(let inner, _):

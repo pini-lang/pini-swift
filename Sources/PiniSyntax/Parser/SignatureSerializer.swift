@@ -348,6 +348,9 @@ public enum SignatureSerializer {
             renderExpression(operand, depth: depth + 1, into: &into)
         case .dotCaseRef(let name, _):
             emit("dotCaseRef: \(name)", depth: depth, into: &into)
+        case .atBuiltin(let name, let arguments, _):
+            emit("atBuiltin: \(name)", depth: depth, into: &into)
+            renderArguments(arguments, depth: depth + 1, into: &into)
         }
     }
 

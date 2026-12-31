@@ -327,6 +327,13 @@ public enum Desugar {
             return .addressOf(operand: desugar(operand), location: loc)
         case .cast(let operand, let target, let loc):
             return .cast(operand: desugar(operand), target: target, location: loc)
+        case .atBuiltin(let name, let arguments, let loc):
+            return .atBuiltin(
+                name: name,
+                arguments: arguments.map {
+                    CallArgument(label: nil, expression: desugar($0.expression), location: $0.location)
+                },
+                location: loc)
         }
     }
 }

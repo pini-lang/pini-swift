@@ -3948,6 +3948,12 @@ public enum IRLowerer {
                 at: location
             )
 
+        case .atBuiltin(let name, _, let location):
+            throw unsupported(
+                "@\(name) must be eliminated before lowering",
+                at: location
+            )
+
         case .dotCaseRef(let caseName, let location):
             // 无载荷 case 当点 case 值（`.plus`）；带载荷的要走调用形式构造。
             // 内建 Optional 上的 `.none` 就是空字面量。

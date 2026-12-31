@@ -468,6 +468,10 @@ public final class TypeInference {
             }
             return .simple(name: name, location: loc)
 
+        case .atBuiltin:
+            // `@` 内建的类型由检查器专项处理；推断面先不猜类型。
+            return nil
+
         case .arrayLiteral(let elements, let loc):
             guard let element = collectionElementType(
                 elements,

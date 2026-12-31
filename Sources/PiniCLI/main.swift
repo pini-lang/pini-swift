@@ -218,6 +218,18 @@ func describeExpression(_ expr: PiniCore.Expression, indent: String = "") -> Str
             result = String(result.dropLast())
         }
         return result
+    case .atBuiltin(let name, let arguments, _):
+        var result = "\(indent)atBuiltin(@\(name)):"
+        if arguments.isEmpty {
+            result += " (none)"
+        } else {
+            result += "\n"
+            for arg in arguments {
+                result += describeExpression(arg.expression, indent: indent + " ") + "\n"
+            }
+            result = String(result.dropLast())
+        }
+        return result
     case .unsafe(let operand, _):
         return "\(indent)unsafe:\n" + describeExpression(operand, indent: indent + " ")
     case .weakRef(let operand, _):

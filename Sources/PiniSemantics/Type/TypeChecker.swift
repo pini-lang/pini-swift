@@ -4093,6 +4093,12 @@ public final class TypeChecker {
             .identifier, .selfKeyword, .selfTypeKeyword:
             break
 
+        case .atBuiltin(_, let arguments, _):
+            // 专项语义在类型值批次补全；此处先检查实参表达式。
+            for argument in arguments {
+                try checkExpression(argument.expression)
+            }
+
         case .dotCaseRef(let name, let location):
             // 点号用例构造（成员意图标记）：期望类型决议在 refineEnumCaseConstruction /
             // noteBareCaseOutcome 下推位承担；此处校验名字确为某枚举用例

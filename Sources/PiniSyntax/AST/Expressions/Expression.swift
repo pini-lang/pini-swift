@@ -78,6 +78,9 @@ public indirect enum Expression: Equatable, Sendable {
     case selfKeyword(location: SourceLocation)
     case selfTypeKeyword(location: SourceLocation)
     case genericConstruct(typeName: String, typeArgs: [TypeAnnotation], arguments: [CallArgument], location: SourceLocation)
+    /// `@` 内建表达式：`@members(实参)` / `@field(实参)`。名字是否已知、位置与实参是否合法都归
+    /// 语义层判定，解析层原样承载（未知 `@` 名也进这里，由语义统一报）。
+    case atBuiltin(name: String, arguments: [CallArgument], location: SourceLocation)
     /// `join` 运算符：由 `await`/`wait` 关键字前缀产生；`<=` 前缀写法不被接受。
     /// 阻塞当前线程直至操作数 Future 完成，求值为 `Result<T, ErrorValue>`（错误即数据，不抛出）。
     /// `form` 记录**是哪个关键字写的** —— 它决定该站点可否让出（见 `JoinForm`）。
@@ -116,7 +119,8 @@ extension Expression {
             .subscript(_, _, let loc), .funcLiteral(_, let loc), .selfKeyword(let loc),
             .selfTypeKeyword(let loc), .genericConstruct(_, _, _, let loc), .join(_, let loc, _),
             .tryExpression(_, _, _, let loc), .unsafe(_, let loc), .addressOf(_, let loc),
-            .weakRef(_, let loc), .dotCaseRef(_, let loc), .cast(_, _, let loc):
+            .weakRef(_, let loc), .dotCaseRef(_, let loc), .cast(_, _, let loc),
+            .atBuiltin(_, _, let loc):
             return loc
         }
     }
