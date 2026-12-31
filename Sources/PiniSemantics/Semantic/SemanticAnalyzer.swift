@@ -22,6 +22,8 @@ public final class SemanticAnalyzer {
     /// 值的类型解析父枚举，而不是按 case 名反查。判不出类型时不留登记，上层据此跳过校验。
     /// 进入块 / 函数时快照、离开时回滚，使同名遮蔽不把外层类型带给内层之后的判断。
     private var declaredTypes: [String: String] = [:]
+    /// 当前函数作用域内的泛型形参名：体内按类型值绑定，类型实参位认它们为类型而非局部变量。
+    private var activeGenericTypeParams: Set<String> = []
     /// 写自身方法分析：`using` 形参调用写自身方法时据此发竞争风险警告。
     private var writeSelfAnalysis = WriteSelfAnalysis()
 
@@ -868,9 +870,11 @@ public final class SemanticAnalyzer {
 
     private func checkFuncDecl(_ funcDecl: FuncDecl, fields: [FieldDecl] = []) throws {
         let savedTypes = declaredTypes
+        let savedGenericParams = activeGenericTypeParams
         symbolTable.enterScope(name: funcDecl.name)
         defer {
             declaredTypes = savedTypes
+            activeGenericTypeParams = savedGenericParams
             symbolTable.exitScope()
         }
 
@@ -891,9 +895,11 @@ public final class SemanticAnalyzer {
                 recordDeclaredType(param.name, typeNameOfAnnotation(annotation))
             }
         }
-        // 泛型形参在体内按类型值可用（`@members(T)`、转发 `T`）：登记为不可变绑定供名字解析。
+        // 泛型形参在体内按类型值可用（`@members(T)`、转发 `T`）：登记为不可变绑定供名字解析；
+        // 同时记进泛型形参集，类型实参位（`Array<T>`）据此认它为类型而不是局部变量。
         for param in funcDecl.genericParams {
             symbolTable.define(Symbol(name: param.name, kind: .variable(isMutable: false), location: funcDecl.location))
+            activeGenericTypeParams.insert(param.name)
         }
 
         // 检查函数体：包一层 body scope，使局部 var 在独立作用域——未使用检测只在此与嵌套块
@@ -1540,10 +1546,9 @@ public final class SemanticAnalyzer {
             }
             // 类型实参须是类型：只有落到已知的非类型声明才报；判不出的名字不校验。
             for typeArg in typeArgs {
-                guard case .simple(let argName, let argLocation) = typeArg,
-                    let symbol = symbolTable.resolve(argName),
-                    !Self.isTypeSymbol(symbol.kind)
-                else { continue }
+                guard case .simple(let argName, let argLocation) = typeArg else { continue }
+                if activeGenericTypeParams.contains(argName) { continue }
+                guard let symbol = symbolTable.resolve(argName), !Self.isTypeSymbol(symbol.kind) else { continue }
                 throw SemanticError.undefinedType(name: argName, location: argLocation)
             }
             for argument in arguments { try checkExpression(argument.expression) }
