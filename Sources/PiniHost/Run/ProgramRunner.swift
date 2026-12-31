@@ -55,7 +55,8 @@ public final class ProgramRunner: DebugHookHost {
         checker.typeInference.environment?.persistAcrossScopesForCodegen = true
         // 单文件也能跨模块调用：import 声明在模块内，别名需在降载前并入模块。
         // 与包路径共用同一合并入口，故两条路径对「import 带进来什么」不会给出不同答案。
-        let (merged, aliasMap) = try IRLowerer.mergedWithImports(assembled)
+        let prepared = checker.typeInference.elaboratedModule ?? assembled
+        let (merged, aliasMap) = try IRLowerer.mergedWithImports(prepared)
         let lowered = try IRLowerer.lower(
             module: merged, typeInference: checker.typeInference, moduleAliases: aliasMap
         )
@@ -142,7 +143,8 @@ public final class ProgramRunner: DebugHookHost {
             )
         }
         checker.typeInference.environment?.persistAcrossScopesForCodegen = true
-        let (merged, aliasMap) = try IRLowerer.mergedWithImports(module)
+        let prepared = checker.typeInference.elaboratedModule ?? module
+        let (merged, aliasMap) = try IRLowerer.mergedWithImports(prepared)
         return try IRLowerer.lower(
             module: merged, typeInference: checker.typeInference,
             moduleAliases: aliasMap, requiresMain: false

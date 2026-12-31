@@ -779,6 +779,7 @@ public final class TypeChecker {
         let outcome = CompileTimeElaborator.elaborate(module: module, allDeclarations: allDeclarations)
         for error in outcome.errors { try report(error) }
         elaboratedModule = outcome.module
+        typeInference.elaboratedOriginalModule = module
         typeInference.elaboratedModule = outcome.module
         typeInference.elaboratedModulesByFile[module.location.fileName] = outcome.module
         return outcome.module

@@ -15,6 +15,8 @@ public final class TypeInference {
 
     /// 类型检查前置展开产出的模块（已展开 `unroll`、已生成实例函数）；降载与 `pini expand` 取这一份。
     public var elaboratedModule: Module?
+    /// 展开前的原始模块：降载只在入参未经过合并包装时按它换用展开结果。
+    public var elaboratedOriginalModule: Module?
     /// 多文件包按文件名索引的展开后模块；单文件时与 `elaboratedModule` 同份。
     public var elaboratedModulesByFile: [String: Module] = [:]
 

@@ -235,7 +235,8 @@ public enum IRLowerer {
         let (merged, aliasMap) = try mergedWithImports(base)
         return try lower(
             module: merged, typeInference: typeInference,
-            moduleAliases: aliasMap, foreignConstants: foreignConstants, requiresMain: requiresMain)
+            moduleAliases: aliasMap, foreignConstants: foreignConstants, requiresMain: requiresMain,
+            prepared: true)
     }
 
     /// 把 `import` 目标的声明并入虚拟模块，返回「别名 → 可引入符号名」表。依赖声明不在本包清单里
@@ -291,11 +292,13 @@ public enum IRLowerer {
         module sourceModule: Module, typeInference: TypeInference?,
         moduleAliases: [String: Set<String>] = [:],
         foreignConstants: [IRForeignConstant] = [],
-        requiresMain: Bool = true
+        requiresMain: Bool = true,
+        prepared: Bool = false
     ) throws -> IRModule {
         let module: Module
-        if let expanded = typeInference?.elaboratedModule,
-            expanded.location.fileName == sourceModule.location.fileName
+        if !prepared, let typeInference,
+            let original = typeInference.elaboratedOriginalModule, original == sourceModule,
+            let expanded = typeInference.elaboratedModule
         {
             module = expanded
         } else {
