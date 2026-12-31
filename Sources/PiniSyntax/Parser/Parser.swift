@@ -1119,7 +1119,7 @@ public class Parser {
         }
     }
 
-    // 解析花括号对象声明 `{name}` 或 `{name|modifier}` 的头部，然后交由 parseObjectDeclContent 解析内容态
+    // 解析花括号对象声明 `{name}` 或 `{name::modifier}` 的头部，然后交由 parseObjectDeclContent 解析内容态
     private func parseObjectDecl() throws -> ObjectDecl {
         let loc = currentLocation
         _ = try expect(.leftBrace(loc))  // 跳过 {
@@ -2452,7 +2452,7 @@ public class Parser {
         )
     }
 
-    /// 解析左值模式元组 `( 标识符|_ {, 标识符|_} )`——for-in 与元组解构共用。
+    /// 解析左值模式元组 `( 标识符 | _ {, 标识符 | _} )`——for-in 与元组解构共用。
     /// `_` 占位保留在数组中原样返回，由上层语义按「忽略」处理。
     private func parsePatternTuple() throws -> [String] {
         guard case .leftParen(_) = currentToken else {
@@ -2490,7 +2490,7 @@ public class Parser {
         // 注：标签绑在 for 本体上（`标签::for ... in ...:`），由 parseStatement
         // 的 `标签|控制流关键字` 前缀解析；`scope 块标签:` 形式不接受。
 
-        // 模式元组：( 标识符|_ {, 标识符|_} )
+        // 模式元组：( 标识符 | _ {, 标识符 | _} )
         let pattern = try parsePatternTuple()
 
         // in 关键字
