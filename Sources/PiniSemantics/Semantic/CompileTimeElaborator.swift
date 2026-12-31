@@ -210,6 +210,25 @@ extension CompileTimeElaborator {
             knownTypeNames.contains(name)
         }
 
+        /// 值绑定名作用域栈：参数、局部变量与模式名遮蔽同名类型，遮蔽处运行期位不按类型值判。
+        private var valueScopes: [Set<String>] = []
+
+        private func isShadowedByValue(_ name: String) -> Bool {
+            return valueScopes.contains { $0.contains(name) }
+        }
+
+        private func bindValue(_ name: String) {
+            if let last = valueScopes.indices.last {
+                valueScopes[last].insert(name)
+            }
+        }
+
+        private func withValueScope<T>(_ names: [String], _ body: () -> T) -> T {
+            valueScopes.append(Set(names))
+            defer { valueScopes.removeLast() }
+            return body()
+        }
+
         // MARK: 模板形状预检
 
         /// 模板函数未实例化前也要把 `@` 的形状问题（未知名字、位置、实参个数）报出来：
@@ -461,7 +480,9 @@ extension CompileTimeElaborator {
         }
 
         private func concreteFunc(_ node: FuncDecl) -> FuncDecl {
-            let body = node.body.map { block($0, env: [:], isCompileTime: false) }
+            let body = withValueScope(node.params.map { $0.name }) {
+                node.body.map { block($0, env: [:], isCompileTime: false) }
+            }
             return FuncDecl(
                 name: node.name, modifiers: node.modifiers, genericParams: node.genericParams,
                 params: node.params.map {
@@ -545,6 +566,8 @@ extension CompileTimeElaborator {
         // MARK: 语句
 
         private func block(_ node: Block, env: [String: String], isCompileTime: Bool) -> Block {
+            valueScopes.append([])
+            defer { valueScopes.removeLast() }
             var current = env
             var out: [Statement] = []
             for item in node.statements {
@@ -584,6 +607,7 @@ extension CompileTimeElaborator {
                     return []
                 }
                 let mappedInit = initializer.map { expression($0, env: env, isCompileTime: isCompileTime) }
+                bindValue(name)
                 return [
                     .varDecl(
                         name: name, typeAnnotation: optSubstitute(annotation, env),
@@ -595,10 +619,12 @@ extension CompileTimeElaborator {
                     errors.append(.typeValueInRuntimePosition(location: location))
                     return []
                 }
+                let mappedInit = initializer.map { expression($0, env: env, isCompileTime: isCompileTime) }
+                for name in names { bindValue(name) }
                 return [
                     .varDestructure(
                         names: names, typeAnnotation: optSubstitute(annotation, env),
-                        initializer: initializer.map { expression($0, env: env, isCompileTime: isCompileTime) },
+                        initializer: mappedInit,
                         isMutable: isMutable, location: location)
                 ]
 
@@ -648,12 +674,18 @@ extension CompileTimeElaborator {
                 ]
 
             case .forStatement(let pattern, let iterable, let body, let step, let label, let location):
+                let loopBody = withValueScope(pattern) {
+                    block(body, env: env, isCompileTime: isCompileTime)
+                }
+                let loopStep = withValueScope(pattern) {
+                    step.map { block($0, env: env, isCompileTime: isCompileTime) }
+                }
                 return [
                     .forStatement(
                         pattern: pattern,
                         iterable: expression(iterable, env: env, isCompileTime: isCompileTime),
-                        body: block(body, env: env, isCompileTime: isCompileTime),
-                        step: step.map { block($0, env: env, isCompileTime: isCompileTime) },
+                        body: loopBody,
+                        step: loopStep,
                         label: label, location: location)
                 ]
 
@@ -661,12 +693,14 @@ extension CompileTimeElaborator {
                 return [
                     .matchStatement(
                         value: expression(value, env: env, isCompileTime: isCompileTime),
-                        cases: cases.map {
+                        cases: cases.map { branch in
                             MatchCase(
-                                pattern: $0.pattern, bindings: $0.bindings,
-                                block: block($0.block, env: env, isCompileTime: isCompileTime),
-                                location: $0.location, spelling: $0.spelling,
-                                patternLocation: $0.patternLocation)
+                                pattern: branch.pattern, bindings: branch.bindings,
+                                block: withValueScope(branch.bindings.map { $0.varName }) {
+                                    block(branch.block, env: env, isCompileTime: isCompileTime)
+                                },
+                                location: branch.location, spelling: branch.spelling,
+                                patternLocation: branch.patternLocation)
                         },
                         location: location)
                 ]
@@ -842,7 +876,7 @@ extension CompileTimeElaborator {
         ) -> Expression {
             switch node {
             case .identifier(let name, let loc):
-                if env[name] != nil || isKnownTypeName(name) {
+                if env[name] != nil || (isKnownTypeName(name) && !isShadowedByValue(name)) {
                     errors.append(.typeValueInRuntimePosition(location: loc))
                 }
                 return node
@@ -964,10 +998,13 @@ extension CompileTimeElaborator {
                 return .join(expression(inner, env: env, isCompileTime: isCompileTime), loc, form)
 
             case .tryExpression(let operand, let errorVar, let handler, let loc):
+                let handlerBlock = withValueScope(errorVar.isEmpty ? [] : [errorVar]) {
+                    block(handler, env: env, isCompileTime: isCompileTime)
+                }
                 return .tryExpression(
                     operand: expression(operand, env: env, isCompileTime: isCompileTime),
                     errorVar: errorVar,
-                    handler: block(handler, env: env, isCompileTime: isCompileTime),
+                    handler: handlerBlock,
                     location: loc)
 
             case .unsafe(let operand, let loc):
@@ -989,7 +1026,9 @@ extension CompileTimeElaborator {
         private func literalFunc(
             _ decl: FuncDecl, env: [String: String], isCompileTime: Bool
         ) -> FuncDecl {
-            let body = decl.body.map { block($0, env: env, isCompileTime: isCompileTime) }
+            let body = withValueScope(decl.params.map { $0.name }) {
+                decl.body.map { block($0, env: env, isCompileTime: isCompileTime) }
+            }
             return FuncDecl(
                 name: decl.name, modifiers: decl.modifiers, genericParams: decl.genericParams,
                 params: decl.params.map {
