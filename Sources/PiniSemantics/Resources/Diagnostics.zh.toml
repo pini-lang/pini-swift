@@ -5,7 +5,6 @@
 [labels]
 lexer = "词法错误"
 lexerWarning = "词法警告"
-parserWarning = "语法警告"
 parser = "语法错误"
 semantic = "语义错误"
 semanticWarning = "语义警告"
@@ -512,6 +511,9 @@ message = "import 块头名须为当前文件名 `{a0}`（D-1：自识性标签�
 
 [E2-005_r18]
 message = "每个文件最多一个 export 块；把第二个块的条目并进第一个块"
+
+[E2-005_r19]
+message = "顶层只接受声明：语句不能写在模块顶层"
 
 [E2-006_r01]
 message = "字典条目须写 `键 = 值` 或 `键: 类型 = 值`；该条目缺少 `=`"
@@ -2585,10 +2587,3 @@ message = "进程映像"
 
 [E5-017_r02]
 message = "系统默认路径"
-
-[temp-double-colon-warning]
-message = "声明与标签分隔符的旧写法已废弃：`{old}` 请改写作 `{new}`；后续版本将拒绝旧的 `|` 写法"
-suggestion = "把声明/标签分隔符 `|` 改为 `::`"
-
-[temp-double-colon-error]
-message = "声明与标签分隔符的旧写法已废弃：`{old}` 请改写作 `{new}`；旧写法已不再接受"

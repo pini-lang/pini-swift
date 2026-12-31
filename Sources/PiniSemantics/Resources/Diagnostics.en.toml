@@ -5,7 +5,6 @@
 [labels]
 lexer = "Lexer Error"
 lexerWarning = "Lexer Warning"
-parserWarning = "Parse Warning"
 parser = "Parse Error"
 semantic = "Semantic Error"
 semanticWarning = "Semantic Warning"
@@ -513,6 +512,9 @@ message = "the import block header must be the current file name `{a0}` (D-1: se
 
 [E2-005_r18]
 message = "at most one export block per file; merge the second block's entries into the first"
+
+[E2-005_r19]
+message = "only declarations are allowed at top level: statements cannot appear at module level"
 
 [E2-006_r01]
 message = "a dictionary entry must be `key = value` or `key: Type = value`; this entry lacks `=`"
@@ -2586,10 +2588,3 @@ message = "process image"
 
 [E5-017_r02]
 message = "system default paths"
-
-[temp-double-colon-warning]
-message = "the legacy `|` separator for declarations and labels is deprecated: write `{new}` instead of `{old}`; legacy `|` will be rejected in a later version"
-suggestion = "use `::` as the declaration/label separator"
-
-[temp-double-colon-error]
-message = "the legacy `|` separator for declarations and labels is deprecated: write `{new}` instead of `{old}`; legacy `|` is no longer accepted"

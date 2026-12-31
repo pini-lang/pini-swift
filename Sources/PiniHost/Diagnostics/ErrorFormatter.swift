@@ -109,7 +109,6 @@ public enum ErrorFormatter {
         case is LexerError: key = "lexer"; fallback = "Lexer Error"
         // 词法警告与词法错误分属两个类型：前者不阻断编译，标签也随之分开。
         case is LexerWarning: key = "lexerWarning"; fallback = "Lexer Warning"
-        case is ParserWarning: key = "parserWarning"; fallback = "Parse Warning"
         case is ParserError: key = "parser"; fallback = "Parse Error"
         // 展开诊断借语义域报出（检查点在类型检查之前，归属同一次静态检查）。
         case is UnrollError: key = "semantic"; fallback = "Semantic Error"
@@ -203,8 +202,6 @@ public enum ErrorFormatter {
                 break
             }
         }
-        // 过渡期解析警告是结构体，字段名即模板槽 {old} / {new}。
-        if let w = error as? ParserWarning { return ["old": w.old, "new": w.new] }
         // 接口漂移是包级诊断：模板槽是 {name} 与 {detail}，与字段名不同，故显式取槽。
         if let e = error as? WorkspaceInterfaceDriftError {
             return ["name": e.packageName, "detail": resolveText(e.detailText, language: language)]

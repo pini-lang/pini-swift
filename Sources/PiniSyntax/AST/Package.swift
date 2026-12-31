@@ -9,19 +9,13 @@ public struct FileUnit: Equatable, ASTNode, Sendable {
     public let module: Module
     /// 该文件的词法警告：不阻断编译，随单元一起交给调用方决定怎么呈现。
     public let warnings: [LexerWarning]
-    /// 过渡期解析警告：旧 `|` 声明/标签写法的迁移提示，同样不阻断编译。
-    public let parserWarnings: [ParserWarning]
 
     public var location: SourceLocation { module.location }
 
-    public init(
-        fileName: String, module: Module, warnings: [LexerWarning] = [],
-        parserWarnings: [ParserWarning] = []
-    ) {
+    public init(fileName: String, module: Module, warnings: [LexerWarning] = []) {
         self.fileName = fileName
         self.module = module
         self.warnings = warnings
-        self.parserWarnings = parserWarnings
     }
 }
 
@@ -46,11 +40,6 @@ public struct Package: Equatable, ASTNode, Sendable {
     /// 包内全部词法警告，按文件单元顺序拼接。跨文件去重没有意义：每条警告都属于各自文件的位置。
     public var warnings: [LexerWarning] {
         fileUnits.flatMap { $0.warnings }
-    }
-
-    /// 包内全部过渡期解析警告，按文件单元顺序拼接。
-    public var parserWarnings: [ParserWarning] {
-        fileUnits.flatMap { $0.parserWarnings }
     }
 
     public init(
@@ -92,7 +81,7 @@ public struct Package: Equatable, ASTNode, Sendable {
         var assembled = fileUnits
         assembled[0] = FileUnit(
             fileName: first.fileName, module: FrontEnd.assemble(module: first.module, claims: claims),
-            warnings: first.warnings, parserWarnings: first.parserWarnings)
+            warnings: first.warnings)
         return Package(
             name: name, fileUnits: assembled, rootPath: rootPath,
             unavailableNames: unavailableNames)

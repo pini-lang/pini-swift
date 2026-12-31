@@ -132,14 +132,6 @@ extension LexerWarning: DiagnosticProviding {
     }
 }
 
-/// 过渡期解析警告：旧 `|` 声明/标签写法的迁移提示走临时键，不进正式错误码段。
-extension ParserWarning: DiagnosticProviding {
-    public var diagnosticCode: String { "temp-double-colon-warning" }
-    public var diagnosticSeverity: DiagnosticSeverity { .warning }
-    public var suggestion: String? { nil }
-    public var diagnosticLocation: SourceLocation { location }
-}
-
 extension ParserError: DiagnosticProviding {
     public var diagnosticCode: String {
         switch self {
@@ -167,7 +159,6 @@ extension ParserError: DiagnosticProviding {
         case .unexpectedEOF: return "\(DiagnosticDomain.parser.rawValue)-023"
         case .methodDefaultAssumptionTerminated: return "\(DiagnosticDomain.parser.rawValue)-024"
         case .usingParameterNotAllowed: return "\(DiagnosticDomain.parser.rawValue)-025"
-        case .legacySeparator: return "temp-double-colon-error"
         }
     }
     public var diagnosticSeverity: DiagnosticSeverity { .error }
@@ -189,7 +180,7 @@ extension ParserError: DiagnosticProviding {
             .missingObjectName(let loc), .missingEnumName(let loc),
             .missingGenericParam(let loc), .missingLabel(let loc),
             .unexpectedEOF(let loc), .methodDefaultAssumptionTerminated(let loc),
-            .usingParameterNotAllowed(_, let loc), .legacySeparator(_, _, let loc):
+            .usingParameterNotAllowed(_, let loc):
             return loc
         }
     }

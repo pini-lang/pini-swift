@@ -790,7 +790,6 @@ func parseOrReport(source: String, fileName: String, withStdlib: Bool = true) ->
     case .parsed(let module):
         // 警告只在编译继续时呈现：有错就只报错，别让同一份源码的提示与错误抢注意力。
         emitLexerWarnings(scan.warnings)
-        emitParserWarnings(scan.parserWarnings)
         return withStdlib ? FrontEnd.assemble(module: module) : module
     case .lexFailed(let error):
         printError(formatCLIError(error: error, source: source))
@@ -937,14 +936,6 @@ func emitLexerWarnings(_ warnings: [LexerWarning]) {
     }
 }
 
-/// 过渡期解析警告：旧 `|` 声明/标签写法仍被接受，逐条走 stderr，不阻断编译。
-func emitParserWarnings(_ warnings: [ParserWarning]) {
-    for warning in warnings {
-        let source = (try? readFile(warning.location.fileName)) ?? ""
-        FileHandle.standardError.write(
-            Data((ErrorFormatter.formatDiagnostic(warning, source: source) + "\n").utf8))
-    }
-}
 
 /// 诊断所在文件的源码。模块检查没有单一 source，但位置自带文件名 —— 回读一次比传一份全文省事。
 /// 读不到（预置声明、文件已不在）就返回空串，渲染退回无片段的形态。
@@ -1128,7 +1119,6 @@ func runRunPath(_ path: String, argv: [String] = []) {
         printError(formatCLIError(error: error, source: nil)); exit(1)
     }
     emitLexerWarnings(pkg.warnings)
-    emitParserWarnings(pkg.parserWarnings)
     // build 时校验 require ↔ import 一致性（与 verify 的防篡改是两个检查）。
     // 仅对采用依赖通道的清单生效；不符报错并提示 `pini mod tidy`。
     let driftResult = Result {
@@ -1643,7 +1633,6 @@ private func gateAndRunTests(
     filter: String? = nil, skip: [String] = [], channel: TestChannel = .interpreter
 ) throws {
     emitLexerWarnings(pkg.warnings)
-    emitParserWarnings(pkg.parserWarnings)
     do {
         let analyzer = SemanticAnalyzer()
         try analyzer.analyze(package: pkg)
@@ -1926,8 +1915,7 @@ func runCheckPath(_ path: String, withStdlib: Bool = true) {
             exit(1)
         }
         emitLexerWarnings(pkg.warnings)
-        emitParserWarnings(pkg.parserWarnings)
-        do {
+            do {
             let analyzer = SemanticAnalyzer()
             try analyzer.analyze(package: pkg)
             emitSemanticWarnings(analyzer)
@@ -2254,13 +2242,13 @@ private final class PackageBuildResults: @unchecked Sendable {
 
 private final class TargetBuildResults: @unchecked Sendable {
     private let lock = NSLock()
-    private var values: [Int: Result<(String, String, [LexerWarning], [ParserWarning]), Error>] = [:]
-    func set(_ index: Int, _ value: Result<(String, String, [LexerWarning], [ParserWarning]), Error>) {
+    private var values: [Int: Result<(String, String, [LexerWarning]), Error>] = [:]
+    func set(_ index: Int, _ value: Result<(String, String, [LexerWarning]), Error>) {
         lock.lock()
         values[index] = value
         lock.unlock()
     }
-    func get(_ index: Int) -> Result<(String, String, [LexerWarning], [ParserWarning]), Error>? {
+    func get(_ index: Int) -> Result<(String, String, [LexerWarning]), Error>? {
         lock.lock()
         defer { lock.unlock() }
         return values[index]
@@ -2315,7 +2303,6 @@ private func buildWorkspacePackage(
         var interfaceText: String = ""
         var messages: [String] = []
         var warnings: [LexerWarning] = []
-        var parserWarnings: [ParserWarning] = []
         if buildTargets.count > 1 {
             let targetResults = TargetBuildResults()
             let group = DispatchGroup()
@@ -2323,7 +2310,7 @@ private func buildWorkspacePackage(
             for (index, target) in buildTargets.enumerated() {
                 group.enter()
                 queue.async {
-                    let outcome = Result<(String, String, [LexerWarning], [ParserWarning]), Error> {
+                    let outcome = Result<(String, String, [LexerWarning]), Error> {
                         let loaded = try WorkspaceBuilder.load(
                             package: package, target: target, withStdlib: withStdlib, claims: claims)
                         let policy: EntryPolicy =
@@ -2343,7 +2330,7 @@ private func buildWorkspacePackage(
                         }
                         msgs.append("已生成 \(target.irPath)")
                         return (loaded.publicInterface, msgs.joined(separator: "\n"),
-                            loaded.package.warnings, loaded.package.parserWarnings)
+                            loaded.package.warnings)
                     }
                     targetResults.set(index, outcome)
                     group.leave()
@@ -2358,7 +2345,6 @@ private func buildWorkspacePackage(
                     interfaceFlag = true
                     interfaceText = value.0
                     warnings = value.2
-                    parserWarnings = value.3
                     try writeWorkspaceArtifact(value.0, at: buildTargets[index].interfacePath)
                 }
                 if !value.1.isEmpty { messages.append(value.1) }
@@ -2376,7 +2362,6 @@ private func buildWorkspacePackage(
             try writeWorkspaceArtifact(loaded.publicInterface, at: target.interfacePath)
             interfaceText = loaded.publicInterface
             warnings = loaded.package.warnings
-            parserWarnings = loaded.package.parserWarnings
             if let executablePath = target.executablePath {
                 try linkWorkspaceExecutable(
                     irPath: target.irPath, outputPath: executablePath,
@@ -2387,7 +2372,6 @@ private func buildWorkspacePackage(
         }
         workspaceBuildLogLock.lock()
         emitLexerWarnings(warnings)
-        emitParserWarnings(parserWarnings)
         workspaceBuildLogLock.unlock()
         return .success(
             BuiltPackageSummary(
@@ -2547,7 +2531,6 @@ private func checkWorkspace(_ plan: WorkspaceBuildPlan, withStdlib: Bool) {
             let loaded = try WorkspaceBuilder.load(
                 package: package, target: target, withStdlib: withStdlib, claims: claims)
             emitLexerWarnings(loaded.package.warnings)
-            emitParserWarnings(loaded.package.parserWarnings)
             let analyzer = SemanticAnalyzer()
             try analyzer.analyze(package: loaded.package)
             emitSemanticWarnings(analyzer)

@@ -62,7 +62,6 @@ struct DoubleColonSyntaxTests: Sendable {
             return
         }
         #expect(module.declarations.count == 4)
-        #expect(扫描.parserWarnings.isEmpty)
     }
 
     @Test func 类型块实现块成员与特征接受双冒号() {
@@ -94,7 +93,6 @@ struct DoubleColonSyntaxTests: Sendable {
             Issue.record("类型块与实现块新写法应可解析，错误：\(扫描.outcome)")
             return
         }
-        #expect(扫描.parserWarnings.isEmpty)
     }
 
     @Test func 导出块条目目标接受双冒号() {
@@ -112,7 +110,6 @@ struct DoubleColonSyntaxTests: Sendable {
             Issue.record("导出目标新写法应可解析")
             return
         }
-        #expect(扫描.parserWarnings.isEmpty)
     }
 
     @Test func 控制流标签接受双冒号() {
@@ -133,7 +130,6 @@ struct DoubleColonSyntaxTests: Sendable {
             Issue.record("标签新写法应可解析")
             return
         }
-        #expect(扫描.parserWarnings.isEmpty)
     }
 
     @Test func 标签双冒号后非控制流关键字报错() {
@@ -141,7 +137,7 @@ struct DoubleColonSyntaxTests: Sendable {
         #expect(!list.isEmpty)
     }
 
-    @Test func 旧写法定向报错并给替换片段() {
+    @Test func 旧写法按普通解析错误被拒() {
         let source = """
             main|func() -> ():
                 outer|while 假:
@@ -149,22 +145,11 @@ struct DoubleColonSyntaxTests: Sendable {
                 return
             """
         let list = errors(source)
-        guard let first = list.compactMap({ error -> (String, String, Int)? in
-            if case .legacySeparator(let old, let new, let location) = error {
-                return (old, new, location.line)
-            }
-            return nil
-        }).first else {
-            Issue.record("应为定向迁移错误")
-            return
-        }
-        #expect(list.contains { $0.diagnosticCode == "temp-double-colon-error" })
-        #expect(first.0 == "main|func")
-        #expect(first.1 == "main::func")
-        #expect(first.2 == 1)
+        #expect(!list.isEmpty)
+        #expect(list.allSatisfy { !$0.diagnosticCode.hasPrefix("temp-") })
     }
 
-    @Test func 旧写法在类型块与实现块头同样报错() {
+    @Test func 旧写法在类型块与实现块头同样被拒() {
         let source = """
             [点|struct]
             x: I32 = 0
@@ -175,12 +160,7 @@ struct DoubleColonSyntaxTests: Sendable {
             """
         let list = errors(source)
         #expect(!list.isEmpty)
-        let news = list.compactMap { error -> String? in
-            if case .legacySeparator(_, let new, _) = error { return new }
-            return nil
-        }
-        #expect(news.contains("点::struct"))
-        #expect(news.contains("点::impl"))
+        #expect(list.allSatisfy { !$0.diagnosticCode.hasPrefix("temp-") })
     }
 
     @Test func 函数体行尾冒号规则不变() {
