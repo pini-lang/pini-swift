@@ -21,7 +21,7 @@ struct PointerInstanceTests: Sendable {
         return (expected.key, got.key)
     }
 
-    @Test("取址放行：标量、常量枚举、嵌套指针与两种 unsafe 上下文")
+    @Test("取址放行：标量、常量枚举、嵌套指针、形参与外部数据符号")
     func 取址放行() throws {
         let errors = try 检查(
             """
@@ -30,9 +30,16 @@ struct PointerInstanceTests: Sendable {
 
             [[颜色::impl Raw]]
 
+            [libc::foreign]
+            errno::readonly: I64
+
             取址::unsafe() -> (*I32,):
                 var 数: I32 = 3
                 return &数
+
+            取参::func(参: I64,) -> (I64,):
+                let p = unsafe (&参)
+                return unsafe load(p)
 
             main::func() -> ():
                 var 值: I64 = 7
@@ -41,6 +48,7 @@ struct PointerInstanceTests: Sendable {
                 let _甲 = unsafe (&值)
                 let _乙 = unsafe (&色)
                 let _丙 = unsafe (&指针)
+                let _丁 = unsafe (&errno)
                 print(unsafe load(_乙))
                 return
             """
@@ -110,6 +118,49 @@ struct PointerInstanceTests: Sendable {
             """
         )
         #expect(首条不匹配(元组)?.got == "E4-001_r09")
+
+        let 可选 = try 检查(
+            """
+            {盒}
+            值: I32 = 7
+
+            main::func() -> ():
+                var 可: ?盒 = .some(盒())
+                let _针 = unsafe (&可)
+                return
+            """
+        )
+        #expect(首条不匹配(可选)?.got == "E4-001_r09")
+        #expect(可选.first?.diagnosticCode == "E4-001")
+
+        let 结果 = try 检查(
+            """
+            {盒}
+            值: I32 = 7
+
+            main::func() -> ():
+                var 结: ^盒 = .ok(盒())
+                let _针 = unsafe (&结)
+                return
+            """
+        )
+        #expect(首条不匹配(结果)?.got == "E4-001_r09")
+
+        let 泛型 = try 检查(
+            """
+            {盒}
+            值: I32 = 7
+
+            [格子<T>::struct]
+            值: T
+
+            main::func() -> ():
+                var 格: 格子<盒> = 格子<盒>()
+                let _针 = unsafe (&格)
+                return
+            """
+        )
+        #expect(首条不匹配(泛型)?.got == "E4-001_r09")
     }
 
     @Test("字符串与未落地聚合目标按既有理由拒绝")
