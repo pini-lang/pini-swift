@@ -2923,6 +2923,10 @@ public enum IRLowerer {
             let inner = try lowerExpr(expr, expected: nil, into: &context)
             return [.detachStmt(inner: inner.node)]
 
+        case .unrollStatement(_, _, _, let location):
+            // 展开属语义层：走到降载说明前置展开漏了，不静默丢语句。
+            throw unsupported("unroll must be expanded before lowering", at: location)
+
         default:
             throw unsupported(
                 "statement '\(statement.kindName)' is not yet lowered to IR",
