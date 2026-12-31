@@ -350,7 +350,7 @@ let 逻辑或 = c || d
 
 | 批次 | 内容 | 状态 |
 |---|---|---|
-| 规范定稿 | 改 `pini-reference.md` §2.6–§2.9、§4、§5.9、§6.3、§9、§13；钉 `::` 新写法，删除 `\|` 的声明/标签/联合类型角色表述；冒号规则全部保持现状 | 未开工 |
+| 规范定稿 | 改 `docs/spec/pini-reference.md` §2.6–§2.9、§4、§5.9、§6.3、§9、§13；钉 `::` 新写法，删除 `\|` 的声明/标签/联合类型角色表述；冒号规则全部保持现状 | 未开工 |
 | 宿主双收 | `Token`/`Lexer` 增 `::`；`Parser` 切语法位与标签、冒号规则不变；过渡解析警告通道；`Printer` 输出新写法且保留冒号；诊断资源与文案；单元与示例同步 | 未开工 |
 | 自举双收 | `token`/`lexer`/`parser`/`printer` 对齐；过渡警告与诊断模板；`stdlib`、`packages`、`lsp`、`fixtures`、conformance 迁移 | 未开工 |
 | 编辑器同步 | `tree-sitter-pini` grammar 重生成；`pini.nvim` 查询与样例；`zed-pini` 内置 grammar、wasm 与夹具 | 未开工 |
