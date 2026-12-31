@@ -54,6 +54,16 @@ struct TypeValueSemanticsTests: Sendable {
 
         """
 
+    @Test func 局部变量遮蔽同名类型不按类型值判() throws {
+        let source = Self.点定义 + """
+            main::func() -> ():
+                let 点: I32 = 1
+                print(点 + 1)
+                return
+            """
+        #expect(try 错误码(source).isEmpty)
+    }
+
     @Test func 双写法字段相等检查与运行一致() throws {
         let source = Self.点定义 + Self.双写法字段相等 + """
             main::func() -> ():
