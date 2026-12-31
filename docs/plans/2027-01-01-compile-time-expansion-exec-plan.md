@@ -2,7 +2,7 @@
 
 判据一句话：按设计定稿（型值窄口）把 `Type`、`T: Type`、`@members`、`@field` 与 `unroll` 表位放宽落到规范、宿主、自举与消费方；`unroll` 展开从语法层移到语义 / 特化期，产物过正常检查，运行期零表示。
 
-本件是执行计划的唯一载体；设计依据见设计稿 `docs/plans/2027-01-01-type-value-design.md`，取证与盘点见 `docs/plans/readings/2027-01-01-compile-time-expansion-readings.md`。状态：「规范钉判」「宿主语法」「宿主检查与展开」「宿主降载与通道」四批已完成（2027-01-01，宿主 `swift test`、IR 契约与三通道对照通过）；「自举同步」「消费方同步」「种子闭环与归档」未开工。
+本件是执行计划的唯一载体；设计依据见设计稿 `docs/plans/2027-01-01-type-value-design.md`，取证与盘点见 `docs/plans/readings/2027-01-01-compile-time-expansion-readings.md`。状态：「规范钉判」「宿主语法」「宿主检查与展开」「宿主降载与通道」「消费方同步」五批已完成（2027-01-01，宿主 `swift test`、IR 契约与三通道对照、三处编辑器门禁通过）；「自举同步」「种子闭环与归档」未开工。
 
 ## 一、现况基线（执行面）
 
@@ -114,7 +114,7 @@
 | 宿主检查与展开 | 第三节第 3 条：`Type`、`T: Type`、`<T>` 类型值绑定、`@members`、`@field`、实例检查与实例体表、`unroll` 展开迁入语义层、入口同步 | 宿主语法 | 正负矩阵全过；`pini check` 覆盖全部新错误；既有 unroll 语料与诊断不变；`字段相等<T>` 与 `字段相等二` 双写法实例同判 | 完成 |
 | 宿主降载与通道 | 第三节第 4 条：实例体取用、实例键与源名、IR 不变式、三通道 | 宿主检查与展开 | IR 契约计数不变；三通道一致；`swift test` 全绿 | 完成 |
 | 自举同步 | 升种子（`seed/pin.toml` 的 `rev` 指向新宿主提交）；第三节第 5 条：syntax / module-loader / semantics / ir / driver / lsp 与生成物 | 宿主降载与通道 | `build.sh`、`test.sh`、`conformance.py`、`parity.py`、`fmt-gate.py`、`diagnostics-cjk-scan.py` 全过 | 未开工 |
-| 消费方同步 | 第三节第 6 条：tree-sitter、pini.nvim、zed-pini | 规范钉判（可与自举并行） | 编辑器语法与查询测试过，三处同版 | 未开工 |
+| 消费方同步 | 第三节第 6 条：tree-sitter、pini.nvim、zed-pini | 规范钉判（可与自举并行） | 编辑器语法与查询测试过，三处同版 | 完成 |
 | 种子闭环与归档 | 第三节第 7 条种子闭环与归档：`selfhost.sh` 首代→次代→三代、`seed/bin.toml` 重登、摘 TODO、归档 | 自举同步、消费方同步 | 首代→次代→三代通过；全量门禁；TODO 清零；归档 | 未开工 |
 
 注意 本计划编写期间不改代码与规范；执行从「规范钉判」起逐批推进，批次出口判据不过不推进；中途接手或核对进度时，以第八节终态目录逐行比对为准；「宿主检查与展开」里若落点验证失败（语义层实例检查做不成），先回设计层改口径，不在实现里绕。
@@ -249,13 +249,13 @@
 
 | 路径 | 现况 | 落点锚 |
 |---|---|---|
-| `tree-sitter-pini/grammar.js` | 待改 | `at_builtin` |
-| `tree-sitter-pini/src/grammar.json` | 待改（重生成） | `at_builtin` |
-| `tree-sitter-pini/src/parser.c` | 待改（重生成） | 与 `grammar.js` 同版 |
-| `tree-sitter-pini/src/node-types.json` | 待改（重生成） | `at_builtin` |
-| `tree-sitter-pini/test/corpus/expressions.txt` | 待改 | `@members` 用例 |
-| `tree-sitter-pini/queries/highlights.scm` | 待改 | `@members` / `@field` / `Type` |
-| `pini.nvim/queries/pini/highlights.scm` | 待改 | `@members` / `@field` / `Type` |
-| `pini.nvim/tests/highlight_smoke.lua` | 待改 | 新捕获断言 |
-| `zed-pini/languages/pini/highlights.scm` | 待改 | `@members` / `@field` / `Type` |
-| `zed-pini/grammars/pini.wasm` | 待改（重编） | 与 `grammar.js` 同版 |
+| `tree-sitter-pini/grammar.js` | 已落 | `at_builtin` |
+| `tree-sitter-pini/src/grammar.json` | 已落（重生成） | `at_builtin` |
+| `tree-sitter-pini/src/parser.c` | 已落（重生成） | 与 `grammar.js` 同版 |
+| `tree-sitter-pini/src/node-types.json` | 已落（重生成） | `at_builtin` |
+| `tree-sitter-pini/test/corpus/expressions.txt` | 已落 | `at builtins in unroll tables` |
+| `tree-sitter-pini/queries/highlights.scm` | 已落 | `function.builtin` |
+| `pini.nvim/queries/pini/highlights.scm` | 已落 | `function.builtin` |
+| `pini.nvim/tests/highlight_smoke.lua` | 已落 | `highlight-at-` |
+| `zed-pini/languages/pini/highlights.scm` | 已落 | `type.builtin` |
+| `zed-pini/extension.toml` | 已落（grammar 钉版） | `commit =` |
