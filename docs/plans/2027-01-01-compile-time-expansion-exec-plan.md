@@ -117,7 +117,7 @@
 | 消费方同步 | 第三节第 6 条：tree-sitter、pini.nvim、zed-pini | 规范钉判（可与自举并行） | 编辑器语法与查询测试过，三处同版 | 未开工 |
 | 种子闭环与归档 | 第三节第 7 条种子闭环与归档：`selfhost.sh` 首代→次代→三代、`seed/bin.toml` 重登、摘 TODO、归档 | 自举同步、消费方同步 | 首代→次代→三代通过；全量门禁；TODO 清零；归档 | 未开工 |
 
-注意 本计划编写期间不改代码与规范；执行从「规范钉判」起逐批推进，批次出口判据不过不推进；「宿主检查与展开」里若落点验证失败（语义层实例检查做不成），先回设计层改口径，不在实现里绕。
+注意 本计划编写期间不改代码与规范；执行从「规范钉判」起逐批推进，批次出口判据不过不推进；中途接手或核对进度时，以第八节终态目录逐行比对为准；「宿主检查与展开」里若落点验证失败（语义层实例检查做不成），先回设计层改口径，不在实现里绕。
 
 ## 五、验证与门禁
 
@@ -154,3 +154,108 @@
 - 本执行计划只落型值窄口；二期候选（通用编译期求值、成员描述符与类型类别分派、递归派生、`造类型`、`anytype`、`@cow` / `@inline`）不进本计划。
 - 不新增规范外语法；不把 `@members` 做成可赋值 / 可返回的值；不做 `@field` 写；类型值不进泛型实参，`Type` 值不设成员面。
 - 本计划编写期间不改代码与规范，不建分支不提交。
+
+## 八、终态目录
+
+本节是进度对照表：计划可能触及的每个文件占一行，「现况」列只认五种取值；任意时刻逐行核一遍即可算出剩余面，不必回溯批次记录。
+
+| 现况取值 | 判据 |
+|---|---|
+| 已落 | 文件在，且「落点锚」命中的符号在 |
+| 待改 | 文件在，锚未命中或仍留旧符号 |
+| 待增 | 该路径尚不存在 |
+| 待删 | 文件仍在，终态应不存在 |
+| 待迁 | 源路径仍在，目标路径未成形 |
+
+核对方式：`rg -n '<落点锚>' <路径>`；「已删」看文件是否已不存在；「待迁」看目标路径是否已成形。新增文件名（自举的 `expansion.pini`、`type_value_test.pini` 等）是拟名，落地时按包内主题归位调整，同时改本表同一行。
+
+### 1. 宿主（pini-swift）
+
+| 路径 | 现况 | 落点锚 |
+|---|---|---|
+| `docs/spec/pini-reference.md` | 已落（余 2 处 `TODO(型值窄口)`，归种子闭环摘） | `3.11.1`、`at-builtin` |
+| `docs/spec/pini-glossary.toml` | 已落 | `term.type_value` |
+| `Sources/PiniSemantics/Resources/Diagnostics.zh.toml` | 已落 | `E4-057` |
+| `Sources/PiniSemantics/Resources/Diagnostics.en.toml` | 已落 | `E4-057` |
+| `Sources/PiniSyntax/AST/Expressions/Expression.swift` | 已落 | `atBuiltin` |
+| `Sources/PiniSyntax/Parser/Parser.swift` | 已落 | `atBuiltin` |
+| `Sources/PiniSyntax/Printer.swift` | 已落 | `atBuiltin` |
+| `Sources/PiniSyntax/Parser/SignatureSerializer.swift` | 已落 | `atBuiltin` |
+| `Sources/PiniSyntax/Desugar.swift` | 已落 | `atBuiltin` |
+| `Sources/PiniSyntax/FrontEnd.swift` | 已落 | `passes(module:` |
+| `Sources/PiniSyntax/UnrollExpander.swift` | 已删 | 文件不存在 |
+| `Sources/PiniSemantics/Semantic/CompileTimeElaborator.swift` | 已落（新增） | `enum UnrollError` |
+| `Sources/PiniSemantics/Semantic/SemanticAnalyzer.swift` | 已落 | `atBuiltin` |
+| `Sources/PiniSemantics/Semantic/WriteSelfAnalysis.swift` | 已落 | `atBuiltin` |
+| `Sources/PiniSemantics/Type/TypeChecker.swift` | 已落 | `checkAtBuiltin` |
+| `Sources/PiniSemantics/Type/TypeInference.swift` | 已落 | `elaboratedModulesByFile` |
+| `Sources/PiniSemantics/Type/TypeError.swift` | 已落 | `typeValueInRuntimePosition` |
+| `Sources/PiniSemantics/Common/Diagnostic.swift` | 已落 | `-057` |
+| `Sources/PiniSemantics/Common/FileLoader.swift` | 已落 | 无 `expandFailed` |
+| `Sources/PiniIR/IR/IRLowerer.swift` | 已落 | `elaboratedModulesByFile` |
+| `Sources/PiniHost/Run/ProgramRunner.swift` | 已落 | `elaboratedModule` |
+| `Sources/PiniHost/LSP/LSPServer.swift` | 已落 | 无 `expandFailed` |
+| `Sources/PiniHost/LSP/DiagnosticPublisher.swift` | 已落 | `typeValueInRuntimePosition` |
+| `Sources/PiniHost/REPL/ReplEvaluator.swift` | 已落 | 无 `expandFailed` |
+| `Sources/PiniHost/Build/BuildScript.swift` | 已落 | 无 `expandFailed` |
+| `Sources/PiniHost/Diagnostics/ErrorFormatter.swift` | 已落 | `E6-` |
+| `Sources/PiniCLI/main.swift` | 已落 | 无 `expandFailed` |
+| `Sources/PiniCLI/FmtCommand.swift` | 已落 | `checkCollecting` |
+| `Tests/PiniTests/TypeValueSyntaxTests.swift` | 已落（新增） | `TypeValueSyntaxTests` |
+| `Tests/PiniTests/TypeValueSemanticsTests.swift` | 已落（新增） | `TypeValueSemanticsTests` |
+| 执行计划件本体（归档目标 `docs/plans/archive/`） | 待迁（自 `docs/plans/` 移入） | 归档目录内有同名件 |
+| 设计稿（归档目标 `docs/plans/archive/`） | 待迁（自 `docs/plans/` 移入） | 归档目录内有同名件 |
+
+### 2. 自举（pini-bootstrap）
+
+| 路径 | 现况 | 落点锚 |
+|---|---|---|
+| `tools/data/diagnostics-messages.tsv` | 已落 | `E4-057` |
+| `packages/diagnostics/src/_internal/messages.pini` | 已落 | `E4-057` |
+| `packages/diagnostics/src/_internal/codes.pini` | 已落 | `E4-057` |
+| `packages/syntax/src/api/ast.pini` | 待改 | `@` 内建节点分支 |
+| `packages/syntax/src/api/parser.pini` | 待改 | `atSign` 消费 |
+| `packages/syntax/src/api/printer.pini` | 待改 | `@` 内建打印 |
+| `packages/syntax/src/api/signature.pini` | 待改 | `@` 内建序列化 |
+| `packages/syntax/src/api/expansion.pini` | 待删（迁往 `packages/semantics/src/api/expansion.pini`） | 源文件消失 |
+| `packages/syntax/tests/expansion_test.pini` | 待迁（迁往 `packages/semantics/tests/expansion_test.pini`） | 源文件消失 |
+| `packages/syntax/tests/parser_test.pini` | 待改 | `@` 解析用例 |
+| `packages/syntax/tests/printer_test.pini` | 待改 | 去掉 `expandUnrolls` |
+| `packages/module-loader/src/api/unit.pini` | 待改 | 无 `expandUnrolls` |
+| `packages/semantics/src/api/expansion.pini` | 待增（含 `unroll` 展开与实例体生成） | 文件存在且导出展开入口 |
+| `packages/semantics/src/api/type.pini` | 待改 | `Type` 内建判定 |
+| `packages/semantics/src/api/builtins.pini` | 待改 | `@members` / `@field` |
+| `packages/semantics/src/api/expr_check.pini` | 待改 | `atBuiltin` 检查 |
+| `packages/semantics/src/api/member.pini` | 待改 | `@field` 校验与成员读复用 |
+| `packages/semantics/src/api/generic.pini` | 待改 | 类型值实参与实例键 |
+| `packages/semantics/src/api/errors.pini` | 待改 | 新码发码 |
+| `packages/semantics/src/api/error_codes.pini` | 待改 | `E4-057` |
+| `packages/semantics/tests/type_value_test.pini` | 待增 | 正负矩阵用例 |
+| `packages/ir/src/api/lower.pini` | 待改 | 编译期构造不达 IR |
+| `packages/ir/src/api/validate.pini` | 待改 | 编译期构造不达 IR |
+| `packages/driver/src/api/check.pini` | 待改 | 展开走语义阶段 |
+| `packages/driver/src/api/fmt.pini` | 待改 | 去掉 `syntaxModule.expandUnrolls` |
+| `packages/driver/src/api/test.pini` | 待改 | 展开次序对齐 `check` |
+| `packages/driver/src/api/inspect.pini` | 待改 | 展开次序对齐 `check` |
+| `lsp/src/api/server.pini` | 待改 | 诊断同步新码 |
+| `packages/driver/tests/check_test.pini` | 待改 | 新码与展开用例 |
+| `tests/conformance/cases/type-value-*` | 待增 | 用例目录存在 |
+| `tests/parity/diagnostics.tsv` | 待改 | `E4-057` |
+| `tools/test-shards.tsv` | 待改（分片变动时） | 新增测试归片 |
+| `seed/pin.toml` | 待改 | `rev` 指向宿主新提交 |
+| `seed/bin.toml` | 待改 | 重登首代二进制 |
+
+### 3. 消费方
+
+| 路径 | 现况 | 落点锚 |
+|---|---|---|
+| `tree-sitter-pini/grammar.js` | 待改 | `at_builtin` |
+| `tree-sitter-pini/src/grammar.json` | 待改（重生成） | `at_builtin` |
+| `tree-sitter-pini/src/parser.c` | 待改（重生成） | 与 `grammar.js` 同版 |
+| `tree-sitter-pini/src/node-types.json` | 待改（重生成） | `at_builtin` |
+| `tree-sitter-pini/test/corpus/expressions.txt` | 待改 | `@members` 用例 |
+| `tree-sitter-pini/queries/highlights.scm` | 待改 | `@members` / `@field` / `Type` |
+| `pini.nvim/queries/pini/highlights.scm` | 待改 | `@members` / `@field` / `Type` |
+| `pini.nvim/tests/highlight_smoke.lua` | 待改 | 新捕获断言 |
+| `zed-pini/languages/pini/highlights.scm` | 待改 | `@members` / `@field` / `Type` |
+| `zed-pini/grammars/pini.wasm` | 待改（重编） | 与 `grammar.js` 同版 |
