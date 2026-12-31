@@ -596,10 +596,10 @@ func describeTopLevelDecl(_ decl: TopLevelDecl, indent: String = "") -> String {
         // 块形式 import 的 dump 形态：`import 别名 = 路径`，一行一条。
         return "\(indent)import \(importDecl.alias) = \(importDecl.packagePath)"
     case .exportDecl(let exportDecl):
-        // dump 形态：`export 名|c = 原符号`；pini 目标省略标签，与源码默认一致。
+        // dump 形态：`export 名::c = 原符号`；pini 目标省略标签，与源码默认一致。
         var out = ""
         for entry in exportDecl.entries {
-            let target = entry.target == .c ? "|c" : ""
+            let target = entry.target == .c ? "::c" : ""
             out += "\(indent)export \(entry.name)\(target) = \(entry.symbol)\n"
         }
         return out.hasSuffix("\n") ? String(out.dropLast()) : out
@@ -637,7 +637,7 @@ func describeAST(_ module: Module) -> String {
 
 // MARK: - CLI 命令
 
-/// `pini bind <header>`：头文件 → `[名称|foreign]` 块。跳过项打到 stderr，
+/// `pini bind <header>`：头文件 → `[名称::foreign]` 块。跳过项打到 stderr，
 /// 生成文本默认写 stdout，`-o` 落文件。翻译只读头文件与 C 工具链，不碰构建状态。
 func runBindCommand(_ arguments: [String]) {
     var header: String?
@@ -712,8 +712,8 @@ func printHelp() {
     print(" check <path> Type check a Pini program (file or directory/module)")
     print(" build <path> Check a package, or build a workspace's targets in dependency order")
     print(" build <path> --print-plan Print the build plan without running any translation")
-    print(" build --shared <path> [-o out] Link the export block's |c entries into lib<file>.{dylib,so}")
-    print(" test [path] [--filter <text>] [--skip <text>]... Run |test blocks; a workspace root runs every [[test]] target")
+    print(" build --shared <path> [-o out] Link the export block's ::c entries into lib<file>.{dylib,so}")
+    print(" test [path] [--filter <text>] [--skip <text>]... Run ::test blocks; a workspace root runs every [[test]] target")
     print(" test-llvm [path] [--filter <text>] [--skip <text>]... Same collection and report as `test`, emitted as a native binary (single module)")
     print("   --skip excludes by name substring; repeatable, applied after --filter. A workspace root rejects a skip rule that matches nothing")
     print(" parse <file.pini> Parse and print the AST")
@@ -722,7 +722,7 @@ func printHelp() {
     print(" expand <file.pini> Print the source after constant folding and unroll expansion (comments dropped)")
     print(" tokens <file.pini> Print tokens from lexical analysis")
     print(" emit <file.pini> [-o <out>] [--backend <name>] Emit a target listing to stdout or the given file")
-    print(" bind <header.h> [-I <dir>]... [-D <name>]... [--block <name>] [-o <out>] Translate a C header into a [name|foreign] block")
+    print(" bind <header.h> [-I <dir>]... [-D <name>]... [--block <name>] [-o <out>] Translate a C header into a [name::foreign] block")
     print(" backends [--tsv] Print the backend capability matrix (family x channel)")
     print(" compile <file.pini> Compile via clang and run (needs LLVM; set PINI_LLVM_BIN if not on PATH)")
     print(" run-llvm <file.pini> Run via LLVM JIT (lli) (needs LLVM; set PINI_LLVM_BIN if not on PATH)")
@@ -935,6 +935,7 @@ func emitLexerWarnings(_ warnings: [LexerWarning]) {
             Data((ErrorFormatter.formatDiagnostic(warning, source: source) + "\n").utf8))
     }
 }
+
 
 /// 诊断所在文件的源码。模块检查没有单一 source，但位置自带文件名 —— 回读一次比传一份全文省事。
 /// 读不到（预置声明、文件已不在）就返回空串，渲染退回无片段的形态。
@@ -1330,7 +1331,7 @@ func foreignSymbols(in module: Module) -> [ForeignSymbol] {
     }
 }
 
-/// 求值宏常量：没有 `|macro` 的模块不碰工具链，返回值恒空。
+/// 求值宏常量：没有 `::macro` 的模块不碰工具链，返回值恒空。
 /// 单条失败不抛，进失败表随声明留给读点；只有工具链故障才抛。
 func evaluateForeignMacros(
     symbols: [ForeignSymbol], config: FFIConfig
@@ -1495,7 +1496,7 @@ func parseTestInvocation(_ args: [String]) -> TestInvocation {
         packages: packages.filter { !$0.isEmpty })
 }
 
-// `pini test [path]`：收集顶级 `|test` 逐条执行并汇总；path 可为工作区根、模块、目录或文件。
+// `pini test [path]`：收集顶级 `::test` 逐条执行并汇总；path 可为工作区根、模块、目录或文件。
 // 工作区根按 `[[test]]` target 的拓扑序执行；模块内可再用路径收窄（显式路径可加回 `[build] exclude`）。
 // 全通过 0、有失败测试 1、文件/解析/框架/收集错误 2。
 func runTestPath(
@@ -1679,7 +1680,7 @@ private func gateAndRunTests(
                 print(" ✗ \(r.name)\(r.positionLabel): \(r.message)")
             }
         }
-        if results.isEmpty { print(" （未找到 |test 测试函数）") }
+        if results.isEmpty { print(" （未找到 ::test 测试函数）") }
         print("结果: \(passed) 通过, \(failed) 失败")
         if failed > 0 { exit(1) }
 
@@ -1709,7 +1710,7 @@ private func reportAllSkipped(filter: String? = nil, skip: [String]) -> Never {
     exit(2)
 }
 
-/// 模块外单文件测试：直接解析该文件、跑其 `|test` 函数，不加载包。
+/// 模块外单文件测试：直接解析该文件、跑其 `::test` 函数，不加载包。
 private func runSingleFileTests(
     path: String, filter: String? = nil, skip: [String] = [],
     channel: TestChannel = .interpreter
@@ -1751,7 +1752,7 @@ private func runSingleFileTests(
                 print(" ✗ \(r.name)\(r.positionLabel): \(r.message)")
             }
         }
-        if results.isEmpty { print(" （未找到 |test 测试函数）") }
+        if results.isEmpty { print(" （未找到 ::test 测试函数）") }
         print("结果: \(passed) 通过, \(failed) 失败")
         if failed > 0 { exit(1) }
 
@@ -1914,7 +1915,7 @@ func runCheckPath(_ path: String, withStdlib: Bool = true) {
             exit(1)
         }
         emitLexerWarnings(pkg.warnings)
-        do {
+            do {
             let analyzer = SemanticAnalyzer()
             try analyzer.analyze(package: pkg)
             emitSemanticWarnings(analyzer)
@@ -2000,11 +2001,11 @@ private func isInsideNestedModule(_ relativePiniPath: String, root: String) -> B
 }
 
 /// 入口要求的三种口径：`main` 只有「要落地成进程」时才必需，库模块没有它是常态。
-/// 判「是不是库」只看 export 块里有没有 `|c` 条目 —— 那是模块对外发布 C 面的唯一声明。
+/// 判「是不是库」只看 export 块里有没有 `::c` 条目 —— 那是模块对外发布 C 面的唯一声明。
 private enum EntryPolicy {
     /// 可执行程序：`compile` 与 `run-llvm` 都要跑起来，缺 `main` 就到不了。
     case required
-    /// 发布面：带 `|c` 条目时放行，其余模块照旧要求入口，免得漏写 `main` 的程序安静出产物。
+    /// 发布面：带 `::c` 条目时放行，其余模块照旧要求入口，免得漏写 `main` 的程序安静出产物。
     case waivedForLibrary
     /// 共享库：产物是库，与模块内容无关。
     case notRequired
@@ -2021,7 +2022,7 @@ private enum EntryPolicy {
     }
 }
 
-/// 模块里有没有 `|c` 条目：这是「算不算 C 库」的唯一判据，单文件与包共用。
+/// 模块里有没有 `::c` 条目：这是「算不算 C 库」的唯一判据，单文件与包共用。
 private func hasCSurface(_ exports: [ExportDecl]) -> Bool {
     exports.contains { block in
         block.entries.contains { $0.target == .c }
@@ -2082,7 +2083,7 @@ private func typeCheckThenGenerate(
 func runEmitCommand(
     source: String, fileName: String, outputPath: String?, backend: any PiniBackend = IREmitter()
 ) throws {
-    // 发布面两种模块都收：程序有 `main`，库有 `|c` 条目，各自都是完整声明，故按内容判入口。
+    // 发布面两种模块都收：程序有 `main`，库有 `::c` 条目，各自都是完整声明，故按内容判入口。
     let ir = try typeCheckThenGenerate(
         source: source, fileName: fileName, policy: .waivedForLibrary, backend: backend)
 
@@ -2156,7 +2157,7 @@ func loadPackageWithGenerated(path: String, manifest: ModuleManifest?, withStdli
 }
 
 /// 宏求值用的 FFI 配置：清单 `[ffi]` 加上计划里翻译步声明的头文件、包含路径与定义。
-/// 生成的 `|macro` 条目值只能来自声明它的那个头文件；两处各抄一份就会各算一套值。
+/// 生成的 `::macro` 条目值只能来自声明它的那个头文件；两处各抄一份就会各算一套值。
 func foreignConfigFor(root: String, manifest: ModuleManifest?) -> FFIConfig {
     let base = manifest?.ffi ?? .default
     guard let layout = try? BuildLayout.locate(packageRoot: root),
@@ -2192,7 +2193,7 @@ func runBuildPath(_ path: String, printPlan: Bool = false, withStdlib: Bool = tr
                     print("未变 \(output)")
                 }
             }
-            // 宏段在翻译之后写：生成块的 `|macro` 值只能来自刚落盘的头文件与计划步骤。
+            // 宏段在翻译之后写：生成块的 `::macro` 值只能来自刚落盘的头文件与计划步骤。
             let plan = try BuildRunner.recordMacros(report.plan, layout: configured.layout)
             if !plan.macros.isEmpty {
                 let unresolved = plan.macros.filter { !$0.isResolved }.count
@@ -2765,7 +2766,7 @@ func runBuildShared(path: String, outputPath: String?) {
         let (irModule, programBase) = try lowerForShared(path: path)
         guard let export = irModule.export else {
             throw SharedBuildError(
-                message: "模块没有带 `|c` 条目的 export 块 —— C 符号由条目决定，产物名取文件名")
+                message: "模块没有带 `::c` 条目的 export 块 —— C 符号由条目决定，产物名取文件名")
         }
         let emitter = IREmitter()
         emitter.setProgramBase(programBase)

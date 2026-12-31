@@ -587,7 +587,7 @@ public indirect enum IRExpr: Equatable {
     /// （值、空格、值……、换行）。
     case printMulti(arguments: [IRExpr])
     /// `assert(cond)` / `assert(cond, message)`：布尔陷阱 —— 条件为 false 时带消息触发运行时 panic。
-    /// 只为让 `|test` 块能降载；差分测试台从不执行它们。
+    /// 只为让 `::test` 块能降载；差分测试台从不执行它们。
     case assertCall(condition: IRExpr, message: IRExpr?)
     /// `panic(message)`：无条件陷阱。生产构建终止进程；测试降载登记本用例失败并退出该用例。
     case panicCall(message: IRExpr)

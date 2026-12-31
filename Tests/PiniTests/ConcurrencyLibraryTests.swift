@@ -38,7 +38,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 通道收发与关闭() throws {
         let 输出 = try 跑(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let 信道 = Chan<I32>(capacity = 2)
                 print(信道.trySend(1))
                 print(信道.trySend(2))
@@ -72,7 +72,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 零毫秒时限() throws {
         let 输出 = try 跑(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let 信道 = Chan<I32>()
                 match 信道.recvWithin(ms = 0):
                     case .ok(v,):
@@ -95,7 +95,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 取消唤醒阻塞接收() throws {
         let 输出 = try 跑(
             """
-            阻塞接收|func(信道: Chan<I32>,) => (I32,):
+            阻塞接收::func(信道: Chan<I32>,) => (I32,):
                 match 信道.recv():
                     case .ok(v,):
                         return ok(v)
@@ -104,7 +104,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                             return err(MessageError("cancelled"))
                         return err(e)
 
-            main|func() -> ():
+            main::func() -> ():
                 let 信道 = Chan<I32>()
                 let 任务 = 阻塞接收(信道 = 信道)
                 sleep(20)
@@ -130,7 +130,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                 wait 发送任务
                 return
 
-            发送一条|func(信道: Chan<I32>,) => ():
+            发送一条::func(信道: Chan<I32>,) => ():
                 sleep(20)
                 信道.send(9)
                 return
@@ -146,7 +146,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
             名字: String = ""
             数值: I32 = 0
 
-            发送消息|func(信道: Chan<消息>,) => ():
+            发送消息::func(信道: Chan<消息>,) => ():
                 var 内容 = 消息()
                 内容.名字 = "阿平"
                 内容.数值 = 7
@@ -163,7 +163,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                         print(isCancel(e))
                 return
 
-            main|func() -> ():
+            main::func() -> ():
                 let 信道 = Chan<消息>()
                 let 任务 = 发送消息(信道 = 信道)
                 wait 任务
@@ -182,7 +182,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 多路等待() throws {
         let 输出 = try 跑(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let 第一信道 = Chan<String>()
                 let 第二信道 = Chan<String>()
                 第二信道.send("乙")
@@ -232,7 +232,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 条件变量等待() throws {
         let 输出 = try 跑(
             """
-            等待者|func(锁: Mutex, 条件: Condvar,) => ():
+            等待者::func(锁: Mutex, 条件: Condvar,) => ():
                 锁.withLock(func () -> ():
                     capture 锁
                     capture 条件
@@ -241,7 +241,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                 print("woke")
                 return
 
-            main|func() -> ():
+            main::func() -> ():
                 let 锁 = Mutex()
                 let 条件 = Condvar()
                 let 任务 = 等待者(锁 = 锁, 条件 = 条件)
@@ -270,7 +270,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
             (盒子)
             载荷: 物件 = 物件()
 
-            main|func() -> ():
+            main::func() -> ():
                 let a = Chan<物件>()
                 let b = Chan<盒子>()
                 let c = Chan<[物件,]>(capacity = 1)
@@ -282,7 +282,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
             {物件}
             数值: I32 = 0
 
-            main|func() -> ():
+            main::func() -> ():
                 let c = Chan()
                 c.send(物件())
                 return
@@ -294,7 +294,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 发射器按需声明() throws {
         let 同步程序 = try 发射(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let 信道 = Chan<I32>(capacity = 1)
                 信道.send(1)
                 match 信道.recv():
@@ -327,7 +327,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         }
         let 干净程序 = try 发射(
             """
-            main|func() -> ():
+            main::func() -> ():
                 print("ok")
                 return
             """)
@@ -347,13 +347,13 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         defer { try? FileManager.default.removeItem(at: 目录) }
         let 脚本 = 目录.appendingPathComponent("prog.pini")
         try """
-        发送者|func(信道: Chan<String>,) => ():
+        发送者::func(信道: Chan<String>,) => ():
             信道.send("甲")
             信道.send("乙")
             信道.close()
             return
 
-        main|func() -> ():
+        main::func() -> ():
             let 信道 = Chan<String>(capacity = 1)
             let 任务 = 发送者(信道 = 信道)
             while true:
@@ -400,42 +400,42 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
     func 位置诊断检查期拦截() throws {
         let 同步体await = try 位置诊断码(
             """
-            f|func() => (I32,):
+            f::func() => (I32,):
                 return ok(1)
 
-            g|func() -> (I32,):
+            g::func() -> (I32,):
                 match await f():
                     case .ok(v,):
                         return v
                     case .err(e,):
                         return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(同步体await == ["E6-009"])
         let 异步体wait = try 位置诊断码(
             """
-            f|func() => (I32,):
+            f::func() => (I32,):
                 return ok(1)
 
-            g|func() => (I32,):
+            g::func() => (I32,):
                 match wait f():
                     case .ok(v,):
                         return ok(v)
                     case .err(e,):
                         return err(e)
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(异步体wait == ["E6-009"])
         let 嵌套await = try 位置诊断码(
             """
-            f|func() => (I32,):
+            f::func() => (I32,):
                 return ok(1)
 
-            g|func() => (I32,):
+            g::func() => (I32,):
                 if true:
                     let r = await f()
                     match r:
@@ -445,16 +445,16 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                             return err(e)
                 return ok(0)
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(嵌套await.isEmpty)
         let 闭包不继承 = try 位置诊断码(
             """
-            f|func() => (I32,):
+            f::func() => (I32,):
                 return ok(1)
 
-            g|func() => (I32,):
+            g::func() => (I32,):
                 let h = func () -> (I32,):
                     match await f():
                         case .ok(v,):
@@ -463,16 +463,16 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                             return 0
                 return ok(h())
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(闭包不继承 == ["E6-009"])
         let 合法形态 = try 位置诊断码(
             """
-            f|func() => (I32,):
+            f::func() => (I32,):
                 return ok(1)
 
-            g|func() => (I32,):
+            g::func() => (I32,):
                 await f()
                 let a = await f()
                 match await f():
@@ -481,7 +481,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                     case .err(e,):
                         return err(e)
 
-            main|func() -> ():
+            main::func() -> ():
                 match wait g():
                     case .ok(v,):
                         print(v)
@@ -503,10 +503,10 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         defer { try? FileManager.default.removeItem(at: 目录) }
         let 脚本 = 目录.appendingPathComponent("bad-await.pini")
         try """
-        f|func() => (I32,):
+        f::func() => (I32,):
             return ok(1)
 
-        g|func() => (I32,):
+        g::func() => (I32,):
             if true:
                 let r = await f()
                 match r:
@@ -516,7 +516,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
                         return err(e)
             return ok(0)
 
-        main|func() -> ():
+        main::func() -> ():
             return
         """.write(to: 脚本, atomically: true, encoding: .utf8)
         let 结果 = try PiniTestEnvironment.runCLI(
@@ -538,7 +538,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         for 容量 in [0, -1] {
             let 脚本 = 目录.appendingPathComponent("cap\(容量).pini")
             try """
-            main|func() -> ():
+            main::func() -> ():
                 let 信道 = Chan<I32>(capacity = \(容量))
                 print(信道.trySend(1))
                 return
@@ -566,7 +566,7 @@ struct ConcurrencyLibraryTests: Sendable, PiniSourceLowering {
         defer { try? FileManager.default.removeItem(at: 目录) }
         let 脚本 = 目录.appendingPathComponent("empty.pini")
         try """
-        main|func() -> ():
+        main::func() -> ():
             let 空表: Array<Chan<I32>> = []
             match select(空表, 10):
                 case .ok(v,):

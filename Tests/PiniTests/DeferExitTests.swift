@@ -28,7 +28,7 @@ struct DeferExitTests: Sendable {
     @Test func 延迟体里的返回被拒() throws {
         let 错 = try 语义错误(
             """
-            主|func() -> ():
+            主::func() -> ():
                 defer:
                     return
                 return
@@ -39,7 +39,7 @@ struct DeferExitTests: Sendable {
     @Test func 嵌套分支里的返回同样被拒() throws {
         let 错 = try 语义错误(
             """
-            主|func(条件: Bool,) -> ():
+            主::func(条件: Bool,) -> ():
                 defer:
                     if 条件:
                         return
@@ -51,7 +51,7 @@ struct DeferExitTests: Sendable {
     @Test func 延迟体里的跳出被拒() throws {
         let 跳出 = try 语义错误(
             """
-            主|func() -> ():
+            主::func() -> ():
                 defer:
                     break
                 return
@@ -59,7 +59,7 @@ struct DeferExitTests: Sendable {
         #expect(出口理由(跳出) == DiagnosticText("E2-007_r27", ["a0": "break"]))
         let 继续 = try 语义错误(
             """
-            主|func() -> ():
+            主::func() -> ():
                 defer:
                     continue
                 return
@@ -70,7 +70,7 @@ struct DeferExitTests: Sendable {
     @Test func 正常清理与闭包体不误报() throws {
         let 错 = try 语义错误(
             """
-            主|func() -> ():
+            主::func() -> ():
                 let 清理 = func() -> ():
                     return
                 defer 清理()

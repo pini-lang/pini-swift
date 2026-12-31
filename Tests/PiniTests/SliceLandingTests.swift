@@ -29,10 +29,10 @@ struct SliceLandingTests: Sendable {
     @Test("数组切片得 Slice<T>，不能赋给 Array<T> 或传给 Array 形参")
     func sliceTypeIsDistinctFromArray() throws {
         let errors = try 类型错误("""
-            首项|func(a: Array<I32>,) -> (I32,):
+            首项::func(a: Array<I32>,) -> (I32,):
                 return a[0]
 
-            main|func() -> ():
+            main::func() -> ():
                 let xs = [1, 2, 3]
                 let bad: Array<I32> = xs.slice(0, 2)
                 print(首项(a = xs[0:2]))
@@ -45,7 +45,7 @@ struct SliceLandingTests: Sendable {
     @Test("String.slice 仍返回 String，Slice<T>() 得独立空切片")
     func stringSliceStaysStringAndEmptySlice() throws {
         let output = try 跑("""
-            main|func() -> ():
+            main::func() -> ():
                 let s: String = "hello".slice(1, 4)
                 print(s)
                 let empty = Slice<I32>()
@@ -60,7 +60,7 @@ struct SliceLandingTests: Sendable {
     @Test("切片视图只读、再切与写时分离")
     func viewReadAndCopyOnWrite() throws {
         let output = try 跑("""
-            main|func() -> ():
+            main::func() -> ():
                 var a = [10, 20, 30, 40, 50]
                 let s = a[1:4]
                 print(s)
@@ -89,10 +89,10 @@ struct SliceLandingTests: Sendable {
     @Test("切片 append/pop 分离且结果仍是 Slice<T>，可遍历与受 Collection 约束")
     func sliceAppendPopAndTraversal() throws {
         let output = try 跑("""
-            总数|func<T, C: Collection<T>>(c: C,) -> (I32,):
+            总数::func<T, C: Collection<T>>(c: C,) -> (I32,):
                 return len(c)
 
-            main|func() -> ():
+            main::func() -> ():
                 var t = [1, 2, 3, 4].slice(1, 3)
                 var u = t.append(5)
                 print(u)

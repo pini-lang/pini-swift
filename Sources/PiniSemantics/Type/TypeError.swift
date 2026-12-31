@@ -38,7 +38,7 @@ public enum TypeError: Error, Equatable {
     /// `using` 形参取得；此诊断在静态层拒绝，避免落到 IRGen 报出误导性的「未声明变量 '配置'」。
     /// 同一通路本就不可行，故这不是新增约束，只是把报错提前并把做法写进文案。
     case givenBlockTypeInValuePosition(typeName: String, location: SourceLocation)
-    /// export 块 `|c` 条目：引用的声明不合格，或两个条目转写后撞成同一个 C 名。
+    /// export 块 `::c` 条目：引用的声明不合格，或两个条目转写后撞成同一个 C 名。
     /// `reason` 是一句自成句子的说明，诊断头由格式化层加。
     case exportCInvalid(reason: DiagnosticText, location: SourceLocation)
     /// 错误码申报不合格：`码()` 的载体、函数体或码值越界。不合格的申报一旦被忽略，
@@ -56,17 +56,17 @@ public enum TypeError: Error, Equatable {
     case foreignCallbackNotFreeFunction(reason: DiagnosticText, location: SourceLocation)
     /// 回调签名里的 `Bool`：`i1` 与 C `_Bool` 的寄存器约定不同，回调方向没有转发层可替它转。
     case foreignCallbackBoolean(location: SourceLocation)
-    /// `|varargs` 写在数据条目上：变参是调用点的性质，数据符号没有调用点。
+    /// `::varargs` 写在数据条目上：变参是调用点的性质，数据符号没有调用点。
     case foreignVarargsOnNonFunction(symbol: String, location: SourceLocation)
     /// 变参尾的实参不是 C 标量 / 指针：C 的默认实参提升覆盖不到它，传过去 C 侧读到的宽度是错的。
     case foreignVariadicArgument(position: Int, type: DiagnosticText, reason: DiagnosticText, location: SourceLocation)
     /// 宏常量用到时仍没有值：求值失败已随声明记下，只有读到它才转成诊断。
     /// `reason` 里带声明位置，读者不必自己回头找；未求值不影响其他代码。
     case foreignMacroUnavailable(name: String, reason: DiagnosticText, location: SourceLocation)
-    /// `|macro` 的类型不是标量：与头文件无关，声明处当场报，不降级为未求值。
+    /// `::macro` 的类型不是标量：与头文件无关，声明处当场报，不降级为未求值。
     case foreignMacroTypeNotScalar(name: String, type: String, location: SourceLocation)
-    /// `StringHandle` 出现在 C 面之外：它不是 Pini 的通用类型，只在 `[..|foreign]` 的符号与
-    /// 被 `|c` 引用的函数签名里成立。普通变量 / 字段 / 方法收下它，就等于开出第四条字符串路径。
+    /// `StringHandle` 出现在 C 面之外：它不是 Pini 的通用类型，只在 `[..::foreign]` 的符号与
+    /// 被 `::c` 引用的函数签名里成立。普通变量 / 字段 / 方法收下它，就等于开出第四条字符串路径。
     case stringHandleOutsideCFace(type: String, location: SourceLocation)
     /// 调用点缺标签：形参没写 `_`，实参却按位置给。`callee` 与 `param` 进诊断文案；
     /// `paramIndex` 与声明位置随诊断携带，供调用方定位形参；消息模板不展开这两项。

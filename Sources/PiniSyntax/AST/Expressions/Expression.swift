@@ -90,7 +90,7 @@ public indirect enum Expression: Equatable, Sendable {
     /// 标记紧随其后的单次函数调用或指针操作；复合表达式须括号 `unsafe (加载(p) + 1)`。
     case unsafe(operand: Expression, location: SourceLocation)
     /// 不安全取地址前缀 `&`。
-    /// 仅在 unsafe 上下文可用（`|unsafe` 函数体或 `unsafe (...)` 消耗点内）。
+    /// 仅在 unsafe 上下文可用（`::unsafe` 函数体或 `unsafe (...)` 消耗点内）。
     case addressOf(operand: Expression, location: SourceLocation)
     /// 弱引用前缀 `weak 对象`：求值为 `WeakRef<T>`，不增加对象的强计数。
     /// 操作数必须是对象类型；读取 `.value` 得 `Optional<T>`，对象销毁后为 `nil`。

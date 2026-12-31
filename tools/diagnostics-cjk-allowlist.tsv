@@ -5,7 +5,7 @@ Sources/PiniHost/Diagnostics/ErrorFormatter.swift	未知文件	无位置诊断�
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 参数: \(parameters.joined(separator: 	驱动工具：bind / 宏求值错误描述与生成头注释
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 工具: \(tool)	驱动工具：bind / 宏求值错误描述与生成头注释
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 指针一律 `*U8`；类型区分交给手写的给定块，原拼写见来源头文件。	驱动工具：bind / 宏求值错误描述与生成头注释
-Sources/PiniHost/FFI/CHeaderTranslator.swift	; 本块含 |macro 条目：用到它们时，[ffi].headers 要声明来源头文件。	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	; 本块含 ::macro 条目：用到它们时，[ffi].headers 要声明来源头文件。	驱动工具：bind / 宏求值错误描述与生成头注释
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 来源: \(header)	驱动工具：bind / 宏求值错误描述与生成头注释
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 由 C 头文件翻译生成，勿手改。	驱动工具：bind / 宏求值错误描述与生成头注释
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 跳过 \(skipped.count) 条（结构体 / 枚举 / 函数式宏 / 认不出的类型），理由见 bind 报告。	驱动工具：bind / 宏求值错误描述与生成头注释
@@ -46,7 +46,7 @@ Sources/PiniHost/Interpreter/RuntimeError.swift	无法访问私有字段 '\(type
 Sources/PiniHost/Interpreter/RuntimeError.swift	未定义变量: \(name) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
 Sources/PiniHost/Interpreter/RuntimeError.swift	未找到 main 函数 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
 Sources/PiniHost/Interpreter/RuntimeError.swift	未找到外部符号 '\(symbol)'（已查：\(list)）at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
-Sources/PiniHost/Interpreter/RuntimeError.swift	未注册的原生函数 '\(name)'（`[名称|foreign]` 声明的 C 函数须在原生函数表内）；可用: \(available.isEmpty ? 	程序值：运行时错误值正文 / 内部陷阱消息
+Sources/PiniHost/Interpreter/RuntimeError.swift	未注册的原生函数 '\(name)'（`[名称::foreign]` 声明的 C 函数须在原生函数表内）；可用: \(available.isEmpty ? 	程序值：运行时错误值正文 / 内部陷阱消息
 Sources/PiniHost/Interpreter/RuntimeError.swift	类型不匹配: 期望 \(e), 得到 \(g) at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
 Sources/PiniHost/Interpreter/RuntimeError.swift	索引越界 at \(loc)	程序值：运行时错误值正文 / 内部陷阱消息
 Sources/PiniHost/Interpreter/RuntimeError.swift	调用 '\(name)' 要用字符串句柄：句柄由运行时段持有，`pini` 进程里没有这些符号。	程序值：运行时错误值正文 / 内部陷阱消息

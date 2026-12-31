@@ -41,7 +41,7 @@ public struct IRFunction: Equatable {
     public let frameSlots: [IRFrameSlot]
     /// 可恢复体的续跑表：挂起点编号到续跑块号，按站点升序。
     public let resumeEntries: [IRResumeEntry]
-    /// `|test`：这个块是语言级测试用例而非被调函数，`pini test` 只收集它、也只收集它。
+    /// `::test`：这个块是语言级测试用例而非被调函数，`pini test` 只收集它、也只收集它。
     /// 该事实必须进 IR，因为收集规则长在 `FuncDecl.modifiers` 上而它在 IR 没有对应物；
     /// 名字不能替代 —— 程序完全可以写一个叫 `测试` 的正式函数。
     public let isTest: Bool
@@ -161,7 +161,7 @@ public struct IREnumDecl: Equatable {
     }
 }
 
-/// 一条 foreign 函数绑定（FFI 子系统）：`[库|foreign]` 块里只要签名、不要体的条目。
+/// 一条 foreign 函数绑定（FFI 子系统）：`[库::foreign]` 块里只要签名、不要体的条目。
 /// 发射器转发它的 declare；调用点就是一次普通 `.call`，经签名表解析。
 /// 签名只用 `FFIType`：闭合集之外的类型到不了这里，两个通道读的是同一份判据。
 public struct IRForeignFunction: Equatable {
@@ -236,14 +236,14 @@ public struct IRForeignConstant: Equatable {
     }
 }
 
-/// 降载后的 foreign 块：组名（`[libc|foreign]` 里 `|` 左侧的标签）加它的纯签名绑定。
+/// 降载后的 foreign 块：组名（`[libc::foreign]` 里 `|` 左侧的标签）加它的纯签名绑定。
 /// 符号解析在解释器 / ffi 侧完成（先查 shim 白名单再 dlsym）；IR 层只承载 declare 面。
 public struct IRForeignBlock: Equatable {
     public let name: String
     public let funcs: [IRForeignFunction]
     /// 数据符号：`名: 类型` 条目，读、取址、写都落到这一张表上。
     public let data: [IRForeignData]
-    /// 宏常量：`名|macro: 类型` 条目，值在构建期由 C 预处理器给出。
+    /// 宏常量：`名::macro: 类型` 条目，值在构建期由 C 预处理器给出。
     public let constants: [IRForeignConstant]
 
     public init(
@@ -334,7 +334,7 @@ public struct IRExportStorage: Equatable {
     }
 }
 
-/// export 块 `|c` 条目的落地形态：函数转发项、给定块取址项、错误码表，以及两个生成的生命周期符号。
+/// export 块 `::c` 条目的落地形态：函数转发项、给定块取址项、错误码表，以及两个生成的生命周期符号。
 /// 名字取文件名，产物与这两个符号据此命名，不参与条目符号名。
 public struct IRExportBlock: Equatable {
     public let name: String

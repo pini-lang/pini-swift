@@ -19,10 +19,10 @@ struct TraitImplDefaultTests: Sendable {
     func traitImplDefaultIsReachable() throws {
         let source = """
             <可描述>
-            描述|self() -> (String,)
+            描述::self() -> (String,)
 
             <<可描述>>
-            简介|self() -> (String,):
+            简介::self() -> (String,):
                 return "默认简介"
 
             (点)
@@ -30,10 +30,10 @@ struct TraitImplDefaultTests: Sendable {
             实现: 可描述
 
             [[点]]
-            描述|self() -> (String,):
+            描述::self() -> (String,):
                 return self.名字
 
-            main|func() -> ():
+            main::func() -> ():
                 let p = 点()
                 print(p.描述())
                 print(p.简介())
@@ -46,10 +46,10 @@ struct TraitImplDefaultTests: Sendable {
     func universalImplDefaultReachesObject() throws {
         let source = """
             <可描述>
-            描述|self() -> (String,)
+            描述::self() -> (String,)
 
             [[可描述]]
-            简介|self() -> (String,):
+            简介::self() -> (String,):
                 return "默认简介"
 
             {计}
@@ -57,10 +57,10 @@ struct TraitImplDefaultTests: Sendable {
             实现: 可描述
 
             [[计]]
-            描述|self() -> (String,):
+            描述::self() -> (String,):
                 return "计数"
 
-            main|func() -> ():
+            main::func() -> ():
                 let c = 计()
                 print(c.描述())
                 print(c.简介())
@@ -73,10 +73,10 @@ struct TraitImplDefaultTests: Sendable {
     func defaultBodyDispatchesOnReceiver() throws {
         let source = """
             <可读>
-            读数|self() -> (I32,)
+            读数::self() -> (I32,)
 
             [[可读]]
-            加倍|self() -> (I32,):
+            加倍::self() -> (I32,):
                 return self.读数() + self.读数()
 
             (甲)
@@ -84,10 +84,10 @@ struct TraitImplDefaultTests: Sendable {
             实现: 可读
 
             [[甲]]
-            读数|self() -> (I32,):
+            读数::self() -> (I32,):
                 return self.值
 
-            main|func() -> ():
+            main::func() -> ():
                 let a = 甲()
                 print(a.读数())
                 print(a.加倍())
@@ -100,21 +100,21 @@ struct TraitImplDefaultTests: Sendable {
     func implBeforeTraitDeclarationStillWorks() throws {
         let source = """
             [[可比较]]
-            等于|self(x: I32) -> (Bool,):
+            等于::self(x: I32) -> (Bool,):
                 return false
 
             <可比较>
-            比|self(x: I32) -> (Bool,)
+            比::self(x: I32) -> (Bool,)
 
             (甲)
             值: I32 = 1
             实现: 可比较
 
             [[甲]]
-            比|self(x: I32) -> (Bool,):
+            比::self(x: I32) -> (Bool,):
                 return true
 
-            main|func() -> ():
+            main::func() -> ():
                 let a = 甲()
                 print(a.等于(x = 2))
                 print(a.比(x = 2))

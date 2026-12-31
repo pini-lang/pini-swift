@@ -35,9 +35,9 @@ struct ConstantEnumTests: Sendable {
             绿: I32 = 2
             蓝: I32 = 4
 
-            [[颜色|impl Raw]]
+            [[颜色::impl Raw]]
 
-            色名|func(_色: 颜色,) -> (String,):
+            色名::func(_色: 颜色,) -> (String,):
                 match _色:
                     case .红:
                         return "red"
@@ -46,7 +46,7 @@ struct ConstantEnumTests: Sendable {
                     case .蓝:
                         return "blue"
 
-            main|func() -> ():
+            main::func() -> ():
                 let 选: 颜色 = .绿
                 print(选)
                 print(选 as I32)
@@ -69,9 +69,9 @@ struct ConstantEnumTests: Sendable {
             亮: U8 = 1
             暗: U8 = 2
 
-            [[旗|impl Raw]]
+            [[旗::impl Raw]]
 
-            取名|func(_旗: 旗,) -> (String,):
+            取名::func(_旗: 旗,) -> (String,):
                 match _旗:
                     case .亮:
                         return "on"
@@ -80,7 +80,7 @@ struct ConstantEnumTests: Sendable {
                     case _:
                         return "?"
 
-            main|func() -> ():
+            main::func() -> ():
                 print(旗(3 as U8))
                 print(取名(旗(1 as U8)))
                 print(取名(旗(7 as U8)))
@@ -153,7 +153,7 @@ struct ConstantEnumTests: Sendable {
                 红: I32 = 1
                 绿: I32 = 2
 
-                取|func(c: 颜色,) -> (I32,):
+                取::func(c: 颜色,) -> (I32,):
                     match c:
                         case .红:
                             return 1
@@ -187,30 +187,30 @@ struct ConstantEnumTests: Sendable {
             红: I32 = 1
             绿: I32 = 2
 
-            [[颜色|impl Raw]]
+            [[颜色::impl Raw]]
 
-            [libc|foreign]
+            [libc::foreign]
             toupper: (颜色,) -> (颜色,)
             optind: 颜色
             apply: (颜色, (颜色,) -> (颜色,),) -> (颜色,)
 
-            [api|export]
-            取色|c = 取色
-            配置|c = 配置
+            [api::export]
+            取色::c = 取色
+            配置::c = 配置
 
-            取色|func(c: 颜色,) -> (颜色,):
+            取色::func(c: 颜色,) -> (颜色,):
                 return c
 
-            回色|func(a: 颜色,) -> (颜色,):
+            回色::func(a: 颜色,) -> (颜色,):
                 return a
 
-            用回调|func() -> (颜色,):
+            用回调::func() -> (颜色,):
                 return unsafe apply(红, 回色)
 
-            [配置|given]
+            [配置::given]
             当前: 颜色 = 红
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """,
             fileName: "api.pini")
@@ -238,7 +238,7 @@ struct ConstantEnumTests: Sendable {
             [颜色]
             红: I32 = 1
 
-            [libc|foreign]
+            [libc::foreign]
             toupper: (颜色,) -> (颜色,)
             """)
         #expect(missingRaw.map(\.diagnosticCode) == ["E4-028"])
@@ -248,10 +248,10 @@ struct ConstantEnumTests: Sendable {
             [颜色]
             红: I32 = 1
 
-            [api|export]
-            取色|c = 取色
+            [api::export]
+            取色::c = 取色
 
-            取色|func(c: 颜色,) -> (I32,):
+            取色::func(c: 颜色,) -> (I32,):
                 return c as I32
             """, fileName: "api.pini")
         #expect(exportMissingRaw.map(\.diagnosticCode) == ["E4-026"])
@@ -261,9 +261,9 @@ struct ConstantEnumTests: Sendable {
             (点)
             x: I32 = 0
 
-            [[点|impl Raw]]
+            [[点::impl Raw]]
 
-            用点|func(p: *点,) -> (I32,):
+            用点::func(p: *点,) -> (I32,):
                 return 0
             """)
         #expect(rawStructPointer.map(\.diagnosticCode) == ["E4-001"])
@@ -279,9 +279,9 @@ struct ConstantEnumTests: Sendable {
             开: Bool = true
             关: Bool = false
 
-            [[开关|impl Raw]]
+            [[开关::impl Raw]]
 
-            [libc|foreign]
+            [libc::foreign]
             apply: (开关, (开关,) -> (开关,),) -> (开关,)
             """)
         #expect(boolCallback.map(\.diagnosticCode) == ["E4-032"])
@@ -291,10 +291,10 @@ struct ConstantEnumTests: Sendable {
             [颜色]
             红: I32 = 1
 
-            [[颜色|impl Raw]]
+            [[颜色::impl Raw]]
 
-            [libc|foreign]
-            N|macro: 颜色
+            [libc::foreign]
+            N::macro: 颜色
             """)
         #expect(enumMacro.map(\.diagnosticCode) == ["E4-045"])
     }
@@ -310,14 +310,14 @@ struct ConstantEnumTests: Sendable {
             小写: I32 = 97
             大写: I32 = 98
 
-            [[颜色|impl Raw]]
-            [[字节|impl Raw]]
+            [[颜色::impl Raw]]
+            [[字节::impl Raw]]
 
-            [libc|foreign]
+            [libc::foreign]
             toupper: (字节,) -> (字节,)
             optind: 颜色
 
-            main|func() -> ():
+            main::func() -> ():
                 print(unsafe toupper(小写) as I32)
                 print(unsafe optind)
                 var c: 颜色 = .绿

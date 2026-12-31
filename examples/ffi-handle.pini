@@ -4,26 +4,26 @@
 
 ; 运行：pini run examples/ffi-handle.pini
 ; 预期：默认实例读到 = 0 / 关闭默认实例 = 0 / 换成零流读到 = 8 / 关闭零流 = 0
-[libc|foreign]
+[libc::foreign]
 fopen: (String, String,) -> (*U8,)
 fread: (*U8, U64, U64, *U8,) -> (U64,)
 fclose: (*U8,) -> (I32,)
 malloc: (U64,) -> (*U8,)
 free: (*U8,) -> ()
 
-打开空流|unsafe() -> (*U8,):
+打开空流::unsafe() -> (*U8,):
     return fopen("/dev/null", "r")
 
-[文件|given]
+[文件::given]
 句柄: *U8 = 打开空流()
 
 [[文件]]
-读|self(缓冲: *U8, 大小: U64,) -> (U64,):
+读::self(缓冲: *U8, 大小: U64,) -> (U64,):
     return unsafe fread(缓冲, 1, 大小, self.句柄)
-关闭|self() -> (I32,):
+关闭::self() -> (I32,):
     return unsafe fclose(self.句柄)
 
-main|func() -> ():
+main::func() -> ():
     var 缓冲 = unsafe malloc(8)
     var 流 = 文件()
     print("默认实例读到 =", 流.读(缓冲 = 缓冲, 大小 = 8))

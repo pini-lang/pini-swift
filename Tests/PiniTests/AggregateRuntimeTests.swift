@@ -18,7 +18,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 数组字面量下标与长度() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 let a = [10, 20, 30]
                 print(a[1])
                 print(len(a))
@@ -29,7 +29,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 下标写对别名分裂() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var a = [1, 2, 3]
                 var b = a
                 b[0] = 99
@@ -42,7 +42,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 遍历绑定步进与跳出() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var sum = 0
                 for (v,) in [1, 2, 3, 4]:
                     if v == 3:
@@ -62,10 +62,10 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 元组构造与打印() throws {
         let source = """
-            除余|func(a: I32, b: I32,) -> ((I32, I32,),):
+            除余::func(a: I32, b: I32,) -> ((I32, I32,),):
                 return (a / b, a % b,)
 
-            main|func() -> ():
+            main::func() -> ():
                 let r = 除余(a = 17, b = 5)
                 print(r)
                 print(r.1)
@@ -76,7 +76,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 元组成员的容器句柄不随读释放() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var w = [1, 2, 3]
                 var t = w.pop()
                 print(t.0)
@@ -91,7 +91,7 @@ struct AggregateRuntimeTests: Sendable {
             (盒)
             数: I32 = 1
 
-            main|func() -> ():
+            main::func() -> ():
                 var 甲: 盒 = 盒()
                 甲.数 = 5
                 let 票 = (甲, 1,)
@@ -110,17 +110,17 @@ struct AggregateRuntimeTests: Sendable {
             名: String = ""
 
             {{资源}}
-            deinit|self() -> ():
+            deinit::self() -> ():
                 print("~" + self.名)
                 return
 
-            给|func() -> (资源,):
+            给::func() -> (资源,):
                 let 甲: 资源 = 资源()
                 甲.名 = "甲"
                 let 票 = (甲, 1,)
                 return 票.0
 
-            main|func() -> ():
+            main::func() -> ():
                 let 取: 资源 = 给()
                 print("回到")
                 print(取.名)
@@ -131,7 +131,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 字典下标与长度() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var ages = {"Alice" = 30, "Bob" = 25}
                 print(ages["Bob"])
                 print(len(ages))
@@ -146,7 +146,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 集合保序去重() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 let primes = {2, 3, 3, 5, 7, 7, 11}
                 print(primes)
                 print(len(primes))
@@ -157,7 +157,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 遍历字典与集合() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 let ages = {"Alice" = 30, "Bob" = 25}
                 var total = 0
                 for (k, v,) in ages:
@@ -174,7 +174,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 切片负界与越界夹紧() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var a = [10, 20, 30, 40, 50]
                 print(a.slice(1, 3))
                 print(a.slice(-2, Optional.none))
@@ -192,7 +192,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 负下标读从尾部数() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var a = [10, 20, 30]
                 print(a[-1])
                 print("hello"[-2])
@@ -203,7 +203,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 末元素去末与追加不出副作用() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var w = [1, 2, 3]
                 print(w.last())
                 var t = w.pop()
@@ -219,7 +219,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 字符串族与插值() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 print("banana".contains("nan"))
                 print("banana".indexOf("na"))
                 print("a,b,,c".split(","))
@@ -239,7 +239,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 嵌套下标写只管目标内层() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var g = [[1, 2], [3, 4]]
                 var h = g
                 g[0][1] = 9
@@ -255,7 +255,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 容器持有元素份额故别名互不影响() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var inner = [1, 2]
                 var outer = [inner]
                 inner[0] = 42
@@ -268,7 +268,7 @@ struct AggregateRuntimeTests: Sendable {
 
     @Test func 字符串下标按字素与长度() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 let s = "héllo"
                 print(s[1])
                 print(len(s))

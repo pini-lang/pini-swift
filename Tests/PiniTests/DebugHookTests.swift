@@ -12,7 +12,7 @@ struct DebugHookTests: Sendable {
 
     @Test func 每条语句起点询问一次并带位置与变量() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var a = 1
                 var b = a + 1
                 print(b)
@@ -35,14 +35,14 @@ struct DebugHookTests: Sendable {
 
     @Test func 调用栈按帧由内向外() throws {
         let source = """
-            内|func() -> (I32,):
+            内::func() -> (I32,):
                 return 1
 
-            外|func() -> (I32,):
+            外::func() -> (I32,):
                 var v = 内()
                 return v
 
-            main|func() -> ():
+            main::func() -> ():
                 var n = 外()
                 print(n)
                 return
@@ -61,7 +61,7 @@ struct DebugHookTests: Sendable {
 
     @Test func 退出动作终止运行() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 print("一")
                 print("二")
                 return
@@ -78,7 +78,7 @@ struct DebugHookTests: Sendable {
 
     @Test func 没有钩子时不询问也不报错() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 print(7)
                 return
             """

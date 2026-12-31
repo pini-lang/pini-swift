@@ -85,10 +85,10 @@ public enum WorkspaceTestError: Error, LocalizedError, Equatable {
         case .noTestTargets(let root):
             return "工作区 \(root) 未声明任何 [[test]] target；测试门禁不能空跑"
         case .emptyTarget(let package, let target):
-            return "包 '\(package)' 的测试 target '\(target)' 未收集到任何 |test 测试函数"
+            return "包 '\(package)' 的测试 target '\(target)' 未收集到任何 ::test 测试函数"
         case .registrationLost(let package, let target, let declared, let collected):
             return
-                "包 '\(package)' 的测试 target '\(target)' 声明了 \(declared) 个 |test，"
+                "包 '\(package)' 的测试 target '\(target)' 声明了 \(declared) 个 ::test，"
                 + "只收集到 \(collected) 个；测试注册不完整不得读成通过"
         case .noMatchingTests(let filter):
             return "没有测试名匹配筛选条件 '\(filter)'"
@@ -122,7 +122,7 @@ public enum WorkspaceTestRunner {
         }
     }
 
-    /// 逐 target 做与 `check` 同规的语义/类型门禁，再收集并执行 `|test`。
+    /// 逐 target 做与 `check` 同规的语义/类型门禁，再收集并执行 `::test`。
     /// 运行期工作目录切到工作区根：测试体里的 `./` 相对路径以工作区为基准，
     /// 而不带前缀的相对路径仍按 `moduleRoot()`（包根）解析。
     public static func run(

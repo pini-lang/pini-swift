@@ -26,7 +26,7 @@ struct SameTypeCastWarningTests: Sendable {
     @Test func 同型标量转换发警告() throws {
         let result = try check(
             """
-            取|func(x: I32,) -> (I32,):
+            取::func(x: I32,) -> (I32,):
                 return x as I32
             """)
         #expect(result.errors.isEmpty)
@@ -36,7 +36,7 @@ struct SameTypeCastWarningTests: Sendable {
     @Test func 整数字面量转默认标量发警告() throws {
         let result = try check(
             """
-            取|func() -> (I32,):
+            取::func() -> (I32,):
                 return 1 as I32
             """)
         #expect(result.errors.isEmpty)
@@ -46,7 +46,7 @@ struct SameTypeCastWarningTests: Sendable {
     @Test func 跨标量转换不告警() throws {
         let result = try check(
             """
-            取|func(x: I32,) -> (I64,):
+            取::func(x: I32,) -> (I64,):
                 return x as I64
             """)
         #expect(result.errors.isEmpty)
@@ -59,9 +59,9 @@ struct SameTypeCastWarningTests: Sendable {
             [色]
             红: I32 = 1
 
-            [[色|impl Raw]]
+            [[色::impl Raw]]
 
-            取|func(c: 色,) -> (I32,):
+            取::func(c: 色,) -> (I32,):
                 return c as I32
             """)
         #expect(result.errors.isEmpty)

@@ -22,11 +22,11 @@ struct AsyncStateMachineFormationTests: Sendable, PiniSourceLowering {
     func 顶层await成形() throws {
         let module = try 成形(
             """
-            f|func(_n: I32,) => (I32,):
+            f::func(_n: I32,) => (I32,):
                 sleep(1)
                 return ok(_n)
 
-            g|func(_n: I32,) => (I32,):
+            g::func(_n: I32,) => (I32,):
                 var r = await f(_n)
                 match r:
                     case .ok(v,):
@@ -34,7 +34,7 @@ struct AsyncStateMachineFormationTests: Sendable, PiniSourceLowering {
                     case .err(e,):
                         return err(e)
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         let g = 找函数(module, "g")
@@ -49,13 +49,13 @@ struct AsyncStateMachineFormationTests: Sendable, PiniSourceLowering {
     func 无挂起结构保留() throws {
         let module = try 成形(
             """
-            g|func(_n: I32,) => (I32,):
+            g::func(_n: I32,) => (I32,):
                 var x = _n
                 if x > 0:
                     x = x + 1
                 return ok(x)
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         let g = 找函数(module, "g")
@@ -67,11 +67,11 @@ struct AsyncStateMachineFormationTests: Sendable, PiniSourceLowering {
     func 嵌套位置成形() throws {
         let module = try 成形(
             """
-            f|func(_n: I32,) => (I32,):
+            f::func(_n: I32,) => (I32,):
                 sleep(1)
                 return ok(_n)
 
-            g|func(_n: I32,) => (I32,):
+            g::func(_n: I32,) => (I32,):
                 var total = 0
                 if _n > 0:
                     let r = await f(_n)
@@ -85,7 +85,7 @@ struct AsyncStateMachineFormationTests: Sendable, PiniSourceLowering {
                     i = i + 1
                 return ok(total)
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         let g = 找函数(module, "g")
@@ -96,32 +96,32 @@ struct AsyncStateMachineFormationTests: Sendable, PiniSourceLowering {
     func 表达式与结构化位置成形() throws {
         let module = try 成形(
             """
-            f|func(_n: I32,) => (I32,):
+            f::func(_n: I32,) => (I32,):
                 sleep(1)
                 return ok(_n)
 
-            flip|func(_n: I32,) => (Bool,):
+            flip::func(_n: I32,) => (Bool,):
                 sleep(1)
                 return ok(_n > 0)
 
-            isOk|func(_r: Result<I32, ErrorValue>,) -> (Bool,):
+            isOk::func(_r: Result<I32, ErrorValue>,) -> (Bool,):
                 match _r:
                     case .ok(v,):
                         return true
                     case .err(e,):
                         return false
 
-            mix|func(_a: I32, _b: Result<I32, ErrorValue>,) -> (I32,):
+            mix::func(_a: I32, _b: Result<I32, ErrorValue>,) -> (I32,):
                 match _b:
                     case .ok(v,):
                         return _a + v
                     case .err(e,):
                         return _a
 
-            side|func(_n: I32,) -> (I32,):
+            side::func(_n: I32,) -> (I32,):
                 return _n + 1
 
-            g|func(_xs: Array<I32>,) => (I32,):
+            g::func(_xs: Array<I32>,) => (I32,):
                 defer:
                     print("done")
                 var total = 0
@@ -140,7 +140,7 @@ struct AsyncStateMachineFormationTests: Sendable, PiniSourceLowering {
                     return err(e)
                 return ok(total)
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         let g = 找函数(module, "g")
@@ -156,11 +156,11 @@ struct AsyncStateMachineFormationTests: Sendable, PiniSourceLowering {
         defer { try? FileManager.default.removeItem(at: 目录) }
         let 脚本 = 目录.appendingPathComponent("nested.pini")
         try """
-        f|func(_n: I32,) => (I32,):
+        f::func(_n: I32,) => (I32,):
             sleep(2)
             return ok(_n)
 
-        g|func(_n: I32,) => (I32,):
+        g::func(_n: I32,) => (I32,):
             defer:
                 print("done")
             var total = 0
@@ -180,7 +180,7 @@ struct AsyncStateMachineFormationTests: Sendable, PiniSourceLowering {
                         return err(e)
             return ok(total)
 
-        main|func() -> ():
+        main::func() -> ():
             let r = wait g(4)
             match r:
                 case .ok(v,):

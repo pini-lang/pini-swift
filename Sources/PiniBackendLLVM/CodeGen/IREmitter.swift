@@ -67,7 +67,7 @@ public final class IREmitter {
     private var currentIsMain = false
     private var currentReturnType: IRType? = nil
 
-    /// 当前函数是 `|test` 且本模块正按测试驱动器发射——「此刻是否按测试口径发射」，
+    /// 当前函数是 `::test` 且本模块正按测试驱动器发射——「此刻是否按测试口径发射」，
     /// 两个条件缺一不可；「是不是测试函数」这一事实在 `IRFunction.isTest` 上。
     private var currentIsTest = false
     /// 诊断用：当前正在发射的函数名，只在断言消息里出现。
@@ -331,11 +331,11 @@ public final class IREmitter {
     public var programBase: String?
 
     /// 测试模式：非 nil 时本模块按测试驱动器发射，该值即报告首行正文；默认 nil，关闭时产物逐字节不变。
-    /// 打开后跳过程序入口、`|test` 内的失败断言改记标志并跳到本函数测试出口、合成驱动器与入口，
+    /// 打开后跳过程序入口、`::test` 内的失败断言改记标志并跳到本函数测试出口、合成驱动器与入口，
     /// 报告由驱动器自己写完 —— 解释器那条路也是「程序输出在前、报告收尾」，两腿 stdout 才逐字节同序。
     public var testReportHeader: String?
 
-    /// 测试模式下要跑的测试（按名的有序清单）；nil = 模块里全部 `|test`。
+    /// 测试模式下要跑的测试（按名的有序清单）；nil = 模块里全部 `::test`。
     /// 「按路径收窄」由此兑现：驱动器只调用选中的那些，模块本身仍带全部函数 ——
     /// 收窄的是跑哪些、不是能看到什么。清单与降载结果同源，两条通道的顺序不会各自漂移。
     public var testSelection: [String]?
@@ -355,7 +355,7 @@ public final class IREmitter {
 
     public func emit(module: IRModule) throws -> String {
         refusals.removeAll()
-        // 已由 `[..|foreign]` 声明过的符号：同一模块里再 `declare` 一次，LLVM 判成重定义。
+        // 已由 `[..::foreign]` 声明过的符号：同一模块里再 `declare` 一次，LLVM 判成重定义。
         // 条件化的运行时段声明据此让位 —— 用户显式声明运行时段入口是合法写法（如 `pini_str_handle_new`）。
         let foreignDeclaredSymbols = Set(module.foreigns.flatMap { $0.funcs.map(\.name) })
         // 用户外建声明与条件尾段可能指向同一符号：声明的文本仍只出一次，后到者让位。
@@ -597,7 +597,7 @@ public final class IREmitter {
         }
         for function in module.functions {
             // 测试模式不发射程序入口，兑现「`pini test` 不执行 main」。
-            // 判据须与 `emitFunction` 里 `currentIsMain` 逐字同源：那边把测试模式下的 `|test main` 判成
+            // 判据须与 `emitFunction` 里 `currentIsMain` 逐字同源：那边把测试模式下的 `::test main` 判成
             // 非入口，这边也只跳过角色是入口的那一个，否则会出现跳过了却被驱动器调用的错配。
             if testMode, function.name == "main", !function.isTest { continue }
             emitFunction(function)
@@ -608,7 +608,7 @@ public final class IREmitter {
             }
         }
 
-        // export 块的 `|c` 条目：函数补同名转发，量交出盒的字段区首地址。
+        // export 块的 `::c` 条目：函数补同名转发，量交出盒的字段区首地址。
         // 位置在所有 Pini 函数之后：转发体只是调用，前向引用本来也成立，但这样读起来与产物同序。
         if let export = module.export {
             emitExportStubs(export)
@@ -918,7 +918,7 @@ public final class IREmitter {
         // 该块在尾部跑自己的清理，故 `exit_block` 无事可做。
         pendingCleanup.removeAll()
         terminated = false
-        // 测试模式下「是不是入口」按角色判，不只看名字：恰好叫 `main` 的 `|test` 函数是测试。
+        // 测试模式下「是不是入口」按角色判，不只看名字：恰好叫 `main` 的 `::test` 函数是测试。
         // 只看名字会让它拿到入口的 i32 返回口径，而驱动器仍按它声明的返回类型调用 ⇒ 签名对不上。
         currentIsMain = function.name == "main" && !(testMode && function.isTest)
         currentFunctionDescription = function.name
@@ -1105,10 +1105,10 @@ public final class IREmitter {
     }
 
     /// 合成测试驱动器与进程入口。
-    /// 驱动器逐个调用 `|test`（实参按类型注入零值）、累计失败、自己把报告写完并返回失败条数，
+    /// 驱动器逐个调用 `::test`（实参按类型注入零值）、累计失败、自己把报告写完并返回失败条数，
     /// 入口把它归一成 0/1 退出码；报告与退出码都由运行中的程序产生，两腿输出才逐字节同序。
     private func emitTestDriver(module: IRModule) -> String {
-        // 选中面：给了清单就按清单（**保持清单给的顺序**），否则取模块里全部 `|test`
+        // 选中面：给了清单就按清单（**保持清单给的顺序**），否则取模块里全部 `::test`
         // （即模块声明序 —— 与解释器那边 `module.functions` 的过滤同序）。
         let tests: [IRFunction]
         if let selection = testSelection {
@@ -1252,7 +1252,7 @@ public final class IREmitter {
             printNewline()
         }
         if tests.isEmpty {
-            printString(strPtr(" （未找到 |test 测试函数）"))
+            printString(strPtr(" （未找到 ::test 测试函数）"))
             printNewline()
         }
 
@@ -1310,7 +1310,7 @@ public final class IREmitter {
         let nonZero = builder.freshTemp()
         let code = builder.freshTemp()
         d += "define i32 @main() {\n"
-        // 测试模式的进程入口同样是注入点：各 `|test` 函数里的 `moduleRoot` 读的是这里交出去的值。
+        // 测试模式的进程入口同样是注入点：各 `::test` 函数里的 `moduleRoot` 读的是这里交出去的值。
         d += programBaseSetterIR()
         d += " \(driverResult) = call i32 @\(Self.testDriverName)()\n"
         d += " \(nonZero) = icmp ne i32 \(driverResult), 0\n"

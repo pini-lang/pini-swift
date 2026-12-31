@@ -60,7 +60,7 @@ struct AppendFileTests: Sendable {
         }
 
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 appendFile("log.txt", "B")
                 print(readFile("log.txt"))
                 return
@@ -96,7 +96,7 @@ struct AppendFileTests: Sendable {
         }
 
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 appendFile("fresh.txt", "first-line")
                 return
             """
@@ -130,7 +130,7 @@ struct AppendFileTests: Sendable {
         }
 
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 appendFile("adir", "x")
                 return
             """
@@ -153,7 +153,7 @@ struct AppendFileTests: Sendable {
         defer { try? FileManager.default.removeItem(at: sandbox) }
         let script = sandbox.appendingPathComponent("prog.pini")
         try """
-            main|func() -> ():
+            main::func() -> ():
                 var c = appendFile("x.txt", "y")
                 return
             """.write(to: script, atomically: true, encoding: .utf8)
@@ -181,7 +181,7 @@ struct AppendFileTests: Sendable {
         }
 
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 appendFile("base.txt", "base")
                 appendFile("./cwdside.txt", "cwd")
                 return

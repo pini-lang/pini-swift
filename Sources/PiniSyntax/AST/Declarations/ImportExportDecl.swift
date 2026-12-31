@@ -33,7 +33,7 @@ public enum ExportTarget: Equatable, Sendable {
 }
 
 /// `export` 块的一条：`名|目标 = 原符号`。目标决定左名进哪个命名空间：
-/// `|c` 是 C 符号名，`|pini` 是可见性别名；省略 `|目标` 等价于 `|pini`。
+/// `::c` 是 C 符号名，`::pini` 是可见性别名；省略 `|目标` 等价于 `::pini`。
 public struct ExportEntry: Equatable, ASTNode, Sendable {
     public let name: String
     public let target: ExportTarget
@@ -49,7 +49,7 @@ public struct ExportEntry: Equatable, ASTNode, Sendable {
 }
 
 /// `export` 块声明：本文件对外发布什么。块头 = 文件名，C 产物与生命周期符号据此命名。
-/// `|pini` 条目是可见性逃生舱，`|c` 条目落成 C 符号；两条通道互不影响。
+/// `::pini` 条目是可见性逃生舱，`::c` 条目落成 C 符号；两条通道互不影响。
 public struct ExportDecl: Equatable, ASTNode, Sendable {
     public let name: String
     public let entries: [ExportEntry]

@@ -24,7 +24,7 @@ struct MatchCaseSpellingTests: Sendable {
             [形状]
             圆(F64,)
 
-            甲|func(s: 形状,) -> (F64,):
+            甲::func(s: 形状,) -> (F64,):
                 match s:
                     case 形状.圆(r,):
                         return r
@@ -43,7 +43,7 @@ struct MatchCaseSpellingTests: Sendable {
             [形状]
             圆(F64,)
 
-            甲|func(s: 形状,) -> (F64,):
+            甲::func(s: 形状,) -> (F64,):
                 match s:
                     case 圆(r,):
                         return r
@@ -66,15 +66,15 @@ struct MatchCaseSpellingTests: Sendable {
         let 源码 = """
             [形状]
             圆(F64,)
-            方|case(F64,)
-            点|case
+            方::case(F64,)
+            点::case
 
             """
         let 一次 = 格式化(源码)
         #expect(一次.contains("圆(F64,)"))
         #expect(一次.contains("方(F64,)"))
         #expect(一次.contains("点"))
-        #expect(!一次.contains("|case"))
+        #expect(!一次.contains("::case"))
         #expect(格式化(一次) == 一次)
     }
 
@@ -98,7 +98,7 @@ struct MatchCaseSpellingTests: Sendable {
 
     @Test func given是关键字() {
         let 源码 = """
-            甲|func() -> ():
+            甲::func() -> ():
                 let given = 1
                 return
 
@@ -116,32 +116,32 @@ struct MatchCaseSpellingTests: Sendable {
             值: I32 = 0
 
             ((盒))
-            置|self(v: I32,):
+            置::self(v: I32,):
                 self.值 = v
                 return
-            取|self() -> ():
+            取::self() -> ():
                 return
 
             <动作>
-            做|self()
+            做::self()
 
-            空|func():
+            空::func():
                 return
-            带|func() -> ():
+            带::func() -> ():
                 return
 
-            主|func():
+            主::func():
                 let f = func (): return
                 let g = func () -> (): return
                 return
 
             """
         let 一次 = 格式化(源码)
-        #expect(一次.contains("置|self(v: I32,):"))
-        #expect(一次.contains("取|self() -> ():"))
-        #expect(一次.contains("做|self()"))
-        #expect(一次.contains("空|func():"))
-        #expect(一次.contains("带|func() -> ():"))
+        #expect(一次.contains("置::self(v: I32,):"))
+        #expect(一次.contains("取::self() -> ():"))
+        #expect(一次.contains("做::self()"))
+        #expect(一次.contains("空::func():"))
+        #expect(一次.contains("带::func() -> ():"))
         #expect(一次.contains("func (): return"))
         #expect(一次.contains("func () -> (): return"))
         #expect(格式化(一次) == 一次)
@@ -162,30 +162,30 @@ struct MatchCaseSpellingTests: Sendable {
 
     @Test func 关键字作名字须反引号转义() {
         let 源码 = """
-            [`given`|foreign]
+            [`given`::foreign]
             读: () -> (I32,)
 
-            甲|func() -> (I32,):
+            甲::func() -> (I32,):
                 let `if` = 1
                 let `given` = `if`
                 return `given`
 
             """
         let 一次 = 格式化(源码)
-        #expect(一次.contains("[`given`|foreign]"))
+        #expect(一次.contains("[`given`::foreign]"))
         #expect(一次.contains("let `if` = 1"))
         #expect(一次.contains("let `given` = `if`"))
         #expect(格式化(一次) == 一次)
 
-        let 导入 = 格式化("[`given`|import]\nx = \"../x\"\n", 文件名: "given.pini")
-        #expect(导入.contains("[`given`|import]"))
+        let 导入 = 格式化("[`given`::import]\nx = \"../x\"\n", 文件名: "given.pini")
+        #expect(导入.contains("[`given`::import]"))
         #expect(格式化(导入, 文件名: "given.pini") == 导入)
 
         for 裸 in [
-            ("[foreign|import]\nx = \"../x\"\n", "foreign.pini"),
+            ("[foreign::import]\nx = \"../x\"\n", "foreign.pini"),
             ("(foreign)\nx: I32\n", "t.pini"),
-            ("甲|func(foreign: I32,) -> ():\n    return\n", "t.pini"),
-            ("甲|func() -> ():\n    x.foreign = 1\n    return\n", "t.pini"),
+            ("甲::func(foreign: I32,) -> ():\n    return\n", "t.pini"),
+            ("甲::func() -> ():\n    x.foreign = 1\n    return\n", "t.pini"),
         ] {
             let 扫描 = FrontEnd.syntaxOnly(source: 裸.0, fileName: 裸.1)
             guard case .parseFailed = 扫描.outcome else {
@@ -209,29 +209,29 @@ struct MatchCaseSpellingTests: Sendable {
 
     @Test func 类型块通用形与糖形保真() {
         let 源码 = """
-            [点|struct]
+            [点::struct]
             x: I32 = 0
 
             (点糖)
             y: I32 = 0
 
-            [计数|object]
+            [计数::object]
             数: I32 = 0
 
             {对象糖}
             值: I32 = 0
 
-            [颜色|enum]
+            [颜色::enum]
             红
 
             [状态]
             开
 
-            [可比较|trait]
-            比较|self(其他: own,) -> (I32,)
+            [可比较::trait]
+            比较::self(其他: own,) -> (I32,)
 
             <可描述>
-            描述|self() -> (String,)
+            描述::self() -> (String,)
 
             """
         let 一次 = 格式化(源码)
@@ -244,24 +244,24 @@ struct MatchCaseSpellingTests: Sendable {
             (盒<T>)
             值: T = 0
 
-            [[盒<T>|impl]]
-            取|self() -> (T,):
+            [[盒<T>::impl]]
+            取::self() -> (T,):
                 return self.值
 
-            [[盒<T>|impl 可比较+可描述, T: 可比较]]
-            取|self() -> (T,):
+            [[盒<T>::impl 可比较+可描述, T: 可比较]]
+            取::self() -> (T,):
                 return self.值
 
-            [[盒<T>|struct]]
-            取|self() -> (T,):
+            [[盒<T>::struct]]
+            取::self() -> (T,):
                 return self.值
 
-            [[盒<T>|object]]
-            取|self() -> (T,):
+            [[盒<T>::object]]
+            取::self() -> (T,):
                 return self.值
 
-            [[常|trait]]
-            比较|self(其他: own,) -> (I32,)
+            [[常::trait]]
+            比较::self(其他: own,) -> (I32,)
 
             """
         let 一次 = 格式化(源码)
@@ -271,9 +271,9 @@ struct MatchCaseSpellingTests: Sendable {
 
     @Test func 实现块头约束须是本块泛型形参() {
         for 源码 in [
-            "[[点|impl 可比较, T: 可比较]]\n取|self() -> (I32,):\n    return 0\n",
-            "[[盒<T>|impl A, U: B]]\n取|self() -> (T,):\n    return 0\n",
-            "((盒<T>|impl))\n取|self() -> (T,):\n    return 0\n",
+            "[[点::impl 可比较, T: 可比较]]\n取::self() -> (I32,):\n    return 0\n",
+            "[[盒<T>::impl A, U: B]]\n取::self() -> (T,):\n    return 0\n",
+            "((盒<T>::impl))\n取::self() -> (T,):\n    return 0\n",
         ] {
             let 扫描 = FrontEnd.syntaxOnly(source: 源码, fileName: "t.pini")
             guard case .parseFailed = 扫描.outcome else {
@@ -285,7 +285,7 @@ struct MatchCaseSpellingTests: Sendable {
 
     @Test func 关键字nil形态保真() {
         let 源码 = """
-            甲|func(x: Optional<I32>,) -> (I32,):
+            甲::func(x: Optional<I32>,) -> (I32,):
                 match x:
                     case nil:
                         return 0

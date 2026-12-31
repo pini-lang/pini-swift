@@ -96,7 +96,7 @@ public final class ProgramRunner: DebugHookHost {
 
     // MARK: - 测试块
 
-    /// 一个 `|test` 块的结果，`pini test` 按此报告。放在此处而非 `Interpreter`：
+    /// 一个 `::test` 块的结果，`pini test` 按此报告。放在此处而非 `Interpreter`：
     /// 它是两个引擎共用的报告形状，不应随任一引擎退役。
     public struct TestRunResult {
         public let name: String
@@ -149,7 +149,7 @@ public final class ProgramRunner: DebugHookHost {
         )
     }
 
-    /// 跑一个包里被 `fileScope` 与 `nameFilter` 选中的 `|test`。收窄只决定跑哪些，不缩小可见范围：
+    /// 跑一个包里被 `fileScope` 与 `nameFilter` 选中的 `::test`。收窄只决定跑哪些，不缩小可见范围：
     /// 整包降载为一个模块，跨文件符号仍可达，故每个降载函数都带着它的来源文件。
     public func runTests(
         package: Package, fileScope: ((String) -> Bool)? = nil, nameFilter: String? = nil,
@@ -187,7 +187,7 @@ public final class ProgramRunner: DebugHookHost {
         )
     }
 
-    /// 在已降载的模块上只跑 `|test`：用 `prepare` 而非 `run`，后者会去找 `main`。
+    /// 在已降载的模块上只跑 `::test`：用 `prepare` 而非 `run`，后者会去找 `main`。
     /// 名字筛选在这里生效，故未匹配的用例不会被执行，其失败也不会被筛选掩盖。
     private func runCollectedTests(
         _ module: IRModule,

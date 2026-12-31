@@ -28,10 +28,10 @@ struct TryPositionTests: Sendable {
     @Test func 实参位在检查期即拒() throws {
         let 错 = try errors(
             """
-            取|func(值: I32,) -> (I32,):
+            取::func(值: I32,) -> (I32,):
                 return 值
 
-            主|func() -> ():
+            主::func() -> ():
                 let 甲: Result<I32, ErrorValue> = ok(7)
                 取(值 = try 甲 else 错误:
                     return
@@ -45,7 +45,7 @@ struct TryPositionTests: Sendable {
         // 初值是二元表达式、try 在里面：不是「初值位」本身，按白名单外拒。
         let 错 = try errors(
             """
-            主|func() -> ():
+            主::func() -> ():
                 let 甲: Result<I32, ErrorValue> = ok(7)
                 let 乙: I32 = 1 + try 甲 else 错误:
                     return
@@ -58,7 +58,7 @@ struct TryPositionTests: Sendable {
     @Test func 三处白名单在检查期放行() throws {
         let 错 = try errors(
             """
-            取|func(输入: Result<I32, ErrorValue>,) -> (I32,):
+            取::func(输入: Result<I32, ErrorValue>,) -> (I32,):
                 try 输入 else 错误:
                     return 9
                 let 值: I32 = try 输入 else 错误二:
@@ -67,7 +67,7 @@ struct TryPositionTests: Sendable {
                 return try 输入 else 错误三:
                     return 9
 
-            主|func() -> ():
+            主::func() -> ():
                 let 甲: Result<I32, ErrorValue> = ok(7)
                 print(取(输入 = 甲))
                 return

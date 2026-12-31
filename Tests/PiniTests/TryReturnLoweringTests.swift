@@ -6,11 +6,11 @@ import Testing
 struct TryReturnLoweringTests: Sendable, PiniSourceLowering {
 
     private static let 返回值源码 = """
-        取数|func(输入: Result<I32, ErrorValue>,) -> (I32,):
+        取数::func(输入: Result<I32, ErrorValue>,) -> (I32,):
             return try 输入 else 错误:
                 return 9
 
-        main|func() -> ():
+        main::func() -> ():
             return
         """
 
@@ -41,7 +41,7 @@ struct TryReturnLoweringTests: Sendable, PiniSourceLowering {
     @Test func 返回位拒无返回类型的函数() {
         #expect(throws: IRLowerer.IRLoweringError.self) {
             try lowered("""
-                坏|func() -> ():
+                坏::func() -> ():
                     let 甲: Result<I32, ErrorValue> = ok(7)
                     return try 甲 else 错误:
                         return
@@ -53,7 +53,7 @@ struct TryReturnLoweringTests: Sendable, PiniSourceLowering {
     @Test func 返回位拒载荷与返回类型不符() {
         #expect(throws: IRLowerer.IRLoweringError.self) {
             try lowered("""
-                窄|func() -> (I32,):
+                窄::func() -> (I32,):
                     let 甲: Result<I64, ErrorValue> = ok(7)
                     return try 甲 else 错误:
                         return 9

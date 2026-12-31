@@ -3,12 +3,12 @@
 ; Pini 的 `await` 只许写在异步体（=>）内、`wait` 只许写在同步体（->）内；本例 main 是同步函数，用 wait 就地截断整条链。
 
 ; —— 真正并发的末端服务（标 `=>`）——
-fetchPrice|func(_id: I32,) => (I32,):
+fetchPrice::func(_id: I32,) => (I32,):
     sleep(100)
     return ok(_id * 10) ; => 体必须 ok/err 包裹（errors-as-data）
 
 ; —— 中间编排层：自身 `=>`，内部 `await`/`wait` 等待子任务 ——
-aggregate|func() => (I32,):
+aggregate::func() => (I32,):
     var a = await fetchPrice(1) ; 在此 await，得到 Result
     match a:
         case .ok(v,):
@@ -18,8 +18,8 @@ aggregate|func() => (I32,):
 
 ; —— 终点：一个「普通同步」函数，没有 `=>` ——
 ; 它用 `wait` 把上面的异步链落地。传染到此为止，
-; 不需要把 main 也写成 `main|func() => ()`。
-main|func() -> ():
+; 不需要把 main 也写成 `main::func() => ()`。
+main::func() -> ():
     var r = wait aggregate() ; 异步传染的终点：非 async 函数也能等待
     match r:
         case .ok(v,):

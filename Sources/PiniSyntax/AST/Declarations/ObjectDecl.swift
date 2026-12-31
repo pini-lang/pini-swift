@@ -7,7 +7,7 @@ public struct ObjectDecl: Equatable, ASTNode, Sendable {
     public let fields: [FieldDecl]
     public let methods: [FuncDecl]
     public let traits: [String]
-    /// 是否写通用块形 `[名称|object]`：`{名称}` 为糖形。
+    /// 是否写通用块形 `[名称::object]`：`{名称}` 为糖形。
     public let generalForm: Bool
     public let location: SourceLocation
 

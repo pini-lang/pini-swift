@@ -33,7 +33,7 @@ struct MatchDiagnosticLocationTests: Sendable {
             a
             b
 
-            f|func(x: 甲,) -> (I32,):
+            f::func(x: 甲,) -> (I32,):
                 match x:
                     case .c:
                         return 1
@@ -53,7 +53,7 @@ struct MatchDiagnosticLocationTests: Sendable {
     func 标量上的空值() throws {
         for (写法, 名字) in [("nil", "nil"), (".none", "none")] {
             let 源码 = """
-                f|func(x: I32,) -> (I32,):
+                f::func(x: I32,) -> (I32,):
                     match x:
                         case \(写法):
                             return 1
@@ -77,7 +77,7 @@ struct MatchDiagnosticLocationTests: Sendable {
             a
             b
 
-            f|func(x: 甲,) -> (I32,):
+            f::func(x: 甲,) -> (I32,):
                 match x:
                     case 1:
                         return 1
@@ -98,7 +98,7 @@ struct MatchDiagnosticLocationTests: Sendable {
             [矩形]
             方(F64, F64,)
 
-            f|func(x: 矩形,) -> (I32,):
+            f::func(x: 矩形,) -> (I32,):
                 match x:
                     case .方(a, a,):
                         return 1
@@ -117,7 +117,7 @@ struct MatchDiagnosticLocationTests: Sendable {
     @Test("可选主体上的 nil 与 some 照旧通过")
     func 可选主体放行() throws {
         let 源码 = """
-            f|func(x: Optional<I32>,) -> (I32,):
+            f::func(x: Optional<I32>,) -> (I32,):
                 match x:
                     case nil:
                         return 1

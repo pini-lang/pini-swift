@@ -19,7 +19,7 @@ struct TupleComparisonTests: Sendable {
     @Test("元组相等、字典序与字符序")
     func tupleComparisonResults() throws {
         let output = try 跑("""
-            main|func() -> ():
+            main::func() -> ():
                 let a = (1, 2)
                 let b = (1, 3)
                 print(a == a)
@@ -41,7 +41,7 @@ struct TupleComparisonTests: Sendable {
     @Test("字典默认算法在元组元素上可比")
     func dictionaryDefaultsOnTupleElements() throws {
         let output = try 跑("""
-            main|func() -> ():
+            main::func() -> ():
                 let d: Dictionary<String, I32> = {"b" = 2, "a" = 1, "c" = 3}
                 print(d.sorted())
                 print(d.minElement())
@@ -54,7 +54,7 @@ struct TupleComparisonTests: Sendable {
 
     @Test("元组分量不可排序给类型错误")
     func tupleComponentMustBeOrderable() throws {
-        let lexer = Lexer(source: "main|func() -> ():\n    print((true, 1) < (false, 2))\n    return\n", fileName: "inline.pini")
+        let lexer = Lexer(source: "main::func() -> ():\n    print((true, 1) < (false, 2))\n    return\n", fileName: "inline.pini")
         let parsed = Parser(tokens: try lexer.tokenize(), fileName: "inline.pini")
             .parseModuleCollectingErrors()
         guard parsed.errors.isEmpty else { throw parsed.errors[0] }
@@ -73,7 +73,7 @@ struct TupleComparisonTests: Sendable {
         ]
         for item in cases {
             let lexer = Lexer(
-                source: "main|func() -> ():\n    \(item.source)\n    return\n",
+                source: "main::func() -> ():\n    \(item.source)\n    return\n",
                 fileName: "inline.pini")
             let parsed = Parser(tokens: try lexer.tokenize(), fileName: "inline.pini")
                 .parseModuleCollectingErrors()

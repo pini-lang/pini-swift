@@ -288,7 +288,7 @@ public struct ErrorCodePlan: Equatable, Sendable {
 
     // MARK: - 导出面
 
-    /// 导出面可达的错误类型：`|c` 条目指向的自由函数，其返回位写明的 E。
+    /// 导出面可达的错误类型：`::c` 条目指向的自由函数，其返回位写明的 E。
     private static func reachableErrorTypes(
         in blocks: [ExportDecl], declarations: [TopLevelDecl]
     ) -> Set<String> {

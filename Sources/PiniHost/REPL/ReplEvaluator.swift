@@ -44,7 +44,7 @@ public final class ReplEvaluator {
                 trimmed.hasPrefix("print(") || trimmed.hasPrefix("print ")
                 ? trimmed
                 : "print(\(trimmed))"
-            let wrapped = "main|func() -> ():\n    \(body)\n    return\n"
+            let wrapped = "main::func() -> ():\n    \(body)\n    return\n"
             let expressionModule = try parse(wrapped)
             let runnable = moduleForRun(
                 declarations: accumulatedDeclarations + expressionModule.declarations

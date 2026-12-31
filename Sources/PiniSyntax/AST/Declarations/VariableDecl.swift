@@ -4,15 +4,15 @@ import Foundation
 public enum TopLevelDecl: Equatable, Sendable {
     case structDecl(StructDecl)
     case objectDecl(ObjectDecl)
-    /// `[名称|given]` 块——带字段初值的具名复合类型，其默认实例可被 `using` 参数隐式取用。
+    /// `[名称::given]` 块——带字段初值的具名复合类型，其默认实例可被 `using` 参数隐式取用。
     case givenDecl(GivenDecl)
     case enumDecl(EnumDecl)
     case funcDecl(FuncDecl)
     case traitDecl(TraitDecl)
     /// 实现块 `((T))` / `{{T}}` / `[[T]]` / `<<T>>`，
-    /// 承载类型的 `|self` / `|Self` 方法（数据与逻辑分离）。
+    /// 承载类型的 `::self` / `|Self` 方法（数据与逻辑分离）。
     case implDecl(ImplDecl)
-    /// 外部 C 函数声明块 `[名称|foreign]`。
+    /// 外部 C 函数声明块 `[名称::foreign]`。
     case foreignDecl(ForeignDecl)
     case varDecl(Statement)
     case statement(Statement)
@@ -25,7 +25,7 @@ public struct Module: Equatable, ASTNode, Sendable {
     public let declarations: [TopLevelDecl]
     /// 原始 `import` 声明（仅暂存，不解析 / 不强制）。
     public let imports: [ImportDecl]
-    /// export 块：`|pini` 条目沿用可见性语义，`|c` 条目由类型检查与降载消费。
+    /// export 块：`::pini` 条目沿用可见性语义，`::c` 条目由类型检查与降载消费。
     public let exports: [ExportDecl]
     public let location: SourceLocation
 

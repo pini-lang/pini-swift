@@ -20,18 +20,18 @@ struct UsingParameterOrderTests: Sendable {
     @Test func 取用形参排在具名参数前被拒() throws {
         let 错 = try 首错(
             """
-            f|func(using 配: I32, 加: I32,) -> (I32,):
+            f::func(using 配: I32, 加: I32,) -> (I32,):
                 return 加
             """)
         #expect(错?.diagnosticCode == "E2-025")
         #expect(错?.diagnosticLocation.line == 1)
-        #expect(错?.diagnosticLocation.column == 8)
+        #expect(错?.diagnosticLocation.column == 9)
     }
 
     @Test func 取用形参排在位置参数前被拒() throws {
         let 错 = try 首错(
             """
-            f|func(using 配: I32, _加: I32,) -> (I32,):
+            f::func(using 配: I32, _加: I32,) -> (I32,):
                 return _加
             """)
         #expect(错?.diagnosticCode == "E2-025")
@@ -40,7 +40,7 @@ struct UsingParameterOrderTests: Sendable {
     @Test func 尾部取用形参放行() throws {
         let 错 = try 首错(
             """
-            f|func(_甲: I32, 乙: I32, using 配: I32, using 配二: I32,) -> (I32,):
+            f::func(_甲: I32, 乙: I32, using 配: I32, using 配二: I32,) -> (I32,):
                 return _甲
             """)
         #expect(错 == nil)
@@ -49,7 +49,7 @@ struct UsingParameterOrderTests: Sendable {
     @Test func 闭包参数表同规() throws {
         let 错 = try 首错(
             """
-            f|func() -> (I32,):
+            f::func() -> (I32,):
                 let g = func (using 配: I32, 加: I32,) -> (I32,):
                     return 加
                 return g(加 = 1)

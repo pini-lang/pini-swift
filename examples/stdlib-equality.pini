@@ -1,7 +1,7 @@
 ; 标准库比较算法：成员判定与下标、去重、极值、稳定排序、有序判定；逐位相等为自由函数
 ; 运行：pini run examples/stdlib-equality.pini
 ; 预期：八组读数依次为 成员 / 下标 / 去重 / 最小 / 最大 / 排序 / 有序 / 相等
-main|func() -> ():
+main::func() -> ():
     print([1, 2, 3].containsElement(2))
     print([1, 2, 2].indexOfElement(2))
     print([3, 1, 3, 2, 1].unique())

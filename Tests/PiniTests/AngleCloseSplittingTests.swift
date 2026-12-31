@@ -46,7 +46,7 @@ struct AngleCloseSplittingTests: Sendable {
             (外)
             内: Array<Array<I32>>
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         guard case .structDecl(let 结构)? = 模块.declarations.first else {
@@ -60,7 +60,7 @@ struct AngleCloseSplittingTests: Sendable {
     func parameterAndReturnSplitMergedClose() throws {
         let 模块 = try module(
             """
-            取|func(参: Array<Array<I32>>) -> (Array<Array<I32>>,):
+            取::func(参: Array<Array<I32>>) -> (Array<Array<I32>>,):
                 return 参
             """)
         guard case .funcDecl(let 函数)? = 模块.declarations.first else {
@@ -75,7 +75,7 @@ struct AngleCloseSplittingTests: Sendable {
     func nestedTypeArgumentStaysConstruct() throws {
         let 模块 = try module(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let 盒 = 容器<Array<I32>>()
                 let 深 = 容器<Array<Array<I32>>>()
                 return
@@ -110,7 +110,7 @@ struct AngleCloseSplittingTests: Sendable {
         let 模块 = try module(
             """
             <<容器<T>>>
-            容量|self() -> (I32,):
+            容量::self() -> (I32,):
                 return 0
             """)
         guard case .implDecl(let 实现块)? = 模块.declarations.first else {
@@ -128,11 +128,11 @@ struct AngleCloseSplittingTests: Sendable {
         let 模块 = try module(
             """
             <<甲>>
-            一|self() -> ():
+            一::self() -> ():
                 pass
 
             <<乙>>
-            二|self() -> ():
+            二::self() -> ():
                 pass
             """)
         let 目标 = 模块.declarations.compactMap { decl -> String? in
@@ -146,7 +146,7 @@ struct AngleCloseSplittingTests: Sendable {
     func continuedLineShiftStaysShift() throws {
         let 模块 = try module(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let 甲 = 8
                 let 乙 = (甲
                     << 2)
@@ -170,7 +170,7 @@ struct AngleCloseSplittingTests: Sendable {
     func lookaheadRollbackKeepsShift() throws {
         let 模块 = try module(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let 甲 = 8
                 let 乙 = 4
                 let 丙 = 甲 < 乙 >> 2

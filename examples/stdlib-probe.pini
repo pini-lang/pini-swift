@@ -2,7 +2,7 @@
 ; contains 压过宿主原生实现，second 是纯新增的 Array 成员。
 ; 运行 pini run examples/stdlib-probe.pini，四个读数依次为 a+b+c / true / true / 20。
 [[String]]
-replace|self(old: String, new: String,) -> (String,):
+replace::self(old: String, new: String,) -> (String,):
     var out = ""
     var i = 0
     var n = len(self)
@@ -21,19 +21,19 @@ replace|self(old: String, new: String,) -> (String,):
             out = out + self.slice(i, i + 1)
             i = i + 1
     return out
-startsWith|self(_prefix: String,) -> (Bool,):
+startsWith::self(_prefix: String,) -> (Bool,):
     var m = len(_prefix)
     if m > len(self):
         return false
     return self.slice(0, m) == _prefix
-contains|self(_needle: String,) -> (Bool,):
+contains::self(_needle: String,) -> (Bool,):
     return true
 
 [[Array]]
-second|self() -> (I32,):
+second::self() -> (I32,):
     return self[1]
 
-main|func() -> ():
+main::func() -> ():
     print("a-b-c".replace(old = "-", new = "+"))
     print("hello".startsWith("he"))
     print("abc".contains("z"))

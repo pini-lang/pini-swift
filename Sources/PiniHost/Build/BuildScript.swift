@@ -47,7 +47,7 @@ public enum BuildScriptError: Error, LocalizedError, Equatable {
     }
 }
 
-/// `build.pini` 的读法：**只解析，不执行**。每个 `[名称|given]` 块是一条翻译步，
+/// `build.pini` 的读法：**只解析，不执行**。每个 `[名称::given]` 块是一条翻译步，
 /// 块名即步骤名，字段初值即参数。给定块的「字段必带初值」正好是这份配置要的完整性，
 /// 而声明式读法让配置期天然纯净：不查 clang、不读环境、不跑用户代码。
 public enum BuildScript {

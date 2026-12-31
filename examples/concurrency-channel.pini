@@ -1,6 +1,6 @@
 ; 通道收发：有界通道 Chan<I32>(capacity = 2) 的生产者—消费者。运行 pini run examples/concurrency-channel.pini
 ; 预期输出 0 / 1 / 2 / 收到关闭；生产者发完即 close，消费者 recv 到 err 结束，wait 收尾。
-produce|func(ch: Chan<I32>,) => ():
+produce::func(ch: Chan<I32>,) => ():
     var i = 0
     while i < 3:
         match ch.send(i):
@@ -12,7 +12,7 @@ produce|func(ch: Chan<I32>,) => ():
     ch.close()
     return
 
-main|func() -> ():
+main::func() -> ():
     let ch = Chan<I32>(capacity = 2)
     let producer = produce(ch = ch)
     while true:

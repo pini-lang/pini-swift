@@ -78,7 +78,7 @@ struct InterpolationSyntaxTests: Sendable {
     @Test("插值打印为 ${} 形")
     func 插值打印为美元花括号() throws {
         let 源码 = #"""
-            main|func() -> ():
+            main::func() -> ():
                 print("值=${x}")
                 return
             """#
@@ -89,7 +89,7 @@ struct InterpolationSyntaxTests: Sendable {
     @Test("字面 ${ 打印时转义并可回读")
     func 字面插值起点打印转义() throws {
         let 源码 = #"""
-            main|func() -> ():
+            main::func() -> ():
                 print("a\${b}")
                 return
             """#

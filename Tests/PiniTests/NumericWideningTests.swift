@@ -33,16 +33,16 @@ struct NumericWideningTests: Sendable {
 
     @Test func 返回位收窄值() throws {
         let 源码 = """
-            取|func(value: I64,) -> (I64,):
+            取::func(value: I64,) -> (I64,):
                 return value
 
-            回|func(n: I32,) -> (I64,):
+            回::func(n: I32,) -> (I64,):
                 return n
 
-            传|func(n: I32,) -> (I64,):
+            传::func(n: I32,) -> (I64,):
                 return 取(value = n)
 
-            main|func() -> ():
+            main::func() -> ():
                 return
 
             """
@@ -53,19 +53,19 @@ struct NumericWideningTests: Sendable {
 
     @Test func 字面量随槽位定宽() throws {
         let 源码 = """
-            比|func(big: I64,) -> (Bool,):
+            比::func(big: I64,) -> (Bool,):
                 return big == 0
 
-            移|func(big: I64,) -> (I64,):
+            移::func(big: I64,) -> (I64,):
                 return big >> 8
 
-            返|func() -> (I64,):
+            返::func() -> (I64,):
                 return 16383
 
-            装|func(items: Array<I64>,) -> (Array<I64>,):
+            装::func(items: Array<I64>,) -> (Array<I64>,):
                 return items.append(0)
 
-            main|func() -> ():
+            main::func() -> ():
                 return
 
             """
@@ -75,10 +75,10 @@ struct NumericWideningTests: Sendable {
 
     @Test func 混合宽度按较宽端收拢() throws {
         let 源码 = """
-            混|func(n: I32, mask: I64,) -> (I64,):
+            混::func(n: I32, mask: I64,) -> (I64,):
                 return n & mask
 
-            main|func() -> ():
+            main::func() -> ():
                 return
 
             """
@@ -89,10 +89,10 @@ struct NumericWideningTests: Sendable {
 
     @Test func 跨族数值仍拒绝() throws {
         let 源码 = """
-            跨|func(n: I32, x: F64,) -> (Bool,):
+            跨::func(n: I32, x: F64,) -> (Bool,):
                 return x > n
 
-            main|func() -> ():
+            main::func() -> ():
                 return
 
             """

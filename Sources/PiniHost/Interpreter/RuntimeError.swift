@@ -43,9 +43,9 @@ public enum RuntimeError: Error, CustomStringConvertible {
     case panic(message: String, location: SourceLocation)
     /// 原生函数实参个数与签名不符（`load` / `store` / `malloc` 等）。
     case argumentCountMismatch(name: String, expected: Int, got: Int, location: SourceLocation)
-    /// `[名称|foreign]` 声明的 C 函数不在原生函数表里（未预注册）。
+    /// `[名称::foreign]` 声明的 C 函数不在原生函数表里（未预注册）。
     case undefinedNativeFunction(name: String, available: [String], location: SourceLocation)
-    /// `[名称|foreign]` 块名对应的库在搜索路径中找不到（解释器经 dlsym 加载）。
+    /// `[名称::foreign]` 块名对应的库在搜索路径中找不到（解释器经 dlsym 加载）。
     case libraryNotFound(library: String, searched: [DiagnosticText], location: SourceLocation)
     /// 符号在 `[ffi].libs` 预加载的库与进程映像里都找不到。`searched` 是查过的库标签，
     /// 顺序与解析顺序一致 —— 报错要能回答「到底找过哪些地方」。
@@ -103,7 +103,7 @@ public enum RuntimeError: Error, CustomStringConvertible {
         case .argumentCountMismatch(let name, let expected, let got, let loc):
             return "原生函数 \(name) 参数数量不匹配: 期望 \(expected), 得到 \(got) at \(loc)"
         case .undefinedNativeFunction(let name, let available, let loc):
-            return "未注册的原生函数 '\(name)'（`[名称|foreign]` 声明的 C 函数须在原生函数表内）；可用: \(available.isEmpty ? "（无）" : available.joined(separator: ", ")) at \(loc)"
+            return "未注册的原生函数 '\(name)'（`[名称::foreign]` 声明的 C 函数须在原生函数表内）；可用: \(available.isEmpty ? "（无）" : available.joined(separator: ", ")) at \(loc)"
         case .libraryNotFound(let library, let searched, let loc):
             let list = searched.isEmpty ? "（无搜索路径）" : searched.map { DiagnosticResources.shared.render($0, language: .zh) }.joined(separator: ", ")
             return "FFI 库 '\(library)' 未找到（已搜索：\(list)）at \(loc)"
