@@ -2,7 +2,7 @@
 
 判据一句话：所有语法位的 `|` 改成 `::`，控制流标签写作 `标签::if` / `标签::while` / `标签::for`；函数块头、闭包与关键字块的行尾 `:` 保持现状；旧写法按「警告期 → 报错期 → 清理期」三阶段退场，清理期结束时移除为此增加的过渡措施。
 
-本件是本计划的唯一载体，只写现况与未来；读数与过程记入提交记录与 `docs/plans/readings/`。改动落 `pini-swift`（规范、宿主）与 `pini-bootstrap`（自举编译器各包），并同步 `tree-sitter-pini`、`pini.nvim`、`zed-pini` 三个语法消费方；按「规范先钉判据、实现同轮配对」推进。未开工前不改规范与源码。
+本件是本计划的唯一载体，只写现况与未来；读数与过程记入提交记录与 `docs/plans/readings/`。状态：七批全部完成，本件归档。改动落 `pini-swift`（规范、宿主）与 `pini-bootstrap`（自举编译器各包），并同步 `tree-sitter-pini`、`pini.nvim`、`zed-pini` 三个语法消费方；按「规范先钉判据、实现同轮配对」推进。未开工前不改规范与源码。
 
 ## 一、现况基线
 
@@ -350,13 +350,13 @@ let 逻辑或 = c || d
 
 | 批次 | 内容 | 状态 |
 |---|---|---|
-| 规范定稿 | 改 `docs/spec/pini-reference.md` §2.6–§2.9、§4、§5.9、§6.3、§9、§13；钉 `::` 新写法，删除 `\|` 的声明/标签/联合类型角色表述；冒号规则全部保持现状 | 未开工 |
-| 宿主双收 | `Token`/`Lexer` 增 `::`；`Parser` 切语法位与标签、冒号规则不变；过渡解析警告通道；`Printer` 输出新写法且保留冒号；诊断资源与文案；单元与示例同步 | 未开工 |
-| 自举双收 | `token`/`lexer`/`parser`/`printer` 对齐；过渡警告与诊断模板；`stdlib`、`packages`、`lsp`、`fixtures`、conformance 迁移 | 未开工 |
-| 编辑器同步 | `tree-sitter-pini` grammar 重生成；`pini.nvim` 查询与样例；`zed-pini` 内置 grammar、wasm 与夹具 | 未开工 |
-| 语料收口 | 两仓全部 `.pini` 与测试内嵌源码迁移；更新 `seed/pin.toml`；`tools/selfhost.sh` 验首代→次代→三代；全量门禁通过，警告期收口 | 未开工 |
-| 报错期切换 | 旧写法从 warning 切 error 并给定向迁移文案；补负例矩阵；全仓旧写法清零 | 未开工 |
-| 清理期收尾 | 移除过渡分支、`temp` 文案键、临时警告通道与迁移测试；负例改断言普通解析错误；归档计划 | 未开工 |
+| 规范定稿 | 改 `docs/spec/pini-reference.md` §2.6–§2.9、§4、§5.9、§6.3、§9、§13；钉 `::` 新写法，删除 `\|` 的声明/标签/联合类型角色表述；冒号规则全部保持现状 | 已完成 |
+| 宿主双收 | `Token`/`Lexer` 增 `::`；`Parser` 切语法位与标签、冒号规则不变；过渡解析警告通道；`Printer` 输出新写法且保留冒号；诊断资源与文案；单元与示例同步 | 已完成 |
+| 自举双收 | `token`/`lexer`/`parser`/`printer` 对齐；过渡警告与诊断模板；`stdlib`、`packages`、`lsp`、`fixtures`、conformance 迁移 | 已完成 |
+| 编辑器同步 | `tree-sitter-pini` grammar 重生成；`pini.nvim` 查询与样例；`zed-pini` 内置 grammar、wasm 与夹具 | 已完成 |
+| 语料收口 | 两仓全部 `.pini` 与测试内嵌源码迁移；更新 `seed/pin.toml`；`tools/selfhost.sh` 验首代→次代→三代；全量门禁通过，警告期收口 | 已完成 |
+| 报错期切换 | 旧写法从 warning 切 error 并给定向迁移文案；补负例矩阵；全仓旧写法清零 | 已完成 |
+| 清理期收尾 | 移除过渡分支、`temp` 文案键、临时警告通道与迁移测试；负例改断言普通解析错误；归档计划 | 已完成 |
 
 ## 六、验证与门禁
 
