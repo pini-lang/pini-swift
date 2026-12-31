@@ -1,10 +1,10 @@
 ; 标准库容器操作：谓词判定与计数、整份重复、轮转、插删为默认成员；末段取放为切片自由函数
 ; 运行：pini run examples/stdlib-container-ops.pini
 ; 预期：十组读数依次为 存在 / 全称 / 条件计数 / 首命中 / 末段 / 弃末 / 重复 / 轮转 / 插位 / 删位
-isEven|func(_x: I32,) -> (Bool,):
+isEven::func(_x: I32,) -> (Bool,):
     return _x % 2 == 0
 
-main|func() -> ():
+main::func() -> ():
     print([1, 2, 3].any(isEven))
     print([2, 4].all(isEven))
     print([1, 2, 3, 4].countWhere(isEven))

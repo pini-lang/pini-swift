@@ -1,17 +1,17 @@
 ; 默认实例：省略取用位时由给定块提供，惰性物化、恰一次。
 ; 运行：pini run examples/given-default.pini / pini run-llvm examples/given-default.pini
 ; 预期：1 / 3 / 3 —— 隐式取用拿到的是默认实例本身，改它就是改缓存里的那一份。
-[计数|given]
+[计数::given]
 次数: I32 = 0
 
-取用|func(加: I32, using 配: 计数,) -> (I32,):
+取用::func(加: I32, using 配: 计数,) -> (I32,):
     配.次数 = 配.次数 + 加
     return 配.次数
 
-观察|func(using 配: 计数,) -> (I32,):
+观察::func(using 配: 计数,) -> (I32,):
     return 配.次数
 
-main|func() -> ():
+main::func() -> ():
     print(取用(加 = 1))
     print(取用(加 = 2))
     print(观察())

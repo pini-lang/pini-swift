@@ -148,7 +148,9 @@ public struct FileLoader {
         let scan = FrontEnd.scan(source: source, fileName: fileName)
         switch scan.outcome {
         case .parsed(let module):
-            return FileUnit(fileName: fileName, module: module, warnings: scan.warnings)
+            return FileUnit(
+                fileName: fileName, module: module, warnings: scan.warnings,
+                parserWarnings: scan.parserWarnings)
         case .lexFailed(let error):
             throw error
         case .parseFailed(_, let errors):

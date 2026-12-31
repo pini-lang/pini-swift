@@ -246,7 +246,8 @@ public final class LSPServer {
         publishDiagnostics(
             uri: uri, parserErrors: parserErrors,
             semanticErrors: semanticErrors, typeErrors: typeErrors,
-            semanticWarnings: semanticWarnings, lexerWarnings: scan.warnings)
+            semanticWarnings: semanticWarnings, lexerWarnings: scan.warnings,
+            parserWarnings: scan.parserWarnings)
     }
 
     private func publishDiagnostics(
@@ -256,6 +257,7 @@ public final class LSPServer {
         typeErrors: [TypeError],
         semanticWarnings: [SemanticWarning] = [],
         lexerWarnings: [LexerWarning] = [],
+        parserWarnings: [ParserWarning] = [],
         unrollErrors: [UnrollError] = [],
         source: String = ""
     ) {
@@ -266,6 +268,7 @@ public final class LSPServer {
             typeErrors: typeErrors,
             semanticWarnings: semanticWarnings,
             lexerWarnings: lexerWarnings,
+            parserWarnings: parserWarnings,
             unrollErrors: unrollErrors,
             uri: uri,
             source: source,

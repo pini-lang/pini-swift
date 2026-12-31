@@ -44,27 +44,27 @@ struct CHeaderTranslationTests {
             SHADE_LIGHT: I32 = 4
             SHADE_MID: I32 = 5
 
-            [[shade|impl Raw]]
+            [[shade::impl Raw]]
 
             [bind_mode]
             MODE_OFF: I32 = 0
             MODE_ON: I32 = 9
 
-            [[bind_mode|impl Raw]]
+            [[bind_mode::impl Raw]]
 
             [neg]
             NEG_LO: I32 = -4
             NEG_STEP: I32 = -3
 
-            [[neg|impl Raw]]
+            [[neg::impl Raw]]
 
             [flag_bits]
             FLAG_OFF: Bool = false
             FLAG_ON: Bool = true
 
-            [[flag_bits|impl Raw]]
+            [[flag_bits::impl Raw]]
 
-            [probe|foreign]
+            [probe::foreign]
             shade_apply: (shade, bind_mode,) -> (I32,)
             """ + "\n"
         #expect(bodyText(of: result.text) == expected, "实际：\n\(result.text)")
@@ -115,15 +115,15 @@ struct CHeaderTranslationTests {
         defer { removeDirectory(of: header) }
         let result = try CHeaderTranslator.translate(.init(header: header.path))
         let expected = """
-            [probe|foreign]
+            [probe::foreign]
             exit_code: (String,) -> (I32,)
             length_of: (String,) -> (U64,)
             reset_state: () -> ()
-            log_line|varargs: (String,) -> (I32,)
+            log_line::varargs: (String,) -> (I32,)
             error_count: I32
-            max_depth|readonly: I32
-            LIMIT|macro: I32
-            RATIO|macro: F64
+            max_depth::readonly: I32
+            LIMIT::macro: I32
+            RATIO::macro: F64
             """ + "\n"
         #expect(bodyText(of: result.text) == expected, "实际：\n\(result.text)")
         let skipped = Dictionary(uniqueKeysWithValues: result.skipped.map { ($0.name, DiagnosticResources.shared.render($0.reason, language: .zh)) })

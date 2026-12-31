@@ -37,7 +37,7 @@ struct GenericInstanceTests: Sendable {
     func undefinedGenericNameIsRejected() throws {
         let error = try semanticError(
             """
-            调用|func() -> ():
+            调用::func() -> ():
                 没有这个<I32>(1)
                 return
             """)
@@ -55,13 +55,13 @@ struct GenericInstanceTests: Sendable {
     func typeArgumentMustNameAType() throws {
         let error = try semanticError(
             """
-            加一|func(x: I32,) -> (I32,):
+            加一::func(x: I32,) -> (I32,):
                 return x + 1
 
-            映射|func<T>(x: T,) -> (T,):
+            映射::func<T>(x: T,) -> (T,):
                 return x
 
-            调用|func() -> ():
+            调用::func() -> ():
                 映射<加一>(1)
                 return
             """)
@@ -79,7 +79,7 @@ struct GenericInstanceTests: Sendable {
     func builtinConstructorNameIsAccepted() throws {
         let error = try semanticError(
             """
-            调用|func() -> ():
+            调用::func() -> ():
                 var a = Array<I32>()
                 print(len(a))
                 return
@@ -91,10 +91,10 @@ struct GenericInstanceTests: Sendable {
     func plainFunctionTakesNoTypeArguments() throws {
         let errors = try checked(
             """
-            加一|func(x: I32,) -> (I32,):
+            加一::func(x: I32,) -> (I32,):
                 return x + 1
 
-            调用|func() -> (I32,):
+            调用::func() -> (I32,):
                 return 加一<I32>(1)
             """)
         guard case .genericArgumentCountMismatch(let name, let expected, let got, let location) = errors[0]
@@ -113,10 +113,10 @@ struct GenericInstanceTests: Sendable {
     func genericFunctionWithFullArgumentsIsSilent() throws {
         let errors = try checked(
             """
-            配对|func<T, U>(a: T, b: U,) -> (T,):
+            配对::func<T, U>(a: T, b: U,) -> (T,):
                 return a
 
-            调用|func() -> (I32,):
+            调用::func() -> (I32,):
                 return 配对<I32, String>(a = 1, b = "x")
             """)
         #expect(errors.isEmpty)
@@ -126,10 +126,10 @@ struct GenericInstanceTests: Sendable {
     func genericFunctionArityMismatch() throws {
         let errors = try checked(
             """
-            配对|func<T, U>(a: T, b: U,) -> (T,):
+            配对::func<T, U>(a: T, b: U,) -> (T,):
                 return a
 
-            调用|func() -> (I32,):
+            调用::func() -> (I32,):
                 return 配对<I32>(1, "x")
             """)
         guard case .genericArgumentCountMismatch(_, let expected, let got, _) = errors[0] else {

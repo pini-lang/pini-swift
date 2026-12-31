@@ -3,7 +3,7 @@ import PiniSemantics
 import PiniSyntax
 import Testing
 
-/// `Raw` 的结构判据：遵循声明 `[[类型|impl Raw]]` 只是入口，编译器逐字段 / 成员校验。
+/// `Raw` 的结构判据：遵循声明 `[[类型::impl Raw]]` 只是入口，编译器逐字段 / 成员校验。
 /// 内建形状（标量 / 指针 / 元组 / Optional / Result）无须声明即满足 `<T: Raw>`。
 struct RawConformanceTests: Sendable {
 
@@ -25,12 +25,12 @@ struct RawConformanceTests: Sendable {
             x: I32 = 0
             y: U8 = 0
 
-            [[点|impl Raw]]
+            [[点::impl Raw]]
 
-            接受|func<T: Raw>(_值: T,) -> (I32,):
+            接受::func<T: Raw>(_值: T,) -> (I32,):
                 return 0
 
-            调用|func() -> ():
+            调用::func() -> ():
                 接受<I32>(1)
                 接受<点>(点())
                 return
@@ -45,10 +45,10 @@ struct RawConformanceTests: Sendable {
             (点)
             x: I32 = 0
 
-            接受|func<T: Raw>(_值: T,) -> (I32,):
+            接受::func<T: Raw>(_值: T,) -> (I32,):
                 return 0
 
-            调用|func() -> ():
+            调用::func() -> ():
                 接受<点>(点())
                 return
             """)
@@ -63,9 +63,9 @@ struct RawConformanceTests: Sendable {
             x: I32 = 0
             s: String = "x"
 
-            [[文|impl Raw]]
+            [[文::impl Raw]]
 
-            调用|func() -> ():
+            调用::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-055"])
@@ -86,9 +86,9 @@ struct RawConformanceTests: Sendable {
             (盒)
             o: Optional<String> = nil
 
-            [[盒|impl Raw]]
+            [[盒::impl Raw]]
 
-            调用|func() -> ():
+            调用::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-055"])
@@ -112,9 +112,9 @@ struct RawConformanceTests: Sendable {
             o: Optional<I32> = nil
             r: Result<I32, I32> = Result<I32, I32>.ok(1)
 
-            [[全|impl Raw]]
+            [[全::impl Raw]]
 
-            调用|func() -> ():
+            调用::func() -> ():
                 return
             """)
         #expect(errors.isEmpty)
@@ -127,9 +127,9 @@ struct RawConformanceTests: Sendable {
             {点}
             x: I32 = 0
 
-            [[点|impl Raw]]
+            [[点::impl Raw]]
 
-            调用|func() -> ():
+            调用::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-055"])
@@ -143,9 +143,9 @@ struct RawConformanceTests: Sendable {
             北
             南
 
-            [[方向|impl Raw]]
+            [[方向::impl Raw]]
 
-            调用|func() -> ():
+            调用::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-055"])

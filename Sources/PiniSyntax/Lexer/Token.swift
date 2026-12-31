@@ -52,6 +52,7 @@ public enum Token: Equatable {
     case leftBrace(SourceLocation)
     case rightBrace(SourceLocation)
     case colon(SourceLocation)
+    case doubleColon(SourceLocation)
     case comma(SourceLocation)
     case arrow(SourceLocation)
     case doubleArrow(SourceLocation)
@@ -116,6 +117,7 @@ extension Token {
         case .leftBrace(let loc): return loc
         case .rightBrace(let loc): return loc
         case .colon(let loc): return loc
+        case .doubleColon(let loc): return loc
         case .comma(let loc): return loc
         case .arrow(let loc): return loc
         case .doubleArrow(let loc): return loc
@@ -186,6 +188,7 @@ extension Token {
         case .leftBrace: return "{"
         case .rightBrace: return "}"
         case .colon: return ":"
+        case .doubleColon: return "::"
         case .comma: return ","
         case .arrow: return "->"
         case .doubleArrow: return "=>"
@@ -249,6 +252,7 @@ extension Token {
         case .leftBrace: return "leftBrace"
         case .rightBrace: return "rightBrace"
         case .colon: return "colon"
+        case .doubleColon: return "doubleColon"
         case .comma: return "comma"
         case .arrow: return "arrow"
         case .doubleArrow: return "doubleArrow"

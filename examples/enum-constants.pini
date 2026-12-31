@@ -6,9 +6,9 @@
 绿: I32 = 2
 蓝: I32 = 4
 
-[[颜色|impl Raw]]
+[[颜色::impl Raw]]
 
-色名|func(_色: 颜色,) -> (String,):
+色名::func(_色: 颜色,) -> (String,):
     match _色:
         case .红:
             return "red"
@@ -17,7 +17,7 @@
         case .蓝:
             return "blue"
 
-main|func() -> ():
+main::func() -> ():
     let 选: 颜色 = .绿
     print(选)
     print(选 as I32)

@@ -7,24 +7,24 @@
 <<Collection<T>>>
 ; 判空：按元素计数判定，空白不算空；口径与 len 一致。
 ; 复杂度 O(1)：内置集合读长度；用户遵循类型按其 len 实现计。
-isEmpty|self() -> (Bool,):
+isEmpty::self() -> (Bool,):
     return len(self) == 0
 
 [[String]]
 ; 两端去空格：只剥 U+0020，与 trimLeft / trimRight 同口径；制表符不算空白。
 ; 复杂度 O(n)：trimLeft 与 trimRight 各扫并复制一遍整串，共两次线性分配。
-trim|self() -> (String,):
+trim::self() -> (String,):
     return self.trimLeft().trimRight()
 ; 前缀判定：长度不足即假，否则按 slice 逐字素比较；空前缀恒真（slice(0, 0) 得空串）。
 ; 复杂度 O(n + m)：slice(0, m) 仍要整串解码重扫，并非 O(m)；等值比较 O(m)。
-startsWith|self(_prefix: String,) -> (Bool,):
+startsWith::self(_prefix: String,) -> (Bool,):
     var m = len(_prefix)
     if m > len(self):
         return false
     return self.slice(0, m) == _prefix
 ; 后缀判定：与前缀同规，比较尾部切片；空后缀恒真。
 ; 复杂度 O(n)：slice(n - m, n) 仍要整串解码重扫；等值比较 O(m)。
-endsWith|self(_suffix: String,) -> (Bool,):
+endsWith::self(_suffix: String,) -> (Bool,):
     var n = len(self)
     var m = len(_suffix)
     if m > n:
@@ -32,7 +32,7 @@ endsWith|self(_suffix: String,) -> (Bool,):
     return self.slice(n - m, n) == _suffix
 ; 全部替换：按子串匹配，不做字符集解释；空模板原样返回，不插入也不删除。
 ; 复杂度 O(n² + 输出长)：至多 n 轮、每轮 slice 为 O(n)；自赋值拼接摊还线性。
-replace|self(_old: String, _new: String,) -> (String,):
+replace::self(_old: String, _new: String,) -> (String,):
     var n = len(self)
     var m = len(_old)
     if m == 0:
@@ -53,7 +53,7 @@ replace|self(_old: String, _new: String,) -> (String,):
     return out
 ; 重复拼接：次数非正得空串；次数按入参原样消费，不夹取上限。
 ; 复杂度 O(n·t)（结果长）：自赋值拼接就地倍增，摊还按追加的片长计。
-repeat|self(_times: I32,) -> (String,):
+repeat::self(_times: I32,) -> (String,):
     var out = ""
     var i = 0
     while i < _times:
@@ -62,7 +62,7 @@ repeat|self(_times: I32,) -> (String,):
     return out
 ; 左填充：目标宽度按字素计，填充串整体重复到够宽再截断；空填充串原样返回。
 ; 复杂度 O(n + w + m)；非 ASCII 起始的填充令 len 缓存失效，填充循环退化为 O(w²/m)。
-padLeft|self(_width: I32, _fill: String,) -> (String,):
+padLeft::self(_width: I32, _fill: String,) -> (String,):
     var n = len(self)
     var m = len(_fill)
     if m == 0:
@@ -78,7 +78,7 @@ padLeft|self(_width: I32, _fill: String,) -> (String,):
     return out + self
 ; 右填充：与左填充同规，填充串接在接收者之后。
 ; 复杂度 O(n + w + m)；非 ASCII 起始的填充令 len 缓存失效，填充循环退化为 O(w²/m)。
-padRight|self(_width: I32, _fill: String,) -> (String,):
+padRight::self(_width: I32, _fill: String,) -> (String,):
     var n = len(self)
     var m = len(_fill)
     if m == 0:
@@ -94,7 +94,7 @@ padRight|self(_width: I32, _fill: String,) -> (String,):
     return self + out
 ; 末次出现：与 indexOf 同规取字素下标；空模板答 len(self)，缺席答 -1。
 ; 复杂度 O(n²)：至多 n 个起点，每次 slice(i, i + m) 均为 O(n)。
-lastIndexOf|self(_needle: String,) -> (I32,):
+lastIndexOf::self(_needle: String,) -> (I32,):
     var n = len(self)
     var m = len(_needle)
     if m == 0:
@@ -107,7 +107,7 @@ lastIndexOf|self(_needle: String,) -> (I32,):
     return -1
 ; 计数：按子串非重叠匹配；空模板答零，与 replace 的空模板口径一致。
 ; 复杂度 O(n²)：至多 n 个起点，每次 slice(i, i + m) 均为 O(n)。
-count|self(_sub: String,) -> (I32,):
+count::self(_sub: String,) -> (I32,):
     var n = len(self)
     var m = len(_sub)
     if m == 0:
@@ -123,7 +123,7 @@ count|self(_sub: String,) -> (I32,):
     return total
 ; 去前缀：首段相等才剥，未命中原样返回；空前缀剥出空段，结果仍是原串。
 ; 复杂度 O(n)：判前缀与去前缀各做一次 slice，每次按整串长 O(n)。
-stripPrefix|self(_prefix: String,) -> (String,):
+stripPrefix::self(_prefix: String,) -> (String,):
     var m = len(_prefix)
     if m > len(self):
         return self
@@ -132,7 +132,7 @@ stripPrefix|self(_prefix: String,) -> (String,):
     return self
 ; 去后缀：尾段相等才剥，未命中原样返回；尾部切片按字素下标。
 ; 复杂度 O(n)：尾部比较与去后缀各做一次 slice，每次按整串长 O(n)。
-stripSuffix|self(_suffix: String,) -> (String,):
+stripSuffix::self(_suffix: String,) -> (String,):
     var n = len(self)
     var m = len(_suffix)
     if m > n:
@@ -142,7 +142,7 @@ stripSuffix|self(_suffix: String,) -> (String,):
     return self
 ; 补前缀：已带前缀则原样返回，否则拼在前面；空前缀恒判为已带。
 ; 复杂度 O(n + m)：判前缀走一次 O(n) slice；缺前缀时拼接复制两串。
-ensurePrefix|self(_prefix: String,) -> (String,):
+ensurePrefix::self(_prefix: String,) -> (String,):
     var m = len(_prefix)
     if m > len(self):
         return _prefix + self
@@ -151,7 +151,7 @@ ensurePrefix|self(_prefix: String,) -> (String,):
     return _prefix + self
 ; 补后缀：已带后缀则原样返回，否则拼在后面；空后缀恒判为已带。
 ; 复杂度 O(n + m)：判后缀走一次 O(n) slice；缺后缀时拼接复制两串。
-ensureSuffix|self(_suffix: String,) -> (String,):
+ensureSuffix::self(_suffix: String,) -> (String,):
     var n = len(self)
     var m = len(_suffix)
     if m > n:
@@ -161,7 +161,7 @@ ensureSuffix|self(_suffix: String,) -> (String,):
     return self + _suffix
 ; 逆序：按字素倒拼成新串，接收者不动；空串得空串。
 ; 复杂度 O(n²)：逐字素共 n 轮，每轮 slice(i, i + 1) 重扫整串 O(n)。
-reversed|self() -> (String,):
+reversed::self() -> (String,):
     var out = ""
     var i = len(self) - 1
     while i >= 0:
@@ -170,13 +170,13 @@ reversed|self() -> (String,):
     return out
 ; 首字母大写：只抬首字素，其余原样；空串得空串。
 ; 复杂度 O(n)：两次 slice 各扫描整串，upper 与拼接按结果长线性。
-capitalized|self() -> (String,):
+capitalized::self() -> (String,):
     if len(self) == 0:
         return self
     return self.slice(0, 1).upper() + self.slice(1, len(self))
 ; 居中：左右均分填充，奇数余量给右侧；空填充或已够宽原样返回。
 ; 复杂度 O(n + w + m)；非 ASCII 起始的填充令 len 缓存失效，两侧填充循环退化为 O(w²/m)。
-center|self(_width: I32, _fill: String,) -> (String,):
+center::self(_width: I32, _fill: String,) -> (String,):
     var n = len(self)
     var m = len(_fill)
     if m == 0:
@@ -199,7 +199,7 @@ center|self(_width: I32, _fill: String,) -> (String,):
     return lpad + self + rpad
 ; 截断：取前 width 个字素；非正宽度得空串，越界得原串。
 ; 复杂度 O(n)：命中时 slice(0, w) 仍扫描整串；非正宽或越界直接返回 O(1)。
-truncate|self(_width: I32,) -> (String,):
+truncate::self(_width: I32,) -> (String,):
     if _width <= 0:
         return ""
     if _width >= len(self):
@@ -216,7 +216,7 @@ truncate|self(_width: I32,) -> (String,):
 <<Collection<T>>>
 ; 映射：元素类型不变，空集合得空数组；回调按遍历序逐元素调用一次。
 ; 复杂度 O(n)：toArray 物化 O(n)，逐元素一次回调与摊还 O(1) 追加。
-map|self(_f: (T,) -> (T,),) -> (Array<T>,):
+map::self(_f: (T,) -> (T,),) -> (Array<T>,):
     let items = self.toArray()
     var out = Array<T>()
     for (x,) in items:
@@ -225,7 +225,7 @@ map|self(_f: (T,) -> (T,),) -> (Array<T>,):
 
 ; 筛选：保持遍历序，谓词为真才保留；空集合得空数组。
 ; 复杂度 O(n)：toArray 物化 O(n)，命中时摊还 O(1) 追加。
-filter|self(_keep: (T,) -> (Bool,),) -> (Array<T>,):
+filter::self(_keep: (T,) -> (Bool,),) -> (Array<T>,):
     let items = self.toArray()
     var out = Array<T>()
     for (x,) in items:
@@ -235,7 +235,7 @@ filter|self(_keep: (T,) -> (Bool,),) -> (Array<T>,):
 
 ; 遍历：只按序读一遍，返回值是空元组；副作用全在回调里。
 ; 复杂度 O(n)：toArray 物化 O(n)，逐元素一次回调。
-forEach|self(_visit: (T,) -> (),) -> ():
+forEach::self(_visit: (T,) -> (),) -> ():
     let items = self.toArray()
     for (x,) in items:
         _visit(x)
@@ -243,7 +243,7 @@ forEach|self(_visit: (T,) -> (),) -> ():
 
 ; 逆序：产出副本，接收者不动；空集合得空数组。
 ; 复杂度 O(n)：toArray 物化 O(n)，逆序逐元素摊还 O(1) 追加。
-reverse|self() -> (Array<T>,):
+reverse::self() -> (Array<T>,):
     let items = self.toArray()
     var out = Array<T>()
     var i = len(items) - 1
@@ -254,7 +254,7 @@ reverse|self() -> (Array<T>,):
 
 ; 整份重复：次数非正得空数组，逐次追加整份；接收者不动。
 ; 复杂度 O(t·n)：toArray 物化 O(n)，逐次追加整份共 t·n 次摊还 O(1)。
-repeatElements|self(_times: I32,) -> (Array<T>,):
+repeatElements::self(_times: I32,) -> (Array<T>,):
     let items = self.toArray()
     var out = Array<T>()
     var k = 0
@@ -266,7 +266,7 @@ repeatElements|self(_times: I32,) -> (Array<T>,):
 
 ; 轮转：把前 n 个移到末尾，n 按长度取模；空集合得空数组。
 ; 复杂度 O(n)：toArray 物化 O(n)，两段各追加一次共 n 次摊还 O(1)。
-rotate|self(_n: I32,) -> (Array<T>,):
+rotate::self(_n: I32,) -> (Array<T>,):
     let items = self.toArray()
     var count = len(items)
     if count == 0:
@@ -287,7 +287,7 @@ rotate|self(_n: I32,) -> (Array<T>,):
 
 ; 插位：下标夹紧到两端，在该位之前插入；接收者不动。
 ; 复杂度 O(n)：toArray 物化 O(n)，原元素逐个复制并插入一个共 n + 1 次摊还追加。
-insertAt|self(_index: I32, _value: T,) -> (Array<T>,):
+insertAt::self(_index: I32, _value: T,) -> (Array<T>,):
     let items = self.toArray()
     var count = len(items)
     var at = _index
@@ -308,7 +308,7 @@ insertAt|self(_index: I32, _value: T,) -> (Array<T>,):
 
 ; 删位：下标越界原样返回；否则跳过该位复制一份，接收者不动。
 ; 复杂度 O(n)：toArray 物化 O(n)，越界复制整份，否则复制 n - 1 个元素。
-removeAt|self(_index: I32,) -> (Array<T>,):
+removeAt::self(_index: I32,) -> (Array<T>,):
     let items = self.toArray()
     var count = len(items)
     if _index < 0:
@@ -325,7 +325,7 @@ removeAt|self(_index: I32,) -> (Array<T>,):
 
 ; 存在判定：谓词首次为真即真；空集合得假。
 ; 复杂度 O(n)：toArray 物化 O(n)，最坏扫描全表，命中即停。
-any|self(_pred: (T,) -> (Bool,),) -> (Bool,):
+any::self(_pred: (T,) -> (Bool,),) -> (Bool,):
     let items = self.toArray()
     var i = 0
     while i < len(items):
@@ -336,7 +336,7 @@ any|self(_pred: (T,) -> (Bool,),) -> (Bool,):
 
 ; 全称判定：谓词首次为假即假；空集合得真。
 ; 复杂度 O(n)：toArray 物化 O(n)，最坏扫描全表，首次假即停。
-all|self(_pred: (T,) -> (Bool,),) -> (Bool,):
+all::self(_pred: (T,) -> (Bool,),) -> (Bool,):
     let items = self.toArray()
     var i = 0
     while i < len(items):
@@ -348,7 +348,7 @@ all|self(_pred: (T,) -> (Bool,),) -> (Bool,):
 
 ; 条件计数：逐元素读谓词，只累加真值；空集合得零。
 ; 复杂度 O(n)：toArray 物化 O(n)，逐元素判谓词并计数。
-countWhere|self(_pred: (T,) -> (Bool,),) -> (I32,):
+countWhere::self(_pred: (T,) -> (Bool,),) -> (I32,):
     let items = self.toArray()
     var total = 0
     var i = 0
@@ -360,7 +360,7 @@ countWhere|self(_pred: (T,) -> (Bool,),) -> (I32,):
 
 ; 首命中下标：谓词为真即返集合下标；缺席答 -1，与 indexOf 同口径。
 ; 复杂度 O(n)：toArray 物化 O(n)，最坏扫描全表，命中即返。
-findIndex|self(_pred: (T,) -> (Bool,),) -> (I32,):
+findIndex::self(_pred: (T,) -> (Bool,),) -> (I32,):
     let items = self.toArray()
     var i = 0
     while i < len(items):
@@ -371,7 +371,7 @@ findIndex|self(_pred: (T,) -> (Bool,),) -> (I32,):
 
 ; 成员判定：按 T 的相等逐元素比对；空集合得假。
 ; 复杂度 O(n)：toArray 物化 O(n)，逐元素相等比较，命中即停。
-containsElement|self(_target: T,) -> (Bool,):
+containsElement::self(_target: T,) -> (Bool,):
     let items = self.toArray()
     var i = 0
     while i < len(items):
@@ -382,7 +382,7 @@ containsElement|self(_target: T,) -> (Bool,):
 
 ; 成员下标：首次相等即返集合下标；缺席答 -1，与 indexOf 同口径。
 ; 复杂度 O(n)：toArray 物化 O(n)，逐元素相等比较，命中即返。
-indexOfElement|self(_target: T,) -> (I32,):
+indexOfElement::self(_target: T,) -> (I32,):
     let items = self.toArray()
     var i = 0
     while i < len(items):
@@ -393,7 +393,7 @@ indexOfElement|self(_target: T,) -> (I32,):
 
 ; 去重：只保留首次出现的元素，维持遍历序；接收者不动。
 ; 复杂度 O(n²)：toArray 物化 O(n)，每个元素对已收表全扫一遍且不提前停。
-unique|self() -> (Array<T>,):
+unique::self() -> (Array<T>,):
     let items = self.toArray()
     var out = Array<T>()
     var i = 0
@@ -413,7 +413,7 @@ unique|self() -> (Array<T>,):
 
 ; 最小元素：按 T 的小于比对；空集合取首元素，落到越界断言。
 ; 复杂度 O(n)：toArray 物化 O(n)，一次线性扫描比较相邻候选。
-minElement|self() -> (T,):
+minElement::self() -> (T,):
     let items = self.toArray()
     var best = items[0]
     var i = 1
@@ -425,7 +425,7 @@ minElement|self() -> (T,):
 
 ; 最大元素：按 T 的大于比对；空集合取首元素，落到越界断言。
 ; 复杂度 O(n)：toArray 物化 O(n)，一次线性扫描比较相邻候选。
-maxElement|self() -> (T,):
+maxElement::self() -> (T,):
     let items = self.toArray()
     var best = items[0]
     var i = 1
@@ -437,7 +437,7 @@ maxElement|self() -> (T,):
 
 ; 升序排序：稳定插入，相等元素保持原序；产出副本，接收者不动。
 ; 复杂度 O(n²)：toArray 物化 O(n)，每轮线性找插位并重建整份副本共 O(n²)。
-sorted|self() -> (Array<T>,):
+sorted::self() -> (Array<T>,):
     let items = self.toArray()
     var out = Array<T>()
     var i = 0
@@ -464,7 +464,7 @@ sorted|self() -> (Array<T>,):
 
 ; 有序判定：相邻元素不降即有序；空集合与单元素得真。
 ; 复杂度 O(n)：toArray 物化 O(n)，相邻比较一遍，首次逆序即返假。
-isSorted|self() -> (Bool,):
+isSorted::self() -> (Bool,):
     let items = self.toArray()
     var i = 1
     while i < len(items):
@@ -475,7 +475,7 @@ isSorted|self() -> (Bool,):
 
 ; 归约：初值类型即结果类型，逐元素折叠；空数组答初值。
 ; 复杂度 O(n)：逐元素一次 combine 回调；回调本身按 O(1) 计。
-reduce|func<T, R>(arr: Array<T>, initial: R, combine: (R, T,) -> (R,),) -> (R,):
+reduce::func<T, R>(arr: Array<T>, initial: R, combine: (R, T,) -> (R,),) -> (R,):
     var acc = initial
     var i = 0
     while i < len(arr):
@@ -485,7 +485,7 @@ reduce|func<T, R>(arr: Array<T>, initial: R, combine: (R, T,) -> (R,),) -> (R,):
 
 ; 拼接：先左后右，两份都保留；副本语义与 `slice` 一致，接收者不动。
 ; 复杂度 O(n + m)：起步共享 a，首轮写入前后至多一次 O(n) 存储分离，其余摊还 O(1)。
-concat|func<T>(a: Array<T>, b: Array<T>,) -> (Array<T>,):
+concat::func<T>(a: Array<T>, b: Array<T>,) -> (Array<T>,):
     var out = a
     var i = 0
     while i < len(b):
@@ -495,17 +495,17 @@ concat|func<T>(a: Array<T>, b: Array<T>,) -> (Array<T>,):
 
 ; 取前 n 个：边界语义与 `slice(0, n)` 相同，负索引从尾部计，越界夹紧；返回共享视图。
 ; 复杂度 O(1)：只建视图盒共享底层存储，不复制元素；物化走 toArray O(k)。
-take|func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
+take::func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
     return arr.slice(0, n)
 
 ; 跳过前 n 个：边界语义与 `slice(n, len(arr))` 相同，负索引从尾部计；返回共享视图。
 ; 复杂度 O(1)：只建视图盒共享底层存储，不复制元素；物化走 toArray O(k)。
-drop|func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
+drop::func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
     return arr.slice(n, len(arr))
 
 ; 取末 n 个：n 非正得独立空切片，越界夹紧为整份视图；接收者不动。
 ; 复杂度 O(1)：只建视图盒；空切片独立不拖住源数组，物化走 toArray O(k)。
-takeLast|func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
+takeLast::func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
     if n <= 0:
         return arr.slice(0, 0)
     if n >= len(arr):
@@ -514,7 +514,7 @@ takeLast|func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
 
 ; 弃末 n 个：n 非正得整份视图，越界得独立空切片；接收者不动。
 ; 复杂度 O(1)：只建视图盒；空切片独立不拖住源数组，物化走 toArray O(k)。
-dropLast|func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
+dropLast::func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
     if n <= 0:
         return arr.slice(0, len(arr))
     if n >= len(arr):
@@ -523,7 +523,7 @@ dropLast|func<T>(arr: Array<T>, n: I32,) -> (Slice<T>,):
 
 ; 逐位相等：长度不同即假；元素按 T 的相等比对。
 ; 复杂度 O(n)：长度先比 O(1)，逐元素相等比较最坏 n 次。
-equalArrays|func<T>(a: Array<T>, b: Array<T>,) -> (Bool,):
+equalArrays::func<T>(a: Array<T>, b: Array<T>,) -> (Bool,):
     if len(a) != len(b):
         return false
     var i = 0
@@ -541,7 +541,7 @@ cancelled(String,)
 实现: Error
 
 [[ErrorValue]]
-message|self() -> (String,):
+message::self() -> (String,):
     match self:
         case .normal(text,):
             return text
@@ -549,7 +549,7 @@ message|self() -> (String,):
             return text
 
 ; 取消判定：只读用例，不看消息。
-isCancel|func(_e: ErrorValue,) -> (Bool,):
+isCancel::func(_e: ErrorValue,) -> (Bool,):
     match _e:
         case .normal(_,):
             return false
@@ -557,10 +557,10 @@ isCancel|func(_e: ErrorValue,) -> (Bool,):
             return true
 
 ; 构造入口：两个用例的消息面同形，取消态由用例定。
-MessageError|func(_message: String,) -> (ErrorValue,):
+MessageError::func(_message: String,) -> (ErrorValue,):
     return .normal(_message)
 
-CancelError|func(_message: String,) -> (ErrorValue,):
+CancelError::func(_message: String,) -> (ErrorValue,):
     return .cancelled(_message)
 
 ; 并发同步构件：由同步原语拼装，只持有句柄的值 struct 可跨任务传递且不触对象跨任务禁令。
@@ -572,7 +572,7 @@ count: AtomicI32 = AtomicI32(0)
 
 ((WaitGroup))
 ; 计数加一：在派发任务前调用，使等待方等到该任务的完成。
-add|self() -> ():
+add::self() -> ():
     let mutex = self.mutex
     let count = self.count
     mutex.withLock(func () -> ():
@@ -582,7 +582,7 @@ add|self() -> ():
     return
 
 ; 计数减一：归零时唤醒全部等待者；计数为零时再调用会降为负数，按误用处理。
-done|self() -> ():
+done::self() -> ():
     let mutex = self.mutex
     let cond = self.cond
     let count = self.count
@@ -595,7 +595,7 @@ done|self() -> ():
     return
 
 ; 等到计数归零：每醒一次重读计数，防虚假唤醒与批量减计数。
-`wait`|self() -> ():
+`wait`::self() -> ():
     let mutex = self.mutex
     let cond = self.cond
     let count = self.count
@@ -616,7 +616,7 @@ cond: Condvar = Condvar()
 permits: AtomicI32 = AtomicI32(0)
 
 ; 造一个初始许可数为 `_permits` 的信号量；负数属构造错误，直接陷阱。
-makeSemaphore|func(_permits: I32,) -> (Semaphore,):
+makeSemaphore::func(_permits: I32,) -> (Semaphore,):
     if _permits < 0:
         panic("Semaphore 许可数须非负")
     let semaphore = Semaphore()
@@ -625,7 +625,7 @@ makeSemaphore|func(_permits: I32,) -> (Semaphore,):
 
 ((Semaphore))
 ; 取一个许可：无许可时阻塞，醒后仍需重查许可数（可能被别的取走）。
-acquire|self() -> ():
+acquire::self() -> ():
     let mutex = self.mutex
     let cond = self.cond
     let permits = self.permits
@@ -642,7 +642,7 @@ acquire|self() -> ():
     return
 
 ; 归还一个许可：许可数加一并唤醒一个等待者。
-release|self() -> ():
+release::self() -> ():
     let mutex = self.mutex
     let cond = self.cond
     let permits = self.permits
@@ -655,7 +655,7 @@ release|self() -> ():
     return
 
 ; 非阻塞取许可：有许可即取走答真，否则答假。
-tryAcquire|self() -> (Bool,):
+tryAcquire::self() -> (Bool,):
     let permits = self.permits
     var taken = false
     while !taken:
@@ -673,7 +673,7 @@ parties: AtomicI32 = AtomicI32(0)
 generation: AtomicI32 = AtomicI32(0)
 
 ; 造一个参与数为 `_parties` 的栅栏；非正参与数属构造错误，直接陷阱。
-makeBarrier|func(_parties: I32,) -> (Barrier,):
+makeBarrier::func(_parties: I32,) -> (Barrier,):
     if _parties <= 0:
         panic("Barrier 参与数须大于零")
     let barrier = Barrier()
@@ -682,7 +682,7 @@ makeBarrier|func(_parties: I32,) -> (Barrier,):
 
 ((Barrier))
 ; 到达栅栏：最后到达者重置计数并开下一代唤醒全部；其余按代际变化判放行（可复用）。
-`wait`|self() -> ():
+`wait`::self() -> ():
     let mutex = self.mutex
     let cond = self.cond
     let arrived = self.arrived
@@ -714,7 +714,7 @@ state: AtomicI32 = AtomicI32(0)
 
 ((Once))
 ; 只执行一次闭包：先到者置「执行中」跑闭包，后到者阻塞到「完成」；并发调用都等到完成。
-run|self(_f: () -> (),) -> ():
+run::self(_f: () -> (),) -> ():
     let mutex = self.mutex
     let cond = self.cond
     let state = self.state

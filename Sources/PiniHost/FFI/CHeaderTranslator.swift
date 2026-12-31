@@ -160,8 +160,8 @@ public enum CHeaderTranslator {
         if parameters.isEmpty { parameters = ["（无）"] }
         lines.append("; 参数: \(parameters.joined(separator: " "))")
         lines.append("; 指针一律 `*U8`；类型区分交给手写的给定块，原拼写见来源头文件。")
-        if entries.contains(where: { $0.contains("|macro:") }) {
-            lines.append("; 本块含 |macro 条目：用到它们时，[ffi].headers 要声明来源头文件。")
+        if entries.contains(where: { $0.contains("::macro:") }) {
+            lines.append("; 本块含 ::macro 条目：用到它们时，[ffi].headers 要声明来源头文件。")
         }
         lines.append("; 跳过 \(skipped.count) 条（结构体 / 枚举 / 函数式宏 / 认不出的类型），理由见 bind 报告。")
         lines.append("")
@@ -169,7 +169,7 @@ public enum CHeaderTranslator {
             lines.append(contentsOf: enumText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
             lines.append("")
         }
-        lines.append("[\(block)|foreign]")
+        lines.append("[\(block)::foreign]")
         lines.append(contentsOf: entries)
         return lines.joined(separator: "\n") + "\n"
     }
@@ -538,7 +538,7 @@ struct TypeMapper {
             lines.append("\(escapeName(caseName)): \(scalar) = \(literal)")
         }
         lines.append("")
-        lines.append("[[\(escaped)|impl Raw]]")
+        lines.append("[[\(escaped)::impl Raw]]")
         return .translated(name: name, block: lines.joined(separator: "\n"))
     }
 
@@ -585,7 +585,7 @@ struct TypeMapper {
                 CHeaderSkip(name: function.name, reason: DiagnosticText("E4-046_r13", ["a0": String(describing: function.returnType)])))
             return nil
         }
-        let flag = function.isVariadic ? "|varargs" : ""
+        let flag = function.isVariadic ? "::varargs" : ""
         let paramsText = params.map { "\($0)," }.joined(separator: " ")
         let resultText = result.isEmpty ? "()" : "(\(result),)"
         return "\(function.name)\(flag): (\(paramsText)) -> \(resultText)"
@@ -604,7 +604,7 @@ struct TypeMapper {
                 CHeaderSkip(name: variable.name, reason: DiagnosticText("E4-046_r14", ["a0": String(describing: variable.type)])))
             return nil
         }
-        let flag = isReadonly ? "|readonly" : ""
+        let flag = isReadonly ? "::readonly" : ""
         return "\(variable.name)\(flag): \(mapped)"
     }
 
@@ -828,7 +828,7 @@ enum MacroScanner {
                 }
                 continue
             }
-            output.entries.append("\(macro.name)|macro: \(type)")
+            output.entries.append("\(macro.name)::macro: \(type)")
         }
         return output
     }

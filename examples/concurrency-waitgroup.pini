@@ -1,10 +1,10 @@
 ; WaitGroup：计数归零唤醒全部等待者。运行 pini run examples/concurrency-waitgroup.pini
 ; 预期输出 3 / 全部完成：三个任务各计一次，主任务等计数归零后读总数。
-increment|func(counter: AtomicI32,) => ():
+increment::func(counter: AtomicI32,) => ():
     counter.add(1)
     return
 
-main|func() -> ():
+main::func() -> ():
     let counter = AtomicI32(0)
     let group = WaitGroup()
     group.add()

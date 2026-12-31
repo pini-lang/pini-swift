@@ -30,7 +30,7 @@ struct UnusedInjectionTests: Sendable {
             (载荷)
             n: I32 = 0
 
-            造圆|func() -> (形状,):
+            造圆::func() -> (形状,):
                 return .圆(1.0)
 
             """)
@@ -68,10 +68,10 @@ struct UnusedInjectionTests: Sendable {
 
     @Test func 一处不用即报() throws {
         let 根 = try 建包(引用源码: """
-            [use|import]
+            [use::import]
             _dep = "../../../dep"
 
-            空|func() -> (I32,):
+            空::func() -> (I32,):
                 return 0
 
             """)
@@ -81,10 +81,10 @@ struct UnusedInjectionTests: Sendable {
 
     @Test func 模式位裸用例不算未使用() throws {
         let 根 = try 建包(引用源码: """
-            [use|import]
+            [use::import]
             _dep = "../../../dep"
 
-            读|func(s: 形状,) -> (I32,):
+            读::func(s: 形状,) -> (I32,):
                 match s:
                     case .圆(_):
                         return 1
@@ -98,10 +98,10 @@ struct UnusedInjectionTests: Sendable {
 
     @Test func 值位裸用例不算未使用() throws {
         let 根 = try 建包(引用源码: """
-            [use|import]
+            [use::import]
             _dep = "../../../dep"
 
-            造|func() -> (形状,):
+            造::func() -> (形状,):
                 return .方(2.0)
 
             """)
@@ -111,10 +111,10 @@ struct UnusedInjectionTests: Sendable {
 
     @Test func 类型位裸名不算未使用() throws {
         let 根 = try 建包(引用源码: """
-            [use|import]
+            [use::import]
             _dep = "../../../dep"
 
-            取|func(p: 载荷,) -> (I32,):
+            取::func(p: 载荷,) -> (I32,):
                 return p.n
 
             """)
@@ -124,10 +124,10 @@ struct UnusedInjectionTests: Sendable {
 
     @Test func 限定访问不算未使用() throws {
         let 根 = try 建包(引用源码: """
-            [use|import]
+            [use::import]
             _dep = "../../../dep"
 
-            造|func() -> (形状,):
+            造::func() -> (形状,):
                 return _dep.造圆()
 
             """)

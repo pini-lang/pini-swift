@@ -28,13 +28,13 @@ struct PointerInstanceTests: Sendable {
             [颜色]
             红: I32 = 1
 
-            [[颜色|impl Raw]]
+            [[颜色::impl Raw]]
 
-            取址|unsafe() -> (*I32,):
+            取址::unsafe() -> (*I32,):
                 var 数: I32 = 3
                 return &数
 
-            main|func() -> ():
+            main::func() -> ():
                 var 值: I64 = 7
                 var 色: 颜色 = 颜色.红
                 var 指针: *I32 = unsafe 取址()
@@ -55,7 +55,7 @@ struct PointerInstanceTests: Sendable {
             {盒}
             值: I32 = 7
 
-            main|func() -> ():
+            main::func() -> ():
                 var 盒体 = 盒()
                 let _针 = unsafe (&盒体)
                 return
@@ -76,7 +76,7 @@ struct PointerInstanceTests: Sendable {
             (包装)
             内: 盒 = 盒()
 
-            main|func() -> ():
+            main::func() -> ():
                 var 包 = 包装()
                 let _针 = unsafe (&包)
                 return
@@ -90,7 +90,7 @@ struct PointerInstanceTests: Sendable {
             {盒}
             值: I32 = 7
 
-            main|func() -> ():
+            main::func() -> ():
                 var 群: Array<盒> = [盒(),]
                 let _针 = unsafe (&群)
                 return
@@ -103,7 +103,7 @@ struct PointerInstanceTests: Sendable {
             {盒}
             值: I32 = 7
 
-            main|func() -> ():
+            main::func() -> ():
                 var 合 = (盒(), 1)
                 let _针 = unsafe (&合)
                 return
@@ -116,7 +116,7 @@ struct PointerInstanceTests: Sendable {
     func 既有目标规则拒绝() throws {
         let 字符串 = try 检查(
             """
-            main|func() -> ():
+            main::func() -> ():
                 var 文 = "hi"
                 let _针 = unsafe (&文)
                 return
@@ -130,9 +130,9 @@ struct PointerInstanceTests: Sendable {
             (点)
             x: I32 = 0
 
-            [[点|impl Raw]]
+            [[点::impl Raw]]
 
-            main|func() -> ():
+            main::func() -> ():
                 var 点值 = 点()
                 let _针 = unsafe (&点值)
                 return
@@ -145,7 +145,7 @@ struct PointerInstanceTests: Sendable {
     func 操作数与上下文拒绝() throws {
         let 表达式 = try 检查(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let _针 = unsafe &(1 + 2)
                 return
             """
@@ -158,7 +158,7 @@ struct PointerInstanceTests: Sendable {
             (点)
             x: I32 = 1
 
-            main|func() -> ():
+            main::func() -> ():
                 var 点值 = 点()
                 let _针 = unsafe &点值.x
                 return
@@ -169,7 +169,7 @@ struct PointerInstanceTests: Sendable {
 
         let 非安全 = try 检查(
             """
-            main|func() -> ():
+            main::func() -> ():
                 var 值: I32 = 1
                 let _针 = &值
                 return
@@ -186,7 +186,7 @@ struct PointerInstanceTests: Sendable {
             {盒}
             值: I32 = 7
 
-            main|func() -> ():
+            main::func() -> ():
                 var _针: *盒 = nil
                 return
             """

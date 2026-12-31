@@ -5,10 +5,13 @@ import Foundation
 public struct ParseResult {
     public let module: Module
     public let errors: [ParserError]
+    /// 过渡期解析警告：旧 `|` 声明/标签写法仍被接受，但每处记一条迁移提示。
+    public let warnings: [ParserWarning]
 
-    public init(module: Module, errors: [ParserError]) {
+    public init(module: Module, errors: [ParserError], warnings: [ParserWarning] = []) {
         self.module = module
         self.errors = errors
+        self.warnings = warnings
     }
 }
 
@@ -25,6 +28,7 @@ public class Parser {
     /// 多项 import 块里首项之后的余项缓冲，由 parseModuleImpl 逐位排干。
     private var pendingImportDecls: [ImportDecl] = []
     private var diagnostics: [ParserError] = []
+    private var transitionWarnings: [ParserWarning] = []
 
     public init(tokens: [Token], fileName: String) {
         self.tokens = tokens
@@ -153,6 +157,7 @@ public class Parser {
         case (.leftBrace(_), .leftBrace(_)): return true
         case (.rightBrace(_), .rightBrace(_)): return true
         case (.colon(_), .colon(_)): return true
+        case (.doubleColon(_), .doubleColon(_)): return true
         case (.comma(_), .comma(_)): return true
         case (.arrow(_), .arrow(_)): return true
         case (.doubleArrow(_), .doubleArrow(_)): return true
@@ -164,6 +169,49 @@ public class Parser {
         case (.eof(_), .eof(_)): return true
         default: return false
         }
+    }
+
+    // MARK: - 声明/标签分隔符与过渡警告
+
+    /// 分隔符判定：新写法 `::` 与旧写法 `|` 在过渡期都算分隔符。
+    private func isSeparator(_ token: Token) -> Bool {
+        switch token {
+        case .doubleColon(_), .pipe(_): return true
+        default: return false
+        }
+    }
+
+    private func isSeparatorToken() -> Bool { isSeparator(currentToken) }
+
+    /// 取紧邻当前分隔符前后的文本拼成迁移片段；`名<T>::impl` 跳过泛型形参取块名。
+    private func legacySeparatorSnippet() -> (old: String, new: String) {
+        let nextLexeme = position + 1 < tokens.count ? tokens[position + 1].lexeme : ""
+        var ownerIndex = position - 1
+        if ownerIndex >= 0, case .greaterThan(_) = tokens[ownerIndex] {
+            var depth = 0
+            while ownerIndex >= 0 {
+                let tok = tokens[ownerIndex]
+                if case .greaterThan(_) = tok { depth += 1 }
+                if case .rightShift(_) = tok { depth += 2 }
+                if case .lessThan(_) = tok {
+                    depth -= 1
+                    if depth <= 0 { ownerIndex -= 1; break }
+                }
+                ownerIndex -= 1
+            }
+        }
+        let ownerLexeme = ownerIndex >= 0 ? tokens[ownerIndex].lexeme : ""
+        return ("\(ownerLexeme)|\(nextLexeme)", "\(ownerLexeme)::\(nextLexeme)")
+    }
+
+    /// 消费当前分隔符：旧 `|` 消费前登记一条迁移警告，位置指向该记号。
+    private func consumeSeparator() {
+        if case .pipe(let loc) = currentToken {
+            let snippet = legacySeparatorSnippet()
+            transitionWarnings.append(
+                ParserWarning(old: snippet.old, new: snippet.new, location: loc))
+        }
+        advance()
     }
 
     private func checkKeyword(_ keyword: Keyword) -> Bool {
@@ -295,7 +343,7 @@ public class Parser {
     /// 收集模式入口：不抛出，返回 `(module, errors)`，单文件可一次性报多错。
     public func parseModuleCollectingErrors() -> ParseResult {
         let result = parseModuleImpl(collectErrors: true)
-        return ParseResult(module: Desugar.desugar(result.module), errors: result.errors)
+        return ParseResult(module: Desugar.desugar(result.module), errors: result.errors, warnings: result.warnings)
     }
 
     private func parseModuleImpl(collectErrors: Bool) -> ParseResult {
@@ -304,6 +352,7 @@ public class Parser {
         var exports: [ExportDecl] = []
         let startLocation = currentLocation
         self.collectMode = collectErrors
+        self.transitionWarnings = []
         if collectErrors { self.diagnostics = [] }
 
         skipNewlines()
@@ -335,7 +384,7 @@ public class Parser {
                     // 非收集模式：遇首个错即抛，把已解析的声明连同这条错误一起返回
                     return ParseResult(
                         module: Module(declarations: declarations, location: startLocation),
-                        errors: [error])
+                        errors: [error], warnings: self.transitionWarnings)
                 }
                 // 收集模式：记录错误并 resync 到下一顶级声明继续解析
                 self.diagnostics.append(error)
@@ -346,7 +395,7 @@ public class Parser {
                 if !collectErrors {
                     return ParseResult(
                         module: Module(declarations: declarations, location: startLocation),
-                        errors: [wrapped])
+                        errors: [wrapped], warnings: self.transitionWarnings)
                 }
                 self.diagnostics.append(wrapped)
                 resyncToNextTopLevelDecl()
@@ -360,7 +409,8 @@ public class Parser {
                 imports: imports,
                 exports: exports,
                 location: startLocation),
-            errors: collectErrors ? self.diagnostics : [])
+            errors: collectErrors ? self.diagnostics : [],
+            warnings: self.transitionWarnings)
     }
 
     /// 跳到下一源码行的起点，使顶级循环能尝试解析后续声明。
@@ -436,7 +486,7 @@ public class Parser {
     // MARK: - 顶级声明解析
 
     private func parseTopLevelDecl() throws -> TopLevelDecl {
-        // 顶级导入导出只有块形式：`[当前文件名|import]` / `[当前文件名|export]`。
+        // 顶级导入导出只有块形式：`[当前文件名::import]` / `[当前文件名::export]`。
 
         // 按括号类型分派：行首 `((`/`{{`/`[[`/`<<` 双定界符 → 实现块
         switch currentToken {
@@ -489,7 +539,7 @@ public class Parser {
         return base.hasSuffix(".pini") ? String(base.dropLast(5)) : base
     }
 
-    /// 解析 `[当前文件名|import]` 块：`别名 = "包路径"` 项集（顶格块，下一顶级形态行闭合）。
+    /// 解析 `[当前文件名::import]` 块：`别名 = "包路径"` 项集（顶格块，下一顶级形态行闭合）。
     private func parseImportBlock(headerName: String, location: SourceLocation) throws -> ImportDecl {
         guard headerName == currentFileBaseName else {
             throw ParserError.invalidDeclaration(
@@ -525,7 +575,7 @@ public class Parser {
         return ImportDecl(alias: first.alias, packagePath: first.path, location: first.location)
     }
 
-    /// 解析 `[当前文件名|export]` 块：条目写 `名 = 原符号` 或 `名|目标 = 原符号`。
+    /// 解析 `[当前文件名::export]` 块：条目写 `名 = 原符号` 或 `名|目标 = 原符号`。
     /// 省略目标即 `pini`；`c` 走 C 发布面。块头须等于文件名，C 产物名由此而来。
     private func parseExportBlock(headerName: String, location: SourceLocation) throws -> ExportDecl {
         guard headerName == currentFileBaseName else {
@@ -543,11 +593,11 @@ public class Parser {
             case .assign(_):
                 advance()
                 advance()
-            case .pipe(_):
-                // `名|目标 = 符号` 才是条目；`main|func(...)` 这类下一顶级声明在这里闭合。
+            case .doubleColon(_), .pipe(_):
+                // `名::目标 = 符号` 才是条目；`main::func(...)` 这类下一顶级声明在这里闭合。
                 guard case .assign(_) = peek(offset: 3) else { break entryLoop }
                 advance()
-                advance()
+                consumeSeparator()
                 guard case .identifier(let targetName, _) = currentToken else {
                     throw ParserError.invalidDeclaration(
                         reason: DiagnosticText("E2-005_r13", ["a0": String(describing: name)]), location: currentLocation)
@@ -603,8 +653,8 @@ public class Parser {
         var isTrait = false
         var isGeneralEnum = false
 
-        if case .pipe(_) = currentToken {
-            advance()
+        if isSeparatorToken() {
+            consumeSeparator()
             if checkKeyword(.struct) {
                 advance()
                 isStruct = true
@@ -618,21 +668,21 @@ public class Parser {
                 advance()
                 isGeneralEnum = true
             } else if checkKeyword(.given) {
-                // `[名称|given]`：给定块声明。
+                // `[名称::given]`：给定块声明。
                 advance()
                 isGiven = true
             } else if checkKeyword(.foreign) {
-                // `[名称|foreign]`：外部 C 函数声明块。
+                // `[名称::foreign]`：外部 C 函数声明块。
                 advance()
                 _ = try expectBlockEnd(.rightBracket(loc))
                 return .foreignDecl(try parseForeignDecl(name: name, location: loc))
             } else if checkKeyword(.import) {
-                // `[当前文件名|import]` 块——引入外部模块。
+                // `[当前文件名::import]` 块——引入外部模块。
                 advance()
                 _ = try expectBlockEnd(.rightBracket(loc))
                 return .importDecl(try parseImportBlock(headerName: name, location: loc))
             } else if checkKeyword(.export) {
-                // `[当前文件名|export]` 块——显式导出表。
+                // `[当前文件名::export]` 块——显式导出表。
                 advance()
                 _ = try expectBlockEnd(.rightBracket(loc))
                 return .exportDecl(try parseExportBlock(headerName: name, location: loc))
@@ -673,7 +723,7 @@ public class Parser {
 
     // MARK: - foreign 块解析
 
-    /// 解析 foreign 块内容（`[名称|foreign]` 的 `]` 已被消费）：块内是一张外部符号表。
+    /// 解析 foreign 块内容（`[名称::foreign]` 的 `]` 已被消费）：块内是一张外部符号表。
     /// 条目只有一形 `名{|标志}: 类型`，类型为函数类型即外部函数。
     private func parseForeignDecl(name: String, location: SourceLocation) throws -> ForeignDecl {
         var symbols: [ForeignSymbol] = []
@@ -683,7 +733,7 @@ public class Parser {
             if case .dedent(_) = currentToken { advance(); break }
             // foreign 块结束：下一个顶层声明（顶格新声明头）
             if case .indent(_) = currentToken { advance(); skipNewlines(); continue }
-            // 顶层函数 `name|func(...)` 或「裸函数签名 + 缩进体」→ foreign 块结束
+            // 顶层函数 `name::func(...)` 或「裸函数签名 + 缩进体」→ foreign 块结束
             if isFreeFunctionDeclStart() || isBareFunctionWithBodyStart() { break }
             // 类型 / 实现块 / import 等声明头 → foreign 块结束。
             // 注意：不能用 isTopLevelDeclStart() 整体判断——符号条目也以标识符起头。
@@ -706,8 +756,8 @@ public class Parser {
         let loc = currentLocation
         let symbolName = try parseName()
         var flags: [String] = []
-        while case .pipe(_) = currentToken {
-            advance()
+        while isSeparatorToken() {
+            consumeSeparator()
             let flagLoc = currentLocation
             let flag = try parseName()
             guard ForeignSymbol.knownFlags.contains(flag) else {
@@ -732,7 +782,7 @@ public class Parser {
         advance()
         let annotation = try parseTypeAnnotation()
         let symbol = ForeignSymbol(name: symbolName, annotation: annotation, flags: flags, location: loc)
-        // 标志各有归属：`readonly` / `macro` 只对数据符号成立，`|varargs` 只对函数成立。
+        // 标志各有归属：`readonly` / `macro` 只对数据符号成立，`::varargs` 只对函数成立。
         // 数据标志落在函数上由这一层挡（读不到存储）；变参落在数据上由语义层报 E4-033。
         if symbol.isFunction, let misplaced = flags.first(where: { $0 != "varargs" }) {
             throw ParserError.invalidStatement(
@@ -748,8 +798,8 @@ public class Parser {
     private func isBareFunctionWithBodyStart() -> Bool {
         guard case .identifier = currentToken else { return false }
         var offset = 1
-        // 跳过可选的 |修饰符
-        if case .pipe(_) = peek(offset: offset) {
+        // 跳过可选的 ::修饰符（过渡期兼容旧 |）
+        if isSeparator(peek(offset: offset)) {
             offset += 1
             if !isNameToken(peek(offset: offset)) { return false }
             offset += 1
@@ -849,13 +899,13 @@ public class Parser {
         var header: ImplDecl.Header? = nil
         var conformsTraits: [String] = []
         var genericConstraints: [ImplConstraint] = []
-        if case .pipe(_) = currentToken {
+        if isSeparatorToken() {
             guard isUniversalSyntax else {
                 throw ParserError.invalidDeclaration(
                     reason: DiagnosticText.key("E2-005_r06"),
                     location: currentLocation)
             }
-            advance()
+            consumeSeparator()
             if checkKeyword(.struct) {
                 advance()
                 header = .struct
@@ -872,7 +922,7 @@ public class Parser {
                 advance()
                 header = .impl
                 kind = .universalImpl
-                // `|impl 特征+特征, T: 约束`：首项由其后是否跟 `:` 区分特征名与约束名。
+                // `::impl 特征+特征, T: 约束`：首项由其后是否跟 `:` 区分特征名与约束名。
                 if case .comma(_) = currentToken {
                     advance()
                     genericConstraints = try parseImplGenericConstraints()
@@ -917,7 +967,7 @@ public class Parser {
         }
 
         // 方法体（method-body / trait-body）：实现块头与方法签名同顶格（0 层），方法体缩进；
-        // 结束 = DEDENT / EOF / 下一个非 `|self` 顶级声明。
+        // 结束 = DEDENT / EOF / 下一个非 `::self` 顶级声明。
         var methods: [FuncDecl] = []
         skipNewlines()
         if case .indent(_) = currentToken { advance(); skipNewlines() }
@@ -926,15 +976,15 @@ public class Parser {
             let isTraitImpl = (kind == .traitImpl)
             let allowsEmptyBody = isTraitImpl || kind == .universalImpl
             if case .identifier = currentToken, isBareFunctionDeclStart(allowEmptyBody: allowsEmptyBody) {
-                // `名|func(...)` 是顶层自由函数：实现块到此闭合，特征实现块也不例外。
+                // `名::func(...)` 是顶层自由函数：实现块到此闭合，特征实现块也不例外。
                 if isFreeFunctionDeclStart() { break }
                 if !isTraitImpl && !isSelfMethodStart() {
-                    // 专形实现块：顶格非 `|self`/`|own`（如 `main|func`、字段）→ 实现块结束
+                    // 专形实现块：顶格非 `::self`/`::own`（如 `main::func`、字段）→ 实现块结束
                     break
                 }
                 // 成员体可缺省：特征实现块按特征体文法收抽象签名，通用实现块交语义期按目标类别裁
                 let funcDecl = try parseBareFuncDecl(position: .typeBodyMethod, allowEmptyBody: allowsEmptyBody)
-                // 专形实现块与通用实现块都只收 `|self`/`|own` 成员；特征实现块保持 trait-body 宽松
+                // 专形实现块与通用实现块都只收 `::self`/`::own` 成员；特征实现块保持 trait-body 宽松
                 if !isTraitImpl {
                     let hasSelfModifier = funcDecl.modifiers.contains("self") || funcDecl.modifiers.contains("own")
                     if !hasSelfModifier {
@@ -945,8 +995,8 @@ public class Parser {
                 skipNewlines()
             } else if isTopLevelDeclStart() {
                 break
-            } else if case .pipe(_) = currentToken {
-                // 行首 `|`：方法名空缺，`|self` / `|own` 修饰符悬空。
+            } else if isSeparatorToken() {
+                // 行首 `::` 或旧 `|`：方法名空缺，`::self` / `::own` 修饰符悬空。
                 throw ParserError.missingMethodName(location: currentLocation)
             } else {
                 throw ParserError.invalidStatement(
@@ -988,10 +1038,10 @@ public class Parser {
         return out
     }
 
-    /// 当前是否为 `方法名|self(...)` / `方法名|own(...)` 的方法声明头（实现块方法预判）。
+    /// 当前是否为 `方法名::self(...)` / `方法名::own(...)` 的方法声明头（实现块方法预判）。
     private func isSelfMethodStart() -> Bool {
         guard case .identifier = currentToken else { return false }
-        guard case .pipe(_) = peek(offset: 1) else { return false }
+        guard isSeparator(peek(offset: 1)) else { return false }
         if case .keyword(.self, _) = peek(offset: 2) { return true }
         if case .keyword(.own, _) = peek(offset: 2) { return true }
         return false
@@ -1018,7 +1068,7 @@ public class Parser {
             name: name, genericParams: genericParams, generalForm: false, location: loc)
     }
 
-    /// 结构体体内容态（`(名称)` 糖与 `[名称|struct]` 共用）：头部与 `)` / `]` 已消费。
+    /// 结构体体内容态（`(名称)` 糖与 `[名称::struct]` 共用）：头部与 `)` / `]` 已消费。
     private func parseStructDeclContent(
         name: String, genericParams: [GenericParam], generalForm: Bool, location loc: SourceLocation
     ) throws -> StructDecl {
@@ -1038,7 +1088,7 @@ public class Parser {
         {
             let nextNonNewline = peekPastNewlines(offset: 1)
             switch nextNonNewline {
-            case .colon, .pipe(_), .assign(_):
+            case .colon, .doubleColon(_), .pipe(_), .assign(_):
                 break
             default:
                 advance()
@@ -1067,7 +1117,7 @@ public class Parser {
             if case .lessThan(_) = currentToken { break }
             if case .leftBrace(_) = currentToken { break }
             if case .identifier = currentToken, isBareFunctionDeclStart() {
-                // `name|func` 是顶级自由函数（类型体结束）；其余函数声明是类型体内方法 → 报错
+                // `name::func` 是顶级自由函数（类型体结束）；其余函数声明是类型体内方法 → 报错
                 if isFreeFunctionDeclStart() { break }
                 throw ParserError.methodDefaultAssumptionTerminated(location: currentLocation)
             } else {
@@ -1115,7 +1165,7 @@ public class Parser {
         return try parseObjectDeclContent(name: name, genericParams: genericParams, location: loc)
     }
 
-    /// 解析类型体内容（`{名称}` 对象糖 / `[名称|object]` / `[名称|given]` 共用）。
+    /// 解析类型体内容（`{名称}` 对象糖 / `[名称::object]` / `[名称::given]` 共用）。
     /// 给定块体与对象体同规：只含字段，方法移至实现块，`实现: T` 在解析期摘出，故不复写第二份语义。
     /// - Parameter implBracket: 错误提示里「方法该移到哪个实现块」的括号形态，缺省为对象实现块 `{{名称}}`，给定块传 `[[名称]]`。
     private func parseObjectDeclContent(
@@ -1143,7 +1193,7 @@ public class Parser {
             if case .lessThan(_) = currentToken { break }
             if case .leftBrace(_) = currentToken { break }
             if case .identifier = currentToken, isBareFunctionDeclStart() {
-                // `name|func` 是顶级自由函数（类型体结束）；其余函数声明是类型体内方法 → 报错
+                // `name::func` 是顶级自由函数（类型体结束）；其余函数声明是类型体内方法 → 报错
                 if isFreeFunctionDeclStart() { break }
                 throw ParserError.methodDefaultAssumptionTerminated(location: currentLocation)
             } else {
@@ -1162,7 +1212,7 @@ public class Parser {
 
     // MARK: - 给定块解析
 
-    /// 解析给定块内容（`[名称|given]` 的 `]` 已被消费）：与对象体同规（字段 + `实现: T`，
+    /// 解析给定块内容（`[名称::given]` 的 `]` 已被消费）：与对象体同规（字段 + `实现: T`，
     /// 方法移至实现块），故复用 `parseObjectDeclContent`，只把错误提示里的实现块括号换成 `[[名称]]`。
     private func parseGivenDeclContent(name: String, genericParams: [GenericParam], location: SourceLocation) throws -> GivenDecl {
         let body = try parseObjectDeclContent(
@@ -1202,10 +1252,10 @@ public class Parser {
             if case .leftBrace(_) = currentToken {
                 // `{{` 是对象实现块（下一顶级声明）→ 结束类型体；单 `{` 是类型体内函数声明 → 报错
                 if case .leftBrace(_) = peek(offset: 1) { break }
-                // 类型体内禁止函数声明；方法须移到同文件实现块并显式写 `|self` 或 `|Self`。
+                // 类型体内禁止函数声明；方法须移到同文件实现块并显式写 `::self` 或 `|Self`。
                 throw ParserError.methodDefaultAssumptionTerminated(location: currentLocation)
             } else if case .identifier = currentToken, isBareFunctionDeclStart() {
-                // `name|func` 是顶级自由函数（类型体结束）；其余函数声明是类型体内方法 → 报错
+                // `name::func` 是顶级自由函数（类型体结束）；其余函数声明是类型体内方法 → 报错
                 if isFreeFunctionDeclStart() { break }
                 throw ParserError.methodDefaultAssumptionTerminated(location: currentLocation)
             } else if case .identifier("实现", _) = currentToken, case .colon(_) = peek() {
@@ -1236,9 +1286,9 @@ public class Parser {
         let loc = currentLocation
 
         let name = try parseName(missing: ParserError.missingCaseName)
-        // 显式 `名|case` 与省略写法 `名` 等价，推荐省略。
-        if case .pipe(_) = currentToken {
-            advance()
+        // 显式 `名::case` 与省略写法 `名` 等价，推荐省略。
+        if isSeparatorToken() {
+            consumeSeparator()
             guard case .keyword(.case, _) = currentToken else {
                 throw ParserError.invalidStatement(
                     reason: DiagnosticText("E2-007_r20", ["a0": String(describing: name)]),
@@ -1508,8 +1558,8 @@ public class Parser {
 
         // 解析修饰符
         var modifiers: [String] = []
-        if case .pipe(_) = currentToken {
-            advance()
+        if isSeparatorToken() {
+            consumeSeparator()
             let modifier = try parseIdentifier()
             modifiers.append(modifier)
         }
@@ -1612,13 +1662,13 @@ public class Parser {
 
     // 判断标识符开头的是不是裸函数声明
     // 策略：预读 `name[(params)] ->` 或 `name[(params)] =>`，即参数元组后跟返回箭头
-    // 用于区分字段声明（`name: Type = value`）与裸函数声明（`name|self(...) -> (...)`）
+    // 用于区分字段声明（`name: Type = value`）与裸函数声明（`name::self(...) -> (...)`）
     private func isBareFunctionDeclStart(allowEmptyBody: Bool = false) -> Bool {
         guard case .identifier = currentToken else { return false }
 
         var offset = 1  // 跳过标识符
-        // 跳过可选的 |修饰符（func/self/Self 是关键字，需用 isNameToken）
-        if case .pipe(_) = peek(offset: offset) {
+        // 跳过可选的 :: 修饰符（func/self/Self 是关键字，需用 isNameToken）
+        if isSeparator(peek(offset: offset)) {
             offset += 1
             if !isNameToken(peek(offset: offset)) { return false }
             offset += 1
@@ -1662,11 +1712,11 @@ public class Parser {
         }
     }
 
-    /// 顶级函数声明头：`名|func` / `名|unsafe` / `名|test` 后跟 `(...)`。
+    /// 顶级函数声明头：`名::func` / `名::unsafe` / `名::test` 后跟 `(...)`。
     /// 三种修饰符只出现在模块顶层，类型体遇到其一即闭合，故它区分「顶级函数（break）」与「块内函数（报错）」。
     private func isFreeFunctionDeclStart() -> Bool {
         guard case .identifier = currentToken else { return false }
-        guard case .pipe(_) = peek(offset: 1) else { return false }
+        guard isSeparator(peek(offset: 1)) else { return false }
         switch peek(offset: 2) {
         case .keyword(.func, _), .keyword(.unsafe, _), .keyword(.test, _):
             break
@@ -1692,7 +1742,7 @@ public class Parser {
         return false
     }
 
-    // 解析裸函数声明：`name[|修饰符][<泛型>](参数,) -> (返回,)`
+    // 解析裸函数声明：`name[::修饰符][<泛型>](参数,) -> (返回,)`
     // 用于：对象/枚举/结构内的方法声明（新语法），以及顶级裸函数声明
     private func parseBareFuncDecl(position: UsingParamPosition, allowEmptyBody: Bool = false, allowUnsafeModifier: Bool = false) throws -> FuncDecl {
         let loc = currentLocation
@@ -1702,10 +1752,10 @@ public class Parser {
 
         // 解析修饰符
         var modifiers: [String] = []
-        if case .pipe(_) = currentToken {
-            advance()
+        if isSeparatorToken() {
+            consumeSeparator()
             let modifier = try parseIdentifier()
-            // `|unsafe` 仅限自由函数（顶层函数或 `[名称|foreign]` 块签名）；
+            // `::unsafe` 仅限自由函数（顶层函数或 `[名称::foreign]` 块签名）；
             // 禁止用于类型实现块方法与 trait 签名。
             if modifier == "unsafe" && !allowUnsafeModifier {
                 throw ParserError.invalidStatement(
@@ -1716,7 +1766,7 @@ public class Parser {
             modifiers.append(modifier)
         }
 
-        // 顶层裸函数是 `main` / `|test` / 普通函数**三态合一**，而三者只能按**名字**与
+        // 顶层裸函数是 `main` / `::test` / 普通函数**三态合一**，而三者只能按**名字**与
         // **修饰符**分辨——两者在进入这里之前还不可知，故细分落在这里。
         // ⇒ 传 `.freeFunction` 时它是**候选**值（待细分）；其余位置原样透传。
         var paramPosition = position
@@ -1851,7 +1901,7 @@ public class Parser {
             name: name, genericParams: genericParams, generalForm: false, location: loc)
     }
 
-    /// 特征体内容态（`<名称>` 糖与 `[名称|trait]` 共用）：头与 `>` / `]` 已消费。
+    /// 特征体内容态（`<名称>` 糖与 `[名称::trait]` 共用）：头与 `>` / `]` 已消费。
     private func parseTraitDeclContent(
         name: String, genericParams: [GenericParam], generalForm: Bool, location loc: SourceLocation
     ) throws -> TraitDecl {
@@ -2124,9 +2174,24 @@ public class Parser {
             return try parseCaptureStmt()
         }
 
-        // 标签语法：`标签|控制流关键字` 前缀 → 带标签语句。
-        // 仅当 `IDENT '|'` 后为控制流关键字（if/while/for）时才识别为标签；
-        // 否则（按位或 `a | b`）回退为表达式，由 parseBitwise 认领该记号。
+        // 标签语法：`标签::控制流关键字` 前缀 → 带标签语句。
+        // `::` 后必须是 if/while/for，否则报错；旧 `|` 后跟控制流关键字时继续识别为标签并出警告。
+        if case .identifier(let labelName, _) = currentToken, case .doubleColon(_) = peek() {
+            guard case .keyword(let cfKeyword, _) = peek(offset: 2),
+                cfKeyword == .if || cfKeyword == .while || cfKeyword == .for
+            else {
+                throw ParserError.unexpectedToken(
+                    expected: "if / while / for", actual: tokenDescription(peek(offset: 2)),
+                    location: currentLocation)
+            }
+            advance()  // 跳过标签标识符
+            consumeSeparator()  // 跳过 ::
+            switch cfKeyword {
+            case .if: return try parseIf(label: labelName)
+            case .while: return try parseWhile(label: labelName)
+            default: return try parseFor(label: labelName)
+            }
+        }
         if case .identifier(let labelName, _) = currentToken,
             case .pipe(_) = peek(),
             case .keyword(let cfKeyword, _) = peek(offset: 2)
@@ -2134,23 +2199,23 @@ public class Parser {
             switch cfKeyword {
             case .if:
                 advance()  // 跳过标签标识符
-                advance()  // 跳过 |
+                consumeSeparator()  // 旧 |，记警告
                 return try parseIf(label: labelName)
             case .while:
                 advance()
-                advance()
+                consumeSeparator()
                 return try parseWhile(label: labelName)
             case .for:
                 advance()
-                advance()
+                consumeSeparator()
                 return try parseFor(label: labelName)
             default:
                 break
             }
         }
 
-        // 标签位缺名：行首 `|` 后紧跟控制流关键字，说明标签名被漏写。
-        if case .pipe(_) = currentToken, case .keyword(let cfKeyword, _) = peek() {
+        // 标签位缺名：行首 `::`（或旧 `|`）后紧跟控制流关键字，说明标签名被漏写。
+        if isSeparatorToken(), case .keyword(let cfKeyword, _) = peek() {
             switch cfKeyword {
             case .if, .while, .for:
                 throw ParserError.missingLabel(location: currentLocation)
@@ -2880,8 +2945,7 @@ public class Parser {
 
     private func isBitwiseOperator() -> Bool {
         switch currentToken {
-        // `|` 的记号名是 `.pipe`（它与声明修饰、标签、联合类型共用该符号），
-        // 与按位运算符不由名字对齐的那一个。
+        // `|` 的记号名是 `.pipe`：只承担按位或，声明与标签分隔符已改用 `::`。
         case .bitwiseAnd(_), .bitwiseXor(_), .leftShift(_), .rightShift(_), .pipe(_):
             return true
         default:
@@ -3753,13 +3817,13 @@ public class Parser {
         while true {
             let name = try parseName(missing: ParserError.missingGenericParam)
 
-            // 可选的约束：分隔符为 `:`，与实现块特征约束 `((块:特征))` 同形；`|` 不作分隔符，
+            // 可选的约束：分隔符为 `:`，与实现块特征约束 `((块:特征))` 同形；`::` 不作约束分隔符，
             // 那里是块形态的关键字位。
             var constraint: TypeAnnotation? = nil
             if case .colon(_) = currentToken {
                 advance()
                 constraint = try parseTypeAnnotation()
-            } else if case .pipe(_) = currentToken {
+            } else if isSeparatorToken() {
                 throw ParserError.invalidType(
                     reason: DiagnosticText.key("E2-008_r01"),
                     location: currentLocation
@@ -3787,20 +3851,20 @@ public class Parser {
     }
 
     /// `using` 形参只在有 Pini 调用方的位置合法：默认实例由编译器在调用点插入，位置的价值全看
-    /// 有没有调用点可插。被宿主直接调用的位置（`main` / `|test` / `|foreign`）与无体签名都没有
+    /// 有没有调用点可插。被宿主直接调用的位置（`main` / `::test` / `::foreign`）与无体签名都没有
     /// 插入点，故解析期响亮拒绝。
     enum UsingParamPosition {
         /// 顶层普通函数：Pini 调用方存在。
         case freeFunction
-        /// 类型体内 / 实现块方法（`|self` / `|own`）：同上。
+        /// 类型体内 / 实现块方法（`::self` / `::own`）：同上。
         case typeBodyMethod
         /// 匿名函数：同上。
         case anonymousFunction
         /// `main`：由运行时直接调用。
         case mainEntry
-        /// `|test` 块：由测试驱动直接调用。
+        /// `::test` 块：由测试驱动直接调用。
         case testBlock
-        /// `[名|foreign]` 块签名：按 C ABI 调用。
+        /// `[名::foreign]` 块签名：按 C ABI 调用。
         case foreignBlock
         /// trait 抽象签名：无函数体。
         case traitSignature
@@ -3951,7 +4015,7 @@ public class Parser {
             return true
         case .leftBrace(_):
             // 类型体内禁止函数声明后，行首 `{` 恒为顶级声明
-            //（`{name|func}` 函数块或 `{name}` 对象块），不再需要方法缺省假定区分。
+            //（`{name::func}` 函数块或 `{name}` 对象块），不再需要方法缺省假定区分。
             return true
         case .lessThan(_):
             // 行首 `<` 起两条顶级形态：特征声明头 `<名>` 与特征实现块头 `<<名>>`。

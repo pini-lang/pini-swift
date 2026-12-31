@@ -5,23 +5,23 @@
 实现: Collection
 
 [[袋]]
-len|self() -> (I32,):
+len::self() -> (I32,):
     return 1
-toArray|self() -> (Array<I32>,):
+toArray::self() -> (Array<I32>,):
     return [self.数]
 
-个数|func<T, C: Collection<T>>(c: C,) -> (I32,):
+个数::func<T, C: Collection<T>>(c: C,) -> (I32,):
     return len(c)
 
-空|func<T, C: Collection<T>>(c: C,) -> (Bool,):
+空::func<T, C: Collection<T>>(c: C,) -> (Bool,):
     return c.isEmpty()
 
-建|func<T>(x: T,) -> (Array<T>,):
+建::func<T>(x: T,) -> (Array<T>,):
     var out = Array<T>()
     out = out.append(x)
     return out
 
-main|func() -> ():
+main::func() -> ():
     let xs = [1, 2, 3]
     print(xs.isEmpty())
     print(xs.toArray())
@@ -43,6 +43,6 @@ main|func() -> ():
     return
 
 <<Collection<T>>>
-首元素|self() -> (T,):
+首元素::self() -> (T,):
     let items = self.toArray()
     return items[0]

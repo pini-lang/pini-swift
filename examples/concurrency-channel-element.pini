@@ -4,11 +4,11 @@
 name: String = ""
 count: I32 = 0
 
-sendGreeting|func(ch: Chan<String>,) => ():
+sendGreeting::func(ch: Chan<String>,) => ():
     ch.send("问候")
     return
 
-sendMessage|func(ch: Chan<Message>,) => ():
+sendMessage::func(ch: Chan<Message>,) => ():
     var msg = Message()
     msg.name = "阿平"
     msg.count = 7
@@ -16,7 +16,7 @@ sendMessage|func(ch: Chan<Message>,) => ():
     ch.close()
     return
 
-main|func() -> ():
+main::func() -> ():
     let textCh = Chan<String>()
     let textTask = sendGreeting(ch = textCh)
     match textCh.recv():

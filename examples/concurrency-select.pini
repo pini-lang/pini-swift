@@ -1,6 +1,6 @@
 ; 多路等待 select：就绪下标最小者优先、已关闭排空答 nil、超时答取消 err。运行 pini run examples/concurrency-select.pini
 ; 预期输出 0 / 来自甲 / 0 / none / true / 1：两条都就绪取下标最小者，排空后答 nil。
-main|func() -> ():
+main::func() -> ():
     let first = Chan<String>()
     let second = Chan<String>()
     second.send("来自乙")

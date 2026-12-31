@@ -5,7 +5,7 @@ Sources/PiniHost/Diagnostics/ErrorFormatter.swift	未知文件	无位置诊断�
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 参数: \(parameters.joined(separator: 	驱动工具：bind / 宏求值错误描述与生成头注释
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 工具: \(tool)	驱动工具：bind / 宏求值错误描述与生成头注释
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 指针一律 `*U8`；类型区分交给手写的给定块，原拼写见来源头文件。	驱动工具：bind / 宏求值错误描述与生成头注释
-Sources/PiniHost/FFI/CHeaderTranslator.swift	; 本块含 |macro 条目：用到它们时，[ffi].headers 要声明来源头文件。	驱动工具：bind / 宏求值错误描述与生成头注释
+Sources/PiniHost/FFI/CHeaderTranslator.swift	; 本块含 ::macro 条目：用到它们时，[ffi].headers 要声明来源头文件。	驱动工具：bind / 宏求值错误描述与生成头注释
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 来源: \(header)	驱动工具：bind / 宏求值错误描述与生成头注释
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 由 C 头文件翻译生成，勿手改。	驱动工具：bind / 宏求值错误描述与生成头注释
 Sources/PiniHost/FFI/CHeaderTranslator.swift	; 跳过 \(skipped.count) 条（结构体 / 枚举 / 函数式宏 / 认不出的类型），理由见 bind 报告。	驱动工具：bind / 宏求值错误描述与生成头注释

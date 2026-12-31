@@ -1,10 +1,10 @@
 ; 匿名函数类型：变量绑定的字面量写形参标注，实参位的字面量靠期望函数类型自顶向下定型。
 ; 两种写法都可作强类型函数参数通过静态 check。
 ; 运行 pini run examples/lambda-typed.pini；预期输出 6 / 5 / 10（逐行）
-应用|func(f: (I32,) -> (I32,), x: I32,) -> (I32,):
+应用::func(f: (I32,) -> (I32,), x: I32,) -> (I32,):
     return f(x)
 
-main|func() -> ():
+main::func() -> ():
     var g = func (n: I32,) -> (I32,): return n + 1
     print(应用(f = g, x = 5)) ; 6：形参标注给 n:I32，返回标注给 I32
     print(应用(f = func (n,) -> (I32,): return n, x = 5)) ; 5：内联 func 体只有 n，靠期望 (I32)->(I32) 定型

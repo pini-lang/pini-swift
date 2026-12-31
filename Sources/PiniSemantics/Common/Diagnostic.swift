@@ -132,6 +132,14 @@ extension LexerWarning: DiagnosticProviding {
     }
 }
 
+/// 过渡期解析警告：旧 `|` 声明/标签写法的迁移提示走临时键，不进正式错误码段。
+extension ParserWarning: DiagnosticProviding {
+    public var diagnosticCode: String { "temp-double-colon-warning" }
+    public var diagnosticSeverity: DiagnosticSeverity { .warning }
+    public var suggestion: String? { nil }
+    public var diagnosticLocation: SourceLocation { location }
+}
+
 extension ParserError: DiagnosticProviding {
     public var diagnosticCode: String {
         switch self {

@@ -12,7 +12,7 @@
 开
 关
 
-取半径|func(_s: 形状,) -> (F64,):
+取半径::func(_s: 形状,) -> (F64,):
     match _s:
         case .圆(r,):
             return r
@@ -20,7 +20,7 @@
             return w
     return 0.0
 
-main|func() -> ():
+main::func() -> ():
     ; 唯一名点号构造：期望类型下直接构造
     let s: 形状 = .矩形(2.0, 5.0)
     print(取半径(s))

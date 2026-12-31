@@ -17,7 +17,7 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func 宽容读命中越界与负下标() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var w = [1, 2, 3]
                 match w.get(1):
                     case .some(v,):
@@ -41,7 +41,7 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func 字符串宽容读按字素() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 let s = "hello"
                 match s.get(1):
                     case .some(c,):
@@ -64,7 +64,7 @@ struct NominalRuntimeTests: Sendable {
             圆(F64,)
             方(F64,)
 
-            main|func() -> ():
+            main::func() -> ():
                 let a: 形状 = .圆(2.0)
                 print(a)
                 match a:
@@ -79,7 +79,7 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func 可选值打印带用例名() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 let x: Optional<I32> = .some(7)
                 print(x)
                 let y: Optional<I32> = .none
@@ -95,7 +95,7 @@ struct NominalRuntimeTests: Sendable {
             x: I32 = 0
             y: I32 = 0
 
-            main|func() -> ():
+            main::func() -> ():
                 var p = 点()
                 p.x = 3
                 p.y = p.x + 4
@@ -113,7 +113,7 @@ struct NominalRuntimeTests: Sendable {
             名: String = ""
             数: I32 = 0
 
-            main|func() -> ():
+            main::func() -> ():
                 var c = 计数()
                 c.名 = "甲"
                 c.数 = 2
@@ -129,11 +129,11 @@ struct NominalRuntimeTests: Sendable {
             名: String = ""
 
             {{资源}}
-            deinit|self() -> ():
+            deinit::self() -> ():
                 print("析构")
                 return
 
-            main|func() -> ():
+            main::func() -> ():
                 var a = 资源()
                 a.名 = "甲"
                 a = 资源()
@@ -148,7 +148,7 @@ struct NominalRuntimeTests: Sendable {
             (狗)
             名字: String = "旺财"
 
-            main|func() -> ():
+            main::func() -> ():
                 var d = 狗()
                 print(d.名字)
                 print(d)
@@ -159,7 +159,7 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func 闭包的引用捕获看见外层改写() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var base = 10
                 var add = func (n: I32,) -> (I32,):
                     capture base
@@ -174,13 +174,13 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func 具名函数作实参传入高阶函数() throws {
         let source = """
-            应用|func(f: (I32,) -> (I32,), x: I32,) -> (I32,):
+            应用::func(f: (I32,) -> (I32,), x: I32,) -> (I32,):
                 return f(x)
 
-            加倍|func(n: I32,) -> (I32,):
+            加倍::func(n: I32,) -> (I32,):
                 return n * 2
 
-            main|func() -> ():
+            main::func() -> ():
                 print(应用(f = 加倍, x = 21))
                 print(应用(f = func (n,) -> (I32,): return n + 100, x = 3))
                 return
@@ -190,7 +190,7 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func 局部状态捕获双向可见() throws {
         let source = """
-            算|func(基: I32,) -> (I32,):
+            算::func(基: I32,) -> (I32,):
                 var 本 = 基
                 var 取 = func () -> (I32,):
                     capture 本
@@ -199,7 +199,7 @@ struct NominalRuntimeTests: Sendable {
                 print(取())
                 return 本
 
-            改|func(计数: I32,) -> (I32,):
+            改::func(计数: I32,) -> (I32,):
                 var 累 = 计数
                 var 加 = func () -> (I32,):
                     capture 累
@@ -209,7 +209,7 @@ struct NominalRuntimeTests: Sendable {
                 print(加())
                 return 累
 
-            main|func() -> ():
+            main::func() -> ():
                 print(算(基 = 5))
                 print(改(计数 = 0))
                 return
@@ -219,14 +219,14 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func 逃逸闭包改写局部状态跨调用保持() throws {
         let source = """
-            造|func(起: I32,) -> ((I32,) -> (I32,),):
+            造::func(起: I32,) -> ((I32,) -> (I32,),):
                 var 状态 = 起
                 return func (n: I32,) -> (I32,):
                     capture 状态
                     状态 = 状态 + n
                     return 状态
 
-            main|func() -> ():
+            main::func() -> ():
                 var f = 造(起 = 100)
                 print(f(1))
                 print(f(2))
@@ -241,17 +241,17 @@ struct NominalRuntimeTests: Sendable {
             值: I32 = 7
 
             {{盒}}
-            deinit|self() -> ():
+            deinit::self() -> ():
                 print("析构")
                 return
 
-            取|func(b: 盒,) -> (I32,):
+            取::func(b: 盒,) -> (I32,):
                 var f = func () -> (I32,):
                     capture b
                     return b.值
                 return f()
 
-            main|func() -> ():
+            main::func() -> ():
                 var b = 盒()
                 print(取(b = b))
                 print("体")
@@ -262,13 +262,13 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func 逃逸闭包在创建帧返回后仍可读() throws {
         let source = """
-            造|func(base: I32,) -> ((I32,) -> (I32,),):
+            造::func(base: I32,) -> ((I32,) -> (I32,),):
                 var 偏 = base
                 return func (n: I32,) -> (I32,):
                     capture 偏
                     return n + 偏
 
-            main|func() -> ():
+            main::func() -> ():
                 var f = 造(base = 7)
                 print(f(3))
                 return
@@ -278,7 +278,7 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func 惰性引用只初始化一次且复制共享缓存() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var r = LazyRef<I32>(func () -> (I32,):
                     print("init")
                     return 42
@@ -298,7 +298,7 @@ struct NominalRuntimeTests: Sendable {
 
             {{盒}}
 
-            main|func() -> ():
+            main::func() -> ():
                 var b = 盒()
                 let u: UnownedRef<盒> = unsafe UnownedRef(b)
                 print(unsafe u.值)
@@ -309,13 +309,13 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func try语句位与表达式位两条路径() throws {
         let source = """
-            取|func() -> (Result<I32>,):
+            取::func() -> (Result<I32>,):
                 return ok(7)
 
-            坏|func() -> (Result<I32>,):
+            坏::func() -> (Result<I32>,):
                 return err(MessageError("坏了"))
 
-            main|func() -> ():
+            main::func() -> ():
                 let v: I32 = try 取() else e:
                     return
                 print(v)
@@ -337,11 +337,11 @@ struct NominalRuntimeTests: Sendable {
             名: String = "x"
 
             {{资源}}
-            deinit|self() -> ():
+            deinit::self() -> ():
                 print("析构")
                 return
 
-            main|func() -> ():
+            main::func() -> ():
                 print("前")
                 print(资源())
                 print("后")
@@ -352,7 +352,7 @@ struct NominalRuntimeTests: Sendable {
 
     @Test func 裸值匹配按字面量与通配() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 match 2:
                     case 1:
                         print("one")

@@ -17,7 +17,7 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 延迟体在继续与跳出前展开() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var log = 0
                 var i = 0
                 while i < 2:
@@ -38,12 +38,12 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 延迟体在返回前展开且含局部声明() throws {
         let source = """
-            helper|func() -> (I32,):
+            helper::func() -> (I32,):
                 defer:
                     print("d")
                 return 5
 
-            main|func() -> ():
+            main::func() -> ():
                 print(helper())
                 var log = 0
                 var i = 0
@@ -60,7 +60,7 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 延迟体内的返回先跑完同层剩余() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 defer print("outer")
                 defer:
                     print("inner")
@@ -73,7 +73,7 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 断言失败带语句位置() throws {
         let source = """
-            测试|test() -> ():
+            测试::test() -> ():
                 let a: I32 = 1
                 assert(a == 2, "boom")
                 return
@@ -89,7 +89,7 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 运行期错误带码与位置() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 let a: I32 = 1
                 let b: I32 = 0
                 print(a / b)
@@ -108,10 +108,10 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 外来函数按签名返回标量() throws {
         let source = """
-            [libc|foreign]
+            [libc::foreign]
             labs: (I64,) -> (I64,)
 
-            main|func() -> ():
+            main::func() -> ():
                 print(unsafe labs(-7))
                 return
             """
@@ -120,10 +120,10 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 外来字符串形参按C字符串借出() throws {
         let source = """
-            [libc|foreign]
+            [libc::foreign]
             atoi: (String,) -> (I32,)
 
-            main|func() -> ():
+            main::func() -> ():
                 print(unsafe atoi("42"))
                 return
             """
@@ -132,11 +132,11 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 外来分配的内存可经指针读写() throws {
         let source = """
-            [libc|foreign]
+            [libc::foreign]
             malloc: (U64,) -> (*U8,)
             free: (*U8,) -> ()
 
-            main|func() -> ():
+            main::func() -> ():
                 let p = unsafe malloc(8)
                 let v: U8 = 42
                 unsafe store(p, v)
@@ -149,7 +149,7 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 取址之后写入经指针读得到() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 var x: I64 = 7
                 var p = unsafe (&x)
                 x = 9
@@ -161,19 +161,19 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 顶层函数可作C回调() throws {
         let source = """
-            [libc|foreign]
+            [libc::foreign]
             toCString: (String,) -> (*U8,)
             free: (*U8,) -> ()
             qsort: (*U8, U64, U64, (*U8, *U8,) -> (I32,),) -> ()
 
-            比较字节|func(左: *U8, 右: *U8,) -> (I32,):
+            比较字节::func(左: *U8, 右: *U8,) -> (I32,):
                 if unsafe load(左) < unsafe load(右):
                     return -1
                 if unsafe load(左) > unsafe load(右):
                     return 1
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 var p = unsafe toCString("ba")
                 unsafe qsort(p, 2, 1, 比较字节)
                 print(fromCString(p))
@@ -185,10 +185,10 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 混合签名按寄存器类别分置() throws {
         let source = """
-            [libc|foreign]
+            [libc::foreign]
             ldexp: (F64, I32,) -> (F64,)
 
-            main|func() -> ():
+            main::func() -> ():
                 print(unsafe ldexp(3.0, 2))
                 return
             """
@@ -197,19 +197,19 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 同一函数取两次地址复用一份桩() throws {
         let source = """
-            [libc|foreign]
+            [libc::foreign]
             toCString: (String,) -> (*U8,)
             free: (*U8,) -> ()
             qsort: (*U8, U64, U64, (*U8, *U8,) -> (I32,),) -> ()
 
-            比较字节|func(左: *U8, 右: *U8,) -> (I32,):
+            比较字节::func(左: *U8, 右: *U8,) -> (I32,):
                 if unsafe load(左) < unsafe load(右):
                     return -1
                 if unsafe load(左) > unsafe load(右):
                     return 1
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 var a = unsafe toCString("ba")
                 unsafe qsort(a, 2, 1, 比较字节)
                 print(fromCString(a))
@@ -225,11 +225,11 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 异步调用急切派发并可等待() throws {
         let source = """
-            慢|func(_n: I32,) => (I32,):
+            慢::func(_n: I32,) => (I32,):
                 sleep(5)
                 return ok(_n)
 
-            main|func() -> ():
+            main::func() -> ():
                 var a = 慢(1)
                 var b = 慢(2)
                 match wait a:
@@ -249,11 +249,11 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 限时等待超时归约为取消() throws {
         let source = """
-            慢|func() => (I32,):
+            慢::func() => (I32,):
                 sleep(400)
                 return ok(1)
 
-            main|func() -> ():
+            main::func() -> ():
                 var t = 慢()
                 var r = joinWithin(t, 20)
                 match r:
@@ -269,10 +269,10 @@ struct InterpreterRuntimeTests: Sendable {
 
     @Test func 聚合等待收集各成员结果() throws {
         let source = """
-            双倍|func(_n: I32,) => (I32,):
+            双倍::func(_n: I32,) => (I32,):
                 return ok(_n * 2)
 
-            main|func() -> ():
+            main::func() -> ():
                 var xs = [双倍(1), 双倍(2),]
                 var r = joinAll(xs)
                 match r:
@@ -293,14 +293,14 @@ struct InterpreterRuntimeTests: Sendable {
             值: I32 = 7
 
             {{节点}}
-            加|self(_量: I32,) -> (I32,):
+            加::self(_量: I32,) -> (I32,):
                 return self.值 + _量
 
-            写|unsafe(_目标: UnownedRef<节点>, _新值: I32,) -> ():
+            写::unsafe(_目标: UnownedRef<节点>, _新值: I32,) -> ():
                 _目标.值 = _新值
                 return
 
-            main|func() -> ():
+            main::func() -> ():
                 var 强 = 节点()
                 let 无主 = unsafe UnownedRef(强)
                 写(无主, 9)
@@ -318,7 +318,7 @@ struct InterpreterRuntimeTests: Sendable {
     /// 模块根答注入的程序基准，不按进程目录猜。
     @Test func 模块根取注入的程序基准() throws {
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 print(moduleRoot())
                 return
             """

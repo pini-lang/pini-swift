@@ -25,17 +25,17 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
     func 等待聚合结果报类型不匹配() throws {
         let 码 = try 错误码(
             """
-            任务|func(_n: I32,) => (I32,):
+            任务::func(_n: I32,) => (I32,):
                 return ok(_n)
 
-            同步|func() -> ():
+            同步::func() -> ():
                 var 句柄 = 任务(1)
                 var 结果 = joinAll([句柄])
                 let 一等 = wait 结果
                 let 直等 = wait joinAll([句柄])
                 return
 
-            异步|func() => ():
+            异步::func() => ():
                 var 句柄 = 任务(1)
                 var 结果 = joinAll([句柄])
                 let 一等 = await 结果
@@ -48,11 +48,11 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
     func 等待非句柄值报类型不匹配() throws {
         let 码 = try 错误码(
             """
-            等泛|func<T>(x: T,) -> ():
+            等泛::func<T>(x: T,) -> ():
                 let r = wait x
                 return
 
-            主|func() -> ():
+            主::func() -> ():
                 let a = wait 1
                 let b = wait [1, 2]
                 return
@@ -64,7 +64,7 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
     func 等待已结算变量报类型不匹配() throws {
         let 码 = try 错误码(
             """
-            主|func() -> ():
+            主::func() -> ():
                 let 已结算: Result<I32, ErrorValue> = ok(1)
                 let r = wait 已结算
                 return
@@ -76,14 +76,14 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
     func 上下文越界保持原码() throws {
         let 码 = try 错误码(
             """
-            任务|func(_n: I32,) => (I32,):
+            任务::func(_n: I32,) => (I32,):
                 return ok(_n)
 
-            同步|func() -> ():
+            同步::func() -> ():
                 let r = await 任务(1)
                 return
 
-            异步|func() => ():
+            异步::func() => ():
                 var 句柄 = 任务(1)
                 let r = wait 句柄
                 return
@@ -95,13 +95,13 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
     func 合法句柄各形态通过检查() throws {
         _ = try typeChecked(
             """
-            任务|func(_n: I32,) => (I32,):
+            任务::func(_n: I32,) => (I32,):
                 return ok(_n * 2)
 
             (盒子)
             未来: Future<I32, ErrorValue>
 
-            主|func() -> ():
+            主::func() -> ():
                 let 直呼 = wait 任务(1)
                 let 标识 = 任务(2)
                 let 再等 = wait 标识
@@ -121,7 +121,7 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
                 print(取成员)
                 return
 
-            异步|func() => (I32,):
+            异步::func() => (I32,):
                 let 直呼 = await 任务(1)
                 var 数组 = [任务(3), 任务(4)]
                 let 取下标 = await 数组[0]
@@ -138,10 +138,10 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
     func 合法句柄各形态通过降载() throws {
         _ = try lowered(
             """
-            任务|func(_n: I32,) => (I32,):
+            任务::func(_n: I32,) => (I32,):
                 return ok(_n * 2)
 
-            main|func() -> ():
+            main::func() -> ():
                 let 直呼 = wait 任务(1)
                 let 标识 = 任务(2)
                 let 再等 = wait 标识
@@ -152,7 +152,7 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
                 let 收尾 = 再等
                 return
 
-            异步|func() => (I32,):
+            异步::func() => (I32,):
                 let 直呼 = await 任务(1)
                 var 数组 = [任务(3), 任务(4)]
                 let 取下标 = await 数组[0]
@@ -165,10 +165,10 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
     func 闭包调用推断为句柄() throws {
         _ = try typeChecked(
             """
-            任务|func(_n: I32,) => (I32,):
+            任务::func(_n: I32,) => (I32,):
                 return ok(_n * 2)
 
-            主|func() -> ():
+            主::func() -> ():
                 let 高阶 = func () -> (Future<I32, ErrorValue>,): return 任务(5)
                 let 闭包调用 = wait 高阶()
                 print(闭包调用)
@@ -186,14 +186,14 @@ struct AwaitWaitStrictnessTests: Sendable, PiniSourceLowering {
         defer { try? FileManager.default.removeItem(at: 目录) }
         let 脚本 = 目录.appendingPathComponent("joinall.pini")
         try """
-        双倍|func(_n: I32,) => (I32,):
+        双倍::func(_n: I32,) => (I32,):
             sleep(2)
             return ok(_n * 2)
 
-        失败|func() => (I32,):
+        失败::func() => (I32,):
             return err(MessageError("坏了"))
 
-        main|func() -> ():
+        main::func() -> ():
             var 空 = joinAll([])
             match 空:
                 case .ok(v,):

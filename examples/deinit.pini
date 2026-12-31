@@ -5,11 +5,11 @@
 名: String = ""
 
 {{资源}}
-deinit|self() -> ():
+deinit::self() -> ():
     print(self.名)
     return
 
-main|func() -> ():
+main::func() -> ():
     var 首个 = 资源()
     首个.名 = "甲"
     var 观察 = weak 首个

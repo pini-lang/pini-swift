@@ -5,6 +5,7 @@
 [labels]
 lexer = "词法错误"
 lexerWarning = "词法警告"
+parserWarning = "语法警告"
 parser = "语法错误"
 semantic = "语义错误"
 semanticWarning = "语义警告"
@@ -149,7 +150,7 @@ message = "缺少标签"
 [E2-023]
 message = "意外到达文件末尾"
 [E2-024]
-message = "块内函数必须显式声明 self 修饰符（如 `方法名|self()` 或 `方法名|Self()`）"
+message = "块内函数必须显式声明 self 修饰符（如 `方法名::self()` 或 `方法名::Self()`）"
 [E2-025]
 message = "`using` 形参不可用在此位置：{reason}"
 
@@ -233,8 +234,8 @@ message = "回调签名里不能出现 Bool：Pini 的 i1 与 C 的 _Bool 寄存
 suggestion = "把回调的参数与返回改成 I32，两侧都按 0 / 非 0 解释"
 
 [E4-033]
-message = "`|varargs` 只对函数条目成立：'{symbol}' 是数据符号"
-suggestion = "把 `|varargs` 写在函数条目上；数据符号只有读与写，没有调用点"
+message = "`::varargs` 只对函数条目成立：'{symbol}' 是数据符号"
+suggestion = "把 `::varargs` 写在函数条目上；数据符号只有读与写，没有调用点"
 
 [E4-034]
 message = "变参的第 {position} 个实参类型 '{type}' 不能传给 C：{reason}"
@@ -242,7 +243,7 @@ suggestion = "变参尾只收 I8 / U8 / I32 / I64 / U64 / F64 / Bool / *T / Stri
 
 [E4-035]
 message = "`{type}` 只在 C 面上成立"
-suggestion = "写在 `[名称|foreign]` 的符号声明里，或写在带 `|c` 条目的函数签名上；普通变量、字段与方法不收句柄"
+suggestion = "写在 `[名称::foreign]` 的符号声明里，或写在带 `::c` 条目的函数签名上；普通变量、字段与方法不收句柄"
 
 [E4-036]
 message = "调用 '{callee}' 缺少实参标签：形参 '{param}' 要求写 '{param} = ...'"
@@ -262,7 +263,7 @@ suggestion = "只读符号的值由 C 侧给出；要在 Pini 侧改状态，改
 
 [E4-040]
 message = "析构声明无效：{reason}"
-suggestion = "析构写成 `deinit|self() -> ()`，只挂在对象类型上，每个类型一个"
+suggestion = "析构写成 `deinit::self() -> ()`，只挂在对象类型上，每个类型一个"
 
 [E4-041]
 message = "值返回体缺少返回：`{function}` 有路径既没有 return，末句也不是交出值的表达式"
@@ -281,7 +282,7 @@ message = "宏常量 '{name}' 在这里取不到值：{reason}"
 suggestion = "值只能来自 C 头文件：补 `[ffi].headers`，或写一个 shim 函数；确定不用就删掉这条声明"
 
 [E4-045]
-message = "`|macro` 的类型必须是标量：'{name}' 声明为 '{type}'"
+message = "`::macro` 的类型必须是标量：'{name}' 声明为 '{type}'"
 suggestion = "改成 I8 / U8 / I32 / I64 / U64 / F64 / Bool 之一；C 的字符串与结构宏不进常量面"
 
 [E4-046]
@@ -324,7 +325,7 @@ message = "断言失败：{message}"
 message = "原生函数 {name} 参数数量不匹配：期望 {expected} 个，实际 {got} 个"
 
 [E5-015]
-message = "未注册的原生函数 '{name}'（`[名称|foreign]` 声明的 C 函数须在原生函数表内）；可用：{available}"
+message = "未注册的原生函数 '{name}'（`[名称::foreign]` 声明的 C 函数须在原生函数表内）；可用：{available}"
 
 [E5-016]
 message = "FFI 库 '{library}' 未找到（已搜索：{searched}）"
@@ -452,7 +453,7 @@ suggestion = "改用不含 object 的值类型（标量 / String / 集合 / 只�
 
 [E4-055]
 message = "类型 '{typeName}' 声明实现 Raw，但{detail}"
-suggestion = "Raw 只接标量、指针与全字段 Raw 的纯值 struct；改掉该字段 / 成员，或去掉 [[{typeName}|impl Raw]]"
+suggestion = "Raw 只接标量、指针与全字段 Raw 的纯值 struct；改掉该字段 / 成员，或去掉 [[{typeName}::impl Raw]]"
 
 [E4-056]
 message = "常量枚举 '{typeName}' 声明不合法：{detail}"
@@ -474,7 +475,7 @@ message = "泛型约束 `{a0}` 不是本实现块声明的泛型形参"
 message = "无效的实现块修饰符：应为 `struct`、`object`、`trait` 或 `impl`"
 
 [E2-005_r06]
-message = "只有通用写法 `[[名称|关键字]]` 可写 `|` 修饰符；`(( ))` / `{{ }}` / `<< >>` 是糖形"
+message = "只有通用写法 `[[名称::关键字]]` 可写 `::` 修饰符；`(( ))` / `{{ }}` / `<< >>` 是糖形"
 
 [E2-005_r07]
 message = "无法识别的实现块起始定界符"
@@ -483,19 +484,19 @@ message = "无法识别的实现块起始定界符"
 message = "无效的方括号声明修饰符"
 
 [E2-005_r09]
-message = "export 块至少需要一项 `名 = 原符号` 或 `名|目标 = 原符号`"
+message = "export 块至少需要一项 `名 = 原符号` 或 `名::目标 = 原符号`"
 
 [E2-005_r10]
 message = "export 项的右端须是本模块的符号名：`{a0}`"
 
 [E2-005_r11]
-message = "`{a0}|{a1}` 后须写 `= 原符号`"
+message = "`{a0}::{a1}` 后须写 `= 原符号`"
 
 [E2-005_r12]
-message = "`|{a0}` 不是可用的导出目标；目标只能写 `pini` 或 `c`"
+message = "`::{a0}` 不是可用的导出目标；目标只能写 `pini` 或 `c`"
 
 [E2-005_r13]
-message = "`{a0}|` 后要写目标：`c` 或 `pini`"
+message = "`{a0}::` 后要写目标：`c` 或 `pini`"
 
 [E2-005_r14]
 message = "export 块头名须为当前文件名 `{a0}`（块头名即文件名，C 产物名也取它），实际 `{a1}`"
@@ -579,7 +580,7 @@ message = "capture 仅允许出现在匿名函数体的缩进体顶层语句位�
 message = "函数体必须缩进至少一层（草稿意图已采纳）：`{a0}` 的语句请缩进书写，如 ` return ...`"
 
 [E2-007_r12]
-message = "`|unsafe` 仅限自由函数（顶层函数或 `[名称|foreign]` 块签名）：`{a0}` 不在此列"
+message = "`::unsafe` 仅限自由函数（顶层函数或 `[名称::foreign]` 块签名）：`{a0}` 不在此列"
 
 [E2-007_r13]
 message = "枚举用例关联值不允许表达式默认值（如 `iota()`）；仅接受类型注解（如 `F64`、`I32`）"
@@ -594,7 +595,7 @@ message = "枚举用例关联值不允许默认值（`{a0} = ...`）；位置类
 message = "枚举用例载荷只写类型，不写载荷名（`{a0}: 类型` 请改为只写类型）"
 
 [E2-007_r17]
-message = "无载荷用例不带空括号：写 `{a0}` 或 `{a1}|case`"
+message = "无载荷用例不带空括号：写 `{a0}` 或 `{a1}::case`"
 
 [E2-007_r18]
 message = "枚举常量用例须先标底层类型：`{a0}: 类型 = 值`"
@@ -603,28 +604,28 @@ message = "枚举常量用例须先标底层类型：`{a0}: 类型 = 值`"
 message = "枚举用例标注类型后须写 `= 常量表达式`：`{a0}: 类型 = 值`"
 
 [E2-007_r20]
-message = "枚举用例的 `|` 后须写 `case`：`{a0}|case`"
+message = "枚举用例的 `|` 后须写 `case`：`{a0}::case`"
 
 [E2-007_r21]
 message = "实现块内只允许方法声明（规则 3.14）：自由函数应移至模块顶层"
 
 [E2-007_r22]
-message = "`|{a0}` 只适用于数据符号，函数类型条目不可带它：`{a1}`"
+message = "`::{a0}` 只适用于数据符号，函数类型条目不可带它：`{a1}`"
 
 [E2-007_r23]
 message = "外部符号条目缺少 `:` 与类型：`{a0}`"
 
 [E2-007_r24]
-message = "外部符号标志 `|{a0}` 重复：`{a1}`"
+message = "外部符号标志 `::{a0}` 重复：`{a1}`"
 
 [E2-007_r25]
-message = "未知的外部符号标志 `|{a0}`：可用的是 {a1}"
+message = "未知的外部符号标志 `::{a0}`：可用的是 {a1}"
 
 [E2-007_r26]
 message = "foreign 块内只允许外部符号条目 `名: 类型`：块名 `{a0}`"
 
 [E2-008_r01]
-message = "泛型约束分隔符已改为 `:`（H-2/A9）：写作 `<T: 约束,>`"
+message = "泛型参数约束写在 `:` 后（写作 `<T: 约束,>`）；`::` 是块头关键字位，不用作约束分隔符"
 
 [E2-008_r02]
 message = "无效的类型标注"
@@ -645,10 +646,10 @@ message = "`using` 形参必须排在位置参数与具名参数之后"
 message = "`main` 由运行时直接调用，没有 Pini 调用方能在调用点插入默认实例"
 
 [E2-025_r03]
-message = "`|test` 块由测试驱动直接调用，没有 Pini 调用方能在调用点插入默认实例"
+message = "`::test` 块由测试驱动直接调用，没有 Pini 调用方能在调用点插入默认实例"
 
 [E2-025_r04]
-message = "`|foreign` 签名按 C ABI 调用，没有 Pini 调用方能在调用点插入默认实例"
+message = "`::foreign` 签名按 C ABI 调用，没有 Pini 调用方能在调用点插入默认实例"
 
 [E2-025_r05]
 message = "trait 抽象签名没有函数体，取用点无处插入"
@@ -660,7 +661,7 @@ message = "延迟体不得 {a0}"
 message = "capture 仅允许出现在匿名函数体顶层语句位"
 
 [E3-009_r02]
-message = "self 由 |self 修饰符表达，不进 capture 列表（A2）"
+message = "self 由 ::self 修饰符表达，不进 capture 列表（A2）"
 
 [E3-009_r03]
 message = "已是本匿名函数的参数或体内已声明局部"
@@ -735,7 +736,7 @@ message = "无标签实参"
 message = "无法推断的操作数类型"
 
 [E4-001_t06]
-message = "unsafe 上下文（`|unsafe` 函数体或 `unsafe (...)` 消耗点）"
+message = "unsafe 上下文（`::unsafe` 函数体或 `unsafe (...)` 消耗点）"
 
 [E4-001_t07]
 message = "UnownedRef 构造在非 unsafe 上下文"
@@ -783,7 +784,7 @@ message = "*T 指针"
 message = "可写的外部符号"
 
 [E4-001_t22]
-message = "`{a0}` 声明为 |readonly"
+message = "`{a0}` 声明为 ::readonly"
 
 [E4-001_t23]
 message = "Collection（数组 / 字典 / 集合 / 字符串 / 切片）"
@@ -810,7 +811,7 @@ message = "& 取地址在非 unsafe 上下文"
 message = "有存储的外部符号"
 
 [E4-001_t31]
-message = "`{a0}` 是 |macro 宏常量，没有地址可取"
+message = "`{a0}` 是 ::macro 宏常量，没有地址可取"
 
 [E4-001_t32]
 message = "数值标量类型（`as` 的目标）"
@@ -942,7 +943,7 @@ message = "是结构体，不是给定块"
 message = "未声明为给定块"
 
 [E4-026_r27]
-message = "`{a0}` 与 `{a1}` 都带 `|c` 条目；一个模块只出一个 C 面"
+message = "`{a0}` 与 `{a1}` 都带 `::c` 条目；一个模块只出一个 C 面"
 
 [E4-026_r28]
 message = "文件名 `{a0}` 转写后是 `{a1}`，不是合法 C 标识符（须以字母或下划线开头）"
@@ -972,7 +973,7 @@ message = "`{a0}` 不是本模块的自由函数（方法、外部符号与内�
 message = "`main` 是程序入口，不进 C 面"
 
 [E4-026_r37]
-message = "`|test` 函数不进 C 面"
+message = "`::test` 函数不进 C 面"
 
 [E4-026_r38]
 message = "泛型函数不进 C 面"
@@ -1113,7 +1114,7 @@ message = "{a0}是表达式，不是顶层自由函数的名字；C 只接一个
 message = "`{a0}` 在这是变量，不是函数；变量里装的可能是闭包，取址只能取到胖指针的一半"
 
 [E4-031_r03]
-message = "`{a0}` 不是本模块的顶层自由函数；方法、`main`、`|test` 与泛型函数都没有可交给 C 的地址"
+message = "`{a0}` 不是本模块的顶层自由函数；方法、`main`、`::test` 与泛型函数都没有可交给 C 的地址"
 
 [E4-031_r04]
 message = "`{a0}` 带 using 形参；C 侧不会替它补给定块"
@@ -1347,7 +1348,7 @@ message = "等待目标不是 Future 任务句柄：`await` / `wait` 的操作�
 message = "外部数据符号 '{a0}' 没有可解析的类型"
 
 [E6-004_r02]
-message = "模块内最多一个文件带 `|c` 条目；`{a0}` 是第二个"
+message = "模块内最多一个文件带 `::c` 条目；`{a0}` 是第二个"
 
 [E6-004_r03]
 message = "导出函数 '{a0}' 的形参 '{a1}' 没有可解析的类型"
@@ -1404,7 +1405,7 @@ message = "impl block `{a0}`：目标 `{a1}` 未声明为可归并的类型（�
 message = "给定块 `{a0}` 的字段 `{a1}` 缺初值 ⇒ 无完整默认实例（ADR-001：默认实例 = 各字段初值合起来）"
 
 [E6-007_r02]
-message = "'{a0}' 的取用参数：类型 '{a1}' 无默认实例（默认实例只由给定块 `[名|given]` 提供 —— ADR-001）"
+message = "'{a0}' 的取用参数：类型 '{a1}' 无默认实例（默认实例只由给定块 `[名::given]` 提供 —— ADR-001）"
 
 [E6-009_r01]
 message = "`await` 只能写在异步函数体（`=>`）里：这里不在异步体内。同步上下文里等待请写 `wait`"
@@ -2584,3 +2585,7 @@ message = "进程映像"
 
 [E5-017_r02]
 message = "系统默认路径"
+
+[temp-double-colon-warning]
+message = "声明与标签分隔符的旧写法已废弃：`{old}` 请改写作 `{new}`；后续版本将拒绝旧的 `|` 写法"
+suggestion = "把声明/标签分隔符 `|` 改为 `::`"

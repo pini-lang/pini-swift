@@ -51,7 +51,7 @@ struct RenameFileTests: Sendable {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 writeFile("target.txt", "old")
                 writeFile("tmp.txt", "new")
                 renameFile("tmp.txt", "target.txt")
@@ -87,7 +87,7 @@ struct RenameFileTests: Sendable {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         let source = """
-            main|func() -> ():
+            main::func() -> ():
                 renameFile("missing.txt", "target.txt")
                 return
             """

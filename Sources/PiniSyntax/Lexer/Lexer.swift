@@ -362,6 +362,7 @@ public class Lexer {
             return .rightBrace(loc)
         case ":":
             _ = advance()
+            if match(":") { return .doubleColon(loc) }
             return .colon(loc)
         case ",":
             _ = advance()

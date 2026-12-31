@@ -29,14 +29,14 @@ struct QualifiedReferenceTests: Sendable {
             (载荷)
             n: I32 = 0
 
-            造圆|func() -> (形状,):
+            造圆::func() -> (形状,):
                 return .圆(1.0)
 
-            造载荷|func() -> (载荷,):
+            造载荷::func() -> (载荷,):
                 return 载荷()
 
             ; 与数组成员同名：同包别名若顶掉局部量，`dep.append(…)` 会落到这条上。
-            append|func(_n: I32,) -> (I32,):
+            append::func(_n: I32,) -> (I32,):
                 return _n + 100
 
             """)
@@ -82,10 +82,10 @@ struct QualifiedReferenceTests: Sendable {
 
     @Test func 注入别名可裸名构造用例() throws {
         let 根 = try 建包(引用源码: """
-            [use|import]
+            [use::import]
             _dep = "../../../dep"
 
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 let s = 圆(1.0)
                 match s:
                     case .圆(r,):
@@ -103,10 +103,10 @@ struct QualifiedReferenceTests: Sendable {
 
     @Test func 限定别名可构造用例与结构体() throws {
         let 根 = try 建包(引用源码: """
-            [use|import]
+            [use::import]
             dep = "../../../dep"
 
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 let s = dep.圆(1.0)
                 var p = dep.载荷()
                 p.n = 3
@@ -126,10 +126,10 @@ struct QualifiedReferenceTests: Sendable {
 
     @Test func 限定类型注解与调用() throws {
         let 根 = try 建包(引用源码: """
-            [use|import]
+            [use::import]
             dep = "../../../dep"
 
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 let k: dep.形状 = dep.造圆()
                 match k:
                     case .圆(r,):
@@ -144,10 +144,10 @@ struct QualifiedReferenceTests: Sendable {
 
     @Test func 显式别名不注入裸名() throws {
         let 根 = try 建包(引用源码: """
-            [use|import]
+            [use::import]
             dep = "../../../dep"
 
-            main|func() -> (形状,):
+            main::func() -> (形状,):
                 return 圆(1.0)
 
             """)
@@ -159,7 +159,7 @@ struct QualifiedReferenceTests: Sendable {
     /// 本文件的同名局部量必须仍然按变量解释，否则 `dep.append(…)` 会被当成自由函数调用。
     @Test func 同包别名不顶掉同名局部量() throws {
         let 根 = try 建包(引用源码: """
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 var dep: Array<I32> = []
                 dep = dep.append(1)
                 print(len(dep))
@@ -170,10 +170,10 @@ struct QualifiedReferenceTests: Sendable {
         try 写(
             根.appendingPathComponent("use/src/api/helper.pini"),
             """
-            [helper|import]
+            [helper::import]
             dep = "../../../dep"
 
-            造|func() -> (dep.形状,):
+            造::func() -> (dep.形状,):
                 return dep.造圆()
 
             """)
@@ -203,7 +203,7 @@ struct QualifiedReferenceTests: Sendable {
             红: I32 = 1
             绿: I32 = 2
 
-            [[色调|impl Raw]]
+            [[色调::impl Raw]]
             """)
         try 写(
             根.appendingPathComponent("mid/pini.toml"),
@@ -221,10 +221,10 @@ struct QualifiedReferenceTests: Sendable {
         try 写(
             根.appendingPathComponent("mid/src/api/mid.pini"),
             """
-            [mid|import]
+            [mid::import]
             dep = "../../../dep"
 
-            取数|func() -> (I32,):
+            取数::func() -> (I32,):
                 return dep.红 as I32
             """)
         try 写(
@@ -242,10 +242,10 @@ struct QualifiedReferenceTests: Sendable {
         try 写(
             根.appendingPathComponent("top/src/api/top.pini"),
             """
-            [top|import]
+            [top::import]
             mid = "../../../mid"
 
-            main|func() -> ():
+            main::func() -> ():
                 print(mid.取数())
                 return
             """)

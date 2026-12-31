@@ -27,17 +27,17 @@ struct ErrorValueTypeTests: Sendable {
     @Test func 结果糖与全写同型() throws {
         let 错 = try 类型错误(
             """
-            取|func() -> (^I32,):
+            取::func() -> (^I32,):
                 return ok(7)
 
-            收|func(输入: Result<I32, ErrorValue>,) -> (I32,):
+            收::func(输入: Result<I32, ErrorValue>,) -> (I32,):
                 match 输入:
                     case .ok(值,):
                         return 值
                     case .err(错,):
                         return 0
 
-            主|func() -> ():
+            主::func() -> ():
                 let 甲: Result<I32, ErrorValue> = 取()
                 let 乙: ^I32 = 甲
                 print(收(输入 = 乙))
@@ -51,14 +51,14 @@ struct ErrorValueTypeTests: Sendable {
     @Test func 点号构造按期望的错误实参定型() throws {
         let 全写 = try 类型错误(
             """
-            收|func(输入: Result<I32, String>,) -> (I32,):
+            收::func(输入: Result<I32, String>,) -> (I32,):
                 match 输入:
                     case .ok(值,):
                         return 值
                     case .err(错,):
                         return 0
 
-            主|func() -> ():
+            主::func() -> ():
                 let 甲: Result<I32, String> = .err("失败")
                 let 乙: Result<I32, I32> = .err(42)
                 let 丙: ^I32 = .ok(1)
@@ -69,14 +69,14 @@ struct ErrorValueTypeTests: Sendable {
 
         let 糖位错 = try 类型错误(
             """
-            取|func() -> (^I32,):
+            取::func() -> (^I32,):
                 return .err("失败")
             """)
         #expect(不匹配数(糖位错) == 1)
 
         let 全写位错 = try 类型错误(
             """
-            取|func() -> (Result<I32, I32>,):
+            取::func() -> (Result<I32, I32>,):
                 return .err("失败")
             """)
         #expect(不匹配数(全写位错) == 1)

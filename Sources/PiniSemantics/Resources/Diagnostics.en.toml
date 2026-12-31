@@ -5,6 +5,7 @@
 [labels]
 lexer = "Lexer Error"
 lexerWarning = "Lexer Warning"
+parserWarning = "Parse Warning"
 parser = "Parse Error"
 semantic = "Semantic Error"
 semanticWarning = "Semantic Warning"
@@ -149,7 +150,7 @@ message = "missing label"
 [E2-023]
 message = "unexpected end of file"
 [E2-024]
-message = "block-local function must declare self explicitly (e.g. `方法名|self()` or `方法名|Self()`)"
+message = "block-local function must declare self explicitly (e.g. `方法名::self()` or `方法名::Self()`)"
 [E2-025]
 message = "a `using` parameter is not allowed here: {reason}"
 
@@ -233,8 +234,8 @@ message = "Bool cannot appear in a callback signature: Pini's i1 and C's _Bool d
 suggestion = "use I32 on both sides and read 0 / non-zero"
 
 [E4-033]
-message = "`|varargs` applies only to function entries: '{symbol}' is a data symbol"
-suggestion = "put `|varargs` on the function entry; a data symbol is only read and written, never called"
+message = "`::varargs` applies only to function entries: '{symbol}' is a data symbol"
+suggestion = "put `::varargs` on the function entry; a data symbol is only read and written, never called"
 
 [E4-034]
 message = "variadic argument {position} has type '{type}', which cannot cross into C: {reason}"
@@ -242,7 +243,7 @@ suggestion = "the variadic tail accepts I8 / U8 / I32 / I64 / U64 / F64 / Bool /
 
 [E4-035]
 message = "`{type}` exists only on the C face"
-suggestion = "write it in a `[name|foreign]` symbol, or in the signature of a function referenced by a `|c` entry; plain variables, fields and methods do not take handles"
+suggestion = "write it in a `[name::foreign]` symbol, or in the signature of a function referenced by a `::c` entry; plain variables, fields and methods do not take handles"
 
 [E4-036]
 message = "call to '{callee}' is missing an argument label: parameter '{param}' requires '{param} = ...'"
@@ -262,7 +263,7 @@ suggestion = "the value comes from the C side; keep state on the Pini side, or e
 
 [E4-040]
 message = "invalid destructor declaration: {reason}"
-suggestion = "write `deinit|self() -> ()` on an object type, one per type"
+suggestion = "write `deinit::self() -> ()` on an object type, one per type"
 
 [E4-041]
 message = "missing return in a value-returning body: `{function}` has a path that neither returns nor ends in a value"
@@ -281,7 +282,7 @@ message = "macro constant '{name}' has no value here: {reason}"
 suggestion = "the value can only come from a C header: add `[ffi].headers`, or write a shim; remove the declaration if unused"
 
 [E4-045]
-message = "`|macro` requires a scalar type: '{name}' is declared as '{type}'"
+message = "`::macro` requires a scalar type: '{name}' is declared as '{type}'"
 suggestion = "use one of I8 / U8 / I32 / I64 / U64 / F64 / Bool; C string and struct macros stay outside the constant surface"
 
 [E4-046]
@@ -324,7 +325,7 @@ message = "assertion failed: {message}"
 message = "native function {name}: argument count mismatch (expected {expected}, got {got})"
 
 [E5-015]
-message = "unregistered native function '{name}' (a C function declared `[name|foreign]` must be in the native function table); available: {available}"
+message = "unregistered native function '{name}' (a C function declared `[name::foreign]` must be in the native function table); available: {available}"
 
 [E5-016]
 message = "FFI library '{library}' not found (searched: {searched})"
@@ -453,7 +454,7 @@ suggestion = "use a value type without `object` (scalars, String, collections, s
 
 [E4-055]
 message = "type '{typeName}' declares Raw, but {detail}"
-suggestion = "Raw only accepts scalars, pointers and pure-value structs whose fields are all Raw; fix that field/member or remove [[{typeName}|impl Raw]]"
+suggestion = "Raw only accepts scalars, pointers and pure-value structs whose fields are all Raw; fix that field/member or remove [[{typeName}::impl Raw]]"
 
 [E4-056]
 message = "constant enum '{typeName}' declaration is invalid: {detail}"
@@ -475,7 +476,7 @@ message = "generic constraint `{a0}` is not a generic parameter declared by this
 message = "invalid impl block modifier: expected `struct`, `object`, `trait`, or `impl`"
 
 [E2-005_r06]
-message = "only the general form `[[name|keyword]]` accepts a `|` modifier; `(( ))` / `{{ }}` / `<< >>` are sugar forms"
+message = "only the general form `[[name::keyword]]` accepts a `::` modifier; `(( ))` / `{{ }}` / `<< >>` are sugar forms"
 
 [E2-005_r07]
 message = "unrecognized impl block opening delimiter"
@@ -484,19 +485,19 @@ message = "unrecognized impl block opening delimiter"
 message = "invalid bracketed declaration modifier"
 
 [E2-005_r09]
-message = "an export block needs at least one entry `name = symbol` or `name|target = symbol`"
+message = "an export block needs at least one entry `name = symbol` or `name::target = symbol`"
 
 [E2-005_r10]
 message = "the right-hand side of an export entry must be a symbol of this module: `{a0}`"
 
 [E2-005_r11]
-message = "`{a0}|{a1}` must be followed by `= symbol`"
+message = "`{a0}::{a1}` must be followed by `= symbol`"
 
 [E2-005_r12]
-message = "`|{a0}` is not a usable export target; the target must be `pini` or `c`"
+message = "`::{a0}` is not a usable export target; the target must be `pini` or `c`"
 
 [E2-005_r13]
-message = "`{a0}|` must be followed by a target: `c` or `pini`"
+message = "`{a0}::` must be followed by a target: `c` or `pini`"
 
 [E2-005_r14]
 message = "the export block header must be the current file name `{a0}` (the header is the file name, and the C artifact name uses it too), got `{a1}`"
@@ -580,7 +581,7 @@ message = "capture is only allowed at the top-level statement position of an ano
 message = "a function body must be indented at least one level (draft intent adopted): indent the statements of `{a0}`, e.g. ` return ...`"
 
 [E2-007_r12]
-message = "`|unsafe` is limited to free functions (top-level functions or `[name|foreign]` block signatures): `{a0}` is not one"
+message = "`::unsafe` is limited to free functions (top-level functions or `[name::foreign]` block signatures): `{a0}` is not one"
 
 [E2-007_r13]
 message = "enum case associated values do not allow expression defaults (e.g. `iota()`); only type annotations (e.g. `F64`, `I32`) are accepted"
@@ -595,7 +596,7 @@ message = "enum case associated values do not allow defaults (`{a0} = ...`); pos
 message = "an enum case payload writes only the type, not a payload name (rewrite `{a0}: Type` as just the type)"
 
 [E2-007_r17]
-message = "a payload-less case takes no empty parentheses: write `{a0}` or `{a1}|case`"
+message = "a payload-less case takes no empty parentheses: write `{a0}` or `{a1}::case`"
 
 [E2-007_r18]
 message = "a constant enum case must state its underlying type first: `{a0}: Type = value`"
@@ -604,28 +605,28 @@ message = "a constant enum case must state its underlying type first: `{a0}: Typ
 message = "after typing an enum case, write `= constant-expression`: `{a0}: Type = value`"
 
 [E2-007_r20]
-message = "an enum case's `|` must be followed by `case`: `{a0}|case`"
+message = "an enum case's `|` must be followed by `case`: `{a0}::case`"
 
 [E2-007_r21]
 message = "an impl block only allows method declarations (rule 3.14): move free functions to the module top level"
 
 [E2-007_r22]
-message = "`|{a0}` applies only to data symbols; function-type entries cannot carry it: `{a1}`"
+message = "`::{a0}` applies only to data symbols; function-type entries cannot carry it: `{a1}`"
 
 [E2-007_r23]
 message = "a foreign symbol entry is missing `:` and its type: `{a0}`"
 
 [E2-007_r24]
-message = "duplicate foreign symbol flag `|{a0}`: `{a1}`"
+message = "duplicate foreign symbol flag `::{a0}`: `{a1}`"
 
 [E2-007_r25]
-message = "unknown foreign symbol flag `|{a0}`; available flags: {a1}"
+message = "unknown foreign symbol flag `::{a0}`; available flags: {a1}"
 
 [E2-007_r26]
 message = "a foreign block only allows external symbol entries `name: Type`: block name `{a0}`"
 
 [E2-008_r01]
-message = "the generic constraint separator is now `:` (H-2/A9): write `<T: Constraint,>`"
+message = "generic parameter constraints go after `:` (write `<T: Constraint,>`); `::` marks a block-header keyword and is not a constraint separator"
 
 [E2-008_r02]
 message = "invalid type annotation"
@@ -646,10 +647,10 @@ message = "`using` parameters must come after positional and labelled parameters
 message = "`main` is called directly by the runtime; no Pini caller can insert a default instance at the call site"
 
 [E2-025_r03]
-message = "a `|test` block is called directly by the test driver; no Pini caller can insert a default instance at the call site"
+message = "a `::test` block is called directly by the test driver; no Pini caller can insert a default instance at the call site"
 
 [E2-025_r04]
-message = "a `|foreign` signature is called with the C ABI; no Pini caller can insert a default instance at the call site"
+message = "a `::foreign` signature is called with the C ABI; no Pini caller can insert a default instance at the call site"
 
 [E2-025_r05]
 message = "a trait abstract signature has no function body, so there is no use site to insert into"
@@ -661,7 +662,7 @@ message = "a defer body must not contain {a0}"
 message = "capture is only allowed at the top-level statement position of an anonymous function body"
 
 [E3-009_r02]
-message = "`self` is expressed by the `|self` modifier and does not go in the capture list (A2)"
+message = "`self` is expressed by the `::self` modifier and does not go in the capture list (A2)"
 
 [E3-009_r03]
 message = "already a parameter or a body local of this anonymous function"
@@ -736,7 +737,7 @@ message = "unlabeled argument"
 message = "operand type cannot be inferred"
 
 [E4-001_t06]
-message = "an unsafe context (`|unsafe` function body or an `unsafe (...)` consumption point)"
+message = "an unsafe context (`::unsafe` function body or an `unsafe (...)` consumption point)"
 
 [E4-001_t07]
 message = "UnownedRef constructed outside an unsafe context"
@@ -784,7 +785,7 @@ message = "*T pointer"
 message = "writable foreign symbol"
 
 [E4-001_t22]
-message = "`{a0}` is declared |readonly"
+message = "`{a0}` is declared ::readonly"
 
 [E4-001_t23]
 message = "Collection (array / dictionary / set / string / slice)"
@@ -811,7 +812,7 @@ message = "`&` address-of outside an unsafe context"
 message = "a foreign symbol with storage"
 
 [E4-001_t31]
-message = "`{a0}` is a |macro constant and has no address"
+message = "`{a0}` is a ::macro constant and has no address"
 
 [E4-001_t32]
 message = "a numeric scalar type (target of `as`)"
@@ -943,7 +944,7 @@ message = "is a struct, not a given block"
 message = "not declared as a given block"
 
 [E4-026_r27]
-message = "`{a0}` and `{a1}` both carry `|c` entries; a module has only one C surface"
+message = "`{a0}` and `{a1}` both carry `::c` entries; a module has only one C surface"
 
 [E4-026_r28]
 message = "file name `{a0}` escapes to `{a1}`, which is not a legal C identifier (must start with a letter or underscore)"
@@ -973,7 +974,7 @@ message = "`{a0}` is not a free function of this module (methods, foreign symbol
 message = "`main` is the program entry and does not enter the C surface"
 
 [E4-026_r37]
-message = "`|test` functions do not enter the C surface"
+message = "`::test` functions do not enter the C surface"
 
 [E4-026_r38]
 message = "generic functions do not enter the C surface"
@@ -1114,7 +1115,7 @@ message = "{a0} is an expression, not the name of a top-level free function; C o
 message = "`{a0}` is a variable here, not a function; the variable may hold a closure, and taking its address only yields half of the fat pointer"
 
 [E4-031_r03]
-message = "`{a0}` is not a top-level free function of this module; methods, `main`, `|test` and generic functions have no address to give C"
+message = "`{a0}` is not a top-level free function of this module; methods, `main`, `::test` and generic functions have no address to give C"
 
 [E4-031_r04]
 message = "`{a0}` has using parameters; the C side will not fill in a given block for it"
@@ -1348,7 +1349,7 @@ message = "the wait target is not a Future task handle: the operand of `await` /
 message = "foreign data symbol '{a0}' has no resolvable type"
 
 [E6-004_r02]
-message = "at most one file in a module may carry `|c` entries; `{a0}` is the second"
+message = "at most one file in a module may carry `::c` entries; `{a0}` is the second"
 
 [E6-004_r03]
 message = "exported function '{a0}' parameter '{a1}' has no resolvable type"
@@ -1405,7 +1406,7 @@ message = "impl block `{a0}`: target `{a1}` is not declared as a mergeable type 
 message = "given block `{a0}` field `{a1}` has no initial value ⇒ no complete default instance (ADR-001: the default instance is the combination of field initial values)"
 
 [E6-007_r02]
-message = "'{a0}' given parameter: type '{a1}' has no default instance (default instances come only from given blocks `[name|given]` — ADR-001)"
+message = "'{a0}' given parameter: type '{a1}' has no default instance (default instances come only from given blocks `[name::given]` — ADR-001)"
 
 [E6-009_r01]
 message = "`await` is only allowed in an async function body (`=>`): this is not inside an async body. Use `wait` to wait in a synchronous context"
@@ -2585,3 +2586,7 @@ message = "process image"
 
 [E5-017_r02]
 message = "system default paths"
+
+[temp-double-colon-warning]
+message = "the legacy `|` separator for declarations and labels is deprecated: write `{new}` instead of `{old}`; legacy `|` will be rejected in a later version"
+suggestion = "use `::` as the declaration/label separator"

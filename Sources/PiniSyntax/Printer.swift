@@ -231,7 +231,7 @@ extension Printer.SourceWriter {
 
     mutating func write(imports: [ImportDecl]) {
         anchor = imports.first?.location
-        line("[\(Printer.name(baseName))|import]")
+        line("[\(Printer.name(baseName))::import]")
         for item in imports {
             anchor = item.location
             line("\(Printer.name(item.alias)) = \(Printer.quote(item.packagePath))")
@@ -240,12 +240,12 @@ extension Printer.SourceWriter {
 
     mutating func write(export: ExportDecl) {
         anchor = export.location
-        line("[\(Printer.name(export.name))|export]")
+        line("[\(Printer.name(export.name))::export]")
         for entry in export.entries {
             anchor = entry.location
             switch entry.target {
             case .pini: line("\(Printer.name(entry.name)) = \(Printer.name(entry.symbol))")
-            case .c: line("\(Printer.name(entry.name))|c = \(Printer.name(entry.symbol))")
+            case .c: line("\(Printer.name(entry.name))::c = \(Printer.name(entry.symbol))")
             }
         }
     }
@@ -255,22 +255,22 @@ extension Printer.SourceWriter {
         switch decl {
         case .structDecl(let node):
             let name = "\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))"
-            line(node.generalForm ? "[\(name)|struct]" : "(\(name))")
+            line(node.generalForm ? "[\(name)::struct]" : "(\(name))")
             write(structBody: node)
         case .objectDecl(let node):
             let name = "\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))"
-            line(node.generalForm ? "[\(name)|object]" : "{\(name)}")
+            line(node.generalForm ? "[\(name)::object]" : "{\(name)}")
             write(fields: node.fields)
             write(traits: node.traits)
             for method in node.methods { write(funcDecl: method) }
         case .givenDecl(let node):
-            line("[\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))|given]")
+            line("[\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))::given]")
             write(fields: node.fields)
             write(traits: node.traits)
             for method in node.methods { write(funcDecl: method) }
         case .enumDecl(let node):
             let name = "\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))"
-            line(node.generalForm ? "[\(name)|enum]" : "[\(name)]")
+            line(node.generalForm ? "[\(name)::enum]" : "[\(name)]")
             for item in node.cases {
                 anchor = item.location
                 line(Printer.enumCase(item, indent: indent, fileName: fileName, hints: hints))
@@ -279,13 +279,13 @@ extension Printer.SourceWriter {
             for method in node.methods { write(funcDecl: method) }
         case .traitDecl(let node):
             let name = "\(Printer.name(node.name))\(Printer.genericParams(node.genericParams))"
-            line(node.generalForm ? "[\(name)|trait]" : "<\(name)>")
+            line(node.generalForm ? "[\(name)::trait]" : "<\(name)>")
             for signature in node.signatures { write(funcDecl: signature) }
         case .implDecl(let node):
             line(Printer.implHeader(node))
             for method in node.methods { write(funcDecl: method) }
         case .foreignDecl(let node):
-            line("[\(Printer.name(node.name))|foreign]")
+            line("[\(Printer.name(node.name))::foreign]")
             for symbol in node.symbols {
                 anchor = symbol.location
                 line(Printer.foreignSymbol(symbol))
@@ -782,7 +782,7 @@ extension Printer {
 
     static func labelPrefix(_ label: String?) -> String {
         guard let label else { return "" }
-        return "\(Printer.name(label))|"
+        return "\(Printer.name(label))::"
     }
 
     static func genericParams(_ params: [GenericParam]) -> String {
@@ -828,7 +828,7 @@ extension Printer {
     /// 参数超过阈值时逐项换行：开括号留在名后一行，每项一行带尾逗号，收尾括号回函数所在列。
     static func funcSignature(_ node: FuncDecl, indent: Indent) -> String {
         var text = Printer.name(node.name)
-        for modifier in node.modifiers { text += "|\(modifier)" }
+        for modifier in node.modifiers { text += "::\(modifier)" }
         text += genericParams(node.genericParams)
         let parts = parameterTexts(node.params)
         if parts.count > parameterWrapThreshold {
@@ -859,13 +859,13 @@ extension Printer {
 
     static func foreignSymbol(_ node: ForeignSymbol) -> String {
         var text = Printer.name(node.name)
-        for flag in node.flags { text += "|\(Printer.name(flag))" }
+        for flag in node.flags { text += "::\(Printer.name(flag))" }
         return text + ": " + type(node.annotation)
     }
 
     static func implHeader(_ node: ImplDecl) -> String {
         if let header = node.header {
-            var text = "[[\(Printer.typeName(node.targetType))\(genericParams(node.genericParams))|\(header.rawValue)"
+            var text = "[[\(Printer.typeName(node.targetType))\(genericParams(node.genericParams))::\(header.rawValue)"
             if !node.conformsTraits.isEmpty {
                 text += " " + node.conformsTraits.map { Printer.name($0) }.joined(separator: "+")
             }

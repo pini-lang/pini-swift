@@ -150,15 +150,18 @@ public enum FrontEnd {
         public let hints: PrintHints
         /// 词法警告：扫描看见了但不阻断编译的事实。语法或展开失败时也带回，位置与源码同源。
         public let warnings: [LexerWarning]
+        /// 过渡期解析警告：旧 `|` 声明/标签写法仍被接受，但每处记一条迁移提示。
+        public let parserWarnings: [ParserWarning]
 
         public init(
             outcome: Outcome, comments: CommentTable, hints: PrintHints,
-            warnings: [LexerWarning] = []
+            warnings: [LexerWarning] = [], parserWarnings: [ParserWarning] = []
         ) {
             self.outcome = outcome
             self.comments = comments
             self.hints = hints
             self.warnings = warnings
+            self.parserWarnings = parserWarnings
         }
     }
 
@@ -169,11 +172,11 @@ public enum FrontEnd {
         do {
             return Scan(
                 outcome: .parsed(try passes(module: module)), comments: scan.comments,
-                hints: scan.hints, warnings: scan.warnings)
+                hints: scan.hints, warnings: scan.warnings, parserWarnings: scan.parserWarnings)
         } catch {
             return Scan(
                 outcome: .expandFailed(error.errors), comments: scan.comments,
-                hints: scan.hints, warnings: scan.warnings)
+                hints: scan.hints, warnings: scan.warnings, parserWarnings: scan.parserWarnings)
         }
     }
 
@@ -193,11 +196,11 @@ public enum FrontEnd {
         guard result.errors.isEmpty else {
             return Scan(
                 outcome: .parseFailed(result.module, result.errors), comments: lexer.comments,
-                hints: lexer.hints, warnings: lexer.warnings)
+                hints: lexer.hints, warnings: lexer.warnings, parserWarnings: result.warnings)
         }
         return Scan(
             outcome: .parsed(result.module), comments: lexer.comments, hints: lexer.hints,
-            warnings: lexer.warnings)
+            warnings: lexer.warnings, parserWarnings: result.warnings)
     }
 
     /// 抛出模式：词法错误原样抛，语法错误抛首条，展开失败抛整批。适用于「有错即中止」的调用点。

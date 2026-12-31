@@ -35,12 +35,12 @@ struct CollectionFoundationTests: Sendable {
             实现: Collection
 
             [[袋]]
-            len|self() -> (I32,):
+            len::self() -> (I32,):
                 return 1
-            toArray|self() -> (Array<I32>,):
+            toArray::self() -> (Array<I32>,):
                 return [self.数,]
 
-            main|func() -> ():
+            main::func() -> ():
                 let b = 袋()
                 print(len(b))
                 print(b.isEmpty())
@@ -53,10 +53,10 @@ struct CollectionFoundationTests: Sendable {
     @Test("约束泛型按实参检查遵循与元素类型")
     func genericConstraintsRejectMismatch() throws {
         let errors = try 类型错误("""
-            个数|func<T, C: Collection<T>>(c: C,) -> (I32,):
+            个数::func<T, C: Collection<T>>(c: C,) -> (I32,):
                 return len(c)
 
-            main|func() -> ():
+            main::func() -> ():
                 print(个数<I32, I32>(c = 1))
                 print(个数<String, Array<I32>>(c = [1, 2]))
                 return
@@ -68,7 +68,7 @@ struct CollectionFoundationTests: Sendable {
     @Test("len 拒绝非集合实参（含元组）")
     func lenRejectsTuple() throws {
         let errors = try 类型错误("""
-            main|func() -> ():
+            main::func() -> ():
                 let pair = (1, 2)
                 print(len(pair))
                 return
@@ -85,10 +85,10 @@ struct CollectionFoundationTests: Sendable {
             实现: Collection
 
             [[袋]]
-            len|self() -> (I32,):
+            len::self() -> (I32,):
                 return 1
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-007"])
@@ -98,42 +98,42 @@ struct CollectionFoundationTests: Sendable {
     func traitImplSignatureActsAsRequirement() throws {
         let errors = try 类型错误("""
             <可写>
-            读数|self() -> (I32,)
+            读数::self() -> (I32,)
 
             <<可写>>
-            写数|self(x: I32,) -> (I32,)
+            写数::self(x: I32,) -> (I32,)
 
             (甲)
             值: I32 = 1
             实现: 可写
 
             [[甲]]
-            读数|self() -> (I32,):
+            读数::self() -> (I32,):
                 return self.值
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-007"])
 
         let output = try 跑("""
             <可写>
-            读数|self() -> (I32,)
+            读数::self() -> (I32,)
 
             <<可写>>
-            写数|self(x: I32,) -> (I32,)
+            写数::self(x: I32,) -> (I32,)
 
             (甲)
             值: I32 = 1
             实现: 可写
 
             [[甲]]
-            读数|self() -> (I32,):
+            读数::self() -> (I32,):
                 return self.值
-            写数|self(x: I32,) -> (I32,):
+            写数::self(x: I32,) -> (I32,):
                 return x + 1
 
-            main|func() -> ():
+            main::func() -> ():
                 print(甲().写数(x = 4))
                 return
             """)
@@ -143,12 +143,12 @@ struct CollectionFoundationTests: Sendable {
     @Test("字符串字素遍历、字典单字段遍历与 Array<T>() 泛型构造")
     func traversalAndGenericEmptyArray() throws {
         let output = try 跑("""
-            建|func<T>(x: T,) -> (Array<T>,):
+            建::func<T>(x: T,) -> (Array<T>,):
                 var out = Array<T>()
                 out = out.append(x)
                 return out
 
-            main|func() -> ():
+            main::func() -> ():
                 for (c,) in "甲a":
                     print(c)
                 for (e,) in {"k" = 9}:

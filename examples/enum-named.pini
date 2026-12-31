@@ -5,7 +5,7 @@
 identifier(String, I32,)
 plus
 
-取文本|func(_t: Token,) -> (String,):
+取文本::func(_t: Token,) -> (String,):
     match _t:
         case .identifier(text, loc,):
             return text
@@ -13,7 +13,7 @@ plus
             return "plus"
     return "?"
 
-具名取文本|func(_t: Token,) -> (String,):
+具名取文本::func(_t: Token,) -> (String,):
     match _t:
         case .identifier(text: s, loc: l,):
             return s
@@ -21,7 +21,7 @@ plus
             return "plus"
     return "?"
 
-取位置|func(_t: Token,) -> (I32,):
+取位置::func(_t: Token,) -> (I32,):
     match _t:
         case .identifier(_, l,):
             return l
@@ -29,7 +29,7 @@ plus
             return 0
     return -1
 
-main|func() -> ():
+main::func() -> ():
     print(取文本(identifier(text = "x", loc = 1)))
     print(具名取文本(identifier(text = "y", loc = 2)))
     print(取位置(identifier(text = "z", loc = 3)))

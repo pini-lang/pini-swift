@@ -32,10 +32,10 @@ struct ImplBlockKindTests: Sendable {
             数值: I32 = 0
 
             ((计数器))
-            加|self() -> ():
+            加::self() -> ():
                 return
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-048"])
@@ -49,10 +49,10 @@ struct ImplBlockKindTests: Sendable {
             x: I32 = 0
 
             {{点}}
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return self.x
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-048"])
@@ -66,10 +66,10 @@ struct ImplBlockKindTests: Sendable {
             x: I32 = 0
 
             <<点>>
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return self.x
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-048"])
@@ -80,10 +80,10 @@ struct ImplBlockKindTests: Sendable {
         let traitForm = try typeErrors(
             """
             <<不存在>>
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(traitForm.map(\.diagnosticCode) == ["E4-002"])
@@ -91,10 +91,10 @@ struct ImplBlockKindTests: Sendable {
         let universalForm = try typeErrors(
             """
             [[不存在]]
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(universalForm.map(\.diagnosticCode) == ["E4-002"])
@@ -109,10 +109,10 @@ struct ImplBlockKindTests: Sendable {
             无
 
             [[可选]]
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.isEmpty)
@@ -126,24 +126,24 @@ struct ImplBlockKindTests: Sendable {
             圆(I32,)
 
             ((形状))
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(enumErrors.map(\.diagnosticCode) == ["E4-048"])
 
         let givenErrors = try typeErrors(
             """
-            [配置|given]
+            [配置::given]
                 名称: String = "默认"
 
             ((配置))
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(givenErrors.map(\.diagnosticCode) == ["E4-048"])
@@ -157,9 +157,9 @@ struct ImplBlockKindTests: Sendable {
             值: I32 = 0
 
             [[盒]]
-            取|self() -> (I32,)
+            取::self() -> (I32,)
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-049"])
@@ -170,20 +170,20 @@ struct ImplBlockKindTests: Sendable {
         let errors = try typeErrors(
             """
             <可比较>
-            比|self(x: I32) -> (Bool,)
+            比::self(x: I32) -> (Bool,)
 
             [[可比较]]
-            等于|self(x: I32) -> (Bool,)
+            等于::self(x: I32) -> (Bool,)
 
             (甲)
             值: I32 = 0
             实现: 可比较
 
             [[甲]]
-            比|self(x: I32) -> (Bool,):
+            比::self(x: I32) -> (Bool,):
                 return true
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         // 甲 未补 `等于`：并入的那条抽象签名要求实现方补齐。
@@ -198,14 +198,14 @@ struct ImplBlockKindTests: Sendable {
             圆(I32,)
 
             [[String]]
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return 0
 
             [[形状]]
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.isEmpty)
@@ -219,10 +219,10 @@ struct ImplBlockKindTests: Sendable {
             x: I32 = 0
 
             ((点: 可比较))
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(!errors.isEmpty)
@@ -236,10 +236,10 @@ struct ImplBlockKindTests: Sendable {
             数: I32 = 0
 
             {{计: 可比较}}
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(!errors.isEmpty)
@@ -253,10 +253,10 @@ struct ImplBlockKindTests: Sendable {
             x: I32 = 0
 
             [[点: 可比较]]
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(!oldAnnotation.isEmpty)
@@ -264,16 +264,16 @@ struct ImplBlockKindTests: Sendable {
         let errors = try typeErrors(
             """
             <可比较>
-            比较|self(其他: own,) -> (I32,)
+            比较::self(其他: own,) -> (I32,)
 
             (盒<T>)
             值: T = 0
 
-            [[盒<T>|impl 可比较, T: 可比较]]
-            比较|self(其他: 盒,) -> (I32,):
+            [[盒<T>::impl 可比较, T: 可比较]]
+            比较::self(其他: 盒,) -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.isEmpty)
@@ -286,11 +286,11 @@ struct ImplBlockKindTests: Sendable {
             {计数器}
             数值: I32 = 0
 
-            [[计数器|struct]]
-            取|self() -> (I32,):
+            [[计数器::struct]]
+            取::self() -> (I32,):
                 return self.数值
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(structOnObject.map(\.diagnosticCode) == ["E4-048"])
@@ -300,11 +300,11 @@ struct ImplBlockKindTests: Sendable {
             (点)
             x: I32 = 0
 
-            [[点|object]]
-            取|self() -> (I32,):
+            [[点::object]]
+            取::self() -> (I32,):
                 return self.x
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(objectOnStruct.map(\.diagnosticCode) == ["E4-048"])
@@ -314,11 +314,11 @@ struct ImplBlockKindTests: Sendable {
             (点)
             x: I32 = 0
 
-            [[点|trait]]
-            取|self() -> (I32,):
+            [[点::trait]]
+            取::self() -> (I32,):
                 return self.x
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(traitOnStruct.map(\.diagnosticCode) == ["E4-048"])
@@ -329,16 +329,16 @@ struct ImplBlockKindTests: Sendable {
         let errors = try typeErrors(
             """
             <可描述>
-            描述|self() -> (String,)
+            描述::self() -> (String,)
 
             (点)
             x: I32 = 0
 
-            [[点|impl 可描述]]
-            取|self() -> (I32,):
+            [[点::impl 可描述]]
+            取::self() -> (I32,):
                 return 0
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-007"])
@@ -351,8 +351,8 @@ struct ImplBlockKindTests: Sendable {
             (点)
             x: I32 = 0
 
-            [[点|struct 可比较]]
-            取|self() -> (I32,):
+            [[点::struct 可比较]]
+            取::self() -> (I32,):
                 return 0
             """)
         #expect(!errors.isEmpty)
@@ -363,17 +363,17 @@ struct ImplBlockKindTests: Sendable {
         let errors = try typeErrors(
             """
             <可描述>
-            描述|self() -> (String,)
+            描述::self() -> (String,)
 
             (甲)
             值: I32 = 0
             实现: 可描述
 
             ((甲))
-            描述|self() -> (String,):
+            描述::self() -> (String,):
                 return "甲"
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-007"])
@@ -384,17 +384,17 @@ struct ImplBlockKindTests: Sendable {
         let errors = try typeErrors(
             """
             <可描述>
-            描述|self() -> (String,)
+            描述::self() -> (String,)
 
-            [乙|object]
+            [乙::object]
             值: I32 = 0
             实现: 可描述
 
             {{乙}}
-            描述|self() -> (String,):
+            描述::self() -> (String,):
                 return "乙"
 
-            main|func() -> ():
+            main::func() -> ():
                 return
             """)
         #expect(errors.map(\.diagnosticCode) == ["E4-007"])

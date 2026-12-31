@@ -7,7 +7,7 @@
 西
 北
 
-main|func() -> ():
+main::func() -> ():
     var d: 方向 = .北
     match d:
         case .东:

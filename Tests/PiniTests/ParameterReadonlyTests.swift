@@ -29,11 +29,11 @@ struct ParameterReadonlyTests: Sendable {
     @Test func 形参重绑报只读错误() throws {
         let result = try check(
             """
-            改|func(x: I32,) -> (I32,):
+            改::func(x: I32,) -> (I32,):
                 x = x + 1
                 return x
 
-            main|func() -> ():
+            main::func() -> ():
                 print(改(x = 1))
                 return
             """)
@@ -46,11 +46,11 @@ struct ParameterReadonlyTests: Sendable {
             (点)
             x: I32 = 0
 
-            改点|func(p: 点,) -> ():
+            改点::func(p: 点,) -> ():
                 p.x = 1
                 return
 
-            改列|func(a: [I32,],) -> ():
+            改列::func(a: [I32,],) -> ():
                 a[0] = 9
                 return
             """)
@@ -63,11 +63,11 @@ struct ParameterReadonlyTests: Sendable {
             {盒}
             值: I32 = 1
 
-            改|func(b: 盒,) -> ():
+            改::func(b: 盒,) -> ():
                 b.值 = 7
                 return
 
-            main|func() -> ():
+            main::func() -> ():
                 var a = 盒()
                 改(b = a)
                 return
@@ -78,7 +78,7 @@ struct ParameterReadonlyTests: Sendable {
             {盒}
             值: I32 = 1
 
-            改绑|func(b: 盒,) -> ():
+            改绑::func(b: 盒,) -> ():
                 b = 盒()
                 return
             """)
@@ -88,7 +88,7 @@ struct ParameterReadonlyTests: Sendable {
     @Test func 闭包捕获形参不可改写() throws {
         let result = try check(
             """
-            改|func(计数: I32,) -> (I32,):
+            改::func(计数: I32,) -> (I32,):
                 var 加 = func () -> (I32,):
                     capture 计数
                     计数 = 计数 + 1
@@ -101,14 +101,14 @@ struct ParameterReadonlyTests: Sendable {
     @Test func using形参写放行并告警() throws {
         let result = try check(
             """
-            [计数|given]
+            [计数::given]
             次数: I32 = 0
 
-            取用|func(加: I32, using 配: 计数,) -> (I32,):
+            取用::func(加: I32, using 配: 计数,) -> (I32,):
                 配.次数 = 配.次数 + 加
                 return 配.次数
 
-            main|func() -> ():
+            main::func() -> ():
                 print(取用(加 = 1))
                 return
             """)
@@ -123,16 +123,16 @@ struct ParameterReadonlyTests: Sendable {
             x: I32 = 0
 
             ((点))
-            改|self() -> ():
+            改::self() -> ():
                 self.x = self.x + 1
                 return
-            读|self() -> (I32,):
+            读::self() -> (I32,):
                 return self.x
 
-            调读|func(p: 点,) -> (I32,):
+            调读::func(p: 点,) -> (I32,):
                 return p.读()
 
-            main|func() -> ():
+            main::func() -> ():
                 let s = 点()
                 s.改()
                 return
@@ -141,7 +141,7 @@ struct ParameterReadonlyTests: Sendable {
     }
 
     @Test func 参数位不接受var与using组合() throws {
-        let lexer = Lexer(source: "改|func(var x: I32,) -> ():\n    return\n", fileName: "inline.pini")
+        let lexer = Lexer(source: "改::func(var x: I32,) -> ():\n    return\n", fileName: "inline.pini")
         let parsed = Parser(tokens: try lexer.tokenize(), fileName: "inline.pini").parseModuleCollectingErrors()
         #expect(!parsed.errors.isEmpty)
     }
@@ -151,11 +151,11 @@ struct ParameterReadonlyTests: Sendable {
             {盒}
             值: I32 = 1
 
-            改|func(b: 盒,) -> ():
+            改::func(b: 盒,) -> ():
                 b.值 = 7
                 return
 
-            main|func() -> ():
+            main::func() -> ():
                 var a = 盒()
                 改(b = a)
                 print(a.值)

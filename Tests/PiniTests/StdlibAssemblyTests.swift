@@ -7,10 +7,10 @@ struct StdlibAssemblyTests {
 
     @Test func 跨文件同名成员摘掉标准库那份() throws {
         let caller = try FrontEnd.parse(
-            source: "前缀|func() -> (Bool,):\n    return \"hello\".startsWith(\"he\")\n",
+            source: "前缀::func() -> (Bool,):\n    return \"hello\".startsWith(\"he\")\n",
             fileName: "/pkg/src/api.pini")
         let overrider = try FrontEnd.parse(
-            source: "((String))\ntrim|self() -> (String,):\n    return \"override\"\n",
+            source: "((String))\ntrim::self() -> (String,):\n    return \"override\"\n",
             fileName: "/pkg/src/extra.pini")
         let package = Package(
             name: "case",
@@ -29,7 +29,7 @@ struct StdlibAssemblyTests {
     /// 同文件里声明仍按原口径让位：跨文件与同文件两条路都得摘干净。
     @Test func 同文件同名成员摘掉标准库那份() throws {
         let module = try FrontEnd.parse(
-            source: "((String))\ntrim|self() -> (String,):\n    return \"override\"\n",
+            source: "((String))\ntrim::self() -> (String,):\n    return \"override\"\n",
             fileName: "/pkg/src/api.pini")
         let assembled = FrontEnd.assemble(module: module)
         let members = stringMembers(in: assembled)

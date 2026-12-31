@@ -5,12 +5,12 @@
 x: I32 = 0
 y: I32 = 0
 
-[[点|impl Raw]]
+[[点::impl Raw]]
 
-原样|func<T: Raw>(_值: T,) -> (T,):
+原样::func<T: Raw>(_值: T,) -> (T,):
     return _值
 
-main|func() -> ():
+main::func() -> ():
     print(原样<I32>(7))
     var p: 点 = 点()
     p.x = 5

@@ -13,7 +13,7 @@ struct MatchLiteralArmTests: Sendable {
         defer { try? FileManager.default.removeItem(at: 目录) }
         let 脚本 = 目录.appendingPathComponent("literal.pini")
         try """
-        main|func() -> ():
+        main::func() -> ():
             let tag: String = "s"
             match tag:
                 case "u":
@@ -49,7 +49,7 @@ struct MatchLiteralArmTests: Sendable {
         defer { try? FileManager.default.removeItem(at: 目录) }
         let 脚本 = 目录.appendingPathComponent("char-literal.pini")
         try """
-        main|func() -> ():
+        main::func() -> ():
             let letters: Array<Char> = chars("b 4")
             match letters[0]:
                 case "b":

@@ -17,7 +17,7 @@ struct FormatterLayoutTests: Sendable {
 
     @Test func 块内空行压成一行() {
         let 源码 = """
-            甲|func() -> ():
+            甲::func() -> ():
                 let a = 1
 
 
@@ -25,7 +25,7 @@ struct FormatterLayoutTests: Sendable {
 
             """
         let 期望 = """
-            甲|func() -> ():
+            甲::func() -> ():
                 let a = 1
 
                 return
@@ -36,12 +36,12 @@ struct FormatterLayoutTests: Sendable {
 
     @Test func 块间空行按原文保留() {
         let 源码 = """
-            甲|func() -> ():
+            甲::func() -> ():
                 return
 
 
 
-            乙|func() -> ():
+            乙::func() -> ():
                 return
 
             """
@@ -50,13 +50,13 @@ struct FormatterLayoutTests: Sendable {
 
     @Test func 三格步长落二档() {
         let 源码 = """
-            甲|func() -> ():
+            甲::func() -> ():
                let a = 1
                return
 
             """
         let 期望 = """
-            甲|func() -> ():
+            甲::func() -> ():
               let a = 1
               return
 
@@ -66,13 +66,13 @@ struct FormatterLayoutTests: Sendable {
 
     @Test func 六格步长落四档() {
         let 源码 = """
-            甲|func() -> ():
+            甲::func() -> ():
                   let a = 1
                   return
 
             """
         let 期望 = """
-            甲|func() -> ():
+            甲::func() -> ():
                 let a = 1
                 return
 
@@ -102,7 +102,7 @@ struct FormatterLayoutTests: Sendable {
             x: I32 = 0
 
             ((点))
-                取|self() -> (I32,):
+                取::self() -> (I32,):
                     return self.x
 
             """
@@ -111,7 +111,7 @@ struct FormatterLayoutTests: Sendable {
             x: I32 = 0
 
             ((点))
-            取|self() -> (I32,):
+            取::self() -> (I32,):
                 return self.x
 
             """
@@ -120,14 +120,14 @@ struct FormatterLayoutTests: Sendable {
 
     @Test func 块首空行丢弃() {
         let 源码 = """
-            甲|func() -> ():
+            甲::func() -> ():
             
                 ; 首行注释
                 return
 
             """
         let 期望 = """
-            甲|func() -> ():
+            甲::func() -> ():
                 ; 首行注释
                 return
 
@@ -141,7 +141,7 @@ struct FormatterLayoutTests: Sendable {
             x: I32 = 0
 
 
-            甲|func() -> ():
+            甲::func() -> ():
                 let a = 1
 
                 return
@@ -153,7 +153,7 @@ struct FormatterLayoutTests: Sendable {
 
     @Test func 限定类型名原样打印() {
         let 源码 = """
-            取点|func(p: 几何.点,) -> (几何.点,):
+            取点::func(p: 几何.点,) -> (几何.点,):
                 return p
 
             """
@@ -163,13 +163,13 @@ struct FormatterLayoutTests: Sendable {
     /// 转换落在行尾是规范形；作二元左子时套括号，作右子树时右侧即行尾，不套。
     @Test func 转换按落位加括号() {
         let 源码 = """
-            甲|func(a: I32, n: I32, wide: I64,) -> (Bool,):
+            甲::func(a: I32, n: I32, wide: I64,) -> (Bool,):
                 let up: I64 = a as I64
                 return n as I64 == wide
 
             """
         let 期望 = """
-            甲|func(a: I32, n: I32, wide: I64,) -> (Bool,):
+            甲::func(a: I32, n: I32, wide: I64,) -> (Bool,):
                 let up: I64 = a as I64
                 return (n as I64) == wide
 
@@ -181,7 +181,7 @@ struct FormatterLayoutTests: Sendable {
     /// 右子树位置的转换不套括号：它的右侧就是行尾，套了反而不是规范形。
     @Test func 转换作右子树不套括号() {
         let 源码 = """
-            丙|func(x: I64, y: I64,) -> (Bool,):
+            丙::func(x: I64, y: I64,) -> (Bool,):
                 return y == x as I32
 
             """
@@ -191,7 +191,7 @@ struct FormatterLayoutTests: Sendable {
     /// 转换作一元操作数时套括号：不套会让 `-` 落进转换的操作数里，读成「先取负再转」。
     @Test func 转换作一元操作数加括号() {
         let 源码 = """
-            甲|func(x: I64,) -> (I32,):
+            甲::func(x: I64,) -> (I32,):
                 return -(x as I32)
 
             """
@@ -204,7 +204,7 @@ struct FormatterLayoutTests: Sendable {
             (外层)
             内: Array<Array<I32> > = []
 
-            取|func(参: Array<Array<I32> >) -> (Array<Array<I32> >,):
+            取::func(参: Array<Array<I32> >) -> (Array<Array<I32> >,):
                 let 深 = 容器<Array<Array<I32> > >()
                 return 参
 
@@ -213,7 +213,7 @@ struct FormatterLayoutTests: Sendable {
             (外层)
             内: Array<Array<I32>> = []
 
-            取|func(参: Array<Array<I32>>,) -> (Array<Array<I32>>,):
+            取::func(参: Array<Array<I32>>,) -> (Array<Array<I32>>,):
                 let 深 = 容器<Array<Array<I32>>>()
                 return 参
 
@@ -225,12 +225,12 @@ struct FormatterLayoutTests: Sendable {
     /// 参数换行：超过五个参数逐项换行，尾逗号跟在项后，收尾括号回函数列再接返回子句。
     @Test func 六参函数签名逐项换行() {
         let 源码 = """
-            六|func(a: I32, b: I32, c: I32, d: I32, e: I32, f: I32,) -> (I32,):
+            六::func(a: I32, b: I32, c: I32, d: I32, e: I32, f: I32,) -> (I32,):
                 return a
 
             """
         let 期望 = """
-            六|func(
+            六::func(
                 a: I32,
                 b: I32,
                 c: I32,
@@ -248,7 +248,7 @@ struct FormatterLayoutTests: Sendable {
     /// 五个参数及以内保持单行；换行后的续行落在步长列，收尾括号与函数同列。
     @Test func 五参函数签名保持单行() {
         let 源码 = """
-            五|func(a: I32, b: I32, c: I32, d: I32, e: I32,) -> (I32,):
+            五::func(a: I32, b: I32, c: I32, d: I32, e: I32,) -> (I32,):
                 return a
 
             """
@@ -259,13 +259,13 @@ struct FormatterLayoutTests: Sendable {
     @Test func 方法签名六参逐项换行() {
         let 源码 = """
             ((盒))
-            加|self(a: I32, b: I32, c: I32, d: I32, e: I32, f: I32,) -> (I32,):
+            加::self(a: I32, b: I32, c: I32, d: I32, e: I32, f: I32,) -> (I32,):
                 return a
 
             """
         let 期望 = """
             ((盒))
-            加|self(
+            加::self(
                 a: I32,
                 b: I32,
                 c: I32,

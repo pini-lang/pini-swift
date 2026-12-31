@@ -30,10 +30,10 @@ struct MacroDemotionTests: Sendable {
     func unusedFailureIsSilent() throws {
         let errors = try checked(
             """
-            [libc|foreign]
-            EOF|macro: I32
+            [libc::foreign]
+            EOF::macro: I32
 
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 return 0
             """,
             failures: ["EOF": .noHeaders])
@@ -44,10 +44,10 @@ struct MacroDemotionTests: Sendable {
     func readReportsAtUseSite() throws {
         let errors = try checked(
             """
-            [libc|foreign]
-            EOF|macro: I32
+            [libc::foreign]
+            EOF::macro: I32
 
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 return EOF
             """,
             failures: ["EOF": .noHeaders])
@@ -66,10 +66,10 @@ struct MacroDemotionTests: Sendable {
     func addressOfReportsOnlyAddressRule() throws {
         let errors = try checked(
             """
-            [libc|foreign]
-            EOF|macro: I32
+            [libc::foreign]
+            EOF::macro: I32
 
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 let p = unsafe &EOF
                 return 0
             """,
@@ -82,10 +82,10 @@ struct MacroDemotionTests: Sendable {
     func nonScalarMacroIsDeclarationError() throws {
         let errors = try checked(
             """
-            [libc|foreign]
-            P|macro: *U8
+            [libc::foreign]
+            P::macro: *U8
 
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 return 0
             """)
         #expect(errors.count == 1)
@@ -96,10 +96,10 @@ struct MacroDemotionTests: Sendable {
     func loweringToleratesUnresolvedMacro() throws {
         let module = try module(
             """
-            [libc|foreign]
-            EOF|macro: I32
+            [libc::foreign]
+            EOF::macro: I32
 
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 return 0
             """)
         try SemanticAnalyzer().analyze(module: module)
@@ -117,7 +117,7 @@ struct MacroDemotionTests: Sendable {
     func skippedMacroIsNotUndefined() throws {
         let module = try module(
             """
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 return DOUBLE(1)
             """)
         let package = Package(
@@ -142,7 +142,7 @@ struct MacroDemotionTests: Sendable {
     func unknownNameStaysUndefined() throws {
         let module = try module(
             """
-            main|func() -> (I32,):
+            main::func() -> (I32,):
                 return NOPE
             """)
         let package = Package(

@@ -15,6 +15,7 @@ public struct DiagnosticPublisher {
         typeErrors: [TypeError],
         semanticWarnings: [SemanticWarning] = [],
         lexerWarnings: [LexerWarning] = [],
+        parserWarnings: [ParserWarning] = [],
         unrollErrors: [UnrollError] = [],
         uri: String,
         source: String = "",
@@ -24,6 +25,12 @@ public struct DiagnosticPublisher {
 
         for warning in lexerWarnings {
             diagnostics.append(mapLexerWarning(warning, source: source, language: language))
+        }
+        for warning in parserWarnings {
+            diagnostics.append(
+                Diagnostic(
+                    range: toLSPRange(warning.location), severity: .warning, source: "pini-parser",
+                    message: ErrorFormatter.formatDiagnostic(warning, source: source, language: language)))
         }
         for err in parserErrors {
             diagnostics.append(mapParserError(err, source: source, language: language))

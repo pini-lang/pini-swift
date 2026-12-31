@@ -26,7 +26,7 @@ struct SyncPrimitiveTests: Sendable, PiniSourceLowering {
     func 闭包各出口释锁与defer顺序() throws {
         let 输出 = try 跑(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let 锁 = Mutex()
                 锁.withLock(func () -> ():
                     defer print("d1")
@@ -50,7 +50,7 @@ struct SyncPrimitiveTests: Sendable, PiniSourceLowering {
     func 锁互斥() throws {
         let 输出 = try 跑(
             """
-            临界|func(锁: Mutex, 标记: String,) => ():
+            临界::func(锁: Mutex, 标记: String,) => ():
                 锁.withLock(func () -> ():
                     capture 标记
                     print(标记 + "-in")
@@ -59,7 +59,7 @@ struct SyncPrimitiveTests: Sendable, PiniSourceLowering {
                 )
                 return
 
-            main|func() -> ():
+            main::func() -> ():
                 let 锁 = Mutex()
                 let a = 临界(锁 = 锁, 标记 = "A")
                 let b = 临界(锁 = 锁, 标记 = "B")
@@ -87,7 +87,7 @@ struct SyncPrimitiveTests: Sendable, PiniSourceLowering {
     func 原子四法语义() throws {
         let 输出 = try 跑(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let 格 = AtomicI32(3)
                 print(格.load())
                 print(格.cas(3, 9))
@@ -116,14 +116,14 @@ struct SyncPrimitiveTests: Sendable, PiniSourceLowering {
     func 原子争用不丢更新() throws {
         let 输出 = try 跑(
             """
-            加|func(格: AtomicI64, 次数: I32,) => ():
+            加::func(格: AtomicI64, 次数: I32,) => ():
                 var i = 0
                 while i < 次数:
                     格.add(1)
                     i = i + 1
                 return
 
-            main|func() -> ():
+            main::func() -> ():
                 let 计数 = AtomicI64(0)
                 var f1 = 加(格 = 计数, 次数 = 1000)
                 var f2 = 加(格 = 计数, 次数 = 1000)
@@ -161,7 +161,7 @@ struct SyncPrimitiveTests: Sendable, PiniSourceLowering {
     func 发射器按需声明() throws {
         let 同步 = try 发射(
             """
-            main|func() -> ():
+            main::func() -> ():
                 let 锁 = Mutex()
                 var 计数: I32 = 0
                 锁.withLock(func () -> ():
@@ -198,7 +198,7 @@ struct SyncPrimitiveTests: Sendable, PiniSourceLowering {
         }
         let 净 = try 发射(
             """
-            main|func() -> ():
+            main::func() -> ():
                 print("ok")
                 return
             """)
@@ -218,7 +218,7 @@ struct SyncPrimitiveTests: Sendable, PiniSourceLowering {
         defer { try? FileManager.default.removeItem(at: 目录) }
         let 脚本 = 目录.appendingPathComponent("prog.pini")
         try """
-        main|func() -> ():
+        main::func() -> ():
             let 锁 = Mutex()
             var 次数: I32 = 0
             锁.withLock(func () -> ():
