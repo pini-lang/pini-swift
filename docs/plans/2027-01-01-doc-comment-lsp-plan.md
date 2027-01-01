@@ -43,6 +43,8 @@
 - `semantic_tokens.pini`：`collectCommentRows` 对 `docIsDocComment` 命中的注释置 `mods = 32`。
 - `lsp/tests/protocol_test.pini`：新增辅助 `pTestSemanticData` 与 `pTestHasSemanticMods`，新增「文档注释矩阵」用例：字段、方法、类型悬停带文档，签名帮助带文档，语义记号区分文档注释与行注释的修饰位。
 - `pini-bootstrap` 的 lsp 包 README：能力表三行更新，新增「文档注释」一节写入口径与展示面。
+- `pini-bootstrap/tools/lsp-nvim-smoke.lua`：签名帮助后加 `signature-doc` 断言（签名对象带 `documentation` 与库侧文档正文），加 `semantic-doc-modifier` 断言（文档注释记号修饰位 32、行注释 0），把文档注释闭环纳入 Neovim 真实客户端冒烟。
+- 各端生效：`bash tools/install.sh --prefix "$HOME/.local"` 刷新 PATH 上的 `pini-lsp` 与运行时、标准库；工作区本地 Neovim 配置（`.nvim.lua`，非仓库件）给 `pini_lsp` 开 `autoIndex`，悬停与签名帮助免手工 `:PiniRebuildIndex`；Zed 走 PATH 上的 `pini-lsp`，重装后重启语言服务；语义记号文档修饰位需在客户端开语义高亮（Zed 的 `languages.Pini.semantic_tokens`、Neovim 的 `:PiniSemanticTokens on`）才显示。
 
 ## 五、批次与状态
 
@@ -53,10 +55,13 @@
 | 展示补齐 | 签名帮助带文档，调用点全部改走单一入口 | 已完成 |
 | 记号区分 | 语义记号文档注释修饰位 | 已完成 |
 | 用例与收口 | 文档注释矩阵用例、README、门禁读数 | 已完成 |
+| 各端生效 | 刷新安装前缀，Neovim 冒烟加文档注释断言，工作区 Neovim 开 `autoIndex`，Zed 重启语言服务并核对 PATH 产物 | 已完成 |
 
 ## 六、验证与门禁
 
 - `bash tools/test.sh . --target lsp`：lsp 分片全部用例通过，含「文档注释矩阵」。
+- `bash tools/lsp-nvim-smoke.sh`：构建树产物与 `~/.local/bin/pini-lsp` 各跑一遍，含 `signature-doc` 与 `semantic-doc-modifier` 判据。
+- `autoIndex` 为真时：Neovim 打开夹具不做手工索引，悬停即返回文档注释。
 - `PINI_BIN="$PINI_HOST_BIN" python3 tools/fmt-gate.py`：`.pini` 全为规范形。
 - `bash hooks/comment-lint.sh`、`python3 tools/diagnostics-cjk-scan.py`：通过。
 - 合并前补跑 `bash tools/build.sh` 与 `bash tools/lsp-smoke.sh`。
