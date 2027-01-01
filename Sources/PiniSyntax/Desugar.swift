@@ -11,6 +11,7 @@ public enum Desugar {
         return Module(
             declarations: module.declarations.map(desugar),
             imports: module.imports,
+            importBlockLocation: module.importBlockLocation,
             exports: module.exports,
             location: module.location)
     }

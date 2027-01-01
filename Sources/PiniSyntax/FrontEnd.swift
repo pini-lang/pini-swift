@@ -82,6 +82,7 @@ public enum FrontEnd {
         return Module(
             declarations: declarations,
             imports: module.imports,
+            importBlockLocation: module.importBlockLocation,
             exports: module.exports,
             location: module.location
         )

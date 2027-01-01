@@ -7,7 +7,10 @@ public enum ConstantFolder {
 
     public static func foldConstants(in module: Module) -> Module {
         let decls = module.declarations.map { fold($0) }
-        return Module(declarations: decls, imports: module.imports, exports: module.exports, location: module.location)
+        return Module(
+            declarations: decls, imports: module.imports,
+            importBlockLocation: module.importBlockLocation,
+            exports: module.exports, location: module.location)
     }
 
     // MARK: - 顶级声明

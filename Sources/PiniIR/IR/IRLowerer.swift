@@ -279,6 +279,7 @@ public enum IRLowerer {
         let merged = Module(
             declarations: module.declarations + extraDecls,
             imports: module.imports,
+            importBlockLocation: module.importBlockLocation,
             exports: module.exports,
             location: module.location
         )
