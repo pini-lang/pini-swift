@@ -101,3 +101,14 @@
 - 强制重建自举产物成功（源码摘要 `d3b91dfab9483382`），`bash tools/test.sh` 1282 通过 / 0 失败；注释门禁通过。
 - 剩余：`pini-swift` 的 `IRLowerer.lower` 678 行；自举侧 37 个长函数。
 
+### 第六轮（lower 收口与自举长函数续拆）
+
+- `pini-swift` `IRLowerer.lower` 678 → **28 行**：引入私有 `LowerState` 汇总 30 个阶段字段，原函数体拆为六个阶段助手（`prepareTraitAndNominalTables` 127、`prepareSpecializationAndEnums` 117、`prepareSignaturesAndAliases` 124、`lowerModuleFunctions` 128、`lowerNominalTypes` 94、`finishLoweredModule` 72）；`swift test` 335 tests / 51 suites 全绿，既有门禁全 clean。九个长函数目标全部拆完。
+- `pini-bootstrap` 再拆 7 个长函数：
+  - `token.pini` 的 `kindTag` / `kindName` / `kindFromTag` 与 `inspect.pini` 的 `tokenHostName` 各 201 行拆为外层 + Head/Tail 表（每段 ≤110 行，枚举 match 补 `case _:`）；
+  - `parser.pini` 的 `parseBracketDecl` 152 → 外层 2 行 + `parseDoubleBracketDecl`（71 行）；
+  - `expansionstmt.pini` 的 `elabStmt` 155 → 外层 + `elabVariableStmt`（60 行）；
+  - `package_interface.pini` 的 `packageInterfaceOf` 175 → 外层 + `interfaceDeclsOf`（96 行）。
+- 自举验证：强制重建成功（源码摘要 `29a50f4dd31e8ff5`），`bash tools/test.sh` 1282 通过 / 0 失败；注释门禁 1016 文件、格式门禁 566 文件通过。
+- 剩余：自举 28 个长函数（`main` 479、`assemblePackages` 415、`buildWorkspaceSnapshot` 402、`parallelBuildWorkspaceWithCache` 374、`runWaveChunk` 305、`checkUnits` 286、`handleIncomingBody` 271、`cpRunJobChunk` 259、`fpRunChunk` 251、`lowerCall` 248、`cacheSaveWorkspace` 245、`evalBuiltinCall` 239、`lowerMatchStmt` 228、`runCachedPackageFill` 216、`decodePackageState` 213、`lowerPlainCall` 212、`cacheLoadState` 210、`emitChanMember` 201、`workspaceDiagnostics` 200、`emitTestDriver` 192、`inferCall` 189、`emitChanSelect` 188、`publishEarlyClosure` 188、`loadWorkspacePackagesParallel` 178、`translateWorkspaceBuild` 176、`packageInterfaceOf` 之外 `mergeIndependentAssemblies` 163、`inferNode` 159、`runEmitChunk` 158）。
+

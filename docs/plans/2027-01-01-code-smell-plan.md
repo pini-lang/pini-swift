@@ -83,8 +83,7 @@
 
 | 项 | 现况 | 处置 |
 |---|---|---|
-| `lower` 678 行 | 顺序装配型阶段流水线，局部状态在十多个阶段间贯穿 | 留待下一轮按阶段引出状态结构体后再拆 |
-| 自举长函数 | 37 个（`main` 479、`assemblePackages` 415、`buildWorkspaceSnapshot` 402、`parallelBuildWorkspaceWithCache` 374、`runWaveChunk` 305、`checkUnits` 286 等）；`emitExprCore` 309→52、`externSignature` 277→6 已拆 | 其余需先切分调用链与状态，下一轮逐块拆 |
+| 自举长函数 | 剩余 28 个（`main` 479、`assemblePackages` 415、`buildWorkspaceSnapshot` 402、`parallelBuildWorkspaceWithCache` 374、`runWaveChunk` 305、`checkUnits` 286、`handleIncomingBody` 271、`cpRunJobChunk` 259、`fpRunChunk` 251、`lowerCall` 248、`cacheSaveWorkspace` 245、`evalBuiltinCall` 239、`lowerMatchStmt` 228、`runCachedPackageFill` 216、`decodePackageState` 213、`lowerPlainCall` 212、`cacheLoadState` 210、`emitChanMember` 201、`workspaceDiagnostics` 200、`emitTestDriver` 192、`inferCall` 189、`emitChanSelect` 188、`publishEarlyClosure` 188、`loadWorkspacePackagesParallel` 178、`translateWorkspaceBuild` 176、`mergeIndependentAssemblies` 163、`inferNode` 159、`runEmitChunk` 158）；已拆 `emitExprCore`、`externSignature`、四个 token 表、`parseBracketDecl`、`elabStmt`、`packageInterfaceOf` | 其余需按块/按状态逐块拆，下一轮 |
 | 自举生成物大文件 | `messages.pini` 4799 行由工具生成 | 不拆，纳入生成器议题 |
 | 自举诊断码表 | `codes.pini` 460、`externs.pini` 127、`catalog.pini` 88、`builtin.pini` 47 处字符串匹配为诊断码与模板映射 | 非调用分派，另立议题 |
 | 运行时其余名称串 | `RuntimeOps` 标量名已有 `scalar-set-check.py` 双向对表；`Dispatch.chanBuiltin` 已收敛到 `ChannelBuiltinName` | 已有门禁覆盖的不重复造表 |
