@@ -2729,7 +2729,7 @@ public final class IREmitter {
             {
                 return emitWithLock(lock: arguments[0], closure: arguments[1])
             }
-            if ["load", "loadBool", "store", "add", "cas"].contains(function),
+            if IRAtomicMember(rawValue: function) != nil,
                 let receiverType = arguments.first?.staticType,
                 receiverType == .atomicI32 || receiverType == .atomicI64
                     || receiverType == .atomicBool
@@ -3787,14 +3787,17 @@ public final class IREmitter {
         guard let cell = args.first, cell.llvmType == "ptr" else {
             fatalError("IREmitter: atomic receiver is not a pointer (IRLowerer guarantees)")
         }
-        switch function {
-        case "load", "loadBool":
+        guard let op = IRAtomicMember(rawValue: function) else {
+            fatalError("IREmitter: unknown atomic member '\(function)' (IRLowerer guarantees)")
+        }
+        switch op {
+        case .load, .loadBool:
             usesAtomicLoad = true
             let raw = builder.freshTemp()
             bodyIR += " \(raw) = call i64 @pini_atomic_load_i64(ptr \(cell.ssaName))\n"
             releaseCallArguments(args)
             return narrowAtomicResult(raw, type: returnType ?? .i64)
-        case "store":
+        case .store:
             guard args.count == 2 else {
                 fatalError("IREmitter: atomic store arity (IRLowerer guarantees)")
             }
@@ -3804,7 +3807,7 @@ public final class IREmitter {
                 " call void @pini_atomic_store_i64(ptr \(cell.ssaName), i64 \(value))\n"
             releaseCallArguments(args)
             return IRValue(llvmType: "void", ssaName: "")
-        case "add":
+        case .add:
             guard args.count == 2 else {
                 fatalError("IREmitter: atomic add arity (IRLowerer guarantees)")
             }
@@ -3815,7 +3818,7 @@ public final class IREmitter {
                 " \(raw) = call i64 @pini_atomic_add_i64(ptr \(cell.ssaName), i64 \(delta))\n"
             releaseCallArguments(args)
             return narrowAtomicResult(raw, type: returnType ?? .i64)
-        case "cas":
+        case .cas:
             guard args.count == 3 else {
                 fatalError("IREmitter: atomic cas arity (IRLowerer guarantees)")
             }
@@ -3829,8 +3832,6 @@ public final class IREmitter {
             bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
             releaseCallArguments(args)
             return IRValue(llvmType: "i1", ssaName: flag)
-        default:
-            fatalError("IREmitter: unknown atomic member '\(function)' (IRLowerer guarantees)")
         }
     }
 
@@ -3988,6 +3989,9 @@ public final class IREmitter {
             fatalError("IREmitter: Chan member receiver is not a Chan (IRLowerer guarantees)")
         }
         let name = String(function.dropFirst("Chan.".count))
+        guard let op = IRChanMember(rawValue: name) else {
+            fatalError("IREmitter: unknown Chan member '\(name)' (IRLowerer guarantees)")
+        }
         let receiver = emitExpr(arguments[0])
         guard receiver.llvmType == "ptr" else {
             fatalError("IREmitter: Chan receiver is not a pointer (IRLowerer guarantees)")
@@ -3995,10 +3999,10 @@ public final class IREmitter {
         let chan = receiver.ssaName
         let errorType = IRType.enumeration(name: "ErrorValue")
         let (spelling, _, tag) = arrayElementABI(element, allowAggregate: true)
-        switch name {
-        case "send", "sendWithin", "trySend":
+        switch op {
+        case .send, .sendWithin, .trySend:
             let (box, transferred) = prepareChanElement(element: element, node: arguments[1])
-            if name == "trySend" {
+            if op == .trySend {
                 markChanRuntime("pini_chan_try_send")
                 let raw = builder.freshTemp()
                 bodyIR +=
@@ -4016,7 +4020,7 @@ public final class IREmitter {
             bodyIR += builder.fmtGEPByteOffset(name: errSlot, base: out, offset: "16") + "\n"
             bodyIR += " store i64 0, ptr \(errSlot)\n"
             let status = builder.freshTemp()
-            if name == "send" {
+            if op == .send {
                 markChanRuntime("pini_chan_send")
                 bodyIR +=
                     " \(status) = call i32 @pini_chan_send(ptr \(chan), ptr \(box), i32 \(tag), ptr \(errSlot))\n"
@@ -4039,12 +4043,12 @@ public final class IREmitter {
             bodyIR += builder.fmtGEPByteOffset(name: okSlot, base: out, offset: "8") + "\n"
             bodyIR += " store i32 0, ptr \(okSlot)\n"
             return collectResult(from: out, type: resultType, okType: okType, errorType: errorType)
-        case "recv", "recvWithin", "tryRecv":
+        case .recv, .recvWithin, .tryRecv:
             let printed = builder.printed(spelling)
             let buffer = builder.freshTemp()
             entryAlloca(name: buffer, type: printed)
             bodyIR += builder.fmtStore(value: Self.zeroLiteral(for: element), type: spelling, ptr: buffer) + "\n"
-            if name == "tryRecv" {
+            if op == .tryRecv {
                 markChanRuntime("pini_chan_try_recv")
                 let raw = builder.freshTemp()
                 bodyIR += " \(raw) = call i32 @pini_chan_try_recv(ptr \(chan), ptr \(buffer))\n"
@@ -4070,7 +4074,7 @@ public final class IREmitter {
             bodyIR += builder.fmtGEPByteOffset(name: errSlot, base: out, offset: "16") + "\n"
             bodyIR += " store i64 0, ptr \(errSlot)\n"
             let status = builder.freshTemp()
-            if name == "recv" {
+            if op == .recv {
                 markChanRuntime("pini_chan_recv")
                 bodyIR +=
                     " \(status) = call i32 @pini_chan_recv(ptr \(chan), ptr \(buffer), ptr \(errSlot))\n"
@@ -4094,37 +4098,38 @@ public final class IREmitter {
             bodyIR += builder.fmtLoad(name: loaded, type: spelling, ptr: buffer) + "\n"
             bodyIR += builder.fmtStore(value: loaded, type: spelling, ptr: okSlot) + "\n"
             return collectResult(from: out, type: resultType, okType: element, errorType: errorType)
-        case "close":
+        case .close:
             markChanRuntime("pini_chan_close")
             bodyIR += " call void @pini_chan_close(ptr \(chan))\n"
             return IRValue(llvmType: "void", ssaName: "")
-        case "isClosed":
+        case .isClosed:
             markChanRuntime("pini_chan_is_closed")
             let raw = builder.freshTemp()
             bodyIR += " \(raw) = call i32 @pini_chan_is_closed(ptr \(chan))\n"
             let flag = builder.freshTemp()
             bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
             return IRValue(llvmType: "i1", ssaName: flag)
-        case "len":
+        case .len:
             markChanRuntime("pini_chan_len")
             let raw = builder.freshTemp()
             bodyIR += " \(raw) = call i32 @pini_chan_len(ptr \(chan))\n"
             return IRValue(llvmType: "i32", ssaName: raw)
-        default:
-            fatalError("IREmitter: unknown Chan member '\(name)' (IRLowerer guarantees)")
         }
     }
 
     /// 条件变量成员：句柄在运行时是 `i64`，调用点做 `ptr` 与 `i64` 的转换。
     private func emitCondvarMemberCall(function: String, arguments: [IRExpr]) -> IRValue {
         let name = String(function.dropFirst("Condvar.".count))
+        guard let op = IRCondvarMember(rawValue: name) else {
+            fatalError("IREmitter: unknown Condvar member '\(name)' (IRLowerer guarantees)")
+        }
         let receiver = emitExpr(arguments[0])
         let cond = chanHandleWord(receiver)
-        switch name {
-        case "wait", "waitWithin":
+        switch op {
+        case .wait, .waitWithin:
             let mutexValue = emitExpr(arguments[1])
             let mutex = chanHandleWord(mutexValue)
-            if name == "wait" {
+            if op == .wait {
                 markChanRuntime("pini_cond_wait")
                 bodyIR += " call i32 @pini_cond_wait(i64 \(cond), i64 \(mutex))\n"
                 return IRValue(llvmType: "void", ssaName: "")
@@ -4140,16 +4145,14 @@ public final class IREmitter {
             let flag = builder.freshTemp()
             bodyIR += " \(flag) = icmp eq i32 \(raw), 0\n"
             return IRValue(llvmType: "i1", ssaName: flag)
-        case "notify":
+        case .notify:
             markChanRuntime("pini_cond_signal")
             bodyIR += " call void @pini_cond_signal(i64 \(cond))\n"
             return IRValue(llvmType: "void", ssaName: "")
-        case "notifyAll":
+        case .notifyAll:
             markChanRuntime("pini_cond_broadcast")
             bodyIR += " call void @pini_cond_broadcast(i64 \(cond))\n"
             return IRValue(llvmType: "void", ssaName: "")
-        default:
-            fatalError("IREmitter: unknown Condvar member '\(name)' (IRLowerer guarantees)")
         }
     }
 

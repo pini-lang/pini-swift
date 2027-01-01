@@ -1987,50 +1987,51 @@ public enum IRLowerer {
         // 内建容器只在元素也是内建时才被 `IRType(from:)` 接住；`Array<用户类型>` 这类字段要逐层
         // 走用户类型表，否则字段查得到却解析不出类型，报出来像是「字段不存在」。
         if case .generic(let container, let params, _) = annotation {
-            switch container {
-            case "Array" where params.count == 1:
+            guard let kind = IRGenericContainer(rawValue: container) else { return nil }
+            switch kind {
+            case .array where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else {
                     return nil
                 }
                 return .array(element: element)
-            case "Slice" where params.count == 1:
+            case .slice where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else {
                     return nil
                 }
                 return .slice(element: element)
-            case "Optional" where params.count == 1:
+            case .optional where params.count == 1:
                 guard let wrapped = resolveAnnotationType(params[0], userTypes: userTypes) else {
                     return nil
                 }
                 return .optional(wrapped: wrapped)
-            case "Set" where params.count == 1:
+            case .set where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else {
                     return nil
                 }
                 return .set(element: element)
             // 字典的两种拼写都收：语言面写 `Dictionary<K, V>`，IR 侧的历史拼写是 `Dict<K, V>`。
-            case "Dict" where params.count == 2, "Dictionary" where params.count == 2:
+            case .dict where params.count == 2, .dictionary where params.count == 2:
                 guard let key = resolveAnnotationType(params[0], userTypes: userTypes),
                     let value = resolveAnnotationType(params[1], userTypes: userTypes)
                 else { return nil }
                 return .dict(key: key, value: value)
             /// 三种引用句柄的元素可以是用户类型，`IRType(from:)` 只认内建元素，故在此逐层重解。
-            case "WeakRef" where params.count == 1:
+            case .weakRef where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .weakRef(element: element)
-            case "UnownedRef" where params.count == 1:
+            case .unownedRef where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .unownedRef(element: element)
-            case "LazyRef" where params.count == 1:
+            case .lazyRef where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .lazyRef(element: element)
-            case "Chan" where params.count == 1:
+            case .chan where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .chan(element: element)
-            case "Result" where params.count == 1:
+            case .result where params.count == 1:
                 guard let ok = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .result(ok: ok, error: .enumeration(name: "ErrorValue"))
-            case "Result" where params.count == 2:
+            case .result where params.count == 2:
                 guard let ok = resolveAnnotationType(params[0], userTypes: userTypes),
                     let error = resolveAnnotationType(params[1], userTypes: userTypes)
                 else { return nil }
@@ -4806,43 +4807,46 @@ public enum IRLowerer {
             throw unsupportedText(DiagnosticText.key("E6-004_r12"), at: location)
         }
         let target = receiver.node
-        switch memberName {
-        case "load":
+        guard let op = IRAtomicMember(rawValue: memberName) else {
+            throw unsupportedText(DiagnosticText("E6-004_r13", ["a0": String(describing: memberName)]), at: location)
+        }
+        switch op {
+        case .load:
             guard arguments.isEmpty else {
                 throw unsupported("load expects no arguments", at: location)
             }
             // 布尔原子的读要答 `true` / `false`：宿主的值层按整数与布尔分家，名字分开才分得出来。
-            let called = element == .boolean ? "loadBool" : "load"
+            let called = element == .boolean ? IRAtomicMember.loadBool.rawValue : op.rawValue
             context.recordCall(called)
             return LoweredExpr(
                 node: .call(function: called, arguments: [target], returnType: element),
                 type: element)
-        case "cas":
+        case .loadBool:
+            throw unsupportedText(DiagnosticText("E6-004_r13", ["a0": String(describing: memberName)]), at: location)
+        case .cas:
             guard arguments.count == 2 else {
                 throw unsupported("cas expects exactly two arguments", at: location)
             }
             let expected = try lowerExpr(arguments[0].expression, expected: element, into: &context)
             let next = try lowerExpr(arguments[1].expression, expected: element, into: &context)
-            context.recordCall(memberName)
+            context.recordCall(op.rawValue)
             return LoweredExpr(
                 node: .call(
-                    function: memberName, arguments: [target, expected.node, next.node],
+                    function: op.rawValue, arguments: [target, expected.node, next.node],
                     returnType: .boolean),
                 type: .boolean)
-        case "store", "add":
+        case .store, .add:
             guard arguments.count == 1 else {
-                throw unsupported("\(memberName) expects exactly one argument", at: location)
+                throw unsupported("\(op.rawValue) expects exactly one argument", at: location)
             }
             let value = try lowerExpr(arguments[0].expression, expected: element, into: &context)
             // `add` 答加完之后的值，`store` 无返回；两者共用同一条调用与实参形状。
-            let returned: IRType? = memberName == "add" ? element : nil
-            context.recordCall(memberName)
+            let returned: IRType? = op == .add ? element : nil
+            context.recordCall(op.rawValue)
             return LoweredExpr(
                 node: .call(
-                    function: memberName, arguments: [target, value.node], returnType: returned),
+                    function: op.rawValue, arguments: [target, value.node], returnType: returned),
                 type: returned ?? .tuple(labels: [], fieldTypes: []))
-        default:
-            throw unsupportedText(DiagnosticText("E6-004_r13", ["a0": String(describing: memberName)]), at: location)
         }
     }
 
@@ -4932,15 +4936,18 @@ public enum IRLowerer {
         let voidResult = IRType.result(ok: .tuple(labels: [], fieldTypes: []), error: errorType)
         let valueResult = IRType.result(ok: element, error: errorType)
         let called = "Chan.\(memberName)"
-        switch memberName {
-        case "send", "sendWithin":
-            guard arguments.count == (memberName == "send" ? 1 : 2) else {
-                throw unsupported("\(memberName) expects \(memberName == "send" ? 1 : 2) arguments", at: location)
+        guard let op = IRChanMember(rawValue: memberName) else {
+            throw unsupported("unknown Chan member '\(memberName)'", at: location)
+        }
+        switch op {
+        case .send, .sendWithin:
+            guard arguments.count == (op == .send ? 1 : 2) else {
+                throw unsupported("\(memberName) expects \(op == .send ? 1 : 2) arguments", at: location)
             }
             let value = try lowerExpr(arguments[0].expression, expected: element, into: &context)
             try requireAssignable(value.type, to: element, at: location)
             var nodes = [receiver.node, value.node]
-            if memberName == "sendWithin" {
+            if op == .sendWithin {
                 let ms = try lowerExpr(arguments[1].expression, expected: .i32, into: &context)
                 guard ms.type == .i32 else { throw unsupported("ms must be I32", at: location) }
                 nodes.append(ms.node)
@@ -4949,7 +4956,7 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: nodes, returnType: voidResult),
                 type: voidResult)
-        case "recv":
+        case .recv:
             guard arguments.isEmpty else {
                 throw unsupported("recv takes no arguments", at: location)
             }
@@ -4957,7 +4964,7 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: valueResult),
                 type: valueResult)
-        case "recvWithin":
+        case .recvWithin:
             guard arguments.count == 1 else {
                 throw unsupported("recvWithin expects one argument", at: location)
             }
@@ -4968,7 +4975,7 @@ public enum IRLowerer {
                 node: .call(
                     function: called, arguments: [receiver.node, ms.node], returnType: valueResult),
                 type: valueResult)
-        case "trySend":
+        case .trySend:
             guard arguments.count == 1 else {
                 throw unsupported("trySend expects one argument", at: location)
             }
@@ -4980,7 +4987,7 @@ public enum IRLowerer {
                     function: called, arguments: [receiver.node, value.node],
                     returnType: .boolean),
                 type: .boolean)
-        case "tryRecv":
+        case .tryRecv:
             guard arguments.isEmpty else {
                 throw unsupported("tryRecv takes no arguments", at: location)
             }
@@ -4989,7 +4996,7 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: resultType),
                 type: resultType)
-        case "close", "notify":
+        case .close:
             guard arguments.isEmpty else {
                 throw unsupported("\(memberName) takes no arguments", at: location)
             }
@@ -4997,7 +5004,7 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: nil),
                 type: .tuple(labels: [], fieldTypes: []))
-        case "isClosed":
+        case .isClosed:
             guard arguments.isEmpty else {
                 throw unsupported("isClosed takes no arguments", at: location)
             }
@@ -5005,7 +5012,7 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: .boolean),
                 type: .boolean)
-        case "len":
+        case .len:
             guard arguments.isEmpty else {
                 throw unsupported("len takes no arguments", at: location)
             }
@@ -5013,8 +5020,6 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: .i32),
                 type: .i32)
-        default:
-            throw unsupported("unknown Chan member '\(memberName)'", at: location)
         }
     }
 
@@ -5025,8 +5030,11 @@ public enum IRLowerer {
         into context: inout FunctionContext
     ) throws -> LoweredExpr {
         let called = "Condvar.\(memberName)"
-        switch memberName {
-        case "wait":
+        guard let op = IRCondvarMember(rawValue: memberName) else {
+            throw unsupported("unknown Condvar member '\(memberName)'", at: location)
+        }
+        switch op {
+        case .wait:
             guard arguments.count == 1 else {
                 throw unsupported("wait expects a mutex argument", at: location)
             }
@@ -5039,7 +5047,7 @@ public enum IRLowerer {
                 node: .call(
                     function: called, arguments: [receiver.node, mutex.node], returnType: nil),
                 type: .tuple(labels: [], fieldTypes: []))
-        case "waitWithin":
+        case .waitWithin:
             guard arguments.count == 2 else {
                 throw unsupported("waitWithin expects a mutex and a timeout", at: location)
             }
@@ -5055,7 +5063,7 @@ public enum IRLowerer {
                     function: called, arguments: [receiver.node, mutex.node, ms.node],
                     returnType: .boolean),
                 type: .boolean)
-        case "notify", "notifyAll":
+        case .notify, .notifyAll:
             guard arguments.isEmpty else {
                 throw unsupported("\(memberName) takes no arguments", at: location)
             }
@@ -5063,8 +5071,6 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: nil),
                 type: .tuple(labels: [], fieldTypes: []))
-        default:
-            throw unsupported("unknown Condvar member '\(memberName)'", at: location)
         }
     }
 
@@ -5188,10 +5194,11 @@ public enum IRLowerer {
     /// 内建接收者类型名 → `IRType`。`Array` 在实现块里不署名元素类型 ⇒ 取 i32 占位；这个值只用于登记实现块
     /// 方法（`lowerMethod` 需要一个 self 类型），调用点的接收者类型由实际值决定，故占位不参与语义。
     private static func builtinReceiverType(named name: String) -> IRType? {
-        switch name {
-        case "String": return .string
-        case "Array": return .array(element: .i32)
-        case "Slice": return .slice(element: .i32)
+        if name == "String" { return .string }
+        guard let kind = IRGenericContainer(rawValue: name) else { return nil }
+        switch kind {
+        case .array: return .array(element: .i32)
+        case .slice: return .slice(element: .i32)
         default: return nil
         }
     }
@@ -5200,8 +5207,8 @@ public enum IRLowerer {
     private static func builtinReceiverName(of type: IRType) -> String? {
         switch type {
         case .string: return "String"
-        case .array: return "Array"
-        case .slice: return "Slice"
+        case .array: return IRGenericContainer.array.rawValue
+        case .slice: return IRGenericContainer.slice.rawValue
         default: return nil
         }
     }

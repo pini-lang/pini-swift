@@ -41,3 +41,11 @@
 - `python3 tools/ir-dispatch-census.py --strict` 退出码 0；连跑两次输出一致。
 - `pini-swift`：`IRExpr` 65 变体 + `IRStmt` 23 变体，六处分发点 `emitter` / `validator` / `embedded` / `json` / `printer` / `async` 均 88/88 显式点名，差集 0，豁免表空（仅表头）。
 - `pini-bootstrap`（读数不判差集）：`IrExprKind` 65、`IrStmtKind` 23（与宿主一一对应）；`validate` 25/88、`expr` 59/88、`stmt` 27/88、`share` 44/88、`async_form` 43/88、`eval_code` 82/88、`llvm_bodies` 1/88；`llvm_bodies` 数字类别比较 67 处（按整数类别码分派，名字未落地，归入名称收敛观察项，不在本批判差集）。
+
+### 名称收敛
+
+- 新增 `Sources/PiniIR/IR/IRKnownCall.swift`：`IRAtomicMember`（5）· `IRChanMember`（9）· `IRCondvarMember`（4）· `IRGenericContainer`（11），四张表 29 个成员。
+- 降载侧 `IRLowerer` 的原子、通道、条件变量成员分支与容器名解析切到枚举；发射侧 `IREmitter` 的原子、通道、条件变量成员分支切到枚举；`IRAtomicMember` 名单检查替代发射入口的字面量数组。
+- `python3 tools/name-table-check.py` 退出码 0：4 张表 29 个成员 · 消费者 2 处 · clean（豁免表仅表头）。
+- `swift build` 通过；`swift test` 335 tests / 51 suites 全绿；`builtin-inventory-check.py`、`scalar-set-check.py`、`ir-contract-check.py` clean；`check-comment-lint.py` 通过。
+- CI 接入：`ci/entrypoint.sh` 静态门禁新增「分发契约门禁」「名称表门禁」「坏味道台账（读数）」三段。

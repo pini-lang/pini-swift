@@ -87,6 +87,18 @@ run_body() {
         # 拒绝所标的族必须等于该节点在契约里的小节：标错就把读者送到不含该节点的那一节。
         python3 tools/capability-census.py --check
         ;;
+    "分发契约门禁")
+        # 六处整表分发要显式点名每个 IR 变体；差集清零或登记豁免，否则 --strict 判红。
+        python3 tools/ir-dispatch-census.py --strict
+        ;;
+    "名称表门禁")
+        # 名称权威表与降载/发射两侧双向对表：表外分支与旧字面量都判红。
+        python3 tools/name-table-check.py
+        ;;
+    "坏味道台账（读数）")
+        # 只打印读数不拦：大文件、长函数、名称串与兜底的趋势以输出为准。
+        python3 tools/smell-census.py
+        ;;
     "格式门禁")
         # 语料已是规范形；豁免表在 tools/fmt-exempt.tsv，拒绝态与语法标本两类都受检，过期即红。
         PINI_BIN="$PWD/.build/release/pini" python3 tools/fmt-gate.py
@@ -209,6 +221,9 @@ static_tasks=(
     "标量集合门禁"
     "后端义务门禁（警告级）"
     "能力普查门禁"
+    "分发契约门禁"
+    "名称表门禁"
+    "坏味道台账（读数）"
 )
 step_begin "静态门禁（${#static_tasks[@]} 项并发）"
 if ! run_pool 6 "${static_tasks[@]}"; then

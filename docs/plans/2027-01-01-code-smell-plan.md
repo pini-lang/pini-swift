@@ -58,7 +58,7 @@
 
 - 内容：三张权威表各自只声明一次，其它处只引用不重列——类型名清单（归 `PiniCore` 或 `PiniIR` 的单一枚举，替换 `IRLowerer.swift` 按字符串分派的类型名分支）、原子操作名清单（`IRLowerer.swift` 与 `IREmitter.swift` 共用一张表，两边分叉名如 `tempByteToInt` 同表同判）、内建名到 C 符号映射（`IREmitter.swift` 查表改为引用 `BuiltinInventory.swift` 既有清单，不另建第三张表）；`RuntimeOps.swift` 与 `Dispatch.swift` 的 `"Bool"` / `"Chan"` / `"Condvar"` / `"select"` 分派改为枚举或既有类型枚举。
 - 改动面：`IRLowerer.swift`、`IREmitter.swift`、`BuiltinInventory.swift`（引用侧）、`RuntimeOps.swift`、`Dispatch.swift` 与对应权威表定义文件；按三张表分三个提交，每个提交只收敛一张表。
-- 出口判据：每张表收敛后，旧字符串字面量在该文件内 `rg` 命中为 0（豁免表内条目除外）；新增仿 `scalar-set-check.py` 的双向对表检查——「表内名字都有处理分支」与「处理分支名字都在表内」差集均为 0，脚本接入 CI 并 `--strict` 通过；`swift test` 全绿；`builtin-inventory-check.py` 通过；导入/导出面无新增 `public` 符号（只允许既有类型内新增 `internal` 枚举）。
+- 出口判据：每张表收敛后，旧字符串字面量在该文件内 `rg` 命中为 0（豁免表内条目除外）；新增仿 `scalar-set-check.py` 的双向对表检查——「表内名字都有处理分支」与「处理分支名字都在表内」差集均为 0，脚本接入 CI 并 `--strict` 通过；`swift test` 全绿；`builtin-inventory-check.py` 通过；权威表放 `PiniIR` 以 `public` 枚举暴露（跨模块共用唯一份），既有公开符号签名不变。
 - 代价与风险：改动集中在 `IRLowerer.swift` 与 `IREmitter.swift` 两处核心发射路径，单次提交面须控制在一张表；若某名字在上下游有历史别名（如 `Dictionary` 与 `Dict`、`tempUtf8Bytes` 与 `chars`），权威表须显式列出别名并写处理注释，不得静默合并。
 
 ### 4. 长函数拆解
