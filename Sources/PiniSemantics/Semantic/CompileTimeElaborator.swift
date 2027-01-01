@@ -388,7 +388,10 @@ extension CompileTimeElaborator {
                 if let mapped = declaration(decl) { decls.append(mapped) }
             }
             decls.append(contentsOf: generatedList.map { .funcDecl($0) })
-            return Module(declarations: decls, imports: m.imports, exports: m.exports, location: m.location)
+            return Module(
+                declarations: decls, imports: m.imports,
+                importBlockLocation: m.importBlockLocation,
+                exports: m.exports, location: m.location)
         }
 
         private func declaration(_ d: TopLevelDecl) -> TopLevelDecl? {

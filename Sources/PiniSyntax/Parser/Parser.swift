@@ -24,6 +24,8 @@ public class Parser {
     private var collectMode: Bool = false
     /// 多项 import 块里首项之后的余项缓冲，由 parseModuleImpl 逐位排干。
     private var pendingImportDecls: [ImportDecl] = []
+    /// 最近一次 parseImportBlock 收到的块头位置，供 parseModuleImpl 装配 Module 时取用。
+    private var importBlockHeaderLocation: SourceLocation?
     private var diagnostics: [ParserError] = []
 
     public init(tokens: [Token], fileName: String) {
@@ -315,6 +317,7 @@ public class Parser {
     private func parseModuleImpl(collectErrors: Bool) -> ParseResult {
         var declarations: [TopLevelDecl] = []
         var imports: [ImportDecl] = []
+        var importBlockLocation: SourceLocation?
         var exports: [ExportDecl] = []
         let startLocation = currentLocation
         self.collectMode = collectErrors
@@ -328,6 +331,7 @@ public class Parser {
                 switch decl {
                 case .importDecl(let imp):
                     imports.append(imp)
+                    if importBlockLocation == nil { importBlockLocation = importBlockHeaderLocation }
                 case .exportDecl(let exp):
                     // 每个文件一张发布表：第二块并进去，不另起一套条目。
                     guard exports.isEmpty else {
@@ -372,6 +376,7 @@ public class Parser {
             module: Module(
                 declarations: declarations,
                 imports: imports,
+                importBlockLocation: importBlockLocation,
                 exports: exports,
                 location: startLocation),
             errors: collectErrors ? self.diagnostics : [])
@@ -522,6 +527,7 @@ public class Parser {
             )
         }
         var items: [(alias: String, path: String, location: SourceLocation)] = []
+        importBlockHeaderLocation = location
         skipNewlines()
         while !isEOF() {
             // 项行形态：IDENT = STRING

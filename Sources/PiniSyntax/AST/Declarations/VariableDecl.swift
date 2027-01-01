@@ -25,6 +25,8 @@ public struct Module: Equatable, ASTNode, Sendable {
     public let declarations: [TopLevelDecl]
     /// 原始 `import` 声明（仅暂存，不解析 / 不强制）。
     public let imports: [ImportDecl]
+    /// 导入块块头位置：打印器据此锚定块头，块内注释不被提到块头之前。
+    public let importBlockLocation: SourceLocation?
     /// export 块：`::pini` 条目沿用可见性语义，`::c` 条目由类型检查与降载消费。
     public let exports: [ExportDecl]
     public let location: SourceLocation
@@ -32,11 +34,13 @@ public struct Module: Equatable, ASTNode, Sendable {
     public init(
         declarations: [TopLevelDecl],
         imports: [ImportDecl] = [],
+        importBlockLocation: SourceLocation? = nil,
         exports: [ExportDecl] = [],
         location: SourceLocation
     ) {
         self.declarations = declarations
         self.imports = imports
+        self.importBlockLocation = importBlockLocation
         self.exports = exports
         self.location = location
     }

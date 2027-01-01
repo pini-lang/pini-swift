@@ -214,7 +214,7 @@ extension Printer.SourceWriter {
 
     mutating func write(module: Module) {
         if !module.imports.isEmpty {
-            write(imports: module.imports)
+            write(imports: module.imports, blockLocation: module.importBlockLocation)
             blank()
         }
         if !module.exports.isEmpty {
@@ -229,8 +229,9 @@ extension Printer.SourceWriter {
         }
     }
 
-    mutating func write(imports: [ImportDecl]) {
-        anchor = imports.first?.location
+    /// 导入块：块头锚在块头自身位置，块内注释留在源序；缺块头位置退回首条目。
+    mutating func write(imports: [ImportDecl], blockLocation: SourceLocation? = nil) {
+        anchor = blockLocation ?? imports.first?.location
         line("[\(Printer.name(baseName))::import]")
         for item in imports {
             anchor = item.location

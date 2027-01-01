@@ -279,4 +279,16 @@ struct FormatterLayoutTests: Sendable {
         #expect(格式化(源码) == 期望)
         #expect(格式化(期望) == 期望)
     }
+
+    /// 导入块注释按源序留在块内：块头上方的留在块头前，首条目上方的留在条目上方。
+    @Test func 导入块注释不被提到块头之前() {
+        let 源码 = """
+            # 块头说明
+            [t::import]
+            # 别名说明
+            辅助 = "../lib"
+
+            """
+        #expect(格式化(源码) == 源码)
+    }
 }
