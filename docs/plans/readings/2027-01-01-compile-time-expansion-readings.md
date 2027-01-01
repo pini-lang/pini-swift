@@ -1,6 +1,6 @@
 # 编译期求值展开读数（2027-01-01）
 
-对应设计稿 `docs/plans/2027-01-01-type-value-design.md` 与执行计划 `docs/plans/2027-01-01-compile-time-expansion-exec-plan.md`。取证与盘点只读；事实带来源与适用版本，未核实项标「需核实」。
+对应设计稿 `docs/plans/archive/2027-01-01-type-value-design.md` 与执行计划 `docs/plans/archive/2027-01-01-compile-time-expansion-exec-plan.md`。取证与盘点只读；事实带来源与适用版本，未核实项标「需核实」。
 
 注意 本件是取证与盘点读数；其中当时的设计建议（「Zig 取证」第 4 节的映射表、「规范账」里的 `comptime` 关键字与 §4.8 草案）已被同日定稿的「型值窄口」收缩，现行设计以设计稿为准：只留 `Type`、`T: Type`、`@members`、`@field` 与 `unroll` 表位放宽；求值器、`comptime` 关键字、配额、描述符进二期候选。
 

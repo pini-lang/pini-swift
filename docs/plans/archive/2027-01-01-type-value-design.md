@@ -1,6 +1,6 @@
 # 型值窄口设计稿（2027-01-01）
 
-状态：设计稿（已定稿）。落地批次见执行计划 `docs/plans/2027-01-01-compile-time-expansion-exec-plan.md`；取证与盘点读数见 `docs/plans/readings/2027-01-01-compile-time-expansion-readings.md`。本稿只写语言设计与取舍，不写排期与实现状态。
+状态：设计稿（已定稿）。落地批次见执行计划 `docs/plans/archive/2027-01-01-compile-time-expansion-exec-plan.md`；取证与盘点读数见 `docs/plans/readings/2027-01-01-compile-time-expansion-readings.md`。本稿只写语言设计与取舍，不写排期与实现状态。
 
 ## 一、定位与问题
 

@@ -2,7 +2,7 @@
 
 判据一句话：按设计定稿（型值窄口）把 `Type`、`T: Type`、`@members`、`@field` 与 `unroll` 表位放宽落到规范、宿主、自举与消费方；`unroll` 展开从语法层移到语义 / 特化期，产物过正常检查，运行期零表示。
 
-本件是执行计划的唯一载体；设计依据见设计稿 `docs/plans/2027-01-01-type-value-design.md`，取证与盘点见 `docs/plans/readings/2027-01-01-compile-time-expansion-readings.md`。状态：「规范钉判」「宿主语法」「宿主检查与展开」「宿主降载与通道」「消费方同步」五批已完成（2027-01-01，宿主 `swift test`、IR 契约与三通道对照、三处编辑器门禁通过）；「自举同步」进行中（语法层 `@` 解析打印已落，扩展与语义段未落）；「种子闭环与归档」未开工。
+本件是执行计划的唯一载体；设计依据见设计稿 `docs/plans/archive/2027-01-01-type-value-design.md`，取证与盘点见 `docs/plans/readings/2027-01-01-compile-time-expansion-readings.md`。状态：七批全部完成（2027-01-01）；宿主 `swift test`、IR 契约与三通道对照、自举全量测试与一致性语料、`selfhost.sh` 三代自洽通过；规范 `TODO(型值窄口)` 清零，本计划与设计稿归档。
 
 ## 一、现况基线（执行面）
 
@@ -113,9 +113,9 @@
 | 宿主语法 | 第三节第 2 条：`.at` 解析、AST 分支、打印、签名、折叠、命令入口；`FrontEnd` 接口调整 | 规范钉判 | `swift test`；`@` 解析 / 打印往返与负例过 | 完成 |
 | 宿主检查与展开 | 第三节第 3 条：`Type`、`T: Type`、`<T>` 类型值绑定、`@members`、`@field`、实例检查与实例体表、`unroll` 展开迁入语义层、入口同步 | 宿主语法 | 正负矩阵全过；`pini check` 覆盖全部新错误；既有 unroll 语料与诊断不变；`字段相等<T>` 与 `字段相等二` 双写法实例同判 | 完成 |
 | 宿主降载与通道 | 第三节第 4 条：实例体取用、实例键与源名、IR 不变式、三通道 | 宿主检查与展开 | IR 契约计数不变；三通道一致；`swift test` 全绿 | 完成 |
-| 自举同步 | 升种子（`seed/pin.toml` 的 `rev` 指向新宿主提交）；第三节第 5 条：syntax / module-loader / semantics / ir / driver / lsp 与生成物 | 宿主降载与通道 | `build.sh`、`test.sh`、`conformance.py`、`parity.py`、`fmt-gate.py`、`diagnostics-cjk-scan.py` 全过 | 进行中（语法层 `@` 解析打印已落） |
+| 自举同步 | 升种子（`seed/pin.toml` 的 `rev` 指向新宿主提交）；第三节第 5 条：syntax / module-loader / semantics / ir / driver / lsp 与生成物 | 宿主降载与通道 | `build.sh`、`test.sh`、`conformance.py`、`parity.py`、`fmt-gate.py`、`diagnostics-cjk-scan.py` 全过 | 完成 |
 | 消费方同步 | 第三节第 6 条：tree-sitter、pini.nvim、zed-pini | 规范钉判（可与自举并行） | 编辑器语法与查询测试过，三处同版 | 完成 |
-| 种子闭环与归档 | 第三节第 7 条种子闭环与归档：`selfhost.sh` 首代→次代→三代、`seed/bin.toml` 重登、摘 TODO、归档 | 自举同步、消费方同步 | 首代→次代→三代通过；全量门禁；TODO 清零；归档 | 未开工 |
+| 种子闭环与归档 | 第三节第 7 条种子闭环与归档：`selfhost.sh` 首代→次代→三代、`seed/bin.toml` 重登、摘 TODO、归档 | 自举同步、消费方同步 | 首代→次代→三代通过；全量门禁；TODO 清零；归档 | 完成 |
 
 注意 本计划编写期间不改代码与规范；执行从「规范钉判」起逐批推进，批次出口判据不过不推进；中途接手或核对进度时，以第八节终态目录逐行比对为准；「宿主检查与展开」里若落点验证失败（语义层实例检查做不成），先回设计层改口径，不在实现里绕。
 
@@ -173,7 +173,7 @@
 
 | 路径 | 现况 | 落点锚 |
 |---|---|---|
-| `docs/spec/pini-reference.md` | 已落（余 2 处 `TODO(型值窄口)`，归种子闭环摘） | `3.11.1`、`at-builtin` |
+| `docs/spec/pini-reference.md` | 已落 | `3.11.1`、`at-builtin` |
 | `docs/spec/pini-glossary.toml` | 已落 | `term.type_value` |
 | `Sources/PiniSemantics/Resources/Diagnostics.zh.toml` | 已落 | `E4-057` |
 | `Sources/PiniSemantics/Resources/Diagnostics.en.toml` | 已落 | `E4-057` |
@@ -203,47 +203,65 @@
 | `Sources/PiniCLI/FmtCommand.swift` | 已落 | `checkCollecting` |
 | `Tests/PiniTests/TypeValueSyntaxTests.swift` | 已落（新增） | `TypeValueSyntaxTests` |
 | `Tests/PiniTests/TypeValueSemanticsTests.swift` | 已落（新增） | `TypeValueSemanticsTests` |
-| 执行计划件本体（归档目标 `docs/plans/archive/`） | 待迁（自 `docs/plans/` 移入） | 归档目录内有同名件 |
-| 设计稿（归档目标 `docs/plans/archive/`） | 待迁（自 `docs/plans/` 移入） | 归档目录内有同名件 |
+| `docs/plans/archive/2027-01-01-compile-time-expansion-exec-plan.md` | 已落（归档） | 归档目录内有同名件 |
+| `docs/plans/archive/2027-01-01-type-value-design.md` | 已落（归档） | 归档目录内有同名件 |
 
 ### 2. 自举（pini-bootstrap）
 
 | 路径 | 现况 | 落点锚 |
 |---|---|---|
 | `tools/data/diagnostics-messages.tsv` | 已落 | `E4-057` |
+| `tools/data/diagnostics-cjk-allowlist.tsv` | 已落 | `展开前检查未通过` |
 | `packages/diagnostics/src/_internal/messages.pini` | 已落 | `E4-057` |
 | `packages/diagnostics/src/_internal/codes.pini` | 已落 | `E4-057` |
-| `packages/syntax/src/api/ast.pini` | 已落 | `exprAtBuiltin` |
+| `packages/syntax/src/api/ast.pini` | 已落 | `exprAtBuiltin`、`isAtBuiltinExpr` |
 | `packages/syntax/src/api/parser.pini` | 已落 | `parseAtBuiltin` |
 | `packages/syntax/src/api/printer.pini` | 已落 | `exprAtBuiltin` |
 | `packages/syntax/src/api/signature.pini` | 已落 | `atBuiltin` |
-| `packages/syntax/src/api/expansion.pini` | 待删（迁往 `packages/semantics/src/api/expansion.pini`） | 源文件消失 |
-| `packages/syntax/tests/expansion_test.pini` | 待迁（迁往 `packages/semantics/tests/expansion_test.pini`） | 源文件消失 |
-| `packages/syntax/tests/parser_test.pini` | 已落 | `解析内建调用` |
-| `packages/syntax/tests/printer_test.pini` | 待改（`打印内建调用` 已落，`expandUnrolls` 待去） | `打印内建调用` |
-| `packages/module-loader/src/api/unit.pini` | 待改 | 无 `expandUnrolls` |
-| `packages/semantics/src/api/expansion.pini` | 待增（含 `unroll` 展开与实例体生成） | 文件存在且导出展开入口 |
-| `packages/semantics/src/api/type.pini` | 待改 | `Type` 内建判定 |
-| `packages/semantics/src/api/builtins.pini` | 待改 | `@members` / `@field` |
-| `packages/semantics/src/api/expr_check.pini` | 待改 | `atBuiltin` 检查 |
-| `packages/semantics/src/api/member.pini` | 待改 | `@field` 校验与成员读复用 |
-| `packages/semantics/src/api/generic.pini` | 待改 | 类型值实参与实例键 |
-| `packages/semantics/src/api/errors.pini` | 待改 | 新码发码 |
-| `packages/semantics/src/api/error_codes.pini` | 待改 | `E4-057` |
-| `packages/semantics/tests/type_value_test.pini` | 待增 | 正负矩阵用例 |
-| `packages/ir/src/api/lower.pini` | 待改 | 编译期构造不达 IR |
-| `packages/ir/src/api/validate.pini` | 待改 | 编译期构造不达 IR |
-| `packages/driver/src/api/check.pini` | 待改 | 展开走语义阶段 |
-| `packages/driver/src/api/fmt.pini` | 待改 | 去掉 `syntaxModule.expandUnrolls` |
-| `packages/driver/src/api/test.pini` | 待改 | 展开次序对齐 `check` |
-| `packages/driver/src/api/inspect.pini` | 待改 | 展开次序对齐 `check` |
-| `lsp/src/api/server.pini` | 待改 | 诊断同步新码 |
-| `packages/driver/tests/check_test.pini` | 待改 | 新码与展开用例 |
-| `tests/conformance/cases/type-value-*` | 待增 | 用例目录存在 |
-| `tests/parity/diagnostics.tsv` | 待改 | `E4-057` |
-| `tools/test-shards.tsv` | 待改（分片变动时） | 新增测试归片 |
-| `seed/pin.toml` | 待改 | `rev` 指向宿主新提交 |
-| `seed/bin.toml` | 待改 | 重登首代二进制 |
+| `packages/syntax/src/api/lexer.pini` | 已落 | `spellOf` |
+| `packages/syntax/src/api/expansion.pini` | 已删（迁往 `packages/semantics/src/api/expansion.pini`） | 源文件不存在 |
+| `packages/syntax/tests/expansion_test.pini` | 已删（迁往 `packages/semantics/tests/expansion_test.pini`） | 源文件不存在 |
+| `packages/syntax/tests/printer_test.pini` | 已落 | `打印内建调用` |
+| `packages/module-loader/src/api/unit.pini` | 已落 | 无 `expandUnrolls` |
+| `packages/semantics/src/api/expansion.pini` | 已落（新增） | `elaborateWorkspace`、`ensureInstance` |
+| `packages/semantics/src/api/annotation.pini` | 已落 | `case "Type"` |
+| `packages/semantics/src/api/expr_check.pini` | 已落 | `checkAtBuiltinDiagnostics` |
+| `packages/semantics/src/api/expr_infer.pini` | 已落 | `inferAtBuiltin` |
+| `packages/semantics/src/api/generic.pini` | 已落（实例键含类型值实参：本文件 `argTexts` 拼键沿用，`T: Type` 与 `<T>` 实例由 `expansion` 统一生成） | `joinArgTexts` |
+| `packages/semantics/tests/expansion_test.pini` | 已落（迁入） | `展开错误码` |
+| `packages/semantics/tests/type_value_test.pini` | 已落（新增） | `双写法实例同判` |
+| `packages/ir/src/api/expr.pini` | 已落 | `lowerAtBuiltin` |
+| `packages/ir/src/api/stmt.pini` | 已落 | `isUnrollStmt` |
+| `packages/driver/src/api/check.pini` | 已落 | `elaborateWorkspace` |
+| `packages/driver/src/api/check_parallel.pini` | 已落 | `checkAtBuiltinDiagnostics` |
+| `packages/driver/src/api/fmt.pini` | 已落 | 无 `syntaxModule.expandUnrolls` |
+| `packages/driver/src/api/main.pini` | 已落 | `elaborateWorkspace` |
+| `packages/driver/src/api/interfaces.pini` | 已落 | `elaborateWorkspace` |
+| `packages/driver/src/api/inspect.pini` | 已落 | `检查通过后打印展开后的源码` |
+| `lsp/src/_internal/semantic/workspace.pini` | 已落 | `elaborateWorkspace` |
+| `lsp/src/_internal/semantic/diagnostics_ws.pini` | 已落 | `checkAtBuiltinDiagnostics` |
+| `packages/driver/tests/check_test.pini` | 已落（未改文件；展开经共享入口生效） | `checkWorkspace` |
+| `tests/conformance/cases/type-value-fields` | 已落（新增） | 用例目录存在 |
+| `tests/conformance/cases/type-value-members` | 已落（新增） | 用例目录存在 |
+| `tests/conformance/cases/type-value-reject-runtime` | 已落（新增） | `E4-057` |
+| `tests/conformance/cases/type-value-reject-arg` | 已落（新增） | `E4-058` |
+| `tests/conformance/cases/type-value-reject-members-position` | 已落（新增） | `E4-059` |
+| `tests/conformance/cases/type-value-reject-members-arg` | 已落（新增） | `E4-060` |
+| `tests/conformance/cases/type-value-reject-no-table` | 已落（新增） | `E4-061` |
+| `tests/conformance/cases/type-value-reject-zero-member` | 已落（新增） | `E4-061` |
+| `tests/conformance/cases/type-value-reject-field-name` | 已落（新增） | `E4-062` |
+| `tests/conformance/cases/type-value-reject-field-missing` | 已落（新增） | `E4-063` |
+| `tests/conformance/cases/type-value-reject-receiver` | 已落（新增） | `E4-064` |
+| `tests/conformance/cases/type-value-reject-unknown` | 已落（新增） | `E4-065` |
+| `tests/conformance/cases/type-value-reject-arity` | 已落（新增） | `E4-066` |
+| `tests/parity/diagnostics.tsv` | 已落 | `E4-057` |
+| `tests/parity/diagnostic-basis.tsv` | 已落 | 无 `E4-057` 行 |
+| `tests/parity/diagnostic-disposition.tsv` | 已落 | 无 `E4-057` 行 |
+| `tools/test-shards.tsv` | 已落（包内文件变动，分片不变） | `semantics` |
+| `fixtures/cli-parity/golden/self/help.out` | 已落 | `expand <文件>` |
+| `fixtures/cli-parity/golden/self/expand-bad.out` | 已落 | `E3-014` |
+| `seed/pin.toml` | 已落 | `rev = "52aa11dd` |
+| `seed/bin.toml` | 已落 | `sources = "6c85687f` |
 
 ### 3. 消费方
 
