@@ -308,665 +308,726 @@ public enum IRLowerer {
         /// 码表只依赖声明与导出面，先于函数体降载建好：`err(...)` 造 Result 时要按载荷类型取码。
         /// 分配逻辑在语义层（`ErrorCodePlan`），E7-004 警告与这里共用同一份结果。
         let errorCodePlan = ErrorCodePlan.build(module: module)
-        // 特征登记前置扫描：带体的默认实现签名与普通具名函数一样进签名表；抽象签名跳过，
-        // 检查器已验过一致性。两张表都是模块级。
-        var traits: [String: TraitDecl] = [:]
-        var typeTraits: [String: [String]] = [:]
-        for decl in module.declarations {
-            switch decl {
-            case .traitDecl(let td): traits[td.name] = td
-            case .structDecl(let sd) where !sd.traits.isEmpty: typeTraits[sd.name] = sd.traits
-            case .objectDecl(let od) where !od.traits.isEmpty: typeTraits[od.name] = od.traits
-            case .enumDecl(let ed) where !ed.traits.isEmpty: typeTraits[ed.name] = ed.traits
-            case .givenDecl(let gd) where !gd.traits.isEmpty: typeTraits[gd.name] = gd.traits
-            default: break
-            }
-        }
-        // 通用实现块头 `[[名::impl 特征+特征]]` 声明遵循并入类型遵循表，供默认方法派发。
-        for decl in module.declarations {
-            guard case .implDecl(let ext) = decl, !ext.conformsTraits.isEmpty else { continue }
-            var merged = typeTraits[ext.targetType] ?? []
-            for trait in ext.conformsTraits where !merged.contains(trait) { merged.append(trait) }
-            typeTraits[ext.targetType] = merged
-        }
-        // 编译器内置的 Collection 骨架先登记，标准库的特征实现块随后并入其默认成员。
-        if traits["Collection"] == nil {
-            traits["Collection"] = BuiltinRegistry.collectionTrait()
-        }
-        // 特征实现块（`<<T>>` 与通用形 `[[T]]`）的成员并入特征体：默认回退按这张表找同名带体签名，
-        // 只留 `<T>` 体内那一份，实现块写的默认实现就永远命中不到。
-        for decl in module.declarations {
-            guard case .implDecl(let ext) = decl,
-                ext.kind == .traitImpl || ext.kind == .universalImpl,
-                let trait = traits[ext.targetType]
-            else { continue }
-            traits[ext.targetType] = TraitDecl(
-                name: trait.name,
-                genericParams: trait.genericParams,
-                signatures: trait.signatures + ext.methods,
-                location: trait.location
-            )
-        }
-        let traitRegistry = TraitRegistry(traits: traits, typeTraits: typeTraits)
-        let traitDefaultsCollector = TraitDefaultCollector()
-        // 名义类型登记前置扫描：struct / object，加上从实现块 `((T))` / `{{T}}` 并入的方法。
-        var nominals: [String: NominalInfo] = [:]
-        var genericStructTemplates: [String: StructDecl] = [:]
-        var genericFuncTemplates: [String: FuncDecl] = [:]
-        // 泛型枚举模板，加上 case -> 归属枚举的索引 —— 裸构造写法靠它反查（泛型枚举构造形态）。
-        // 限定写法自己就点明了枚举，无需索引。
-        var genericEnumTemplates: [String: EnumDecl] = [:]
-        var genericEnumCaseOwners: [String: [String]] = [:]
-        // 预置声明（宿主提供）中未被本模块占用名字的那些 —— 见 `visiblePredefined`。落在这里而非各入口：
-        // 整包降载会把各文件摊平成一个模块再走本函数，一处即覆盖两条路。名义表又是 `userTypes` 的来源，
-        // 故这一步同时让 `using` 形参的类型标注找得到这个名字。
-        let predefined = IRLowerer.visiblePredefined(in: module)
-        for decl in predefined {
-            guard case .givenDecl(let gd) = decl else { continue }
-            nominals[gd.name] = NominalInfo(name: gd.name, isObject: false, decl: decl)
-        }
-        for decl in module.declarations {
-            switch decl {
-            case .structDecl(let sd):
-                if sd.genericParams.isEmpty {
-                    nominals[sd.name] = NominalInfo(name: sd.name, isObject: false, decl: decl)
-                } else {
-                    genericStructTemplates[sd.name] = sd
-                }
-            case .objectDecl(let od): nominals[od.name] = NominalInfo(name: od.name, isObject: true, decl: decl)
-            // 给定块与结构 / 对象同规进入归并表 ⇒ `[[给定块名]]` 的方法能归并进来；`[[X]]` 的覆盖面由这张表
-            // 决定，与括号形无关。`isObject: false` 与类型层现状对齐：`TypeChecker` 不把给定块登记进
-            // `referenceTypeNames`，故此处不预裁值 / 引用语义；将来若改判，改这一处即可。
-            case .givenDecl(let gd): nominals[gd.name] = NominalInfo(name: gd.name, isObject: false, decl: decl)
-            case .funcDecl(let fd) where !fd.genericParams.isEmpty:
-                genericFuncTemplates[fd.name] = fd
-            case .enumDecl(let ed) where !ed.genericParams.isEmpty:
-                genericEnumTemplates[ed.name] = ed
-                for enumCase in ed.cases {
-                    genericEnumCaseOwners[enumCase.name, default: []].append(ed.name)
-                }
-            default: break
-            }
-        }
-        let genericEnums = IRGenericEnumIndex(
-            templates: genericEnumTemplates, caseOwners: genericEnumCaseOwners
-        )
-        // 实现块的目标按实际注册类别分四类处置。放过但不归并的名单 = 已声明、却不在 `nominals` 里的
-        // 类型名：枚举（含泛型枚举）无归并路径；泛型结构模板在特化段落按 `盒_<实参>` 另行归并。
-        // 内建类型（`String` / `Array`）同样不归并 —— 它们的实现块体由下方 `builtinImplMethods` 通道降载。
-        var toleratedImplTargets: Set<String> = []
-        var traitImplTargets: Set<String> = []
-        for decl in module.declarations {
-            switch decl {
-            case .enumDecl(let ed): toleratedImplTargets.insert(ed.name)
-            case .structDecl(let sd) where !sd.genericParams.isEmpty:
-                toleratedImplTargets.insert(sd.name)
-            case .traitDecl(let td): traitImplTargets.insert(td.name)
-            default: break
-            }
-        }
-        for decl in module.declarations {
-            // `.universalImpl`（方括号）与 `((` / `{{` 两形同权：归并条件只看「目标是否注册为名义类型」，不看
-            // kind 本身。四类处置：在 `nominals` 里 ⇒ 归并；内建类型 ⇒ 放过（另有降载通道）；在
-            // `toleratedImplTargets` 里（枚举 / 泛型模板）⇒ 放过；其余 ⇒ 响亮拒绝 —— 静默丢弃无从定位。
-            if case .implDecl(let ext) = decl,
-                ext.kind == .structImpl || ext.kind == .objectImpl || ext.kind == .universalImpl
-            {
-                // 通用实现块指向特征：成员已在语义层并入特征签名表，这里不归并、也不报无法归并。
-                if ext.kind == .universalImpl, traitImplTargets.contains(ext.targetType) {
-                    continue
-                }
-                if nominals[ext.targetType] != nil {
-                    nominals[ext.targetType]!.implMethods.append(contentsOf: ext.methods)
-                } else if !toleratedImplTargets.contains(ext.targetType),
-                    builtinReceiverType(named: ext.targetType) == nil
-                {
-                    let spelling =
-                        ext.kind == .structImpl ? "((\(ext.targetType)))"
-                        : ext.kind == .objectImpl ? "{{\(ext.targetType)}}" : "[[\(ext.targetType)]]"
-                    throw IRLoweringError(
-                        text: DiagnosticText("E6-006_r01", ["a0": String(describing: spelling), "a1": String(describing: ext.targetType)]),
-                        location: ext.location,
-                        code: "\(DiagnosticDomain.irgen.rawValue)-006"
-                    )
-                }
-            }
-        }
-
-        // 结构组合摊平：体第一行是裸父类型名的结构体内嵌该父级 —— 先子字段/方法，
-        // 再追加父级未被覆盖的。父方法以子类型的 self 重新降载，故摊平后的名字是 `方法__子类型`。
-        flattenComposedNominals(&nominals)
-
-        /// 前处理给每个 funcLiteral 分配稳定闭包 id，键为 "行:列"，按源码顺序编号。
-        var closureIds: [String: Int] = [:]
-        var closureCounter = 0
-        for decl in module.declarations {
-            switch decl {
-            case .funcDecl(let fd):
-                precollectClosureIds(in: fd.body?.statements ?? [], counter: &closureCounter, into: &closureIds)
-            case .structDecl(let sd):
-                for m in sd.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &closureCounter, into: &closureIds) }
-            case .objectDecl(let od):
-                for m in od.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &closureCounter, into: &closureIds) }
-            case .implDecl(let ext):
-                for m in ext.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &closureCounter, into: &closureIds) }
-            default: break
-            }
-        }
-
-        // 单态化预扫描：扫模块里的泛型构造/调用点（`盒<I32>()`），按类型实参组合登记
-        // 特化后的名义类型（字段已替换）或函数声明，并并入登记表，
-        // 让后续降载只看到具体类型。
-        var specializationState = G10SpecializationState()
-        specializationState.genericEnums = genericEnums
-        for decl in module.declarations {
-            precollectGenericUses(
-                in: decl,
-                genericStructTemplates: genericStructTemplates,
-                genericFuncTemplates: genericFuncTemplates,
-                nominals: &nominals,
-                state: &specializationState)
-        }
-        for (specializedName, specialized) in specializationState.structSpecializations {
-            nominals[specializedName] = NominalInfo(name: specializedName, isObject: false, decl: .structDecl(specialized))
-            let substitution = specializationState.structSubstitutions[specializedName] ?? [:]
-            // `((盒<T>))` 解析出的 targetType 是 `盒`（类型参数已剥掉），而实例名是 `盒_I32`，
-            // 故模板按前缀 `盒_` 或全名 `盒` 匹配；同名非泛型结构体无法与该模板共存。
-            for decl in module.declarations {
-                if case .implDecl(let ext) = decl, ext.kind == .structImpl,
-                    specializedName == ext.targetType || specializedName.hasPrefix("\(ext.targetType)_")
-                {
-                    // 泛型结构体模板的方法经 `((盒<T>))` 实现块到达；按实例逐个重新特化。
-                    for method in ext.methods {
-                        let specializedMethod = specializeMethodForGenericStruct(
-                            method, structTemplate: specialized,
-                            substitution: substitution,
-                            specializedName: specializedName
-                        )
-                        nominals[specializedName]!.implMethods.append(specializedMethod)
-                    }
-                }
-            }
-        }
-
-        // 枚举登记表，外加注解解析用的用户类型表：先收名字，再收载荷注解（后者可能引用别的用户类型）。
-        // 泛型枚举是模板而非类型 —— 它的载荷写的是类型参数 —— 故只登记特化体，不登记模板。
-        var enums: [String: IREnumDecl] = [:]
-        // 声明序单独记一份：`IRModule.enums` 是数组，而 `Array(enums.values)` 取字典遍历序 —— String 哈希
-        // 带逐进程随机种子 ⇒ 多枚举模块每次运行的类型定义段顺序都不同，发射器逐条发定义 ⇒ 产物不可复现。
-        // 这里记声明序，特化枚举按特化名定序排在声明枚举之后，两者都确定。
-        var enumOrder: [String] = []
-        var userTypes: [String: IRType] = [:]
-        for decl in module.declarations {
-            switch decl {
-            case .enumDecl(let ed):
-                try registerEnumDecl(
-                    ed, enumOrder: &enumOrder, enums: &enums, userTypes: &userTypes)
-            default: break
-            }
-        }
-        // 错误值由内建名驻留：不装标准库时源码里没有它的声明，而内建签名固定引用它。
-        // 释放粘合要读用例载荷，故缺声明时补一条与标准库同形的两用例声明。
-        if enums["ErrorValue"] == nil {
-            enumOrder.append("ErrorValue")
-            enums["ErrorValue"] = IREnumDecl(
-                name: "ErrorValue",
-                cases: [
-                    IREnumCase(name: "normal", tag: 0, payloadTypes: [.string]),
-                    IREnumCase(name: "cancelled", tag: 1, payloadTypes: [.string]),
-                ])
-            userTypes["ErrorValue"] = .enumeration(name: "ErrorValue")
-        }
-        for (name, info) in nominals {
-            userTypes[name] = .nominal(name: name, isObject: info.isObject)
-        }
-        for specializedName in specializationState.enumSpecializations.keys {
-            userTypes[specializedName] = .enumeration(name: specializedName)
-        }
-        for decl in module.declarations {
-            if case .enumDecl(let ed) = decl, ed.genericParams.isEmpty,
-                enums[ed.name]?.isConstant != true
-            {
-                enums[ed.name] = try resolveEnumPayloads(ed, userTypes: userTypes)
-            }
-        }
-        // 特化体现在已是普通枚举（不再带类型参数），故走同一个解析调用。遍历用 `.sorted()`：
-        // 这个字典的键序同样是哈希随机，而这些名字会进 `IRModule.enums` 的尾部，
-        // 不排序的遍历会再次产出不可复现的顺序。
-        for specializedName in specializationState.enumSpecializations.keys.sorted() {
-            guard let specialized = specializationState.enumSpecializations[specializedName] else {
-                continue
-            }
-            enums[specializedName] = try resolveEnumPayloads(specialized, userTypes: userTypes)
-            enumOrder.append(specializedName)
-        }
-
-        // 泛型给定块的模板与被用到的特化。位置是承重的：必须排在签名表构造之前 —— 签名表要解析每个形参的
-        // 类型标注，而 `using 箱: 匣<I32>` 的标注是泛型形，特化得先登记进 `userTypes`，否则当场报「缺可解析
-        // 标量类型」。只有 `using` 形参这一个可达入口（无构造点、无调用点），故在此单独扫一段，只登记可达集合。
-        var genericGivenTemplates: [String: GivenDecl] = [:]
-        for decl in module.declarations {
-            guard case .givenDecl(let gd) = decl, !gd.genericParams.isEmpty else { continue }
-            genericGivenTemplates[gd.name] = gd
-        }
-        if !genericGivenTemplates.isEmpty {
-            for decl in module.declarations {
-                for params in usingAnnotationParamLists(of: decl) {
-                    for parameter in params {
-                        guard case .generic(let typeName, let typeArgs, _)? = parameter.typeAnnotation,
-                            let template = genericGivenTemplates[typeName],
-                            typeArgs.count == template.genericParams.count
-                        else { continue }
-                        let specialized = registerGivenSpecialization(
-                            template, typeArgs: typeArgs, state: &specializationState)
-                        // 登记进 `nominals`（方法表 / 字段表由此可查）与 `userTypes`（类型标注
-                        // 可解析）。`isObject: false` 与 `nominals` 里的登记一致：值/引用语义不预裁。
-                        if nominals[specialized.name] == nil {
-                            nominals[specialized.name] = NominalInfo(
-                                name: specialized.name, isObject: false, decl: .givenDecl(specialized))
-                        }
-                        userTypes[specialized.name] = .nominal(name: specialized.name, isObject: false)
-                    }
-                }
-            }
-        }
-
-        // 常量枚举的 C 面标量名表：FFI 签名按底层标量归一，枚举身份由语义层保留。
-        var constantEnumScalars: [String: String] = [:]
-        for (name, decl) in enums where decl.isConstant {
-            if let underlying = decl.constantUnderlying,
-                let scalarName = ffiScalarName(of: underlying)
-            {
-                constantEnumScalars[name] = scalarName
-            }
-        }
-
-        var signatures: [String: IRLowererSignatureInfo] = [:]
-
-        /// 特征默认实现的签名信息。带头的 `self` 形参（注解为 nil —— 特征体不标它）剥掉；
-        /// 其余形参照常解析。
-        func traitSignatureInfo(_ sig: FuncDecl, userTypes: [String: IRType]) throws -> IRLowererSignatureInfo {
-            let bodyParams = sig.params.first?.name == "self" ? Array(sig.params.dropFirst()) : sig.params
-            let paramTypes = try bodyParams.map { parameter -> IRType in
-                guard let annotation = parameter.typeAnnotation,
-                    let type = resolveAnnotationType(annotation, userTypes: userTypes)
-                else {
-                    throw unsupported(
-                        "parameter '\(parameter.name)' of trait default '\(sig.name)' lacks a resolvable scalar type",
-                        at: sig.location
-                    )
-                }
-                return type
-            }
-            let returnType = try resolveReturnType(
-                sig, userTypes: userTypes, subject: "trait default '\(sig.name)'"
-            )
-            return IRLowererSignatureInfo(paramTypes: paramTypes, returnType: returnType)
-        }
-
-        for decl in module.declarations {
-            switch decl {
-            case .traitDecl(let td):
-                // 默认实现体进签名表（体内可能调用后声明的顶层函数）；抽象签名跳过。
-                for sig in td.signatures where sig.body != nil && sig.genericParams.isEmpty {
-                    signatures[sig.name] = try traitSignatureInfo(sig, userTypes: userTypes)
-                }
-            case .funcDecl(let funcDecl):
-                // 泛型模板从不直接降载 —— 只有其特化体降载。模板的形参注解引用类型参数，在这里解析不出来。
-                guard funcDecl.genericParams.isEmpty else { continue }
-                let paramTypes = try resolveParamTypes(funcDecl, userTypes: userTypes)
-                let returnType = try resolveReturnType(
-                    funcDecl, userTypes: userTypes, subject: "'\(funcDecl.name)'"
-                )
-                // 声明为空的顶层函数若实际返回值，取生效后的返回类型：签名表驱动调用点，
-                // 必须与定义侧的上提一致。
-                let effectiveReturn =
-                    try effectiveReturnType(
-                        decl: funcDecl, userTypes: userTypes, nominals: nominals
-                    ) ?? returnType
-                signatures[funcDecl.name] = IRLowererSignatureInfo(
-                    paramTypes: paramTypes,
-                    returnType: asyncSignatureReturnType(
-                        declared: effectiveReturn, isAsync: funcDecl.isAsync),
-                    bodyReturnType: asyncBodyReturnType(
-                        declared: effectiveReturn, isAsync: funcDecl.isAsync),
-                    untypedParamIndices: untypedParamIndices(funcDecl),
-                    usingParamIndices: usingParamIndices(funcDecl)
-                )
-            case .foreignDecl(let foreignDecl):
-                // 外部函数签名并入共享签名表，调用点照常解析。数据符号不进这张表：
-                // 它不是可调用的，按名读到的是存储而不是函数。
-                for symbol in foreignDecl.symbols where symbol.isFunction {
-                    let signature = try resolveForeignSignature(symbol, constantEnumScalars: constantEnumScalars)
-                    signatures[symbol.name] = IRLowererSignatureInfo(
-                        paramTypes: signature.params.map(\.irType),
-                        returnType: signature.returnType?.irType,
-                        isVariadic: symbol.isVariadic,
-                        handleParamIndices: Set(
-                            signature.params.enumerated()
-                                .filter { $0.element == .stringHandle }.map(\.offset))
-                    )
-                }
-            default: break
-            }
-        }
-        // 特化后的泛型函数进签名表（它们的体现在只引用具体类型）。
-        for (_, specialized) in specializationState.funcSpecializations {
-            let paramTypes = try resolveParamTypes(specialized, userTypes: userTypes)
-            let returnType = try resolveReturnType(
-                specialized, userTypes: userTypes, subject: "'\(specialized.name)'"
-            )
-            signatures[specialized.name] = IRLowererSignatureInfo(
-                paramTypes: paramTypes, returnType: returnType, untypedParamIndices: untypedParamIndices(specialized),
-                usingParamIndices: usingParamIndices(specialized)
-            )
-        }
-
-        // 跨模块限定名键：`别名.符号` 与裸名共用同一份签名，只在键上带别名前缀。
-        // 于是限定调用不必另开解析路径，也不会与变量的成员访问混淆 ——
-        // 变量 `a.b(...)` 的键永远不会出现在签名表里。
-        for (alias, symbols) in moduleAliases {
-            for symbol in symbols {
-                if let info = signatures[symbol] { signatures["\(alias).\(symbol)"] = info }
-            }
-        }
-
-        var functions: [IRFunction] = []
-
-        // 三级派发（用户实现块 > 标准库 > 宿主原生）的第一级。内建类型（`String` / `Array`）不是名义声明，
-        // 上面的实现块注册收不到它们，方法体从未降载 ⇒ 这里降载成普通 `IRFunction`（IR 名 `方法__类型`），
-        // 调用点按名分派。必须先于函数降载跑，否则该表进不了先降载函数的上下文。`Array` 的 self 取 i32 占位。
-        var builtinImplMethods: [String: [String: (irName: String, returnType: IRType)]] = [:]
-        for decl in module.declarations {
-            guard case .implDecl(let ext) = decl,
-                ext.kind == .structImpl || ext.kind == .objectImpl || ext.kind == .universalImpl,
-                let selfType = builtinReceiverType(named: ext.targetType)
-            else { continue }
-            for method in ext.methods {
-                let lowered = try lowerMethod(
-                    method, typeName: ext.targetType, selfType: selfType,
-                    typeInference: typeInference, moduleSignatures: signatures,
-                    nominalTypes: nominals, userTypes: userTypes, enums: enums,
-                    aliasSymbols: moduleAliases, genericEnums: genericEnums,
-                    genericFuncTemplates: genericFuncTemplates,
-                    closureIds: closureIds, traitRegistry: traitRegistry,
-                    traitDefaultsCollector: traitDefaultsCollector
-                )
-                functions.append(lowered)
-                builtinImplMethods[ext.targetType, default: [:]][method.name] =
-                    (irName: lowered.name, returnType: lowered.returnType ?? .i32)
-            }
-        }
-
-        // 本型方法以类型名为接收者：不带 self，降载成顶层函数，调用点按 IR 名直发。
-        // 只认实现块写法，故枚举目标也在这里落地，不经名义类型归并。
-        for decl in module.declarations {
-            guard case .implDecl(let ext) = decl else { continue }
-            for method in ext.methods where method.modifiers.contains("own") {
-                functions.append(
-                    try lowerMethod(
-                        method, typeName: ext.targetType, selfType: .i32, isOwn: true,
-                        typeInference: typeInference, moduleSignatures: signatures,
-                        nominalTypes: nominals, userTypes: userTypes, enums: enums,
-                        aliasSymbols: moduleAliases, genericEnums: genericEnums,
-                        genericFuncTemplates: genericFuncTemplates,
-                        closureIds: closureIds, traitRegistry: traitRegistry,
-                        traitDefaultsCollector: traitDefaultsCollector
-                    ))
-            }
-        }
-
-        // 外部数据符号先建表再降载函数体：声明块可以在文件里写在函数之后，边降载边查会漏。
-        // 宏常量不进这张表——它没有存储，读它是读一个字面量，取址更无从谈起。
-        var foreignData: [String: IRType] = [:]
-        var constantTable: [String: IRForeignConstant] = [:]
-        for constant in foreignConstants { constantTable[constant.name] = constant }
-        for decl in module.declarations {
-            guard case .foreignDecl(let block) = decl else { continue }
-            for symbol in block.symbols
-            where !symbol.isFunction && !symbol.flags.contains("macro") {
-                let type = try ffiType(
-                    symbol.annotation, at: .data, symbol: symbol,
-                    constantEnumScalars: constantEnumScalars)
-                foreignData[symbol.name] = type.irType
-            }
-        }
-        /// 声明了但没值的宏不进常量表：未求值已由 check 报过，这里不再逐条打红。
-        /// 名字仍记下，读点遇到时给一条比「未定义变量」更近的兜底。
-        var declaredMacroNames: Set<String> = []
-        for decl in module.declarations {
-            guard case .foreignDecl(let block) = decl else { continue }
-            for symbol in block.symbols where symbol.flags.contains("macro") {
-                declaredMacroNames.insert(symbol.name)
-            }
-        }
-
-        for decl in module.declarations {
-            switch decl {
-            case .funcDecl(let funcDecl):
-                // 泛型模板不发射 —— 只发射其特化体（单态化）。
-                guard funcDecl.genericParams.isEmpty else { continue }
-                functions.append(
-                    try lowerFunction(
-                        funcDecl, typeInference: typeInference, moduleSignatures: signatures,
-                        nominalTypes: nominals, userTypes: userTypes, enums: enums,
-                        aliasSymbols: moduleAliases, genericEnums: genericEnums,
-                        genericFuncTemplates: genericFuncTemplates, closureIds: closureIds,
-                        traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector,
-                        builtinImplMethods: builtinImplMethods,
-                        foreignData: foreignData, foreignConstants: constantTable,
-                        declaredMacros: declaredMacroNames,
-                        errorCodeByType: errorCodePlan.byType,
-                        hashedErrorCodes: errorCodePlan.hashedTables)
-                )
-            case .traitDecl, .structDecl, .objectDecl, .implDecl, .enumDecl:
-                // 由下面的名义类型 / 枚举各趟处理；特征默认体在各自的派发点特化。
-                continue
-            case .foreignDecl:
-                // 纯声明面 —— 下面降载进 `foreigns`，没有函数体要发射。
-                continue
-            case .givenDecl(let givenDecl):
-                // 给定块与结构 / 对象同规进入类型面，默认实例由 `using` 取用点物化。字段初值必须齐全：默认实例的
-                // 定义就是「各字段初值合起来」⇒ 缺一个就没有完整默认值，故降载期对每个给定块报错，不区分是否被用到
-                // —— 未被任何 `using` 使用的给定块同样报错：字段留空、以后显式构造这种写法因此不被接受。
-                for field in givenDecl.fields where field.initializer == nil {
-                    throw rejected(
-                        text: DiagnosticText("E6-007_r01", ["a0": String(describing: givenDecl.name), "a1": String(describing: field.name)]),
-                        code: noDefaultInstanceCode, at: field.location
-                    )
-                }
-                continue
-            default:
-                throw unsupported(
-                    "top-level construct outside the slice (named functions + struct/object types)",
-                    at: module.location
-                )
-            }
-        }
-        // 发射特化后的泛型函数体。
-        for (_, specialized) in specializationState.funcSpecializations {
-            functions.append(
-                try lowerFunction(
-                    specialized, typeInference: typeInference, moduleSignatures: signatures,
-                    nominalTypes: nominals, userTypes: userTypes, enums: enums,
-                    aliasSymbols: moduleAliases, genericEnums: genericEnums,
-                    genericFuncTemplates: genericFuncTemplates, closureIds: closureIds,
-                    traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector,
-                    builtinImplMethods: builtinImplMethods,
-                    foreignData: foreignData, foreignConstants: constantTable,
-                    declaredMacros: declaredMacroNames)
-            )
-        }
+        var s = LowerState()
+        try prepareTraitAndNominalTables(&s, module: module)
+        try prepareSpecializationAndEnums(&s, module: module)
+        try prepareSignaturesAndAliases(&s, module: module, moduleAliases: moduleAliases)
+        try lowerModuleFunctions(
+            &s, module: module, typeInference: typeInference,
+            moduleAliases: moduleAliases, errorCodePlan: errorCodePlan,
+            foreignConstants: foreignConstants)
         if requiresMain {
-            guard functions.contains(where: { $0.name == "main" }) else {
+            guard s.functions.contains(where: { $0.name == "main" }) else {
                 throw unsupported("no 'main' function found", at: module.location)
             }
         }
+        try lowerNominalTypes(
+            &s, module: module, typeInference: typeInference, moduleAliases: moduleAliases)
+        return try finishLoweredModule(&s, module: module, errorCodePlan: errorCodePlan)
+    }
 
-        // 降载名义类型声明：字段默认值走一个临时上下文，方法降载成以 self 为首参的函数，
-        // IR 名为 `方法__类型`，故不会与顶层函数撞名。
-        // 字段取自登记表而非原始声明 —— 组合摊平已把继承来的成员并进去了。
-
-        // 给定块字段初值里的两类边：取了哪个给定块、调了哪个顶层函数。键都是给定块名，与函数体的同类边
-        // 合成同两张表，环检测读的就是它们。
+    private struct LowerState {
+        var traits: [String: TraitDecl] = [:]
+        var typeTraits: [String: [String]] = [:]
+        var traitRegistry = TraitRegistry(traits: [:], typeTraits: [:])
+        var traitDefaultsCollector = TraitDefaultCollector()
+        var nominals: [String: NominalInfo] = [:]
+        var genericStructTemplates: [String: StructDecl] = [:]
+        var genericFuncTemplates: [String: FuncDecl] = [:]
+        var genericEnumTemplates: [String: EnumDecl] = [:]
+        var genericEnumCaseOwners: [String: [String]] = [:]
+        var predefined: [TopLevelDecl] = []
+        var genericEnums: IRGenericEnumIndex = .empty
+        var toleratedImplTargets: Set<String> = []
+        var traitImplTargets: Set<String> = []
+        var closureIds: [String: Int] = [:]
+        var closureCounter = 0
+        var specializationState = G10SpecializationState()
+        var enums: [String: IREnumDecl] = [:]
+        var enumOrder: [String] = []
+        var userTypes: [String: IRType] = [:]
+        var genericGivenTemplates: [String: GivenDecl] = [:]
+        var constantEnumScalars: [String: String] = [:]
+        var signatures: [String: IRLowererSignatureInfo] = [:]
+        var functions: [IRFunction] = []
+        var builtinImplMethods: [String: [String: (irName: String, returnType: IRType)]] = [:]
+        var foreignData: [String: IRType] = [:]
+        var constantTable: [String: IRForeignConstant] = [:]
+        var declaredMacroNames: Set<String> = []
         var edges = DependencyEdges()
         var typeDecls: [IRTypeDecl] = []
-        // 预置声明（宿主提供）也进本表：名义表只让类型名可解析，本表才是执行器建类型表并物化默认实例的
-        // 来源 —— 只进名义表会让实例「类型上存在、字段上空」。用同一份 `predefined`：本表是数组，两条同名项
-        // 会让下游拿到两份定义（执行器后者胜、发射器发两份）⇒ 在入口处消歧。
-        for decl in predefined + module.declarations {
-            switch decl {
-            case .structDecl(let sd):
-                // 泛型模板不产出 typeDecl —— 由特化体产出（登记为名义类型，下面从登记表发射）。
-                guard sd.genericParams.isEmpty else { continue }
-                let info = nominals[sd.name]!
-                typeDecls.append(
-                    try lowerNominal(
-                        name: sd.name, isObject: false, fields: info.fields,
-                        methods: info.methods,
-                        typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                        userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges,
-                        genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
-                        closureIds: closureIds,
-                        traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector
-                    ))
-            case .objectDecl(let od):
-                let info = nominals[od.name]!
-                typeDecls.append(
-                    try lowerNominal(
-                        name: od.name, isObject: true, fields: info.fields,
-                        methods: info.methods,
-                        typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                        userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges,
-                        genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
-                        closureIds: closureIds,
-                        traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector
-                    ))
-            case .givenDecl(let gd):
-                /// 给定块进**类型面**：既登记 `nominals`，也进 `types` ⇒ 有聚合体、可构造
-                /// （`配置()` 合法），默认实例才物化得出来。`isObject: false` 与 `nominals` 的
-                /// 登记一致：值 / 引用语义不预裁。
-                let info = nominals[gd.name]!
-                typeDecls.append(
-                    try lowerNominal(
-                        name: gd.name, isObject: false, fields: info.fields,
-                        methods: info.methods,
-                        typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                        userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges, recordsDependencyEdges: true,
-                        genericEnums: genericEnums,
-                        genericFuncTemplates: genericFuncTemplates,
-                        closureIds: closureIds,
-                        traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector
-                    ))
-            default:
-                break
-            }
-        }
-
-        // 泛型给定块的特化进同一张类型表，只到降载面：发射与引擎沿用非泛型路径，故这里只保证「类型存在且
-        // 字段已替换」，不新增特化专属的槽位或初始化函数。
-        for specializedName in specializationState.givenSpecializations.keys.sorted() {
-            let info = nominals[specializedName]!
-            typeDecls.append(
-                try lowerNominal(
-                    name: specializedName, isObject: false, fields: info.fields,
-                    methods: info.methods,
-                    typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                    userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges, recordsDependencyEdges: true,
-                    genericEnums: genericEnums,
-                    genericFuncTemplates: genericFuncTemplates,
-                    closureIds: closureIds
-                ))
-        }
-
-        // 为特化后的结构实例发射 typeDecl（字段 + 重新特化的实现块方法，两者都已登记进 `nominals`）。
-        for specializedName in specializationState.structSpecializations.keys {
-            let info = nominals[specializedName]!
-            guard case .structDecl(let sd) = info.decl else { continue }
-            typeDecls.append(
-                try lowerNominal(
-                    name: specializedName, isObject: false, fields: sd.fields,
-                    methods: info.methods,
-                    typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                    userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges,
-                    genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
-                    closureIds: closureIds
-                ))
-        }
-        // 在派发点特化的特征默认体并入函数表（按 IR 名去重已在派发处完成）。
-        functions.append(contentsOf: traitDefaultsCollector.functions)
-
-        // 把 foreign 块降载进纯声明面。
         var foreigns: [IRForeignBlock] = []
-        for decl in module.declarations {
-            guard case .foreignDecl(let foreignDecl) = decl else { continue }
-            var foreignFuncs: [IRForeignFunction] = []
-            var foreignDataEntries: [IRForeignData] = []
-            for symbol in foreignDecl.symbols where symbol.isFunction {
-                let signature = try resolveForeignSignature(
-                    symbol, constantEnumScalars: constantEnumScalars)
-                foreignFuncs.append(
-                    IRForeignFunction(
-                        name: symbol.name, params: signature.params, returnType: signature.returnType,
-                        isVariadic: symbol.isVariadic
+    }
+
+    // 降载前段：特征、名义类型、初始化闭包与单态化登记。
+    private static func prepareTraitAndNominalTables(_ s: inout LowerState, module: Module) throws {
+            // 特征登记前置扫描：带体的默认实现签名与普通具名函数一样进签名表；抽象签名跳过，
+            // 检查器已验过一致性。两张表都是模块级。
+            s.traits = [:]
+            s.typeTraits = [:]
+            for decl in module.declarations {
+                switch decl {
+                case .traitDecl(let td): s.traits[td.name] = td
+                case .structDecl(let sd) where !sd.traits.isEmpty: s.typeTraits[sd.name] = sd.traits
+                case .objectDecl(let od) where !od.traits.isEmpty: s.typeTraits[od.name] = od.traits
+                case .enumDecl(let ed) where !ed.traits.isEmpty: s.typeTraits[ed.name] = ed.traits
+                case .givenDecl(let gd) where !gd.traits.isEmpty: s.typeTraits[gd.name] = gd.traits
+                default: break
+                }
+            }
+            // 通用实现块头 `[[名::impl 特征+特征]]` 声明遵循并入类型遵循表，供默认方法派发。
+            for decl in module.declarations {
+                guard case .implDecl(let ext) = decl, !ext.conformsTraits.isEmpty else { continue }
+                var merged = s.typeTraits[ext.targetType] ?? []
+                for trait in ext.conformsTraits where !merged.contains(trait) { merged.append(trait) }
+                s.typeTraits[ext.targetType] = merged
+            }
+            // 编译器内置的 Collection 骨架先登记，标准库的特征实现块随后并入其默认成员。
+            if s.traits["Collection"] == nil {
+                s.traits["Collection"] = BuiltinRegistry.collectionTrait()
+            }
+            // 特征实现块（`<<T>>` 与通用形 `[[T]]`）的成员并入特征体：默认回退按这张表找同名带体签名，
+            // 只留 `<T>` 体内那一份，实现块写的默认实现就永远命中不到。
+            for decl in module.declarations {
+                guard case .implDecl(let ext) = decl,
+                    ext.kind == .traitImpl || ext.kind == .universalImpl,
+                    let trait = s.traits[ext.targetType]
+                else { continue }
+                s.traits[ext.targetType] = TraitDecl(
+                    name: trait.name,
+                    genericParams: trait.genericParams,
+                    signatures: trait.signatures + ext.methods,
+                    location: trait.location
+                )
+            }
+            s.traitRegistry = TraitRegistry(traits: s.traits, typeTraits: s.typeTraits)
+            s.traitDefaultsCollector = TraitDefaultCollector()
+            // 名义类型登记前置扫描：struct / object，加上从实现块 `((T))` / `{{T}}` 并入的方法。
+            s.nominals = [:]
+            s.genericStructTemplates = [:]
+            s.genericFuncTemplates = [:]
+            // 泛型枚举模板，加上 case -> 归属枚举的索引 —— 裸构造写法靠它反查（泛型枚举构造形态）。
+            // 限定写法自己就点明了枚举，无需索引。
+            s.genericEnumTemplates = [:]
+            s.genericEnumCaseOwners = [:]
+            // 预置声明（宿主提供）中未被本模块占用名字的那些 —— 见 `visiblePredefined`。落在这里而非各入口：
+            // 整包降载会把各文件摊平成一个模块再走本函数，一处即覆盖两条路。名义表又是 `userTypes` 的来源，
+            // 故这一步同时让 `using` 形参的类型标注找得到这个名字。
+            s.predefined = IRLowerer.visiblePredefined(in: module)
+            for decl in s.predefined {
+                guard case .givenDecl(let gd) = decl else { continue }
+                s.nominals[gd.name] = NominalInfo(name: gd.name, isObject: false, decl: decl)
+            }
+            for decl in module.declarations {
+                switch decl {
+                case .structDecl(let sd):
+                    if sd.genericParams.isEmpty {
+                        s.nominals[sd.name] = NominalInfo(name: sd.name, isObject: false, decl: decl)
+                    } else {
+                        s.genericStructTemplates[sd.name] = sd
+                    }
+                case .objectDecl(let od): s.nominals[od.name] = NominalInfo(name: od.name, isObject: true, decl: decl)
+                // 给定块与结构 / 对象同规进入归并表 ⇒ `[[给定块名]]` 的方法能归并进来；`[[X]]` 的覆盖面由这张表
+                // 决定，与括号形无关。`isObject: false` 与类型层现状对齐：`TypeChecker` 不把给定块登记进
+                // `referenceTypeNames`，故此处不预裁值 / 引用语义；将来若改判，改这一处即可。
+                case .givenDecl(let gd): s.nominals[gd.name] = NominalInfo(name: gd.name, isObject: false, decl: decl)
+                case .funcDecl(let fd) where !fd.genericParams.isEmpty:
+                    s.genericFuncTemplates[fd.name] = fd
+                case .enumDecl(let ed) where !ed.genericParams.isEmpty:
+                    s.genericEnumTemplates[ed.name] = ed
+                    for enumCase in ed.cases {
+                        s.genericEnumCaseOwners[enumCase.name, default: []].append(ed.name)
+                    }
+                default: break
+                }
+            }
+            s.genericEnums = IRGenericEnumIndex(
+                templates: s.genericEnumTemplates, caseOwners: s.genericEnumCaseOwners
+            )
+            // 实现块的目标按实际注册类别分四类处置。放过但不归并的名单 = 已声明、却不在 `nominals` 里的
+            // 类型名：枚举（含泛型枚举）无归并路径；泛型结构模板在特化段落按 `盒_<实参>` 另行归并。
+            // 内建类型（`String` / `Array`）同样不归并 —— 它们的实现块体由下方 `builtinImplMethods` 通道降载。
+            s.toleratedImplTargets = []
+            s.traitImplTargets = []
+            for decl in module.declarations {
+                switch decl {
+                case .enumDecl(let ed): s.toleratedImplTargets.insert(ed.name)
+                case .structDecl(let sd) where !sd.genericParams.isEmpty:
+                    s.toleratedImplTargets.insert(sd.name)
+                case .traitDecl(let td): s.traitImplTargets.insert(td.name)
+                default: break
+                }
+            }
+            for decl in module.declarations {
+                // `.universalImpl`（方括号）与 `((` / `{{` 两形同权：归并条件只看「目标是否注册为名义类型」，不看
+                // kind 本身。四类处置：在 `nominals` 里 ⇒ 归并；内建类型 ⇒ 放过（另有降载通道）；在
+                // `toleratedImplTargets` 里（枚举 / 泛型模板）⇒ 放过；其余 ⇒ 响亮拒绝 —— 静默丢弃无从定位。
+                if case .implDecl(let ext) = decl,
+                    ext.kind == .structImpl || ext.kind == .objectImpl || ext.kind == .universalImpl
+                {
+                    // 通用实现块指向特征：成员已在语义层并入特征签名表，这里不归并、也不报无法归并。
+                    if ext.kind == .universalImpl, s.traitImplTargets.contains(ext.targetType) {
+                        continue
+                    }
+                    if s.nominals[ext.targetType] != nil {
+                        s.nominals[ext.targetType]!.implMethods.append(contentsOf: ext.methods)
+                    } else if !s.toleratedImplTargets.contains(ext.targetType),
+                        builtinReceiverType(named: ext.targetType) == nil
+                    {
+                        let spelling =
+                            ext.kind == .structImpl ? "((\(ext.targetType)))"
+                            : ext.kind == .objectImpl ? "{{\(ext.targetType)}}" : "[[\(ext.targetType)]]"
+                        throw IRLoweringError(
+                            text: DiagnosticText("E6-006_r01", ["a0": String(describing: spelling), "a1": String(describing: ext.targetType)]),
+                            location: ext.location,
+                            code: "\(DiagnosticDomain.irgen.rawValue)-006"
+                        )
+                    }
+                }
+            }
+
+    }
+
+    private static func prepareSpecializationAndEnums(_ s: inout LowerState, module: Module) throws {
+            // 再追加父级未被覆盖的。父方法以子类型的 self 重新降载，故摊平后的名字是 `方法__子类型`。
+            flattenComposedNominals(&s.nominals)
+
+            /// 前处理给每个 funcLiteral 分配稳定闭包 id，键为 "行:列"，按源码顺序编号。
+            s.closureIds = [:]
+            s.closureCounter = 0
+            for decl in module.declarations {
+                switch decl {
+                case .funcDecl(let fd):
+                    precollectClosureIds(in: fd.body?.statements ?? [], counter: &s.closureCounter, into: &s.closureIds)
+                case .structDecl(let sd):
+                    for m in sd.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &s.closureCounter, into: &s.closureIds) }
+                case .objectDecl(let od):
+                    for m in od.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &s.closureCounter, into: &s.closureIds) }
+                case .implDecl(let ext):
+                    for m in ext.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &s.closureCounter, into: &s.closureIds) }
+                default: break
+                }
+            }
+
+            // 单态化预扫描：扫模块里的泛型构造/调用点（`盒<I32>()`），按类型实参组合登记
+            // 特化后的名义类型（字段已替换）或函数声明，并并入登记表，
+            // 让后续降载只看到具体类型。
+            s.specializationState = G10SpecializationState()
+            s.specializationState.genericEnums = s.genericEnums
+            for decl in module.declarations {
+                precollectGenericUses(
+                    in: decl,
+                    genericStructTemplates: s.genericStructTemplates,
+                    genericFuncTemplates: s.genericFuncTemplates,
+                    nominals: &s.nominals,
+                    state: &s.specializationState)
+            }
+            for (specializedName, specialized) in s.specializationState.structSpecializations {
+                s.nominals[specializedName] = NominalInfo(name: specializedName, isObject: false, decl: .structDecl(specialized))
+                let substitution = s.specializationState.structSubstitutions[specializedName] ?? [:]
+                // `((盒<T>))` 解析出的 targetType 是 `盒`（类型参数已剥掉），而实例名是 `盒_I32`，
+                // 故模板按前缀 `盒_` 或全名 `盒` 匹配；同名非泛型结构体无法与该模板共存。
+                for decl in module.declarations {
+                    if case .implDecl(let ext) = decl, ext.kind == .structImpl,
+                        specializedName == ext.targetType || specializedName.hasPrefix("\(ext.targetType)_")
+                    {
+                        // 泛型结构体模板的方法经 `((盒<T>))` 实现块到达；按实例逐个重新特化。
+                        for method in ext.methods {
+                            let specializedMethod = specializeMethodForGenericStruct(
+                                method, structTemplate: specialized,
+                                substitution: substitution,
+                                specializedName: specializedName
+                            )
+                            s.nominals[specializedName]!.implMethods.append(specializedMethod)
+                        }
+                    }
+                }
+            }
+
+            // 枚举登记表，外加注解解析用的用户类型表：先收名字，再收载荷注解（后者可能引用别的用户类型）。
+            // 泛型枚举是模板而非类型 —— 它的载荷写的是类型参数 —— 故只登记特化体，不登记模板。
+            s.enums = [:]
+            // 声明序单独记一份：`IRModule.enums` 是数组，而 `Array(enums.values)` 取字典遍历序 —— String 哈希
+            // 带逐进程随机种子 ⇒ 多枚举模块每次运行的类型定义段顺序都不同，发射器逐条发定义 ⇒ 产物不可复现。
+            // 这里记声明序，特化枚举按特化名定序排在声明枚举之后，两者都确定。
+            s.enumOrder = []
+            s.userTypes = [:]
+            for decl in module.declarations {
+                switch decl {
+                case .enumDecl(let ed):
+                    try registerEnumDecl(
+                        ed, enumOrder: &s.enumOrder, enums: &s.enums, userTypes: &s.userTypes)
+                default: break
+                }
+            }
+            // 错误值由内建名驻留：不装标准库时源码里没有它的声明，而内建签名固定引用它。
+            // 释放粘合要读用例载荷，故缺声明时补一条与标准库同形的两用例声明。
+            if s.enums["ErrorValue"] == nil {
+                s.enumOrder.append("ErrorValue")
+                s.enums["ErrorValue"] = IREnumDecl(
+                    name: "ErrorValue",
+                    cases: [
+                        IREnumCase(name: "normal", tag: 0, payloadTypes: [.string]),
+                        IREnumCase(name: "cancelled", tag: 1, payloadTypes: [.string]),
+                    ])
+                s.userTypes["ErrorValue"] = .enumeration(name: "ErrorValue")
+            }
+            for (name, info) in s.nominals {
+                s.userTypes[name] = .nominal(name: name, isObject: info.isObject)
+            }
+            for specializedName in s.specializationState.enumSpecializations.keys {
+                s.userTypes[specializedName] = .enumeration(name: specializedName)
+            }
+            for decl in module.declarations {
+                if case .enumDecl(let ed) = decl, ed.genericParams.isEmpty,
+                    s.enums[ed.name]?.isConstant != true
+                {
+                    s.enums[ed.name] = try resolveEnumPayloads(ed, userTypes: s.userTypes)
+                }
+            }
+            // 特化体现在已是普通枚举（不再带类型参数），故走同一个解析调用。遍历用 `.sorted()`：
+            // 这个字典的键序同样是哈希随机，而这些名字会进 `IRModule.enums` 的尾部，
+            // 不排序的遍历会再次产出不可复现的顺序。
+            for specializedName in s.specializationState.enumSpecializations.keys.sorted() {
+                guard let specialized = s.specializationState.enumSpecializations[specializedName] else {
+                    continue
+                }
+                s.enums[specializedName] = try resolveEnumPayloads(specialized, userTypes: s.userTypes)
+                s.enumOrder.append(specializedName)
+            }
+
+            // 泛型给定块的模板与被用到的特化。位置是承重的：必须排在签名表构造之前 —— 签名表要解析每个形参的
+            // 类型标注，而 `using 箱: 匣<I32>` 的标注是泛型形，特化得先登记进 `userTypes`，否则当场报「缺可解析
+            // 标量类型」。只有 `using` 形参这一个可达入口（无构造点、无调用点），故在此单独扫一段，只登记可达集合。
+            s.genericGivenTemplates = [:]
+            for decl in module.declarations {
+                guard case .givenDecl(let gd) = decl, !gd.genericParams.isEmpty else { continue }
+                s.genericGivenTemplates[gd.name] = gd
+            }
+    }
+
+    private static func prepareSignaturesAndAliases(_ s: inout LowerState, module: Module, moduleAliases: [String: Set<String>]) throws {
+            if !s.genericGivenTemplates.isEmpty {
+                for decl in module.declarations {
+                    for params in usingAnnotationParamLists(of: decl) {
+                        for parameter in params {
+                            guard case .generic(let typeName, let typeArgs, _)? = parameter.typeAnnotation,
+                                let template = s.genericGivenTemplates[typeName],
+                                typeArgs.count == template.genericParams.count
+                            else { continue }
+                            let specialized = registerGivenSpecialization(
+                                template, typeArgs: typeArgs, state: &s.specializationState)
+                            // 登记进 `nominals`（方法表 / 字段表由此可查）与 `userTypes`（类型标注
+                            // 可解析）。`isObject: false` 与 `nominals` 里的登记一致：值/引用语义不预裁。
+                            if s.nominals[specialized.name] == nil {
+                                s.nominals[specialized.name] = NominalInfo(
+                                    name: specialized.name, isObject: false, decl: .givenDecl(specialized))
+                            }
+                            s.userTypes[specialized.name] = .nominal(name: specialized.name, isObject: false)
+                        }
+                    }
+                }
+            }
+
+            // 常量枚举的 C 面标量名表：FFI 签名按底层标量归一，枚举身份由语义层保留。
+            s.constantEnumScalars = [:]
+            for (name, decl) in s.enums where decl.isConstant {
+                if let underlying = decl.constantUnderlying,
+                    let scalarName = ffiScalarName(of: underlying)
+                {
+                    s.constantEnumScalars[name] = scalarName
+                }
+            }
+
+            s.signatures = [:]
+
+            /// 特征默认实现的签名信息。带头的 `self` 形参（注解为 nil —— 特征体不标它）剥掉；
+            /// 其余形参照常解析。
+            func traitSignatureInfo(_ sig: FuncDecl, userTypes: [String: IRType]) throws -> IRLowererSignatureInfo {
+                let bodyParams = sig.params.first?.name == "self" ? Array(sig.params.dropFirst()) : sig.params
+                let paramTypes = try bodyParams.map { parameter -> IRType in
+                    guard let annotation = parameter.typeAnnotation,
+                        let type = resolveAnnotationType(annotation, userTypes: userTypes)
+                    else {
+                        throw unsupported(
+                            "parameter '\(parameter.name)' of trait default '\(sig.name)' lacks a resolvable scalar type",
+                            at: sig.location
+                        )
+                    }
+                    return type
+                }
+                let returnType = try resolveReturnType(
+                    sig, userTypes: userTypes, subject: "trait default '\(sig.name)'"
+                )
+                return IRLowererSignatureInfo(paramTypes: paramTypes, returnType: returnType)
+            }
+
+            for decl in module.declarations {
+                switch decl {
+                case .traitDecl(let td):
+                    // 默认实现体进签名表（体内可能调用后声明的顶层函数）；抽象签名跳过。
+                    for sig in td.signatures where sig.body != nil && sig.genericParams.isEmpty {
+                        s.signatures[sig.name] = try traitSignatureInfo(sig, userTypes: s.userTypes)
+                    }
+                case .funcDecl(let funcDecl):
+                    // 泛型模板从不直接降载 —— 只有其特化体降载。模板的形参注解引用类型参数，在这里解析不出来。
+                    guard funcDecl.genericParams.isEmpty else { continue }
+                    let paramTypes = try resolveParamTypes(funcDecl, userTypes: s.userTypes)
+                    let returnType = try resolveReturnType(
+                        funcDecl, userTypes: s.userTypes, subject: "'\(funcDecl.name)'"
+                    )
+                    // 声明为空的顶层函数若实际返回值，取生效后的返回类型：签名表驱动调用点，
+                    // 必须与定义侧的上提一致。
+                    let effectiveReturn =
+                        try effectiveReturnType(
+                            decl: funcDecl, userTypes: s.userTypes, nominals: s.nominals
+                        ) ?? returnType
+                    s.signatures[funcDecl.name] = IRLowererSignatureInfo(
+                        paramTypes: paramTypes,
+                        returnType: asyncSignatureReturnType(
+                            declared: effectiveReturn, isAsync: funcDecl.isAsync),
+                        bodyReturnType: asyncBodyReturnType(
+                            declared: effectiveReturn, isAsync: funcDecl.isAsync),
+                        untypedParamIndices: untypedParamIndices(funcDecl),
+                        usingParamIndices: usingParamIndices(funcDecl)
+                    )
+                case .foreignDecl(let foreignDecl):
+                    // 外部函数签名并入共享签名表，调用点照常解析。数据符号不进这张表：
+                    // 它不是可调用的，按名读到的是存储而不是函数。
+                    for symbol in foreignDecl.symbols where symbol.isFunction {
+                        let signature = try resolveForeignSignature(symbol, constantEnumScalars: s.constantEnumScalars)
+                        s.signatures[symbol.name] = IRLowererSignatureInfo(
+                            paramTypes: signature.params.map(\.irType),
+                            returnType: signature.returnType?.irType,
+                            isVariadic: symbol.isVariadic,
+                            handleParamIndices: Set(
+                                signature.params.enumerated()
+                                    .filter { $0.element == .stringHandle }.map(\.offset))
+                        )
+                    }
+                default: break
+                }
+            }
+            // 特化后的泛型函数进签名表（它们的体现在只引用具体类型）。
+            for (_, specialized) in s.specializationState.funcSpecializations {
+                let paramTypes = try resolveParamTypes(specialized, userTypes: s.userTypes)
+                let returnType = try resolveReturnType(
+                    specialized, userTypes: s.userTypes, subject: "'\(specialized.name)'"
+                )
+                s.signatures[specialized.name] = IRLowererSignatureInfo(
+                    paramTypes: paramTypes, returnType: returnType, untypedParamIndices: untypedParamIndices(specialized),
+                    usingParamIndices: usingParamIndices(specialized)
+                )
+            }
+
+            // 跨模块限定名键：`别名.符号` 与裸名共用同一份签名，只在键上带别名前缀。
+            // 于是限定调用不必另开解析路径，也不会与变量的成员访问混淆 ——
+            // 变量 `a.b(...)` 的键永远不会出现在签名表里。
+            for (alias, symbols) in moduleAliases {
+                for symbol in symbols {
+                    if let info = s.signatures[symbol] { s.signatures["\(alias).\(symbol)"] = info }
+                }
+            }
+
+    }
+
+    private static func lowerModuleFunctions(_ s: inout LowerState, module: Module, typeInference: TypeInference?, moduleAliases: [String: Set<String>], errorCodePlan: ErrorCodePlan, foreignConstants: [IRForeignConstant]) throws {
+            s.functions = []
+
+            // 三级派发（用户实现块 > 标准库 > 宿主原生）的第一级。内建类型（`String` / `Array`）不是名义声明，
+            // 上面的实现块注册收不到它们，方法体从未降载 ⇒ 这里降载成普通 `IRFunction`（IR 名 `方法__类型`），
+            // 调用点按名分派。必须先于函数降载跑，否则该表进不了先降载函数的上下文。`Array` 的 self 取 i32 占位。
+            s.builtinImplMethods = [:]
+            for decl in module.declarations {
+                guard case .implDecl(let ext) = decl,
+                    ext.kind == .structImpl || ext.kind == .objectImpl || ext.kind == .universalImpl,
+                    let selfType = builtinReceiverType(named: ext.targetType)
+                else { continue }
+                for method in ext.methods {
+                    let lowered = try lowerMethod(
+                        method, typeName: ext.targetType, selfType: selfType,
+                        typeInference: typeInference, moduleSignatures: s.signatures,
+                        nominalTypes: s.nominals, userTypes: s.userTypes, enums: s.enums,
+                        aliasSymbols: moduleAliases, genericEnums: s.genericEnums,
+                        genericFuncTemplates: s.genericFuncTemplates,
+                        closureIds: s.closureIds, traitRegistry: s.traitRegistry,
+                        traitDefaultsCollector: s.traitDefaultsCollector
+                    )
+                    s.functions.append(lowered)
+                    s.builtinImplMethods[ext.targetType, default: [:]][method.name] =
+                        (irName: lowered.name, returnType: lowered.returnType ?? .i32)
+                }
+            }
+
+            // 本型方法以类型名为接收者：不带 self，降载成顶层函数，调用点按 IR 名直发。
+            // 只认实现块写法，故枚举目标也在这里落地，不经名义类型归并。
+            for decl in module.declarations {
+                guard case .implDecl(let ext) = decl else { continue }
+                for method in ext.methods where method.modifiers.contains("own") {
+                    s.functions.append(
+                        try lowerMethod(
+                            method, typeName: ext.targetType, selfType: .i32, isOwn: true,
+                            typeInference: typeInference, moduleSignatures: s.signatures,
+                            nominalTypes: s.nominals, userTypes: s.userTypes, enums: s.enums,
+                            aliasSymbols: moduleAliases, genericEnums: s.genericEnums,
+                            genericFuncTemplates: s.genericFuncTemplates,
+                            closureIds: s.closureIds, traitRegistry: s.traitRegistry,
+                            traitDefaultsCollector: s.traitDefaultsCollector
+                        ))
+                }
+            }
+
+            // 外部数据符号先建表再降载函数体：声明块可以在文件里写在函数之后，边降载边查会漏。
+            // 宏常量不进这张表——它没有存储，读它是读一个字面量，取址更无从谈起。
+            s.foreignData = [:]
+            s.constantTable = [:]
+            for constant in foreignConstants { s.constantTable[constant.name] = constant }
+            for decl in module.declarations {
+                guard case .foreignDecl(let block) = decl else { continue }
+                for symbol in block.symbols
+                where !symbol.isFunction && !symbol.flags.contains("macro") {
+                    let type = try ffiType(
+                        symbol.annotation, at: .data, symbol: symbol,
+                        constantEnumScalars: s.constantEnumScalars)
+                    s.foreignData[symbol.name] = type.irType
+                }
+            }
+            /// 声明了但没值的宏不进常量表：未求值已由 check 报过，这里不再逐条打红。
+            /// 名字仍记下，读点遇到时给一条比「未定义变量」更近的兜底。
+            s.declaredMacroNames = []
+            for decl in module.declarations {
+                guard case .foreignDecl(let block) = decl else { continue }
+                for symbol in block.symbols where symbol.flags.contains("macro") {
+                    s.declaredMacroNames.insert(symbol.name)
+                }
+            }
+
+            for decl in module.declarations {
+                switch decl {
+                case .funcDecl(let funcDecl):
+                    // 泛型模板不发射 —— 只发射其特化体（单态化）。
+                    guard funcDecl.genericParams.isEmpty else { continue }
+                    s.functions.append(
+                        try lowerFunction(
+                            funcDecl, typeInference: typeInference, moduleSignatures: s.signatures,
+                            nominalTypes: s.nominals, userTypes: s.userTypes, enums: s.enums,
+                            aliasSymbols: moduleAliases, genericEnums: s.genericEnums,
+                            genericFuncTemplates: s.genericFuncTemplates, closureIds: s.closureIds,
+                            traitRegistry: s.traitRegistry, traitDefaultsCollector: s.traitDefaultsCollector,
+                            builtinImplMethods: s.builtinImplMethods,
+                            foreignData: s.foreignData, foreignConstants: s.constantTable,
+                            declaredMacros: s.declaredMacroNames,
+                            errorCodeByType: errorCodePlan.byType,
+                            hashedErrorCodes: errorCodePlan.hashedTables)
+                    )
+                case .traitDecl, .structDecl, .objectDecl, .implDecl, .enumDecl:
+                    // 由下面的名义类型 / 枚举各趟处理；特征默认体在各自的派发点特化。
+                    continue
+                case .foreignDecl:
+                    // 纯声明面 —— 下面降载进 `foreigns`，没有函数体要发射。
+                    continue
+                case .givenDecl(let givenDecl):
+                    // 给定块与结构 / 对象同规进入类型面，默认实例由 `using` 取用点物化。字段初值必须齐全：默认实例的
+                    // 定义就是「各字段初值合起来」⇒ 缺一个就没有完整默认值，故降载期对每个给定块报错，不区分是否被用到
+                    // —— 未被任何 `using` 使用的给定块同样报错：字段留空、以后显式构造这种写法因此不被接受。
+                    for field in givenDecl.fields where field.initializer == nil {
+                        throw rejected(
+                            text: DiagnosticText("E6-007_r01", ["a0": String(describing: givenDecl.name), "a1": String(describing: field.name)]),
+                            code: noDefaultInstanceCode, at: field.location
+                        )
+                    }
+                    continue
+                default:
+                    throw unsupported(
+                        "top-level construct outside the slice (named functions + struct/object types)",
+                        at: module.location
+                    )
+                }
+            }
+            // 发射特化后的泛型函数体。
+            for (_, specialized) in s.specializationState.funcSpecializations {
+                s.functions.append(
+                    try lowerFunction(
+                        specialized, typeInference: typeInference, moduleSignatures: s.signatures,
+                        nominalTypes: s.nominals, userTypes: s.userTypes, enums: s.enums,
+                        aliasSymbols: moduleAliases, genericEnums: s.genericEnums,
+                        genericFuncTemplates: s.genericFuncTemplates, closureIds: s.closureIds,
+                        traitRegistry: s.traitRegistry, traitDefaultsCollector: s.traitDefaultsCollector,
+                        builtinImplMethods: s.builtinImplMethods,
+                        foreignData: s.foreignData, foreignConstants: s.constantTable,
+                        declaredMacros: s.declaredMacroNames)
+                )
+            }
+    }
+
+    private static func lowerNominalTypes(_ s: inout LowerState, module: Module, typeInference: TypeInference?, moduleAliases: [String: Set<String>]) throws {
+            // 降载名义类型声明：字段默认值走一个临时上下文，方法降载成以 self 为首参的函数，
+            // IR 名为 `方法__类型`，故不会与顶层函数撞名。
+            // 字段取自登记表而非原始声明 —— 组合摊平已把继承来的成员并进去了。
+
+            // 给定块字段初值里的两类边：取了哪个给定块、调了哪个顶层函数。键都是给定块名，与函数体的同类边
+            // 合成同两张表，环检测读的就是它们。
+            s.edges = DependencyEdges()
+            s.typeDecls = []
+            // 预置声明（宿主提供）也进本表：名义表只让类型名可解析，本表才是执行器建类型表并物化默认实例的
+            // 来源 —— 只进名义表会让实例「类型上存在、字段上空」。用同一份 `predefined`：本表是数组，两条同名项
+            // 会让下游拿到两份定义（执行器后者胜、发射器发两份）⇒ 在入口处消歧。
+            for decl in s.predefined + module.declarations {
+                switch decl {
+                case .structDecl(let sd):
+                    // 泛型模板不产出 typeDecl —— 由特化体产出（登记为名义类型，下面从登记表发射）。
+                    guard sd.genericParams.isEmpty else { continue }
+                    let info = s.nominals[sd.name]!
+                    s.typeDecls.append(
+                        try lowerNominal(
+                            name: sd.name, isObject: false, fields: info.fields,
+                            methods: info.methods,
+                            typeInference: typeInference, moduleSignatures: s.signatures, nominalTypes: s.nominals,
+                            userTypes: s.userTypes, enums: s.enums, aliasSymbols: moduleAliases, edges: &s.edges,
+                            genericEnums: s.genericEnums, genericFuncTemplates: s.genericFuncTemplates,
+                            closureIds: s.closureIds,
+                            traitRegistry: s.traitRegistry, traitDefaultsCollector: s.traitDefaultsCollector
+                        ))
+                case .objectDecl(let od):
+                    let info = s.nominals[od.name]!
+                    s.typeDecls.append(
+                        try lowerNominal(
+                            name: od.name, isObject: true, fields: info.fields,
+                            methods: info.methods,
+                            typeInference: typeInference, moduleSignatures: s.signatures, nominalTypes: s.nominals,
+                            userTypes: s.userTypes, enums: s.enums, aliasSymbols: moduleAliases, edges: &s.edges,
+                            genericEnums: s.genericEnums, genericFuncTemplates: s.genericFuncTemplates,
+                            closureIds: s.closureIds,
+                            traitRegistry: s.traitRegistry, traitDefaultsCollector: s.traitDefaultsCollector
+                        ))
+                case .givenDecl(let gd):
+                    /// 给定块进**类型面**：既登记 `nominals`，也进 `types` ⇒ 有聚合体、可构造
+                    /// （`配置()` 合法），默认实例才物化得出来。`isObject: false` 与 `nominals` 的
+                    /// 登记一致：值 / 引用语义不预裁。
+                    let info = s.nominals[gd.name]!
+                    s.typeDecls.append(
+                        try lowerNominal(
+                            name: gd.name, isObject: false, fields: info.fields,
+                            methods: info.methods,
+                            typeInference: typeInference, moduleSignatures: s.signatures, nominalTypes: s.nominals,
+                            userTypes: s.userTypes, enums: s.enums, aliasSymbols: moduleAliases, edges: &s.edges, recordsDependencyEdges: true,
+                            genericEnums: s.genericEnums,
+                            genericFuncTemplates: s.genericFuncTemplates,
+                            closureIds: s.closureIds,
+                            traitRegistry: s.traitRegistry, traitDefaultsCollector: s.traitDefaultsCollector
+                        ))
+                default:
+                    break
+                }
+            }
+
+            // 泛型给定块的特化进同一张类型表，只到降载面：发射与引擎沿用非泛型路径，故这里只保证「类型存在且
+            // 字段已替换」，不新增特化专属的槽位或初始化函数。
+            for specializedName in s.specializationState.givenSpecializations.keys.sorted() {
+                let info = s.nominals[specializedName]!
+                s.typeDecls.append(
+                    try lowerNominal(
+                        name: specializedName, isObject: false, fields: info.fields,
+                        methods: info.methods,
+                        typeInference: typeInference, moduleSignatures: s.signatures, nominalTypes: s.nominals,
+                        userTypes: s.userTypes, enums: s.enums, aliasSymbols: moduleAliases, edges: &s.edges, recordsDependencyEdges: true,
+                        genericEnums: s.genericEnums,
+                        genericFuncTemplates: s.genericFuncTemplates,
+                        closureIds: s.closureIds
                     ))
             }
-            for symbol in foreignDecl.symbols
-            where !symbol.isFunction && !symbol.flags.contains("macro") {
-                guard let type = foreignData[symbol.name] else {
-                    throw unsupportedText(DiagnosticText("E6-004_r01", ["a0": String(describing: symbol.name)]), at: symbol.location)
-                }
-                foreignDataEntries.append(
-                    IRForeignData(
-                        name: symbol.name, type: type,
-                        isReadonly: symbol.flags.contains("readonly")))
-            }
-            var constantEntries: [IRForeignConstant] = []
-            for symbol in foreignDecl.symbols where symbol.flags.contains("macro") {
-                // 没值的宏不进 IR：未求值由 check 在使用点报，这里只收求到值的那几条。
-                if let constant = constantTable[symbol.name] {
-                    constantEntries.append(constant)
-                }
-            }
-            foreigns.append(
-                IRForeignBlock(
-                    name: foreignDecl.name, funcs: foreignFuncs, data: foreignDataEntries,
-                    constants: constantEntries))
-        }
 
-        // 两路键不同源（函数名 / 给定块名），合成一张表而不做覆盖检查：符号表已禁止两者同名。
-        // 方法体不在 `functions` 里，要单独并进来：漏了它，经方法的环在方法那里断成两截，整条看不见。
-        let methodFunctions = typeDecls.flatMap(\.methods)
-        var references = Self.givenReferences(of: functions + methodFunctions)
-        for (name, targets) in edges.given { references[name] = targets }
-        var calls = Self.callReferences(of: functions + methodFunctions)
-        for (name, targets) in edges.call { calls[name] = targets }
-        var exportBlock: IRExportBlock?
-        let cBlocks = module.exports.filter { block in
-            block.entries.contains { $0.target == .c }
-        }
-        if cBlocks.count > 1 {
-            throw unsupportedText(
-                DiagnosticText("E6-004_r02", ["a0": String(describing: cBlocks[1].location.fileName)]),
-                at: cBlocks[1].location)
-        }
-        if let block = cBlocks.first {
-            exportBlock = try Self.lowerExportBlock(
-                block, declarations: module.declarations, userTypes: userTypes,
-                errorCodes: errorCodePlan.entries,
-                errorCodeByType: errorCodePlan.byType,
-                hashedErrorCodes: errorCodePlan.hashedTables)
-        }
-        let loweredModule = IRModule(
-            functions: functions, types: typeDecls,
-            enums: enumOrder.compactMap { enums[$0] },
-            foreigns: foreigns,
-            export: exportBlock,
-            // 物化依赖留痕：这里**不产诊断**。环检测是后置的，此表只保证后置检测
-            // 加一条遍历即可，不必重扫降载结果。
-            givenReferences: references, callReferences: calls)
-        return AsyncStateMachine.form(module: loweredModule)
+            // 为特化后的结构实例发射 typeDecl（字段 + 重新特化的实现块方法，两者都已登记进 `nominals`）。
+            for specializedName in s.specializationState.structSpecializations.keys {
+                let info = s.nominals[specializedName]!
+                guard case .structDecl(let sd) = info.decl else { continue }
+                s.typeDecls.append(
+                    try lowerNominal(
+                        name: specializedName, isObject: false, fields: sd.fields,
+                        methods: info.methods,
+                        typeInference: typeInference, moduleSignatures: s.signatures, nominalTypes: s.nominals,
+                        userTypes: s.userTypes, enums: s.enums, aliasSymbols: moduleAliases, edges: &s.edges,
+                        genericEnums: s.genericEnums, genericFuncTemplates: s.genericFuncTemplates,
+                        closureIds: s.closureIds
+                    ))
+            }
+            // 在派发点特化的特征默认体并入函数表（按 IR 名去重已在派发处完成）。
+            s.functions.append(contentsOf: s.traitDefaultsCollector.functions)
     }
+
+    private static func finishLoweredModule(_ s: inout LowerState, module: Module, errorCodePlan: ErrorCodePlan) throws -> IRModule {
+            // 把 foreign 块降载进纯声明面。
+            s.foreigns = []
+            for decl in module.declarations {
+                guard case .foreignDecl(let foreignDecl) = decl else { continue }
+                var foreignFuncs: [IRForeignFunction] = []
+                var foreignDataEntries: [IRForeignData] = []
+                for symbol in foreignDecl.symbols where symbol.isFunction {
+                    let signature = try resolveForeignSignature(
+                        symbol, constantEnumScalars: s.constantEnumScalars)
+                    foreignFuncs.append(
+                        IRForeignFunction(
+                            name: symbol.name, params: signature.params, returnType: signature.returnType,
+                            isVariadic: symbol.isVariadic
+                        ))
+                }
+                for symbol in foreignDecl.symbols
+                where !symbol.isFunction && !symbol.flags.contains("macro") {
+                    guard let type = s.foreignData[symbol.name] else {
+                        throw unsupportedText(DiagnosticText("E6-004_r01", ["a0": String(describing: symbol.name)]), at: symbol.location)
+                    }
+                    foreignDataEntries.append(
+                        IRForeignData(
+                            name: symbol.name, type: type,
+                            isReadonly: symbol.flags.contains("readonly")))
+                }
+                var constantEntries: [IRForeignConstant] = []
+                for symbol in foreignDecl.symbols where symbol.flags.contains("macro") {
+                    // 没值的宏不进 IR：未求值由 check 在使用点报，这里只收求到值的那几条。
+                    if let constant = s.constantTable[symbol.name] {
+                        constantEntries.append(constant)
+                    }
+                }
+                s.foreigns.append(
+                    IRForeignBlock(
+                        name: foreignDecl.name, funcs: foreignFuncs, data: foreignDataEntries,
+                        constants: constantEntries))
+            }
+
+            // 两路键不同源（函数名 / 给定块名），合成一张表而不做覆盖检查：符号表已禁止两者同名。
+            // 方法体不在 `functions` 里，要单独并进来：漏了它，经方法的环在方法那里断成两截，整条看不见。
+            let methodFunctions = s.typeDecls.flatMap(\.methods)
+            var references = Self.givenReferences(of: s.functions + methodFunctions)
+            for (name, targets) in s.edges.given { references[name] = targets }
+            var calls = Self.callReferences(of: s.functions + methodFunctions)
+            for (name, targets) in s.edges.call { calls[name] = targets }
+            var exportBlock: IRExportBlock?
+            let cBlocks = module.exports.filter { block in
+                block.entries.contains { $0.target == .c }
+            }
+            if cBlocks.count > 1 {
+                throw unsupportedText(
+                    DiagnosticText("E6-004_r02", ["a0": String(describing: cBlocks[1].location.fileName)]),
+                    at: cBlocks[1].location)
+            }
+            if let block = cBlocks.first {
+                exportBlock = try Self.lowerExportBlock(
+                    block, declarations: module.declarations, userTypes: s.userTypes,
+                    errorCodes: errorCodePlan.entries,
+                    errorCodeByType: errorCodePlan.byType,
+                    hashedErrorCodes: errorCodePlan.hashedTables)
+            }
+            let loweredModule = IRModule(
+                functions: s.functions, types: s.typeDecls,
+                enums: s.enumOrder.compactMap { s.enums[$0] },
+                foreigns: s.foreigns,
+                export: exportBlock,
+                // 物化依赖留痕：这里**不产诊断**。环检测是后置的，此表只保证后置检测
+                // 加一条遍历即可，不必重扫降载结果。
+                givenReferences: references, callReferences: calls)
+            return AsyncStateMachine.form(module: loweredModule)
+    }
+
 
     /// 导出桩的错误码来源：按返回位的错误类型取基址、是否带标签与码表。
     /// `ErrorValue` 不在码表里，基址留 1，导出桩按基址加 tag 算普通/取消。
