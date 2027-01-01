@@ -49,3 +49,28 @@
 - `python3 tools/name-table-check.py` 退出码 0：4 张表 29 个成员 · 消费者 2 处 · clean（豁免表仅表头）。
 - `swift build` 通过；`swift test` 335 tests / 51 suites 全绿；`builtin-inventory-check.py`、`scalar-set-check.py`、`ir-contract-check.py` clean；`check-comment-lint.py` 通过。
 - CI 接入：`ci/entrypoint.sh` 静态门禁新增「分发契约门禁」「名称表门禁」「坏味道台账（读数）」三段。
+
+### 长函数拆解
+
+- 已拆并过测五项：`IREmitter.emitExprValue` 773 → 113 行（10 个变体组助手 + `emitForeignOrBuiltinCall` 148 行，`emitCallExpr` 拆后 133 行）；`Dispatch.step` 746 → 42 行（9 个分支组助手，各组 ≤100 行）；`IRLowerer.lowerExprCore` 725 → 43 行（9 个分支组助手）；`TypeChecker.checkExpression` 741 → 65 行（6 个分支组助手，其中 `checkCallExpr` 256 行登记下轮）；`IREmitter.emitValuePrint` 376 → 38 行（7 个类型组助手，各 ≤75 行）。
+- 残项：`checkCallExpr` 256、`lowerCallExpr` 750、`lower` 678、`emit` 533、`lowerMemberCall` 525；`pini-swift` 长函数读数 33 → 29。
+- `swift test` 335 tests / 51 suites 全绿；注释门禁通过。
+
+### 大件分部
+
+- `PiniRuntime.swift` 5442 行拆为五件：`PiniRuntime.swift` 1393、`PiniRuntime+FFI.swift` 838、`PiniRuntime+Text.swift` 914、`PiniRuntime+Concurrency.swift` 1220、`PiniRuntime+System.swift` 1137。
+- 顶层私有声明放宽为模块内可见（跨件引用所需），导出面 `@_cdecl` 集合未动；`runtime-abi-check.py`、`builtin-inventory-check.py` 改为遍历 `Sources/PiniRuntime/*.swift`。
+- `runtime-abi-check.py` clean、`builtin-inventory-check.py` clean、`swift test` 全绿；`pini-swift` 大文件读数 23 → 27（新增四件本身超过 600 行阈值但均 ≤1500 行，满足本批出口判据）。
+
+### 兜底收口
+
+- 新增 `Sources/PiniSyntax/InvariantFailure.swift`（`invariantFailure`）与 `PiniRuntime.swift` 内 `_piniInvariantFailure` 两处入口；全仓 `Sources/` 裸 `fatalError(` 清零（IREmitter 91、IRLowerer 11、Dispatch 9、TypeChecker 6、Runtime 2 全部改走入口），`try!` 清零（`DAPServer.parseModule` 改 `do/catch`）。
+- 新增 `tools/fatal-fallback-check.py` 并接入 CI 静态门禁：裸 `fatalError` 0 · 裸 `try!` 0 · 断言入口调用 122 处 · clean。
+- `swift test` 全绿；注释门禁通过。
+
+### 自举名称收敛与范围收尾
+
+- `pini-bootstrap/packages/backend-llvm/src/_internal/bodies.pini`：57 处 `node.kind == <数字>` 改写成 `ir.irExprTag(.irXxx)` / `ir.irStmtTag(.irXxx)`，`IrConstantValue` 的两处数字比较非 IR 节点不动；强制重建自举产物（31 份 `.ll`，源码摘要 `9811b0026c9576ef`），`bash tools/test.sh` 1282 通过 / 0 失败，注释与格式门禁通过。
+- 编辑器三仓：`tree-sitter-pini`、`pini.nvim`、`zed-pini` 普查读数不变（无长函数、无名称串分派、无致命兜底），未改源码。
+- 收尾普查（`tools/smell-census.py`，全工作区）：`pini-swift` 183 文件 / 71929 行，大文件 27、长函数 29、`case "字面量"` 283（基线 323）、裸 `fatalError` 入口仅 2；`pini-bootstrap` 244 文件 / 98655 行，大文件 47、长函数 39、`case "字面量"` 3419（不变）、`trap` 0；三编辑器仓读数与基线一致。
+

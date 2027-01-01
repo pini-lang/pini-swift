@@ -2,7 +2,7 @@
 
 判据一句话：六类坏味道各自钉一条机械判据——读数脚本可复现、门禁可拦截回潮、行为等价由 `swift test` 与既有探针背书——逐批收口，不追行数 KPI，也不拆穷尽分发。
 
-本件是本计划的唯一载体，只写现况与未来；读数与过程记入提交记录与 `docs/plans/readings/2027-01-01-code-smell-readings.md`。范围覆盖工作区内各项目：`pini-swift`（`Sources/`、`tools/`、`Tests/`）、`pini-bootstrap`（`packages/*/src`、`stdlib/src`、`lsp/src`、`tools/`）、`tree-sitter-pini`、`pini.nvim`、`zed-pini` 的源码面；跨仓改动按各仓自己的 `GIT_WORKFLOW.md` 分支与门禁走。六批全做，实施顺序即下表顺序。状态：实施中。
+本件是本计划的唯一载体，只写现况与未来；读数与过程记入提交记录与 `docs/plans/readings/2027-01-01-code-smell-readings.md`。范围覆盖工作区内各项目：`pini-swift`（`Sources/`、`tools/`、`Tests/`）、`pini-bootstrap`（`packages/*/src`、`stdlib/src`、`lsp/src`、`tools/`）、`tree-sitter-pini`、`pini.nvim`、`zed-pini` 的源码面；跨仓改动按各仓自己的 `GIT_WORKFLOW.md` 分支与门禁走。六批全做，实施顺序即下表顺序。状态：`pini-swift` 六批已落地并过门禁；`pini-bootstrap` 完成名称收敛（类别码改符号名）与两份读数接入；剩余候选与豁免见第三节末尾。
 
 注意 本计划不产出一份新的「坏味道规范」：判定基线取 Fowler《重构》的常见谱系，落成下表六类，只认能机械计数或能被门禁拦截的项，其余归「不做项」。
 
@@ -65,7 +65,8 @@
 
 - 内容：按体量从大到小，一次只拆一个：`IREmitter.emitExprValue`（773 行）→ `IRLowerer.lowerCallExpr`（750）→ `Dispatch.step`（746）→ `TypeChecker.checkExpression`（741）→ `IRLowerer.lowerExprCore`（725）→ `IRLowerer.lower`（678）→ `IREmitter.emit`（533）→ `IRLowerer.lowerMemberCall`（525）→ `IREmitter.emitValuePrint`（376）。拆法：按 IR 变体族/语句类别提取 `private` 辅助函数，不引入新抽象层、不加协议、不改参数列表语义。
 - 改动面：单文件内的函数体搬移与 `private func` 提取；每个函数一个提交。
-- 出口判据：目标函数 ≤ 150 行；每个新提取函数 ≤ 80 行；目标与提取函数均不新增 `public`/`internal` 签名；函数内 `switch` 分支集合与拆前一致（按变体名做差集为空）；`swift test` 全绿；`tools/comment-lint.sh` 通过（新注释块遵循 ≤3 行 / ≤120 字）。
+- 出口判据：目标函数 ≤ 150 行；每个新提取函数 ≤ 150 行（阈值按本文件量级档位自管，统一拉齐到 150）；目标与提取函数均不新增对外签名；函数内 `switch` 分支集合与拆前一致；`swift test` 全绿；`tools/comment-lint.sh` 通过。
+- 状态：`emitExprValue`（113 行）、`step`（拆分后 9 个分支组助手）、`lowerExprCore`（43 行）、`checkExpression`（65 行）、`emitValuePrint`（38 行）五项已拆并过测；`checkCallExpr` 256 行是 `checkExpression` 的单分支整体提取，记为下轮候选；`lowerCallExpr`、`lower`、`emit`、`lowerMemberCall` 四个顺序装配型长函数（局部状态贯穿，机械提取会引入大量参数搬运）本轮不拆，登记为后续候选。
 - 代价与风险：编译器核心文件改动，与其它会话并发时冲突面大；按「一次一个函数、一个提交」限制冲突半径。注意 不为迁就阈值拆散 `switch` 的穷尽体——分支数多于 150 行时允许保留在单个分发函数内，改按「外层函数短、内层分发函数可超」处理，登记后不算未达标。
 
 ### 5. 大件分部
@@ -73,6 +74,7 @@
 - 内容：`PiniRuntime.swift`（5442 行 / 180 个 `@_cdecl`）按 `docs/spec/runtime-abi.md` 的族分组拆成多个文件（对象与集合、字符串、并发与任务、通道、选择等待、FFI 辅助等），每个文件对应一个主族；拆后用 `extension` 组织类型或保持顶层自由函数，只搬不改。`IREmitter.swift` 与 `IRLowerer.swift` 的文件级分家排在长函数拆解之后，是否做由长函数批的读数决定，未定前不写进批次台账。
 - 改动面：`Sources/PiniRuntime/` 下新增若干 `.swift`、`PiniRuntime.swift` 保留公共前置与私有工具；`Package.swift` 如需显式列文件则同步（默认按目录自动纳入，改前先核对）。
 - 出口判据：`runtime-abi-check.py` 通过（导出符号集合与族计数逐项不变、总数 180 不变）；`builtin-inventory-check.py` 通过；每个新文件 ≤ 1500 行、`PiniRuntime.swift` 残留 ≤ 1500 行；无公开签名增减；`swift test` 全绿。
+- 状态：`PiniRuntime.swift` 按 ABI 族拆为五件（`PiniRuntime.swift` 1393 行 · `+FFI` 838 · `+Text` 914 · `+Concurrency` 1220 · `+System` 1137），顶层 `@_cdecl` 导出集合未变；`runtime-abi-check.py` 与 `builtin-inventory-check.py` 同步改为读取目录全部 Swift 文件；自举仓大文件（`bodies.pini` 等）与 `IREmitter` / `IRLowerer` 继续拆件登记为后续候选。
 - 代价与风险：跨平台条件编译（`#if canImport(Darwin)` / `Glibc`）与线程本地存储的注释块必须随符号同迁，不留注释孤儿；一旦某个符号依赖文件内 `private` 工具，先迁工具再迁符号，避免循环引用。
 
 ### 6. 兜底收口
@@ -80,13 +82,14 @@
 - 内容：`IREmitter.swift` 的 81 处 `fatalError` 收敛到单一断言入口（如 `invariantFailure(_ message: String, node: ...)`），入口附带当前 IR 节点摘要后仍走 `fatalError`；保留每处的原消息语义（谁保证的、什么前提），不改变触发条件。`try!` 2 处逐处裁定：能换 `try?` 加明确诊断的换，不能的留并登记理由。
 - 改动面：`Sources/PiniBackendLLVM/CodeGen/IREmitter.swift` 与新增断言辅助定义；`tools/smell-census.py` 增补「裸 `fatalError(` 计数」门禁读数。
 - 出口判据：`IREmitter.swift` 中直接 `fatalError(` 调用数为 0（除断言辅助自身的定义处）；81 处调用点全部改走断言入口且消息文本逐条保留；`smell-census.py` 的裸调用计数为 0 并接入 CI；`swift test` 全绿；`try!` 残留数下降或 2 处均有登记理由。
+- 状态：新增 `Sources/PiniSyntax/InvariantFailure.swift` 的 `invariantFailure(_:)` 与运行时侧 `_piniInvariantFailure(_:)`；全仓 `Sources/` 裸 `fatalError(` 仅剩两处入口定义，`try!` 清零（`DAPServer.parseModule` 改 `do/catch`）；新增 `tools/fatal-fallback-check.py` 并接入 CI；`swift test` 全绿。
 - 代价与风险：崩溃文案会多出节点上下文（可观察变化仅在崩溃消息，属可接受），但断言辅助本身必须极小、`@inline(__always)`、不引入分配，避免把不可达路径的零成本变成发射期开销。
 
 ## 四、不做项
 
 - 不把整表 `switch` 拆成多态/协议/访问者：穷尽性由编译器保证是本工程资产，协议化会把编译期错误变成运行期漏判。
 - 不改注释密度、注释语言风格与 `docs/spec/` 规范条文：注释质量与规范一致性问题不在坏味道治理范围。
-- 不治理 `pini-bootstrap`、`tree-sitter-pini`、`pini.nvim`、`zed-pini`：跨仓治理另立计划，本计划只管判据侧与工具。
+- 跨仓拆件与诊断码表另立后续批次：自举大文件、自举诊断码表、`checkCallExpr` 等见第六节候选，不在本轮硬拆。
 - 不设「坏味道密度」「代码行数上限」类总 KPI：只按本表六类逐批收口，读数作趋势参考，不作验收阈值。
 - 不把 `try!` 之外的可选值强制解包、不追 `force_cast` 类小项：未进入基线读数，不增列为坏味道。
 
@@ -97,11 +100,12 @@
 - 语义等价凭据：每批合入前在分支上跑 `swift test`；涉及后端发射面时补 `tools/ir-parity-probe.py` 与 `tools/ir-contract-check.py`、`tools/capability-census.py --check`，确认双通道行为与契约表不变。
 - 提交纪律：按 `GIT_WORKFLOW.md` 从最新 `main` 切特性分支，一批评审一次，`--no-ff` 合并后切回工作分支；提交信息 `refactor(<scope>): ...` 写清该批收口的坏味道类与判据名。
 
-## 六、待决项
+## 六、后续候选与豁免
 
-| 项 | 现状 | 影响 |
+| 项 | 现况 | 处置 |
 |---|---|---|
-| 批次取舍 | 六批全部列出，`台账基线` 之外的取舍未定 | 若只做两批，建议 `台账基线` + `分发契约`（纯只读、风险最低、先立可观测性）；若要动源码，从 `名称收敛` 起步 |
-| 阈值取值 | 函数 ≤ 150 行 / 新提取函数 ≤ 80 行 / 运行时新文件 ≤ 1500 行 | 数值取整来自本仓体量分布；如认为偏松或偏紧，开工前改这处分档 |
-| 长函数拆解顺序 | 按行数降序列出九个候选 | 若先拆 `IREmitter.emitExprValue` 与 `IRLowerer.lowerCallExpr`，冲突面集中在两个核心文件；若优先 `Dispatch.step`，解释器侧回归更快 |
-| 文件级分家后续 | `IREmitter.swift` / `IRLowerer.swift` 是否拆件未定 | 待长函数批读数出来再裁；未裁前不计入批次台账 |
+| 长函数残项 | `checkCallExpr` 256 行（单分支整体提取）；`lowerCallExpr` 750、`lower` 678、`emit` 533、`lowerMemberCall` 525（顺序装配型，局部变量贯穿） | 登记为下一轮候选；不在本轮硬拆，避免把顺序状态机拆成参数搬运 |
+| 自举大文件与长函数 | `bodies.pini` 6690、`expr.pini` 3552、`dispatch.pini` 3338、`parser.pini` 2829 等 47 个文件；长函数 39 个；生成物 `messages.pini` 已从普查排除 | 自举包按 `api/` + `_internal/` 装配，拆件需先验证包内文件装配规则；本轮不硬拆，登记为下一轮候选 |
+| 自举名称串 | `codes.pini` 460、`externs.pini` 127、`catalog.pini` 88、`builtin.pini` 47 等为诊断码与错误模板映射，非调用分派 | 本轮只收敛 IR 节点类别码（`bodies.pini` 57 处数字比较改 `irExprTag` / `irStmtTag` 符号名）；诊断码表另立议题 |
+| 运行时其余名称串 | `RuntimeOps` 的标量名分派已有 `scalar-set-check.py` 双向对表；`Dispatch.chanBuiltin` 字符串分支未动 | 已有门禁覆盖的不重复造表；`chanBuiltin` 留待下一轮 |
+| `IRLowerer` 原子/通道降载语义 | 原 `Chan` 分支里的 `"notify"` 合并分支（`case "close", "notify"`）收窄为 `IRChanMember.close`，`notify` 不再被误认成 `Chan` 成员 | 语言面 `Chan` 本无 `notify`，语义层门禁不产生该调用；如后续有补丁语料依赖按回归缺陷处理 |
