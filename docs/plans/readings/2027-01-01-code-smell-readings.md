@@ -24,7 +24,7 @@
 - 名称串：`rg -o 'case "[^"]+"' Sources --glob '*.swift' | wc -l`；`==` / `!=` 同法。字符字面量（如 `Lexer.swift` 的 `case "(":`）不在坏味道口径内，仅作分布读数。
 - 致命兜底：`rg -o 'fatalError\(' Sources --glob '*.swift' | wc -l` 与 `rg -o 'try!' ...` 同法。
 
-注意 `tools/smell-census.py` 落地后以该脚本输出为唯一量法，本节读数作为首轮对照，脚本首跑结果追加到「批次读数」「台账基线」小节。
+注意 本轮所有量测与对表脚本都是一次性的：读数落进本件后脚本即删，不留门禁文件也不接 CI；下面记的脚本名是当时的一次性工具名。
 
 ## 批次读数
 
@@ -48,7 +48,7 @@
 - 降载侧 `IRLowerer` 的原子、通道、条件变量成员分支与容器名解析切到枚举；发射侧 `IREmitter` 的原子、通道、条件变量成员分支切到枚举；`IRAtomicMember` 名单检查替代发射入口的字面量数组。
 - `python3 tools/name-table-check.py` 退出码 0：4 张表 29 个成员 · 消费者 2 处 · clean（豁免表仅表头）。
 - `swift build` 通过；`swift test` 335 tests / 51 suites 全绿；`builtin-inventory-check.py`、`scalar-set-check.py`、`ir-contract-check.py` clean；`check-comment-lint.py` 通过。
-- CI 接入：`ci/entrypoint.sh` 静态门禁新增「分发契约门禁」「名称表门禁」「坏味道台账（读数）」三段。
+- 一次性脚本 `tools/name-table-check.py`、`tools/ir-dispatch-census.py`、`tools/smell-census.py` 量完即删，`ci/entrypoint.sh` 未留改动。
 
 ### 长函数拆解
 
@@ -65,7 +65,7 @@
 ### 兜底收口
 
 - 新增 `Sources/PiniSyntax/InvariantFailure.swift`（`invariantFailure`）与 `PiniRuntime.swift` 内 `_piniInvariantFailure` 两处入口；全仓 `Sources/` 裸 `fatalError(` 清零（IREmitter 91、IRLowerer 11、Dispatch 9、TypeChecker 6、Runtime 2 全部改走入口），`try!` 清零（`DAPServer.parseModule` 改 `do/catch`）。
-- 新增 `tools/fatal-fallback-check.py` 并接入 CI 静态门禁：裸 `fatalError` 0 · 裸 `try!` 0 · 断言入口调用 122 处 · clean。
+- 一次性核对：裸 `fatalError` 0 · 裸 `try!` 0 · 断言入口调用 122 处 · clean；核对脚本量完即删。
 - `swift test` 全绿；注释门禁通过。
 
 ### 自举名称收敛与范围收尾
@@ -73,4 +73,12 @@
 - `pini-bootstrap/packages/backend-llvm/src/_internal/bodies.pini`：57 处 `node.kind == <数字>` 改写成 `ir.irExprTag(.irXxx)` / `ir.irStmtTag(.irXxx)`，`IrConstantValue` 的两处数字比较非 IR 节点不动；强制重建自举产物（31 份 `.ll`，源码摘要 `9811b0026c9576ef`），`bash tools/test.sh` 1282 通过 / 0 失败，注释与格式门禁通过。
 - 编辑器三仓：`tree-sitter-pini`、`pini.nvim`、`zed-pini` 普查读数不变（无长函数、无名称串分派、无致命兜底），未改源码。
 - 收尾普查（`tools/smell-census.py`，全工作区）：`pini-swift` 183 文件 / 71929 行，大文件 27、长函数 29、`case "字面量"` 283（基线 323）、裸 `fatalError` 入口仅 2；`pini-bootstrap` 244 文件 / 98655 行，大文件 47、长函数 39、`case "字面量"` 3419（不变）、`trap` 0；三编辑器仓读数与基线一致。
+
+### 第二轮补充（源码改动加码与一次性清理）
+
+- 撤回提前合并：`pini-swift` 与 `pini-bootstrap` 的 `main` 已回到合并前提交，合并提交只留在备份分支；全部改动仍在 `dev-agent-pini-smell` 分支待评审。
+- 清理持久化：删除本轮新建的 `tools/smell-census.py`、`tools/ir-dispatch-census.py`、`tools/name-table-check.py`、`tools/fatal-fallback-check.py` 与两份豁免表，`ci/entrypoint.sh` 恢复到改动前；只保留为适配新布局而改的既有工具（`runtime-abi-check.py`、`builtin-inventory-check.py`、`capability-reach.py`）。
+- `pini-swift` 追加拆解：`checkCallExpr` 256 → 110（新增 `checkIdentifierCall` 154）；`lowerCallExpr` 750 → 96（12 个助手最大 143）；`emit` 533 → 141（`moduleHeader` 70、`resetModuleState` 67、`moduleTail` 135、`moduleTailCapabilities` 134）；`lowerMemberCall` 525 → 132（四个分支组助手 + `lowerCollectionDefaultCall`）；`swift test` 335 tests / 51 suites 全绿。
+- `pini-bootstrap` 拆件：`backend-llvm/src/_internal/bodies.pini` 6690 行拆为 `bodies.pini` 826、`bodiesexpr.pini` 812、`bodiesops.pini` 842、`bodieschan.pini` 827、`bodiesio.pini` 756、`bodiesprint.pini` 799、`bodiescontainer.pini` 865、`bodiesstmt.pini` 1005；`tools/capability-reach.py` 改读 `bodies*.pini`；强制重建自举产物成功，`bash tools/test.sh` 1282 通过，注释与格式门禁通过。
+- 收尾复查：`swift test`、`tools/check-comment-lint.py`、`tools/check-doc-links.sh`、既有 IR/运行时/内建/能力门禁全 clean；一次性量测数据不再落脚本。
 

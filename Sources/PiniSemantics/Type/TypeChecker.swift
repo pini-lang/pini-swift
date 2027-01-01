@@ -3791,155 +3791,9 @@ public final class TypeChecker {
             // 调用点校验：按被调用者形态分派。
             switch callee {
             case .identifier(let calleeName, let calleeLocation):
-                // 枚举用例构造的 arity 始终校验（与期望类型无关），覆盖变量初始化 / return / 实参等位置。
-                try checkEnumCaseConstruction(calleeName: calleeName, args: arguments, location: location)
-                // 指针读：返回类型由实参的 `*T` 元素给出（TypeInference 特判）。这里钉住实参形态，
-                // 让 `load(1)` 在静态层就红，而不是等到降载才报 "expects a *T pointer"。
-                if calleeName == "load", arguments.count == 1,
-                    let argumentType = inference.infer(expression: arguments[0].expression)
-                {
-                    let isPointerOrWildcard: Bool
-                    switch argumentType {
-                    case .pointer: isPointerOrWildcard = true
-                    case .simple(let typeName, _): isPointerOrWildcard = typeName == "Any" || typeName == "_"
-                    default: isPointerOrWildcard = false
-                    }
-                    if !isPointerOrWildcard {
-                        try report(
-                            TypeError.mismatch(
-                                expected: DiagnosticText.key("E4-001_t20"), got: .raw(argumentType.describe()), location: location))
-                        return
-                    }
-                }
-                // `::readonly` 的写侧禁令：只认「取址结果直接作 store 目标」这一形。先存进变量再写追不到来源，
-                // 静态检查到这里就是边界 —— 声明方的承诺在 C 侧，Pini 侧挡的是最直白的那一笔。
-                if calleeName == "store", arguments.count == 2,
-                    case .addressOf(let target, _) = arguments[0].expression,
-                    case .identifier(let symbolName, _) = target,
-                    readonlyForeignData.contains(symbolName)
-                {
-                    try report(
-                        TypeError.mismatch(
-                            expected: DiagnosticText.key("E4-001_t21"),
-                            got: DiagnosticText("E4-001_t22", ["a0": String(describing: symbolName)]),
-                            location: location))
-                    return
-                }
-                // 词法作用域优先：形参与顶层函数同名时，调用点的答案在局部那份；标准库的形参
-                // 因此不会被用户的同名函数顶替。
-                if calleeName == "len", typeEnv.lookupVariable(name: "len") == nil {
-                    if arguments.count == 1, let argType = inference.infer(expression: arguments[0].expression),
-                        collectionElementType(of: argType) == nil
-                    {
-                        try report(
-                            TypeError.mismatch(
-                                expected: DiagnosticText.key("E4-001_t23"),
-                                got: .raw(argType.describe()),
-                                location: location))
-                    }
-                }
-                if calleeName == "Chan" {
-                    // 通道构造：零实参无界，或单个带 `capacity` 标签的 I32 实参（有界）。
-                    if arguments.count > 1 {
-                        try report(
-                            TypeError.argumentCountMismatch(
-                                expected: 1, got: arguments.count, location: location))
-                    } else if arguments.count == 1 {
-                        let argument = arguments[0]
-                        if argument.label != "capacity" {
-                            try report(
-                                TypeError.mismatch(
-                                    expected: "capacity: I32",
-                                    got: argument.label.map { DiagnosticText.raw("\($0):") } ?? DiagnosticText.key("E4-001_t04"),
-                                    location: location))
-                        } else if let argType = inference.infer(expression: argument.expression),
-                            !isAssignable(
-                                actual: argType,
-                                expected: .simple(name: "I32", location: location))
-                        {
-                            try report(
-                                TypeError.mismatch(
-                                    expected: "I32", got: .raw(argType.describe()), location: location))
-                        }
-                    }
-                    return
-                }
-                if calleeName == "LazyRef" {
-                    // 类型构造器不是用户函数：只判「一个初值闭包」，元素类型由初值的返回给出。
-                    if arguments.count != 1 {
-                        try report(
-                            TypeError.mismatch(
-                                expected: DiagnosticText.key("E4-001_t24"),
-                                got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
-                                location: location))
-                    }
-                    return
-                }
-                if calleeName == "UnownedRef" {
-                    // 类型构造器：一个对象实参、且只在 unsafe 上下文 —— 它声称目标必然存活。
-                    if arguments.count != 1 {
-                        try report(
-                            TypeError.mismatch(
-                                expected: DiagnosticText.key("E4-001_t26"),
-                                got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
-                                location: location))
-                        return
-                    }
-                    try checkUnownedConstruction(arguments[0].expression, at: location)
-                    return
-                }
-                if let varType = typeEnv.lookupVariable(name: calleeName),
-                    case .function(let params, let returns, _, let usingIndices, _) = varType
-                {
-                    try validateCallArguments(
-                        arguments: arguments,
-                        signature: TypeEnvironment.FunctionSignature(
-                            params: params, returns: returns, usingParamIndices: usingIndices
-                        ),
-                        location: location
-                    )
-                } else if let sig = typeEnv.lookupFunction(name: calleeName) {
-                    // foreign 调用是「该消耗而未消耗」的反向缺口：安全上下文里裸调 foreign 必须拦截，
-                    // 与「空 unsafe 消耗点无害」正交；`::unsafe` 函数体 / `unsafe (...)` 消耗点 / 块内自动 `::unsafe` 均放行。
-                    if foreignSymbolNames.contains(calleeName), unsafeContextDepth == 0 {
-                        try report(
-                            TypeError.mismatch(
-                                expected: DiagnosticText.key("E4-001_t06"),
-                                got: DiagnosticText("E4-001_t27", ["a0": String(describing: calleeName)]),
-                                location: calleeLocation
-                            ))
-                        return
-                    }
-                    // 回调实参：外部函数形参位上的函数类型要一个真地址，判据在调用点。
-                    // 排在校验实参之前——签名差一位时，讲「C 会按声明调用它」比讲「类型不匹配」有用。
-                    if foreignSymbolNames.contains(calleeName) {
-                        try checkForeignCallbackArguments(
-                            callee: calleeName, arguments: arguments, signature: sig, location: location)
-                        // 变参尾的实参不在 `validateCallArguments` 的下标循环里，判据单独一条。
-                        try checkForeignVariadicArguments(
-                            callee: calleeName, arguments: arguments, signature: sig, location: location)
-                    }
-                    try validateCallArguments(
-                        arguments: arguments, signature: sig, location: location, callee: .raw(calleeName),
-                        arityLocation: calleeLocation)
-                    // 并发进程调用点的任务隔离：引用类型不得越过 `=>` 边界。
-                    if let paramNames = asyncFunctionParamNames[calleeName] {
-                        try enforceTaskIsolation(
-                            functionName: calleeName, paramNames: paramNames,
-                            arguments: arguments, signature: sig, location: location
-                        )
-                    }
-                    // 跨文件可见性强制：被调函数定义在其他文件且不可见时报错。
-                    if let ctx = packageContext,
-                        let entry = ctx.index.lookup(calleeName),
-                        !entry.isVisible(from: ctx.currentFileName)
-                    {
-                        try report(
-                            TypeError.inaccessibleSymbol(
-                                name: calleeName, definedIn: entry.fileName, level: entry.visibility, location: location
-                            ))
-                    }
-                }
+                try checkIdentifierCall(
+                    calleeName: calleeName, calleeLocation: calleeLocation,
+                    arguments: arguments, location: location)
             case .member(let object, let memberName, _):
                 if case .identifier(let typeName, _) = object,
                     let sig = typeEnv.lookupOwnMethod(typeName: typeName, methodName: memberName)
@@ -4031,6 +3885,161 @@ public final class TypeChecker {
             invariantFailure("TypeChecker: checkCallExpr received expression outside its bucket")
         }
     }
+    private func checkIdentifierCall(
+        calleeName: String, calleeLocation: SourceLocation,
+        arguments: [CallArgument], location: SourceLocation
+    ) throws {
+            // 枚举用例构造的 arity 始终校验（与期望类型无关），覆盖变量初始化 / return / 实参等位置。
+            try checkEnumCaseConstruction(calleeName: calleeName, args: arguments, location: location)
+            // 指针读：返回类型由实参的 `*T` 元素给出（TypeInference 特判）。这里钉住实参形态，
+            // 让 `load(1)` 在静态层就红，而不是等到降载才报 "expects a *T pointer"。
+            if calleeName == "load", arguments.count == 1,
+                let argumentType = inference.infer(expression: arguments[0].expression)
+            {
+                let isPointerOrWildcard: Bool
+                switch argumentType {
+                case .pointer: isPointerOrWildcard = true
+                case .simple(let typeName, _): isPointerOrWildcard = typeName == "Any" || typeName == "_"
+                default: isPointerOrWildcard = false
+                }
+                if !isPointerOrWildcard {
+                    try report(
+                        TypeError.mismatch(
+                            expected: DiagnosticText.key("E4-001_t20"), got: .raw(argumentType.describe()), location: location))
+                    return
+                }
+            }
+            // `::readonly` 的写侧禁令：只认「取址结果直接作 store 目标」这一形。先存进变量再写追不到来源，
+            // 静态检查到这里就是边界 —— 声明方的承诺在 C 侧，Pini 侧挡的是最直白的那一笔。
+            if calleeName == "store", arguments.count == 2,
+                case .addressOf(let target, _) = arguments[0].expression,
+                case .identifier(let symbolName, _) = target,
+                readonlyForeignData.contains(symbolName)
+            {
+                try report(
+                    TypeError.mismatch(
+                        expected: DiagnosticText.key("E4-001_t21"),
+                        got: DiagnosticText("E4-001_t22", ["a0": String(describing: symbolName)]),
+                        location: location))
+                return
+            }
+            // 词法作用域优先：形参与顶层函数同名时，调用点的答案在局部那份；标准库的形参
+            // 因此不会被用户的同名函数顶替。
+            if calleeName == "len", typeEnv.lookupVariable(name: "len") == nil {
+                if arguments.count == 1, let argType = inference.infer(expression: arguments[0].expression),
+                    collectionElementType(of: argType) == nil
+                {
+                    try report(
+                        TypeError.mismatch(
+                            expected: DiagnosticText.key("E4-001_t23"),
+                            got: .raw(argType.describe()),
+                            location: location))
+                }
+            }
+            if calleeName == "Chan" {
+                // 通道构造：零实参无界，或单个带 `capacity` 标签的 I32 实参（有界）。
+                if arguments.count > 1 {
+                    try report(
+                        TypeError.argumentCountMismatch(
+                            expected: 1, got: arguments.count, location: location))
+                } else if arguments.count == 1 {
+                    let argument = arguments[0]
+                    if argument.label != "capacity" {
+                        try report(
+                            TypeError.mismatch(
+                                expected: "capacity: I32",
+                                got: argument.label.map { DiagnosticText.raw("\($0):") } ?? DiagnosticText.key("E4-001_t04"),
+                                location: location))
+                    } else if let argType = inference.infer(expression: argument.expression),
+                        !isAssignable(
+                            actual: argType,
+                            expected: .simple(name: "I32", location: location))
+                    {
+                        try report(
+                            TypeError.mismatch(
+                                expected: "I32", got: .raw(argType.describe()), location: location))
+                    }
+                }
+                return
+            }
+            if calleeName == "LazyRef" {
+                // 类型构造器不是用户函数：只判「一个初值闭包」，元素类型由初值的返回给出。
+                if arguments.count != 1 {
+                    try report(
+                        TypeError.mismatch(
+                            expected: DiagnosticText.key("E4-001_t24"),
+                            got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
+                            location: location))
+                }
+                return
+            }
+            if calleeName == "UnownedRef" {
+                // 类型构造器：一个对象实参、且只在 unsafe 上下文 —— 它声称目标必然存活。
+                if arguments.count != 1 {
+                    try report(
+                        TypeError.mismatch(
+                            expected: DiagnosticText.key("E4-001_t26"),
+                            got: DiagnosticText("E4-001_t25", ["a0": String(describing: arguments.count)]),
+                            location: location))
+                    return
+                }
+                try checkUnownedConstruction(arguments[0].expression, at: location)
+                return
+            }
+            if let varType = typeEnv.lookupVariable(name: calleeName),
+                case .function(let params, let returns, _, let usingIndices, _) = varType
+            {
+                try validateCallArguments(
+                    arguments: arguments,
+                    signature: TypeEnvironment.FunctionSignature(
+                        params: params, returns: returns, usingParamIndices: usingIndices
+                    ),
+                    location: location
+                )
+            } else if let sig = typeEnv.lookupFunction(name: calleeName) {
+                // foreign 调用是「该消耗而未消耗」的反向缺口：安全上下文里裸调 foreign 必须拦截，
+                // 与「空 unsafe 消耗点无害」正交；`::unsafe` 函数体 / `unsafe (...)` 消耗点 / 块内自动 `::unsafe` 均放行。
+                if foreignSymbolNames.contains(calleeName), unsafeContextDepth == 0 {
+                    try report(
+                        TypeError.mismatch(
+                            expected: DiagnosticText.key("E4-001_t06"),
+                            got: DiagnosticText("E4-001_t27", ["a0": String(describing: calleeName)]),
+                            location: calleeLocation
+                        ))
+                    return
+                }
+                // 回调实参：外部函数形参位上的函数类型要一个真地址，判据在调用点。
+                // 排在校验实参之前——签名差一位时，讲「C 会按声明调用它」比讲「类型不匹配」有用。
+                if foreignSymbolNames.contains(calleeName) {
+                    try checkForeignCallbackArguments(
+                        callee: calleeName, arguments: arguments, signature: sig, location: location)
+                    // 变参尾的实参不在 `validateCallArguments` 的下标循环里，判据单独一条。
+                    try checkForeignVariadicArguments(
+                        callee: calleeName, arguments: arguments, signature: sig, location: location)
+                }
+                try validateCallArguments(
+                    arguments: arguments, signature: sig, location: location, callee: .raw(calleeName),
+                    arityLocation: calleeLocation)
+                // 并发进程调用点的任务隔离：引用类型不得越过 `=>` 边界。
+                if let paramNames = asyncFunctionParamNames[calleeName] {
+                    try enforceTaskIsolation(
+                        functionName: calleeName, paramNames: paramNames,
+                        arguments: arguments, signature: sig, location: location
+                    )
+                }
+                // 跨文件可见性强制：被调函数定义在其他文件且不可见时报错。
+                if let ctx = packageContext,
+                    let entry = ctx.index.lookup(calleeName),
+                    !entry.isVisible(from: ctx.currentFileName)
+                {
+                    try report(
+                        TypeError.inaccessibleSymbol(
+                            name: calleeName, definedIn: entry.fileName, level: entry.visibility, location: location
+                        ))
+                }
+            }
+    }
+
 
     private func checkCollectionAccess(_ expr: Expression, allowingTry: Bool) throws {
         switch expr {

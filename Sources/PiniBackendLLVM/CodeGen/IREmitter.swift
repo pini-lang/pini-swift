@@ -359,77 +359,7 @@ public final class IREmitter {
         // 条件化的运行时段声明据此让位 —— 用户显式声明运行时段入口是合法写法（如 `pini_str_handle_new`）。
         let foreignDeclaredSymbols = Set(module.foreigns.flatMap { $0.funcs.map(\.name) })
         // 用户外建声明与条件尾段可能指向同一符号：声明的文本仍只出一次，后到者让位。
-        func runtimeDeclaration(for symbol: String) -> String {
-            if foreignDeclaredSymbols.contains(symbol) { return "" }
-            return Builtins.declaration(for: symbol)
-        }
-        var header = "; Pini LLVM IR\n"
-        header += "declare i32 @printf(ptr, ...)\n"
-        header += Builtins.declaration(for: "pini_print_lock")
-        header += Builtins.declaration(for: "pini_print_unlock")
-        header += Builtins.declaration(for: "pini_double_to_string")
-        header += "declare void @free(ptr)\n"
-        header += "declare double @sqrt(double)\n"
-        header += "@fmt_int = private constant [3 x i8] c\"%d\\00\"\n"
-        header += "@fmt_bool_true = private constant [6 x i8] c\"true\\00\\00\"\n"
-        header += "@fmt_bool_false = private constant [7 x i8] c\"false\\00\\00\"\n"
-        header += "@fmt_string = private constant [3 x i8] c\"%s\\00\"\n"
-        header += "@fmt_newline = private constant [2 x i8] c\"\\0A\\00\"\n"
-        // 数组族：不透明句柄类型 + 运行时 C ABI 声明。LLVM IR 模块允许前向引用，
-        // 故 declare 一律无条件发射，未用到时只是无害的前向声明。
-        header += "%pini_array = type { ptr }\n"
-        header += Builtins.declaration(for: "pini_array_create")
-        header += Builtins.declaration(for: "pini_array_len")
-        header += Builtins.declaration(for: "pini_array_get")
-        header += Builtins.declaration(for: "pini_array_set")
-        header += Builtins.declaration(for: "pini_array_append")
-        header += Builtins.declaration(for: "pini_array_slice")
-        header += Builtins.declaration(for: "pini_slice_to_array")
-        header += Builtins.declaration(for: "pini_array_set_element_hooks")
-        header += Builtins.declaration(for: "pini_handle_retain")
-        header += Builtins.declaration(for: "pini_handle_ensure_unique")
-        header += Builtins.declaration(for: "pini_array_ensure_unique_at")
-        header += Builtins.declaration(for: "pini_panic")
-        // 默认实例取用（`slot` = 存放位地址，`init_fn` = 合成初始化函数，`bytes` = 聚合体大小）。
-        // 与 `pini_array_*` 同规：无条件声明，未用到时是无害的前向声明。
-        header += Builtins.declaration(for: "pini_given_get")
-        // 字典 / 集合族：不透明句柄 + 运行时 C ABI 声明。
-        header += "%pini_dict = type { ptr }\n"
-        header += "%pini_set = type { ptr }\n"
-        header += Builtins.declaration(for: "pini_dict_create")
-        header += Builtins.declaration(for: "pini_dict_len")
-        header += Builtins.declaration(for: "pini_dict_get")
-        // 字典的宽容读靠它先问存在性：`pini_dict_get` 对缺失键 panic，不能靠「读回空再看」。
-        header += Builtins.declaration(for: "pini_dict_contains")
-        header += Builtins.declaration(for: "pini_dict_set")
-        header += Builtins.declaration(for: "pini_dict_ensure_unique_at")
-        header += Builtins.declaration(for: "pini_dict_key_at")
-        header += Builtins.declaration(for: "pini_dict_val_at")
-        header += Builtins.declaration(for: "pini_set_create")
-        header += Builtins.declaration(for: "pini_set_len")
-        header += Builtins.declaration(for: "pini_set_add")
-        header += Builtins.declaration(for: "pini_set_at")
-        // 容器释放：份额计数归运行时所有，销毁一个仍被别处共享的句柄
-        // 只丢掉本持有者那一份。
-        header += Builtins.declaration(for: "pini_array_destroy")
-        header += Builtins.declaration(for: "pini_dict_destroy")
-        header += Builtins.declaration(for: "pini_set_destroy")
-        // libc 与 LLVM intrinsic：串操作所需的 `strlen`/`strcat` 与数学函数。
-        header += "declare i64 @strlen(ptr)\n"
-        header += "declare ptr @strcat(ptr, ptr)\n"
-        header += "declare ptr @strcpy(ptr, ptr)\n"
-        header += "declare ptr @memcpy(ptr, ptr, i64)\n"
-        header += "declare ptr @strtok(ptr, ptr)\n"
-        header += "declare ptr @strstr(ptr, ptr)\n"
-        header += "declare i32 @toupper(i32)\n"
-        header += "declare i32 @tolower(i32)\n"
-        header += "declare i32 @snprintf(ptr, i64, ptr, ...)\n"
-        header += "declare ptr @malloc(i64)\n"
-        header += "declare double @llvm.sin.f64(double)\n"
-        header += "declare double @llvm.cos.f64(double)\n"
-        // 外部块在这里声明其外部签名；符号在 JIT 链接时解析（libc 走进程镜像，
-        // 动态库走 `--dlopen`）。别处已声明的跳过：libc 在上面的固定头里，
-        // 运行时 shim 在下面的条件尾段里。
+        var header = moduleHeader()
         let predeclared: Set<String> = ["printf", "malloc", "free", "strlen", "memcpy"]
         let runtimeShims: Set<String> = ["toCString"]
         // 外部声明是文件级的，两个文件各写一遍是常态，重复 `declare` 在 clang 眼里是重定义。
@@ -477,71 +407,7 @@ public final class IREmitter {
         }
         header += "\n"
 
-        bodyIR = ""
-        slotAllocas = ""
-        stringConstantDefs = []
-        stringConstants = [:]
-        errorCodeConstantDefs = []
-        errorCodeTableNames = [:]
-        anonymousStringConstantCount = 0
-        usesStrCmp = false
-        usesMemCmp = false
-        usesStringBuilders = false
-        usesLazyRef = false
-        usesWeakRef = false
-        usesFileWrite = false
-        usesFileAppend = false
-        usesFileRead = false
-        usesFileTryRead = false
-        usesFileTryWrite = false
-        usesFileTryAppend = false
-        usesReadLine = false
-        usesTaskRuntime = false
-        usesDivisorCheck = false
-        usesTaskArgRelease = false
-        usesSleepShim = false
-        usesCharacterShims = false
-        usesProcessShims = false
-        usesModuleRootShim = false
-        usesProgramBase = false
-        usesErrorShims = false
-        usesStringShims = false
-        usesTaskFrame = false
-        usesTypedTaskRuntime = false
-        usesSchedBinding = false
-        usesMutexNew = false
-        usesMutexLock = false
-        usesMutexUnlock = false
-        usesAtomicNew = false
-        usesAtomicLoad = false
-        usesAtomicStore = false
-        usesAtomicAdd = false
-        usesAtomicCas = false
-        usedChanRuntime = []
-        frameMode = .none
-        blockDepth = 0
-        usesNominalBoxes = false
-        usesCapturedSlots = false
-        capturedNamesInFunction = []
-        releaseFunctionDefs = []
-        releaseFunctionNames = []
-        aggregateHookDefs = []
-        aggregateHooks = [:]
-        copyFunctionDefs = []
-        copyFunctionNames = []
-        taskBodyDefs = []
-        taskBodyNames = []
-        lazyrefWrappers = []
-        lazyrefWrapperNames = []
-        givenSlotDefs = []
-        givenSlotNames = []
-        givenInitializerDefs = []
-        givenInitializerNames = []
-        // 测试模式的两个**每模一次**的状态：模块级重置（ 行不通  不放在 `emitFunction` 里 ——
-        // 一个发射器的实例可以连发多个模块，留在上一个模块的值会让下一个模块的第一个函数
-        // 误判自己是不是测试）。
-        currentIsTest = false
-        currentTestExitLabel = nil
+        resetModuleState(module: module)
         moduleTypes = module.types
         moduleEnums = module.enums
         layout = module.layout
@@ -621,224 +487,422 @@ public final class IREmitter {
             bodyIR += emitTestDriver(module: module)
         }
 
+        let tailParts = moduleTail(foreignDeclared: foreignDeclaredSymbols)
+        let closureTail = tailParts.closure
+        // 本通道搬不动的地方在发射期只记账：产物反正要丢，收尾一次抛出即可 ——
+        // 比先走一趟预检少一棵树的遍历，判定表仍只有一份。
+        if let refusal = refusals.first { throw refusal }
+        return header + tailParts.prefix + bodyIR + closureTail
+    }
+    private func runtimeDeclaration(for symbol: String, foreignDeclared: Set<String>) -> String {
+        if foreignDeclared.contains(symbol) { return "" }
+        return Builtins.declaration(for: symbol)
+    }
+
+    /// 模块级声明头：类型、运行时入口与 libc 声明一并出；只读 Builtins 清单。
+    private func moduleHeader() -> String {
+        var header = "; Pini LLVM IR\n"
+        header += "declare i32 @printf(ptr, ...)\n"
+        header += Builtins.declaration(for: "pini_print_lock")
+        header += Builtins.declaration(for: "pini_print_unlock")
+        header += Builtins.declaration(for: "pini_double_to_string")
+        header += "declare void @free(ptr)\n"
+        header += "declare double @sqrt(double)\n"
+        header += "@fmt_int = private constant [3 x i8] c\"%d\\00\"\n"
+        header += "@fmt_bool_true = private constant [6 x i8] c\"true\\00\\00\"\n"
+        header += "@fmt_bool_false = private constant [7 x i8] c\"false\\00\\00\"\n"
+        header += "@fmt_string = private constant [3 x i8] c\"%s\\00\"\n"
+        header += "@fmt_newline = private constant [2 x i8] c\"\\0A\\00\"\n"
+        // 数组族：不透明句柄类型 + 运行时 C ABI 声明。LLVM IR 模块允许前向引用，
+        // 故 declare 一律无条件发射，未用到时只是无害的前向声明。
+        header += "%pini_array = type { ptr }\n"
+        header += Builtins.declaration(for: "pini_array_create")
+        header += Builtins.declaration(for: "pini_array_len")
+        header += Builtins.declaration(for: "pini_array_get")
+        header += Builtins.declaration(for: "pini_array_set")
+        header += Builtins.declaration(for: "pini_array_append")
+        header += Builtins.declaration(for: "pini_array_slice")
+        header += Builtins.declaration(for: "pini_slice_to_array")
+        header += Builtins.declaration(for: "pini_array_set_element_hooks")
+        header += Builtins.declaration(for: "pini_handle_retain")
+        header += Builtins.declaration(for: "pini_handle_ensure_unique")
+        header += Builtins.declaration(for: "pini_array_ensure_unique_at")
+        header += Builtins.declaration(for: "pini_panic")
+        // 默认实例取用（`slot` = 存放位地址，`init_fn` = 合成初始化函数，`bytes` = 聚合体大小）。
+        // 与 `pini_array_*` 同规：无条件声明，未用到时是无害的前向声明。
+        header += Builtins.declaration(for: "pini_given_get")
+        // 字典 / 集合族：不透明句柄 + 运行时 C ABI 声明。
+        header += "%pini_dict = type { ptr }\n"
+        header += "%pini_set = type { ptr }\n"
+        header += Builtins.declaration(for: "pini_dict_create")
+        header += Builtins.declaration(for: "pini_dict_len")
+        header += Builtins.declaration(for: "pini_dict_get")
+        // 字典的宽容读靠它先问存在性：`pini_dict_get` 对缺失键 panic，不能靠「读回空再看」。
+        header += Builtins.declaration(for: "pini_dict_contains")
+        header += Builtins.declaration(for: "pini_dict_set")
+        header += Builtins.declaration(for: "pini_dict_ensure_unique_at")
+        header += Builtins.declaration(for: "pini_dict_key_at")
+        header += Builtins.declaration(for: "pini_dict_val_at")
+        header += Builtins.declaration(for: "pini_set_create")
+        header += Builtins.declaration(for: "pini_set_len")
+        header += Builtins.declaration(for: "pini_set_add")
+        header += Builtins.declaration(for: "pini_set_at")
+        // 容器释放：份额计数归运行时所有，销毁一个仍被别处共享的句柄
+        // 只丢掉本持有者那一份。
+        header += Builtins.declaration(for: "pini_array_destroy")
+        header += Builtins.declaration(for: "pini_dict_destroy")
+        header += Builtins.declaration(for: "pini_set_destroy")
+        // libc 与 LLVM intrinsic：串操作所需的 `strlen`/`strcat` 与数学函数。
+        header += "declare i64 @strlen(ptr)\n"
+        header += "declare ptr @strcat(ptr, ptr)\n"
+        header += "declare ptr @strcpy(ptr, ptr)\n"
+        header += "declare ptr @memcpy(ptr, ptr, i64)\n"
+        header += "declare ptr @strtok(ptr, ptr)\n"
+        header += "declare ptr @strstr(ptr, ptr)\n"
+        header += "declare i32 @toupper(i32)\n"
+        header += "declare i32 @tolower(i32)\n"
+        header += "declare i32 @snprintf(ptr, i64, ptr, ...)\n"
+        header += "declare ptr @malloc(i64)\n"
+        header += "declare double @llvm.sin.f64(double)\n"
+        header += "declare double @llvm.cos.f64(double)\n"
+        // 外部块在这里声明其外部签名；符号在 JIT 链接时解析（libc 走进程镜像，
+        // 动态库走 `--dlopen`）。别处已声明的跳过：libc 在上面的固定头里，
+        // 运行时 shim 在下面的条件尾段里。
+            return header
+    }
+
+    /// 每模块一次的重置：清掉上一模块的发射状态，装好本模块的类型、枚举与布局表。
+    private func resetModuleState(module: IRModule) {
+        bodyIR = ""
+        slotAllocas = ""
+        stringConstantDefs = []
+        stringConstants = [:]
+        errorCodeConstantDefs = []
+        errorCodeTableNames = [:]
+        anonymousStringConstantCount = 0
+        usesStrCmp = false
+        usesMemCmp = false
+        usesStringBuilders = false
+        usesLazyRef = false
+        usesWeakRef = false
+        usesFileWrite = false
+        usesFileAppend = false
+        usesFileRead = false
+        usesFileTryRead = false
+        usesFileTryWrite = false
+        usesFileTryAppend = false
+        usesReadLine = false
+        usesTaskRuntime = false
+        usesDivisorCheck = false
+        usesTaskArgRelease = false
+        usesSleepShim = false
+        usesCharacterShims = false
+        usesProcessShims = false
+        usesModuleRootShim = false
+        usesProgramBase = false
+        usesErrorShims = false
+        usesStringShims = false
+        usesTaskFrame = false
+        usesTypedTaskRuntime = false
+        usesSchedBinding = false
+        usesMutexNew = false
+        usesMutexLock = false
+        usesMutexUnlock = false
+        usesAtomicNew = false
+        usesAtomicLoad = false
+        usesAtomicStore = false
+        usesAtomicAdd = false
+        usesAtomicCas = false
+        usedChanRuntime = []
+        frameMode = .none
+        blockDepth = 0
+        usesNominalBoxes = false
+        usesCapturedSlots = false
+        capturedNamesInFunction = []
+        releaseFunctionDefs = []
+        releaseFunctionNames = []
+        aggregateHookDefs = []
+        aggregateHooks = [:]
+        copyFunctionDefs = []
+        copyFunctionNames = []
+        taskBodyDefs = []
+        taskBodyNames = []
+        lazyrefWrappers = []
+        lazyrefWrapperNames = []
+        givenSlotDefs = []
+        givenSlotNames = []
+        givenInitializerDefs = []
+        givenInitializerNames = []
+        // 测试模式的两个**每模一次**的状态：模块级重置（ 行不通  不放在 `emitFunction` 里 ——
+        // 一个发射器的实例可以连发多个模块，留在上一个模块的值会让下一个模块的第一个函数
+        // 误判自己是不是测试）。
+        currentIsTest = false
+        currentTestExitLabel = nil
+    }
+
+    /// 收尾段：常量池、按用到的能力补声明、闭包环境头；返回前段文本与闭包尾段。
+    private func moduleTail(foreignDeclared: Set<String>) -> (prefix: String, closure: String) {
         var tail = ""
         // 进程入口的收尾钩子：`main` 的每条返回前都要调，故与函数数量无关，一律声明。
-        tail += runtimeDeclaration(for: "pini_runtime_cleanup")
+        tail += runtimeDeclaration(for: "pini_runtime_cleanup", foreignDeclared: foreignDeclared)
         // 测试模式的两个模块级插槽（ 行不通  不是运行时段符号，见 `testFailedGlobal` 那条注释）。
         // `internal` 而非 `private`：驱动器与各测试函数都在本模块内，两者都要读写它们。
         if testMode {
-            tail += "@\(Self.testFailedGlobal) = internal global i32 0\n"
-            tail += "@\(Self.testMsgGlobal) = internal global ptr null\n"
-            tail += "@\(Self.testLocGlobal) = internal global ptr null\n"
-            // 逐用例工具帧：接住陷阱、读消息、归还错误箱。别的段已声明过的符号不再重复声明 ——
-            // clang 对重复 `declare` 按重定义拒绝，不按幂等接受。
-            if !usesTaskRuntime {
-                tail += runtimeDeclaration(for: "pini_trap_run")
-            }
-            if !usesErrorShims {
-                tail += runtimeDeclaration(for: "pini_error_message")
-            }
-            usesNominalBoxes = true
-            tail += "declare i32 @_pini_trap_caught()\n"
+        tail += "@\(Self.testFailedGlobal) = internal global i32 0\n"
+        tail += "@\(Self.testMsgGlobal) = internal global ptr null\n"
+        tail += "@\(Self.testLocGlobal) = internal global ptr null\n"
+        // 逐用例工具帧：接住陷阱、读消息、归还错误箱。别的段已声明过的符号不再重复声明 ——
+        // clang 对重复 `declare` 按重定义拒绝，不按幂等接受。
+        if !usesTaskRuntime {
+            tail += runtimeDeclaration(for: "pini_trap_run", foreignDeclared: foreignDeclared)
+        }
+        if !usesErrorShims {
+            tail += runtimeDeclaration(for: "pini_error_message", foreignDeclared: foreignDeclared)
+        }
+        usesNominalBoxes = true
+        tail += "declare i32 @_pini_trap_caught()\n"
         }
         for def in stringConstantDefs {
-            tail += def + "\n"
+        tail += def + "\n"
         }
         for def in errorCodeConstantDefs {
-            tail += def + "\n"
+        tail += def + "\n"
         }
         if usesStrCmp {
-            tail += "declare i32 @strcmp(ptr, ptr)\n"
+        tail += "declare i32 @strcmp(ptr, ptr)\n"
         }
         if usesMemCmp {
-            tail += "declare i32 @memcmp(ptr, ptr, i64)\n"
+        tail += "declare i32 @memcmp(ptr, ptr, i64)\n"
         }
         // LazyRef 句柄类型 + C ABI 声明：只在模块真的创建 / 读取惰性引用时才追加。
         if usesLazyRef {
-            tail += "%pini_lazyref = type { ptr }\n"
-            tail += runtimeDeclaration(for: "pini_lazyref_create")
-            tail += runtimeDeclaration(for: "pini_lazyref_value")
-            tail += runtimeDeclaration(for: "pini_lazyref_destroy")
+        tail += "%pini_lazyref = type { ptr }\n"
+        tail += runtimeDeclaration(for: "pini_lazyref_create", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_lazyref_value", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_lazyref_destroy", foreignDeclared: foreignDeclared)
         }
         if usesWeakRef {
-            tail += "%pini_weakref = type { ptr }\n"
-            tail += runtimeDeclaration(for: "pini_weak_create")
-            tail += runtimeDeclaration(for: "pini_weak_value")
-            tail += runtimeDeclaration(for: "pini_weak_destroy")
+        tail += "%pini_weakref = type { ptr }\n"
+        tail += runtimeDeclaration(for: "pini_weak_create", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_weak_value", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_weak_destroy", foreignDeclared: foreignDeclared)
         }
         // `writeFile` 的 declare，只在实际写入的模块里出现。
         // 落点是运行时 shim 的一次调用 —— 路径解析与写语义都在那一侧，此处不发 libc 写调用。
         if usesFileWrite {
-            tail += runtimeDeclaration(for: "pini_write_file")
+        tail += runtimeDeclaration(for: "pini_write_file", foreignDeclared: foreignDeclared)
         }
         if usesFileAppend {
-            tail += runtimeDeclaration(for: "pini_append_file")
+        tail += runtimeDeclaration(for: "pini_append_file", foreignDeclared: foreignDeclared)
         }
         if usesFileRead {
-            tail += runtimeDeclaration(for: "pini_read_file")
+        tail += runtimeDeclaration(for: "pini_read_file", foreignDeclared: foreignDeclared)
         }
         // 可接住的 IO：读的成功值走返回值、错误走 out 参数；写与追加没有成功值，
         // 错误直接是返回值（`0` = 成功）。三者都**不引线程局部隐状态** —— 那个形状
         // 在嵌套调用下会互相覆盖，而正确性不该靠发射顺序维持。
         if usesFileTryRead {
-            tail += runtimeDeclaration(for: "pini_try_read_file")
+        tail += runtimeDeclaration(for: "pini_try_read_file", foreignDeclared: foreignDeclared)
         }
         if usesFileTryWrite {
-            tail += runtimeDeclaration(for: "pini_try_write_file")
+        tail += runtimeDeclaration(for: "pini_try_write_file", foreignDeclared: foreignDeclared)
         }
         if usesFileTryAppend {
-            tail += runtimeDeclaration(for: "pini_try_append_file")
+        tail += runtimeDeclaration(for: "pini_try_append_file", foreignDeclared: foreignDeclared)
         }
         // `readLine` 走运行时段的一条入口：平台差异（`stdin` 与 `__stdinp`）收在 Swift 侧。
         if usesReadLine {
-            tail += runtimeDeclaration(for: "pini_stdin_read_line")
+        tail += runtimeDeclaration(for: "pini_stdin_read_line", foreignDeclared: foreignDeclared)
         }
         // 任务族的 C ABI。只有真发过派发 / 剪枝的模块才带它们；等待与聚合已切类型化协议。
         if usesTaskRuntime {
-            tail += runtimeDeclaration(for: "pini_task_detach")
-            tail += runtimeDeclaration(for: "pini_trap_run")
-            if usesTaskArgRelease {
-                tail += runtimeDeclaration(for: "pini_handle_release")
-            }
+        tail += runtimeDeclaration(for: "pini_task_detach", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_trap_run", foreignDeclared: foreignDeclared)
+        if usesTaskArgRelease {
+            tail += runtimeDeclaration(for: "pini_handle_release", foreignDeclared: foreignDeclared)
+        }
         }
         if usesTypedTaskRuntime {
-            tail += runtimeDeclaration(for: "pini_task_spawn_typed")
-            tail += runtimeDeclaration(for: "pini_task_join_typed")
-            tail += runtimeDeclaration(for: "pini_task_join_within_typed")
-            tail += runtimeDeclaration(for: "pini_task_await_typed")
-            tail += runtimeDeclaration(for: "pini_task_join_all_typed")
-            tail += runtimeDeclaration(for: "pini_task_join_all_box_typed")
-            tail += runtimeDeclaration(for: "pini_task_is_cancelled")
+        tail += runtimeDeclaration(for: "pini_task_spawn_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_join_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_join_within_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_await_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_join_all_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_join_all_box_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_is_cancelled", foreignDeclared: foreignDeclared)
         }
         // 整除检查：除数过这一关，零即陷阱；模块里没除法就不带这两行。
         if usesDivisorCheck {
-            tail += "declare i32 @_pini_check_divisor_i32(i32)\n"
-            tail += "declare i64 @_pini_check_divisor_i64(i64)\n"
+        tail += "declare i32 @_pini_check_divisor_i32(i32)\n"
+        tail += "declare i64 @_pini_check_divisor_i64(i64)\n"
         }
         // 让出族：只有整帧分配还走 C ABI，槽偏移由发射层按 IR 帧槽表算出。
+        tail += moduleTailCapabilities(foreignDeclared: foreignDeclared)
+
+        var closureTail = ""
+        for def in closureDefs {
+        closureTail += def
+        }
+        for def in adapterDefs {
+        closureTail += def
+        }
+        for def in lazyrefWrappers {
+        closureTail += def
+        }
+        for def in givenInitializerDefs {
+        closureTail += def
+        }
+        // 名义箱的释放胶水：按类型合成、按名去重，只在真用到时才有内容。
+        for def in releaseFunctionDefs {
+        closureTail += def
+        }
+        // 聚合元素的成员钩子：与释放胶水同一套「按类型合成、按名去重」。
+        for def in aggregateHookDefs {
+        closureTail += def
+        }
+        // 值语义的拷贝胶水（片 C）：同上，只为结构体合成。
+        for def in copyFunctionDefs {
+        closureTail += def
+        }
+        for def in taskBodyDefs {
+        closureTail += def
+        }
+        var envHeader = ""
+        for envDecl in closureEnvTypeDecls {
+        envHeader += envDecl + "\n"
+        }
+        if !closureEnvTypeDecls.isEmpty {
+        envHeader += "\n"
+        }
+        return (envHeader + tail + "\n", closureTail)
+    }
+
+    /// 按用到的并发、同步、字符与宿主能力补运行时段声明；只列用到的符号。
+    private func moduleTailCapabilities(foreignDeclared: Set<String>) -> String {
+        var tail = ""
         if usesTaskCancel {
-            tail += runtimeDeclaration(for: "pini_task_cancel")
+            tail += runtimeDeclaration(for: "pini_task_cancel", foreignDeclared: foreignDeclared)
         }
         if usesTaskFrame {
-            tail += runtimeDeclaration(for: "pini_task_frame")
+            tail += runtimeDeclaration(for: "pini_task_frame", foreignDeclared: foreignDeclared)
         }
         if usesSleepShim {
-            tail += runtimeDeclaration(for: "pini_sleep")
+            tail += runtimeDeclaration(for: "pini_sleep", foreignDeclared: foreignDeclared)
         }
         // 同步原语族（锁与原子）：声明逐符号按需出现，不碰它们的程序 IR 逐字节不变。
         if usesMutexNew {
-            tail += runtimeDeclaration(for: "pini_mutex_new")
+            tail += runtimeDeclaration(for: "pini_mutex_new", foreignDeclared: foreignDeclared)
         }
         if usesMutexLock {
-            tail += runtimeDeclaration(for: "pini_mutex_lock")
+            tail += runtimeDeclaration(for: "pini_mutex_lock", foreignDeclared: foreignDeclared)
         }
         if usesMutexUnlock {
-            tail += runtimeDeclaration(for: "pini_mutex_unlock")
+            tail += runtimeDeclaration(for: "pini_mutex_unlock", foreignDeclared: foreignDeclared)
         }
         if usesAtomicNew {
-            tail += runtimeDeclaration(for: "pini_atomic_new")
+            tail += runtimeDeclaration(for: "pini_atomic_new", foreignDeclared: foreignDeclared)
         }
         if usesAtomicLoad {
-            tail += runtimeDeclaration(for: "pini_atomic_load_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_load_i64", foreignDeclared: foreignDeclared)
         }
         if usesAtomicStore {
-            tail += runtimeDeclaration(for: "pini_atomic_store_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_store_i64", foreignDeclared: foreignDeclared)
         }
         if usesAtomicAdd {
-            tail += runtimeDeclaration(for: "pini_atomic_add_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_add_i64", foreignDeclared: foreignDeclared)
         }
         if usesAtomicCas {
-            tail += runtimeDeclaration(for: "pini_atomic_cas_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_cas_i64", foreignDeclared: foreignDeclared)
         }
         // 通道与条件变量族：逐符号按需声明，不碰它们的程序 IR 逐字节不变。
         for symbol in Self.chanRuntimeOrder where usedChanRuntime.contains(symbol) {
-            tail += runtimeDeclaration(for: symbol)
+            tail += runtimeDeclaration(for: symbol, foreignDeclared: foreignDeclared)
         }
         // 字符内建与宿主环境查询的**运行时段落地**。
         //  注意  与上面同规：只有真调用过才带这几个 declare ⇒ 不碰它们的程序 IR 逐字节不变。
         //  行不通  谓词与 `ord` 一律 `i32` 返回（收敛到 i1 由调用点做，见 `.call` 那条注释）。
         if usesCharacterShims {
-            tail += runtimeDeclaration(for: "pini_chars")
-            tail += runtimeDeclaration(for: "pini_temp_utf8_bytes")
-            tail += runtimeDeclaration(for: "pini_temp_byte_to_int")
-            tail += runtimeDeclaration(for: "pini_temp_int_to_byte")
-            tail += runtimeDeclaration(for: "pini_chr")
-            tail += runtimeDeclaration(for: "pini_ord")
-            tail += runtimeDeclaration(for: "pini_is_letter")
-            tail += runtimeDeclaration(for: "pini_is_number")
-            tail += runtimeDeclaration(for: "pini_char_to_heap_string")
-            tail += runtimeDeclaration(for: "pini_char_retain")
-            tail += runtimeDeclaration(for: "pini_char_release")
-            tail += runtimeDeclaration(for: "pini_char_equal")
-            tail += runtimeDeclaration(for: "pini_char_equal_string")
+            tail += runtimeDeclaration(for: "pini_chars", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_temp_utf8_bytes", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_temp_byte_to_int", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_temp_int_to_byte", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_chr", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_ord", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_is_letter", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_is_number", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_char_to_heap_string", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_char_retain", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_char_release", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_char_equal", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_char_equal_string", foreignDeclared: foreignDeclared)
         }
         if usesProcessShims {
-            tail += runtimeDeclaration(for: "pini_argv")
-            tail += runtimeDeclaration(for: "pini_list_dir")
+            tail += runtimeDeclaration(for: "pini_argv", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_list_dir", foreignDeclared: foreignDeclared)
             // 探测类：`i32` 返回（0/1），收敛到 `i1` 由调用点做 —— 同谓词那条。
-            tail += runtimeDeclaration(for: "pini_exists")
-            tail += runtimeDeclaration(for: "pini_is_dir")
-            tail += runtimeDeclaration(for: "pini_ensure_dir")
-            tail += runtimeDeclaration(for: "pini_rename_file")
+            tail += runtimeDeclaration(for: "pini_exists", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_is_dir", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_ensure_dir", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_rename_file", foreignDeclared: foreignDeclared)
         }
         if usesModuleRootShim {
-            tail += runtimeDeclaration(for: "pini_module_root")
+            tail += runtimeDeclaration(for: "pini_module_root", foreignDeclared: foreignDeclared)
         }
         if usesErrorShims {
             // `print(e)` 只读消息；消息读口保留，构造与取消判定已退标准库。
-            tail += runtimeDeclaration(for: "pini_error_message")
+            tail += runtimeDeclaration(for: "pini_error_message", foreignDeclared: foreignDeclared)
             // `calc_strerror` 的查表入口：码表与名字表由发射层按导出面生成，运行时只负责扫。
-            tail += runtimeDeclaration(for: "pini_error_lookup")
+            tail += runtimeDeclaration(for: "pini_error_lookup", foreignDeclared: foreignDeclared)
         }
         if usesProgramBase {
-            tail += runtimeDeclaration(for: "pini_set_program_base")
+            tail += runtimeDeclaration(for: "pini_set_program_base", foreignDeclared: foreignDeclared)
         }
         if usesCStrShim {
-            tail += runtimeDeclaration(for: "pini_cstr")
+            tail += runtimeDeclaration(for: "pini_cstr", foreignDeclared: foreignDeclared)
         }
         if usesCStrRetrieval {
-            tail += runtimeDeclaration(for: "pini_str_from_cstr")
+            tail += runtimeDeclaration(for: "pini_str_from_cstr", foreignDeclared: foreignDeclared)
         }
-        if usesStringHandleNew, !foreignDeclaredSymbols.contains("pini_str_handle_new") {
-            tail += runtimeDeclaration(for: "pini_str_handle_new")
+        if usesStringHandleNew, !foreignDeclared.contains("pini_str_handle_new") {
+            tail += runtimeDeclaration(for: "pini_str_handle_new", foreignDeclared: foreignDeclared)
         }
         if usesCapturedSlots {
-            tail += runtimeDeclaration(for: "pini_slot_alloc")
+            tail += runtimeDeclaration(for: "pini_slot_alloc", foreignDeclared: foreignDeclared)
         }
         if usesNominalBoxes {
-            tail += runtimeDeclaration(for: "pini_nominal_alloc")
-            tail += runtimeDeclaration(for: "pini_nominal_retain")
-            tail += runtimeDeclaration(for: "pini_nominal_release")
+            tail += runtimeDeclaration(for: "pini_nominal_alloc", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_nominal_retain", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_nominal_release", foreignDeclared: foreignDeclared)
         }
         // 字符串的引用计数。与上一条同规 —— 只有真发过 retain / release 的模块才带，
         // 故「不碰计数字符串」的程序 IR 逐字节不变。
         if usesStringRefcount {
-            tail += runtimeDeclaration(for: "pini_str_dup")
-            tail += runtimeDeclaration(for: "pini_str_retain")
-            tail += runtimeDeclaration(for: "pini_str_release")
+            tail += runtimeDeclaration(for: "pini_str_dup", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_str_retain", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_str_release", foreignDeclared: foreignDeclared)
         }
         if usesStringBuilders {
-            tail += runtimeDeclaration(for: "pini_str_concat")
-            tail += runtimeDeclaration(for: "pini_str_append_cstr")
+            tail += runtimeDeclaration(for: "pini_str_concat", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_str_append_cstr", foreignDeclared: foreignDeclared)
         }
         if usesStringShims {
-            tail += runtimeDeclaration(for: "pini_substring")
-            tail += runtimeDeclaration(for: "pini_string_count")
-            tail += runtimeDeclaration(for: "pini_string_char_at")
-            tail += runtimeDeclaration(for: "pini_string_slice")
-            tail += runtimeDeclaration(for: "pini_string_upper")
-            tail += runtimeDeclaration(for: "pini_string_lower")
-            tail += runtimeDeclaration(for: "pini_string_contains")
-            tail += runtimeDeclaration(for: "pini_string_split")
-            tail += runtimeDeclaration(for: "pini_string_trim_left")
-            tail += runtimeDeclaration(for: "pini_string_trim_right")
-            tail += runtimeDeclaration(for: "pini_string_index_of")
+            tail += runtimeDeclaration(for: "pini_substring", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_count", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_char_at", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_slice", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_upper", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_lower", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_contains", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_split", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_trim_left", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_trim_right", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_index_of", foreignDeclared: foreignDeclared)
         }
         // 调度驱动面：派发点把调度器绑定交给运行时。与上面同规 ——
         // 只有真发过派发的模块才带。 注意  观测符号 `pini_task_state` **不在这里** ——
         // 它没有调用点（发射层从不发射它），它是给宿主与判据用的 C ABI 观测面。
         if usesSchedBinding {
-            tail += runtimeDeclaration(for: "pini_task_bind_sched")
+            tail += runtimeDeclaration(for: "pini_task_bind_sched", foreignDeclared: foreignDeclared)
         }
         // 默认实例的存放位：模块级全局、初值 null ⇒ 首调由运行时建盒。
         for def in givenSlotDefs {
@@ -846,46 +910,9 @@ public final class IREmitter {
         }
         // 环境结构体类型声明先于其使用点：创建点的 GEP 在函数体里，
         // lli 在 GEP 处需要带尺寸的基元素类型。闭包 / 适配层的 define 排在模块末尾。
-        var closureTail = ""
-        for def in closureDefs {
-            closureTail += def
-        }
-        for def in adapterDefs {
-            closureTail += def
-        }
-        for def in lazyrefWrappers {
-            closureTail += def
-        }
-        for def in givenInitializerDefs {
-            closureTail += def
-        }
-        // 名义箱的释放胶水：按类型合成、按名去重，只在真用到时才有内容。
-        for def in releaseFunctionDefs {
-            closureTail += def
-        }
-        // 聚合元素的成员钩子：与释放胶水同一套「按类型合成、按名去重」。
-        for def in aggregateHookDefs {
-            closureTail += def
-        }
-        // 值语义的拷贝胶水（片 C）：同上，只为结构体合成。
-        for def in copyFunctionDefs {
-            closureTail += def
-        }
-        for def in taskBodyDefs {
-            closureTail += def
-        }
-        var envHeader = ""
-        for envDecl in closureEnvTypeDecls {
-            envHeader += envDecl + "\n"
-        }
-        if !closureEnvTypeDecls.isEmpty {
-            envHeader += "\n"
-        }
-        // 本通道搬不动的地方在发射期只记账：产物反正要丢，收尾一次抛出即可 ——
-        // 比先走一趟预检少一棵树的遍历，判定表仍只有一份。
-        if let refusal = refusals.first { throw refusal }
-        return header + envHeader + tail + "\n" + bodyIR + closureTail
+        return tail
     }
+
 
     /// 本通道搬不动的地方。`BackendError` 是能力声明的执行面：族取契约小节，reason 说缺哪种能力。
     private var refusals: [BackendError] = []
