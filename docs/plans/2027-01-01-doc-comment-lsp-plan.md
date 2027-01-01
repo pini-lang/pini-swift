@@ -1,0 +1,72 @@
+# 文档注释 LSP 最小闭环计划（2027-01-01）
+
+判据一句话：`#` 文档注释的判定、归属与正文抽取在规范与实现各钉一处，悬停、补全、签名帮助与语义记号按同一口径展示，用协议测试钉住。
+
+本件是本计划的唯一载体，只写现况与未来。状态：已完成。改动落 `pini-swift`（规范 §2.4）与 `pini-bootstrap`（`lsp/` 包、协议测试与 README）。
+
+## 一、现况基线
+
+| 面 | 现况 |
+|---|---|
+| 规范 | §2.4 只写 `;` 与 `#` 两种注释形态及「词法层跳过」，没有归属规则、正文提取规则，也未声明正文按 Markdown 解释 |
+| 判定与抽取 | `lsp/src/_internal/features/semantic_support.pini` 的 `semDocComment` 是唯一实现：向上扫连续 `#` 行、去 `#` 与一个可选空格、按原序换行拼接；注释行尾空白原样保留；调用点只有悬停一处与补全三处 |
+| 悬停与补全 | 符号悬停带文档；顶层与成员补全带文档；`completionItem/resolve` 只按顶层符号回查 |
+| 签名帮助 | `signatureHelpResponse` 只回签名标签、形参与活动实参，不带文档 |
+| 语义记号 | `collectCommentRows` 把 `;` 与 `#` 一律记 `comment` 类型、修饰位 0；图例已有 `documentation` 修饰位（第 5 位，值 32）未用 |
+| 语料 | 全工作区仅 7 个 `.pini` 文件写有行首 `#` 文档注释，全是 LSP、编辑器夹具与示例；标准库与编译器源码未使用 |
+
+## 二、已定口径（约束锚）
+
+| 项 | 取值 |
+|---|---|
+| 落点 | 规范改 `pini-swift/docs/spec/pini-reference.md` §2.4；实现与测试只改 `pini-bootstrap`；不开新服务器，不改编译器与宿主 |
+| 文档注释判定 | 行首（允许前导缩进空白）独占一行、以 `#` 开头的行；实现取旁路注释 `ownLine` 且首字节为 `#` |
+| 归属 | 声明紧邻上方连续的文档注释行归属该声明；空行、`;` 行注释或其他内容行断开；不紧邻任何声明的文档注释不归属任何声明 |
+| 正文 | 去行首空白、`#` 与一个可选空格，行尾空白不计，多行按原序以换行拼接；正文按 Markdown 解释，渲染形式由工具决定 |
+| 单一入口 | 判定与抽取收在 `lsp/src/_internal/features/doc_comments.pini`；悬停、补全、签名帮助与语义记号共用 |
+| 语义记号 | 文档注释记 `comment` 类型加 `documentation` 修饰位（32）；图例与能力声明不变 |
+| 签名帮助 | 签名对象带 `documentation`（Markdown），文档为空则省略；内建签名无源码注释，不带 |
+| 展示范围 | 符号（顶层、字段、方法、类型）悬停与补全带文档；局部、内建、导入别名不带 |
+
+## 三、行为示例
+
+1. 语义记号：`# 横坐标：只属应用侧点。` 一行由 `(comment, 0)` 变 `(comment, 32)`；同文件 `;` 行注释仍为 0。
+2. 签名帮助：调用 `辅助.距离(` 的签名对象在 `label` 与 `parameters` 之外增 `"documentation":{"kind":"markdown","value":"距离：库侧函数，供跨包引用与跳转。"}`。
+3. 悬停：字段 `点值.x` 处返回代码块后接 `横坐标：只属应用侧点。`；方法、类型同理。
+
+## 四、修改预案
+
+- `pini-swift/docs/spec/pini-reference.md` §2.4：补「文档注释归属」与「文档注释正文」两段及示例；只写语言面规则，不写实现状态。
+- `pini-bootstrap/lsp/src/_internal/features/doc_comments.pini`（新增）：`docIsDocComment` 判文档注释行，`docCommentText` 抽声明文档正文并修剪行尾空白；接替原 `semDocComment`。
+- `semantic_support.pini`：删 `semDocComment`，`semSymbolHover` 改调 `docCommentText`。
+- `completion.pini`：三处补全调用改 `docCommentText`；`CallSig` 增 `doc` 字段，`sigForSymbol` 填 `docCommentText`，`signatureHelpResponse` 在非空时输出 `documentation`。
+- `semantic_tokens.pini`：`collectCommentRows` 对 `docIsDocComment` 命中的注释置 `mods = 32`。
+- `lsp/tests/protocol_test.pini`：新增辅助 `pTestSemanticData` 与 `pTestHasSemanticMods`，新增「文档注释矩阵」用例：字段、方法、类型悬停带文档，签名帮助带文档，语义记号区分文档注释与行注释的修饰位。
+- `pini-bootstrap/lsp/README.md`：能力表三行更新，新增「文档注释」一节写入口径与展示面。
+
+## 五、批次与状态
+
+| 批次 | 内容 | 状态 |
+|---|---|---|
+| 规范定稿 | §2.4 补归属与正文规则及示例 | 已完成 |
+| 抽取收口 | 新增 `doc_comments.pini` 单一入口，移除 `semDocComment`，行尾空白修剪 | 已完成 |
+| 展示补齐 | 签名帮助带文档，调用点全部改走单一入口 | 已完成 |
+| 记号区分 | 语义记号文档注释修饰位 | 已完成 |
+| 用例与收口 | 文档注释矩阵用例、README、门禁读数 | 已完成 |
+
+## 六、验证与门禁
+
+- `bash tools/test.sh . --target lsp`：lsp 分片全部用例通过，含「文档注释矩阵」。
+- `PINI_BIN="$PINI_HOST_BIN" python3 tools/fmt-gate.py`：`.pini` 全为规范形。
+- `bash hooks/comment-lint.sh`、`python3 tools/diagnostics-cjk-scan.py`：通过。
+- 合并前补跑 `bash tools/build.sh` 与 `bash tools/lsp-smoke.sh`。
+
+## 七、不做项与待决
+
+| 项 | 裁定 | 理由 |
+|---|---|---|
+| 悬空文档注释诊断 | 不进本计划 | 诊断归编译器消息表与错误码登记，LSP 私有诊断会与 CLI 判据分叉 |
+| 文档注释续行 | 不进本计划 | LSP 没有回车插入能力，`onTypeFormatting` 只做格式化；属编辑器行为 |
+| 局部、内建悬停带文档 | 不做 | 没有源码 `#` 注释可挂 |
+| 导入别名悬停带文档 | 待决 | 宿主打印器 `Printer.write(imports:)` 以首个导入条目的位置作块头锚点，会把首条目上方的注释提到块头之前，自举打印器原地保留；两仓格式化分叉且宿主规范形会让归属丢失，先修打印器再纳入 |
+| 逐参数文档、文档引用跳转、弃用标记、文档内代码块着色、生成占位 | 待后续计划 | 依赖未定的语法约定或自定义图例修饰位，后加不返工 |
