@@ -2,7 +2,7 @@
 
 判据一句话：六类坏味道各自钉一条可机检的出口判据——一次性量测可复现、行为等价由 `swift test` 与既有探针背书——逐批收口，判据只服务本轮，不新增持久门禁脚本或 CI 接线。
 
-本件是本计划的唯一载体，只写现况与未来；读数与过程记入提交记录与 `docs/plans/readings/2027-01-01-code-smell-readings.md`。范围覆盖工作区内各项目：`pini-swift`、`pini-bootstrap`、`tree-sitter-pini`、`pini.nvim`、`zed-pini` 的源码面。六批全做；本轮只做一次性检查，量完即删，不改 `ci/` 与既有门禁清单。状态：第二轮进行中，改动留在各仓 `dev-agent-pini-smell` 分支待评审，不提前合并。
+本件是本计划的唯一载体，只写现况与未来；读数与过程记入提交记录与 `docs/plans/readings/2027-01-01-code-smell-readings.md`。范围覆盖工作区内各项目：`pini-swift`、`pini-bootstrap`、`tree-sitter-pini`、`pini.nvim`、`zed-pini` 的源码面。六批全做；本轮只做一次性检查，量完即删，不改 `ci/` 与既有门禁清单。状态：第三轮收尾，改动留在各仓 `dev-agent-pini-smell` 分支待评审，不提前合并。
 
 ## 一、现况基线
 
@@ -45,20 +45,21 @@
 
 ### 3. 名称收敛
 
-- `pini-swift` 新增 `Sources/PiniIR/IR/IRKnownCall.swift` 四张权威表（原子成员、通道成员、条件变量成员、内建容器共 29 个成员），`IRLowerer` / `IREmitter` 侧分支切到枚举，`BuiltinInventory` 既有清单复用。
+- `pini-swift` 新增 `Sources/PiniIR/IR/IRKnownCall.swift` 四张权威表（原子成员、通道成员、条件变量成员、内建容器共 29 个成员），`IRLowerer` / `IREmitter` 侧分支切到枚举，`BuiltinInventory` 既有清单复用。 `Dispatch.chanBuiltin` 与 `RuntimeOps.chanCallNames` 收敛到 `ChannelBuiltinName` 枚举（16 个成员，名单由表派生）。
 - `pini-bootstrap` `bodies*.pini` 中 57 处 `node.kind == 数字` 改 `ir.irExprTag(.irXxx)` / `ir.irStmtTag(.irXxx)`；既有 `tools/capability-reach.py` 同步识别符号类别名。
 - 状态：已完成。
 
 ### 4. 长函数拆解
 
 - 已拆目标：`IREmitter.emitExprValue` 773→113（10 组助手，`emitCallExpr` 133、`emitForeignOrBuiltinCall` 148）；`Dispatch.step` 746→42（9 组，各组 ≤100）；`IRLowerer.lowerExprCore` 725→43（9 组）；`TypeChecker.checkExpression` 741→65（`checkCallExpr` 110、`checkIdentifierCall` 154）；`IREmitter.emitValuePrint` 376→38（7 组，各 ≤75）；`IRLowerer.lowerCallExpr` 750→96（12 个内建/构造助手，最大 143）；`IREmitter.emit` 533→141（`moduleHeader` 70、`resetModuleState` 67、`moduleTail` 135、`moduleTailCapabilities` 134）；`IRLowerer.lowerMemberCall` 525→132（四组助手与 `lowerCollectionDefaultCall`）。
-- 状态：已完成九项目标中的八项（另一项 `lower` 见后续候选）；`checkIdentifierCall` 154 行略超阈值登记为下轮。
+- 状态：已完成九项目标中的八项（另一项 `lower` 见后续候选）；`checkIdentifierCall` 再拆 `checkChanConstruct` 后 132 行，达标。
 
 ### 5. 大件分部
 
 - `PiniRuntime.swift` 5442 行按 ABI 族拆五件：`PiniRuntime.swift` 1393、`+FFI` 838、`+Text` 914、`+Concurrency` 1220、`+System` 1137；`runtime-abi-check.py` / `builtin-inventory-check.py` 改读目录，导出集合不变。
 - `pini-bootstrap` 的 `backend-llvm/src/_internal/bodies.pini` 6690 行按主题拆为八件：`bodies.pini` 826、`bodiesexpr.pini` 812、`bodiesops.pini` 842、`bodieschan.pini` 827、`bodiesio.pini` 756、`bodiesprint.pini` 799、`bodiescontainer.pini` 865、`bodiesstmt.pini` 1005；各新文件自带 import 块；强制重建自举产物并跑 `tools/test.sh` 1282 通过。
-- 状态：已完成 `PiniRuntime` 与 `bodies` 拆件；其余自举大文件见后续候选。
+- `pini-bootstrap` 其余大文件按同一办法拆到位：`expr.pini`→`expr`+`exprtype`+`exprcall`（各 ≤1191）、`dispatch.pini`→`dispatch`+`dispatchop`+`dispatchindex`、`parser.pini`→`parser`+`parserexpr`（`{{Parser}}` 跨文件拆）、`expansion.pini`→`expansion`+`expansionstmt`（`{{Elaborator}}` 跨文件拆）、`printer`+`printerstmt`、`expr_infer`+`expr_infer_call`、`code`+`codeemit`、`parallel`+`parallelrun`、`mod`+`modchecksum`、`stmt`+`stmtflow`、`assembly`+`assemblybuild`；连同 `bodies` 八件，除生成物 `messages.pini` 外 `packages` 与 `lsp` 源码不再有 >1500 行的文件。`module-loader` 用例里 driver 源文件数断言同步 21→22（新增 `modchecksum.pini`）。
+- 状态：已完成；生成物 `messages.pini` 为构建产物，不拆。
 
 ### 6. 致命兜底收口
 
@@ -83,9 +84,8 @@
 | 项 | 现况 | 处置 |
 |---|---|---|
 | `lower` 678 行 | 顺序装配型阶段流水线，局部状态在十多个阶段间贯穿 | 留待下一轮按阶段引出状态结构体后再拆 |
-| `checkIdentifierCall` 154 行 | 单分支整体提取，超阈值 4 行 | 下轮再按内建形态分组 |
-| 自举其余大文件 | `expr.pini` 3552、`dispatch.pini` 3338、`parser.pini` 2829、`expansion.pini` 2124、`printer.pini` 1864、`expr_infer.pini` 1757、`code.pini` 1756、`parallel.pini` 1701、`mod.pini` 1687、`stmt.pini` 1539、`assembly.pini` 1508 等 39 个 | 按 `bodies` 同一办法逐包拆分，下一轮 |
-| 自举长函数 | 39 个（`diagnosticMessage` 632、`main` 479、`assemblePackages` 415、`buildWorkspaceSnapshot` 402、`parallelBuildWorkspaceWithCache` 374、`emitExprCore` 309 等） | 拆分需先切分调用链，下一轮 |
+| 自举长函数 | 39 个（`diagnosticMessage` 632、`main` 479、`assemblePackages` 415、`buildWorkspaceSnapshot` 402、`parallelBuildWorkspaceWithCache` 374、`emitExprCore` 309 等，分布在已拆的新文件中） | 拆分需先切分调用链，下一轮 |
+| 自举生成物大文件 | `messages.pini` 4799 行由工具生成 | 不拆，纳入生成器议题 |
 | 自举诊断码表 | `codes.pini` 460、`externs.pini` 127、`catalog.pini` 88、`builtin.pini` 47 处字符串匹配为诊断码与模板映射 | 非调用分派，另立议题 |
-| 运行时其余名称串 | `RuntimeOps` 标量名已有 `scalar-set-check.py` 双向对表；`Dispatch.chanBuiltin` 字符串分支未动 | 已有门禁覆盖的不重复造表；`chanBuiltin` 下一轮 |
+| 运行时其余名称串 | `RuntimeOps` 标量名已有 `scalar-set-check.py` 双向对表；`Dispatch.chanBuiltin` 已收敛到 `ChannelBuiltinName` | 已有门禁覆盖的不重复造表 |
 | `IRLowerer` 通道 `notify` 分支 | `case "close", "notify"` 收窄为 `IRChanMember.close` | 语言面 `Chan` 无 `notify`；有依赖按回归处理 |

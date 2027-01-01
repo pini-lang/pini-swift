@@ -1148,10 +1148,5 @@ public enum RuntimeOps {
 
     /// 通道与条件变量内建的应答名：构造、成员与多路等待自由函数。
     /// 它们的实现要读当前任务（取消联动）与值表（错误箱），故走执行器的专属分支。
-    static let chanCallNames: Set<String> = [
-        "Chan", "Condvar", "select",
-        "Chan.send", "Chan.recv", "Chan.trySend", "Chan.tryRecv",
-        "Chan.sendWithin", "Chan.recvWithin", "Chan.close", "Chan.isClosed", "Chan.len",
-        "Condvar.wait", "Condvar.waitWithin", "Condvar.notify", "Condvar.notifyAll",
-    ]
+    static let chanCallNames: Set<String> = Set(ChannelBuiltinName.allCases.map(\.rawValue))
 }

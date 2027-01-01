@@ -1887,8 +1887,12 @@ extension Dispatch {
                 name: cancel ? "cancelled" : "normal")
             return .tagged(tag: 1, payloads: [box], name: "err")
         }
-        switch name {
-        case "Chan":
+        guard let call = ChannelBuiltinName(rawValue: name) else {
+            throw RuntimeError.invalidOperation(
+                reason: DiagnosticText("E5-006_r34", ["a0": String(describing: name)]), location: IRExecutor.noLocation)
+        }
+        switch call {
+        case .chan:
             if args.count == 1, case .int(let capacity) = args[0] {
                 guard capacity > 0 else {
                     throw RuntimeError.invalidOperation(
@@ -1902,14 +1906,14 @@ extension Dispatch {
                     name: "Chan", expected: 1, got: args.count, location: IRExecutor.noLocation)
             }
             return .chan(ChanValue(capacity: 0))
-        case "Condvar":
+        case .condvar:
             return .condvar(CondvarValue())
-        case "Chan.send", "Chan.trySend", "Chan.sendWithin":
+        case .chanSend, .chanTrySend, .chanSendWithin:
             let chan = try chanOf(args[0])
             let value = args[1]
-            let isTry = name == "Chan.trySend"
+            let isTry = call == .chanTrySend
             var timeout: Int32 = -1
-            if name == "Chan.sendWithin" {
+            if call == .chanSendWithin {
                 guard args.count == 3, case .int(let ms) = args[2] else {
                     throw RuntimeError.invalidOperation(
                         reason: DiagnosticText.key("E5-006_r56"), location: IRExecutor.noLocation)
@@ -1934,11 +1938,11 @@ extension Dispatch {
             case .full:
                 return errResult(cancel: true, message: "等待发送超时: \(timeout)ms")
             }
-        case "Chan.recv", "Chan.tryRecv", "Chan.recvWithin":
+        case .chanRecv, .chanTryRecv, .chanRecvWithin:
             let chan = try chanOf(args[0])
-            let isTry = name == "Chan.tryRecv"
+            let isTry = call == .chanTryRecv
             var timeout: Int32 = -1
-            if name == "Chan.recvWithin" {
+            if call == .chanRecvWithin {
                 guard args.count == 2, case .int(let ms) = args[1] else {
                     throw RuntimeError.invalidOperation(
                         reason: DiagnosticText.key("E5-006_r57"), location: IRExecutor.noLocation)
@@ -1965,21 +1969,21 @@ extension Dispatch {
                 }
                 return errResult(cancel: true, message: "任务已取消")
             }
-        case "Chan.close":
+        case .chanClose:
             try chanOf(args[0]).close()
             return .null
-        case "Chan.isClosed":
+        case .chanIsClosed:
             return .bool(try chanOf(args[0]).isClosed)
-        case "Chan.len":
+        case .chanLen:
             return .int(try chanOf(args[0]).count)
-        case "Condvar.wait", "Condvar.waitWithin":
+        case .condvarWait, .condvarWaitWithin:
             guard args.count >= 2, case .condvar(let condvar) = args[0],
                 case .mutex(let mutex) = args[1]
             else {
                 throw RuntimeError.typeMismatch(
                     expected: "Condvar.wait(Mutex)", got: DiagnosticText.key("E5-003_t01"), location: IRExecutor.noLocation)
             }
-            if name == "Condvar.wait" {
+            if call == .condvarWait {
                 condvar.wait(mutex: mutex)
                 return .null
             }
@@ -1991,18 +1995,18 @@ extension Dispatch {
             if clampedMs <= 0 { return .bool(false) }
             let timedOut = condvar.waitWithin(mutex: mutex, ms: clampedMs)
             return .bool(!timedOut)
-        case "Condvar.notify", "Condvar.notifyAll":
+        case .condvarNotify, .condvarNotifyAll:
             guard args.count == 1, case .condvar(let condvar) = args[0] else {
                 throw RuntimeError.typeMismatch(
                     expected: "Condvar", got: DiagnosticText.key("E5-003_t01"), location: IRExecutor.noLocation)
             }
-            if name == "Condvar.notify" {
+            if call == .condvarNotify {
                 condvar.notify()
             } else {
                 condvar.notifyAll()
             }
             return .null
-        case "select":
+        case .select:
             guard args.count == 2, case .int(let timeoutMs) = args[1] else {
                 throw RuntimeError.invalidOperation(
                     reason: DiagnosticText.key("E5-006_r59"), location: IRExecutor.noLocation)
@@ -2036,9 +2040,6 @@ extension Dispatch {
             case .timeout:
                 return errResult(cancel: true, message: "等待通道超时: \(timeoutMs)ms")
             }
-        default:
-            throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r34", ["a0": String(describing: name)]), location: IRExecutor.noLocation)
         }
     }
 }

@@ -3937,29 +3937,7 @@ public final class TypeChecker {
                 }
             }
             if calleeName == "Chan" {
-                // 通道构造：零实参无界，或单个带 `capacity` 标签的 I32 实参（有界）。
-                if arguments.count > 1 {
-                    try report(
-                        TypeError.argumentCountMismatch(
-                            expected: 1, got: arguments.count, location: location))
-                } else if arguments.count == 1 {
-                    let argument = arguments[0]
-                    if argument.label != "capacity" {
-                        try report(
-                            TypeError.mismatch(
-                                expected: "capacity: I32",
-                                got: argument.label.map { DiagnosticText.raw("\($0):") } ?? DiagnosticText.key("E4-001_t04"),
-                                location: location))
-                    } else if let argType = inference.infer(expression: argument.expression),
-                        !isAssignable(
-                            actual: argType,
-                            expected: .simple(name: "I32", location: location))
-                    {
-                        try report(
-                            TypeError.mismatch(
-                                expected: "I32", got: .raw(argType.describe()), location: location))
-                    }
-                }
+                try checkChanConstruct(arguments: arguments, location: location)
                 return
             }
             if calleeName == "LazyRef" {
@@ -4039,6 +4017,32 @@ public final class TypeChecker {
                 }
             }
     }
+    private func checkChanConstruct(arguments: [CallArgument], location: SourceLocation) throws {
+            // 通道构造：零实参无界，或单个带 `capacity` 标签的 I32 实参（有界）。
+            if arguments.count > 1 {
+                try report(
+                    TypeError.argumentCountMismatch(
+                        expected: 1, got: arguments.count, location: location))
+            } else if arguments.count == 1 {
+                let argument = arguments[0]
+                if argument.label != "capacity" {
+                    try report(
+                        TypeError.mismatch(
+                            expected: "capacity: I32",
+                            got: argument.label.map { DiagnosticText.raw("\($0):") } ?? DiagnosticText.key("E4-001_t04"),
+                            location: location))
+                } else if let argType = inference.infer(expression: argument.expression),
+                    !isAssignable(
+                        actual: argType,
+                        expected: .simple(name: "I32", location: location))
+                {
+                    try report(
+                        TypeError.mismatch(
+                            expected: "I32", got: .raw(argType.describe()), location: location))
+                }
+            }
+    }
+
 
 
     private func checkCollectionAccess(_ expr: Expression, allowingTry: Bool) throws {

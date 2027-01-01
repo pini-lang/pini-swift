@@ -82,3 +82,10 @@
 - `pini-bootstrap` 拆件：`backend-llvm/src/_internal/bodies.pini` 6690 行拆为 `bodies.pini` 826、`bodiesexpr.pini` 812、`bodiesops.pini` 842、`bodieschan.pini` 827、`bodiesio.pini` 756、`bodiesprint.pini` 799、`bodiescontainer.pini` 865、`bodiesstmt.pini` 1005；`tools/capability-reach.py` 改读 `bodies*.pini`；强制重建自举产物成功，`bash tools/test.sh` 1282 通过，注释与格式门禁通过。
 - 收尾复查：`swift test`、`tools/check-comment-lint.py`、`tools/check-doc-links.sh`、既有 IR/运行时/内建/能力门禁全 clean；一次性量测数据不再落脚本。
 
+### 第三轮（自举大文件全拆与收尾）
+
+- 自举 `pini-bootstrap` 新增 20 个主题文件并同步 import：`exprtype`/`exprcall`、`dispatchop`/`dispatchindex`、`parserexpr`（跨文件 `{{Parser}}`）、`expansionstmt`（跨文件 `{{Elaborator}}`）、`printerstmt`、`expr_infer_call`、`codeemit`、`parallelrun`、`modchecksum`、`stmtflow`、`assemblybuild`；加上 `bodies` 七件，除生成物 `messages.pini` 外源码文件全部 ≤1500 行。
+- 自举验证：强制重建成功（源码摘要 `f189f0464293135f`），`bash tools/test.sh` 1282 通过（`module-loader` 源文件数断言同步 21→22）；注释门禁 1016 文件通过、`capability-reach.py --check` 通过。
+- `pini-swift` 追加：`Dispatch.chanBuiltin` 与 `RuntimeOps.chanCallNames` 收敛到 `ChannelBuiltinName`（16 成员）；`TypeChecker.checkIdentifierCall` 再拆 `checkChanConstruct`（25 行）后 132 行；`swift test` 335 tests / 51 suites 全绿，既有门禁全部 clean。
+- 仍未做：`IRLowerer.lower` 678 行（阶段流水线，待引状态结构体）；自举 39 个长函数。
+
