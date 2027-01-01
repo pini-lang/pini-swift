@@ -69,7 +69,9 @@ PINI_TRAP_RE = re.compile(r"\btrap\(")
 def discover_projects(workspace: Path, only: str | None):
     names = [only] if only else []
     if not names:
-        if workspace.name in PROJECTS:
+        if (workspace / "Package.swift").is_file() and (workspace / "Sources").is_dir():
+            names = ["pini-swift"]
+        elif workspace.name in PROJECTS:
             names = [workspace.name]
         else:
             for entry in sorted(workspace.iterdir()):
@@ -77,7 +79,9 @@ def discover_projects(workspace: Path, only: str | None):
                     names.append(entry.name)
     out = []
     for name in names:
-        path = workspace if workspace.name == name else workspace / name
+        single = (name == "pini-swift" and (workspace / "Sources").is_dir()
+                  and (workspace / "tools").is_dir())
+        path = workspace if (workspace.name == name or single) else workspace / name
         if (path / ".git").exists() and name in PROJECTS:
             out.append((name, path))
     return out

@@ -20,23 +20,23 @@ import sys
 from pathlib import Path
 
 SWIFT_SITES = {
-    "emitter": "pini-swift/Sources/PiniBackendLLVM/CodeGen/IREmitter.swift",
-    "validator": "pini-swift/Sources/PiniIR/IR/IRValidator.swift",
-    "embedded": "pini-swift/Sources/PiniBackendEmbedded/EmbeddedMinBackend.swift",
-    "json": "pini-swift/Sources/PiniBackends/JSONBackend.swift",
-    "printer": "pini-swift/Sources/PiniIR/IR/IRPrinter.swift",
-    "async": "pini-swift/Sources/PiniIR/IR/AsyncStateMachine.swift",
+    "emitter": "Sources/PiniBackendLLVM/CodeGen/IREmitter.swift",
+    "validator": "Sources/PiniIR/IR/IRValidator.swift",
+    "embedded": "Sources/PiniBackendEmbedded/EmbeddedMinBackend.swift",
+    "json": "Sources/PiniBackends/JSONBackend.swift",
+    "printer": "Sources/PiniIR/IR/IRPrinter.swift",
+    "async": "Sources/PiniIR/IR/AsyncStateMachine.swift",
 }
 
-BOOTSTRAP_NODE = "pini-bootstrap/packages/ir/src/api/node.pini"
+BOOTSTRAP_NODE = "packages/ir/src/api/node.pini"
 BOOTSTRAP_SITES = {
-    "validate": "pini-bootstrap/packages/ir/src/api/validate.pini",
-    "expr": "pini-bootstrap/packages/ir/src/api/expr.pini",
-    "stmt": "pini-bootstrap/packages/ir/src/api/stmt.pini",
-    "share": "pini-bootstrap/packages/ir/src/api/share.pini",
-    "async_form": "pini-bootstrap/packages/ir/src/api/async_form.pini",
-    "eval_code": "pini-bootstrap/packages/backend-eval/src/_internal/code.pini",
-    "llvm_bodies": "pini-bootstrap/packages/backend-llvm/src/_internal/bodies.pini",
+    "validate": "packages/ir/src/api/validate.pini",
+    "expr": "packages/ir/src/api/expr.pini",
+    "stmt": "packages/ir/src/api/stmt.pini",
+    "share": "packages/ir/src/api/share.pini",
+    "async_form": "packages/ir/src/api/async_form.pini",
+    "eval_code": "packages/backend-eval/src/_internal/code.pini",
+    "llvm_bodies": "packages/backend-llvm/src/_internal/bodies.pini",
 }
 NUMERIC_KIND_RE = re.compile(r"\.kind\s*==\s*\d+")
 
@@ -105,6 +105,16 @@ def load_exempt(path: Path):
     return out
 
 
+def resolve_root(workspace: Path, name: str, marker: str):
+    """优先取 workspace/<name>，单仓检出（workspace 即仓根）按 marker 认领。"""
+    cand = workspace / name
+    if (cand / marker).exists():
+        return cand
+    if (workspace / marker).exists():
+        return workspace
+    return None
+
+
 def main():
     here = Path(__file__).resolve().parent.parent
     default_ws = here.parent if (here.parent / "pini-bootstrap").exists() else here
@@ -118,29 +128,37 @@ def main():
     if not workspace.is_dir():
         print("ir-dispatch-census: workspace 不存在: %s" % workspace, file=sys.stderr)
         return 2
+    swift_root = resolve_root(workspace, "pini-swift", "Sources/PiniIR/IR/IRNode.swift")
+    boot_root = resolve_root(workspace, "pini-bootstrap", BOOTSTRAP_NODE)
+    if swift_root is None:
+        print("ir-dispatch-census: 找不到 pini-swift 源码树于 %s" % workspace, file=sys.stderr)
+        return 2
     try:
-        node = workspace / "pini-swift/Sources/PiniIR/IR/IRNode.swift"
+        node = swift_root / "Sources/PiniIR/IR/IRNode.swift"
         swift_enums = {
             "IRExpr": swift_variants(node, "IRExpr"),
             "IRStmt": swift_variants(node, "IRStmt"),
         }
-        boot_node = workspace / BOOTSTRAP_NODE
-        boot_enums = {
-            "IrExprKind": pini_variants(boot_node, "IrExprKind"),
-            "IrStmtKind": pini_variants(boot_node, "IrStmtKind"),
-        }
+        boot_enums = {}
+        if boot_root is not None:
+            boot_node = boot_root / BOOTSTRAP_NODE
+            boot_enums = {
+                "IrExprKind": pini_variants(boot_node, "IrExprKind"),
+                "IrStmtKind": pini_variants(boot_node, "IrStmtKind"),
+            }
         swift_texts = {}
         for site, rel in SWIFT_SITES.items():
-            path = workspace / rel
+            path = swift_root / rel
             if not path.is_file():
                 raise ValueError("缺分发点文件: %s" % rel)
             swift_texts[site] = path.read_text(encoding="utf-8")
         boot_texts = {}
-        for site, rel in BOOTSTRAP_SITES.items():
-            path = workspace / rel
-            if not path.is_file():
-                raise ValueError("缺分发点文件: %s" % rel)
-            boot_texts[site] = path.read_text(encoding="utf-8")
+        if boot_root is not None:
+            for site, rel in BOOTSTRAP_SITES.items():
+                path = boot_root / rel
+                if not path.is_file():
+                    raise ValueError("缺分发点文件: %s" % rel)
+                boot_texts[site] = path.read_text(encoding="utf-8")
     except (OSError, ValueError) as error:
         print("ir-dispatch-census: 解析失败（%s）" % error, file=sys.stderr)
         return 2
@@ -163,16 +181,19 @@ def main():
                     continue
                 if ("swift", variant, site) not in exempt:
                     gaps.append((enum_name, variant, site))
-    print("== pini-bootstrap（读数，不判差集） ==")
-    for enum_name, variants in boot_enums.items():
-        print("%s 变体: %d" % (enum_name, len(variants)))
-    for site in BOOTSTRAP_SITES:
-        hit = sum(
-            1 for vs in boot_enums.values() for v in vs
-            if present_pini(boot_texts[site], v))
-        print("  %-12s %d/%d" % (site, hit, total_boot))
-    numeric = len(NUMERIC_KIND_RE.findall(boot_texts["llvm_bodies"]))
-    print("llvm_bodies 数字类别比较: %d 处" % numeric)
+    if boot_root is None:
+        print("== pini-bootstrap（缺兄弟仓，跳过读数） ==")
+    else:
+        print("== pini-bootstrap（读数，不判差集） ==")
+        for enum_name, variants in boot_enums.items():
+            print("%s 变体: %d" % (enum_name, len(variants)))
+        for site in BOOTSTRAP_SITES:
+            hit = sum(
+                1 for vs in boot_enums.values() for v in vs
+                if present_pini(boot_texts[site], v))
+            print("  %-12s %d/%d" % (site, hit, total_boot))
+        numeric = len(NUMERIC_KIND_RE.findall(boot_texts["llvm_bodies"]))
+        print("llvm_bodies 数字类别比较: %d 处" % numeric)
     if args.matrix:
         for enum_name, variants in swift_enums.items():
             for variant in variants:
