@@ -3771,7 +3771,7 @@ public final class TypeChecker {
             for s in handler.statements { try checkStatement(s) }
             typeEnv.popScope()
         default:
-            fatalError("TypeChecker: checkBinaryAndTry received expression outside its bucket")
+            invariantFailure("TypeChecker: checkBinaryAndTry received expression outside its bucket")
         }
     }
 
@@ -4028,7 +4028,7 @@ public final class TypeChecker {
                 }
             }
         default:
-            fatalError("TypeChecker: checkCallExpr received expression outside its bucket")
+            invariantFailure("TypeChecker: checkCallExpr received expression outside its bucket")
         }
     }
 
@@ -4111,7 +4111,7 @@ public final class TypeChecker {
             try checkExpression(container)
             try checkExpression(index)
         default:
-            fatalError("TypeChecker: checkCollectionAccess received expression outside its bucket")
+            invariantFailure("TypeChecker: checkCollectionAccess received expression outside its bucket")
         }
     }
 
@@ -4232,7 +4232,7 @@ public final class TypeChecker {
                         typeName: typeName, expected: 0, got: typeArgs.count, location: location))
             }
         default:
-            fatalError("TypeChecker: checkGenericConstruct received expression outside its bucket")
+            invariantFailure("TypeChecker: checkGenericConstruct received expression outside its bucket")
         }
     }
 
@@ -4322,7 +4322,7 @@ public final class TypeChecker {
                 }
             }
         default:
-            fatalError("TypeChecker: checkBuiltinsAndLambdas received expression outside its bucket")
+            invariantFailure("TypeChecker: checkBuiltinsAndLambdas received expression outside its bucket")
         }
     }
 
@@ -4423,7 +4423,7 @@ public final class TypeChecker {
                 }
             }
         default:
-            fatalError("TypeChecker: checkAddressAndCast received expression outside its bucket")
+            invariantFailure("TypeChecker: checkAddressAndCast received expression outside its bucket")
         }
     }
 

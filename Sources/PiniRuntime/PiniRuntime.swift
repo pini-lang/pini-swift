@@ -14,6 +14,12 @@ import PiniRuntimeC
     import Glibc
 #endif
 
+/// 运行时侧的不可达断言：C ABI 路径不能抛错，前提被上游保证时以原消息崩溃。
+@inline(__always)
+internal func _piniInvariantFailure(_ message: String) -> Never {
+    fatalError(message)
+}
+
 // MARK: - 并发后端抽象：集合 / COW 运行时 shim（Swift 实现，C ABI 边界）
 
 // MARK: - 显式 share count 与写时复制（COW）基础设施
@@ -91,7 +97,7 @@ internal class _PiniBox {
 
     /// 深拷自身用于 COW 分裂：新 box `shares == 1`，且对每个 `tag == .handle` 的
     /// 嵌套元素调用 retain（内层由此变为共享，后续内层写会再次分裂——即「递归分裂」）。
-    func cowCopy() -> _PiniBox { fatalError("_PiniBox.cowCopy 未实现") }
+    func cowCopy() -> _PiniBox { _piniInvariantFailure("_PiniBox.cowCopy 未实现") }
 }
 
 /// 新建 box 的句柄：`passRetained` 交出一份持有，句柄份额归零时归还。

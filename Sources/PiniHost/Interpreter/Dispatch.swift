@@ -674,7 +674,7 @@ final class Dispatch {
             }
             slots.write(base + slot, RuntimeOps.joinFuture(fut, tables: tables))
         default:
-            fatalError("Dispatch: stepBasicFlow received instruction outside its bucket")
+            invariantFailure("Dispatch: stepBasicFlow received instruction outside its bucket")
         }
     }
 
@@ -774,7 +774,7 @@ final class Dispatch {
                         typeName: "ErrorValue", message: failure.message, tables: tables))
             }
         default:
-            fatalError("Dispatch: stepTasksAndIO received instruction outside its bucket")
+            invariantFailure("Dispatch: stepTasksAndIO received instruction outside its bucket")
         }
     }
 
@@ -877,7 +877,7 @@ final class Dispatch {
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: items))
         default:
-            fatalError("Dispatch: stepRuntimeOps received instruction outside its bucket")
+            invariantFailure("Dispatch: stepRuntimeOps received instruction outside its bucket")
         }
     }
 
@@ -979,7 +979,7 @@ final class Dispatch {
             }
             slots.write(base + slot, value)
         default:
-            fatalError("Dispatch: stepAggregatesAndCells received instruction outside its bucket")
+            invariantFailure("Dispatch: stepAggregatesAndCells received instruction outside its bucket")
         }
     }
 
@@ -1072,7 +1072,7 @@ final class Dispatch {
                 base + slot,
                 .tuple(labels: [nil, nil], elements: [rest, tables.adopt(.retain, on: last)]))
         default:
-            fatalError("Dispatch: stepCellsAndArrays received instruction outside its bucket")
+            invariantFailure("Dispatch: stepCellsAndArrays received instruction outside its bucket")
         }
     }
 
@@ -1162,7 +1162,7 @@ final class Dispatch {
                 base + slot,
                 .string(String(decoding: haystack[from..<(from + count)], as: UTF8.self)))
         default:
-            fatalError("Dispatch: stepArrayAndString received instruction outside its bucket")
+            invariantFailure("Dispatch: stepArrayAndString received instruction outside its bucket")
         }
     }
 
@@ -1240,7 +1240,7 @@ final class Dispatch {
             }
             handle.unlock()
         default:
-            fatalError("Dispatch: stepStringAndSync received instruction outside its bucket")
+            invariantFailure("Dispatch: stepStringAndSync received instruction outside its bucket")
         }
     }
 
@@ -1338,7 +1338,7 @@ final class Dispatch {
             let value = adoptFrom(adopt, at: base + payload)
             slots.write(base + slot, .tagged(tag: tag, payloads: [value], name: name))
         default:
-            fatalError("Dispatch: stepBuiltinsAndRecords received instruction outside its bucket")
+            invariantFailure("Dispatch: stepBuiltinsAndRecords received instruction outside its bucket")
         }
     }
 
@@ -1407,7 +1407,7 @@ final class Dispatch {
             throw RuntimeError.invalidOperation(
                 reason: DiagnosticText("E5-006_r04", nested: ["a0": message]), location: IRExecutor.noLocation)
         default:
-            fatalError("Dispatch: stepEnumAndIteration received instruction outside its bucket")
+            invariantFailure("Dispatch: stepEnumAndIteration received instruction outside its bucket")
         }
     }
 

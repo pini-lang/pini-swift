@@ -3577,7 +3577,7 @@ public enum IRLowerer {
                 type: elementType
             )
         default:
-            fatalError("IRLowerer: lowerLiteralsAndSubscript received expression outside its bucket")
+            invariantFailure("IRLowerer: lowerLiteralsAndSubscript received expression outside its bucket")
         }
     }
 
@@ -3654,7 +3654,7 @@ public enum IRLowerer {
             }
             throw unsupported("reference to undeclared variable '\(name)'", at: location)
         default:
-            fatalError("IRLowerer: lowerIdentifierExpr received expression outside its bucket")
+            invariantFailure("IRLowerer: lowerIdentifierExpr received expression outside its bucket")
         }
     }
 
@@ -3737,7 +3737,7 @@ public enum IRLowerer {
                 type: lhs.type
             )
         default:
-            fatalError("IRLowerer: lowerBinaryExpr received expression outside its bucket")
+            invariantFailure("IRLowerer: lowerBinaryExpr received expression outside its bucket")
         }
     }
 
@@ -3804,10 +3804,10 @@ public enum IRLowerer {
                 )
             case .abs:
                 // 只有 abs 内建处理器会构造它；AST 的一元运算符路径从不产出。
-                fatalError("IRLowerer: .abs outside the abs intrinsic handler")
+                invariantFailure("IRLowerer: .abs outside the abs intrinsic handler")
             case .cast:
                 // 转换由 `.cast` 表达式分支直接构造，不经一元运算符路径。
-                fatalError("IRLowerer: .cast outside the cast handler")
+                invariantFailure("IRLowerer: .cast outside the cast handler")
             }
 
         case .selfKeyword(let location):
@@ -3817,7 +3817,7 @@ public enum IRLowerer {
             }
             return LoweredExpr(node: .load(name: "self", type: type), type: type)
         default:
-            fatalError("IRLowerer: lowerUnaryExpr received expression outside its bucket")
+            invariantFailure("IRLowerer: lowerUnaryExpr received expression outside its bucket")
         }
     }
 
@@ -3921,7 +3921,7 @@ public enum IRLowerer {
                 type: fieldType
             )
         default:
-            fatalError("IRLowerer: lowerMemberExpr received expression outside its bucket")
+            invariantFailure("IRLowerer: lowerMemberExpr received expression outside its bucket")
         }
     }
 
@@ -3950,7 +3950,7 @@ public enum IRLowerer {
                 type: fieldTypes[index]
             )
         default:
-            fatalError("IRLowerer: lowerTupleIndexExpr received expression outside its bucket")
+            invariantFailure("IRLowerer: lowerTupleIndexExpr received expression outside its bucket")
         }
     }
 
@@ -4079,7 +4079,7 @@ public enum IRLowerer {
                 at: location
             )
         default:
-            fatalError("IRLowerer: lowerGenericConstructExpr received expression outside its bucket")
+            invariantFailure("IRLowerer: lowerGenericConstructExpr received expression outside its bucket")
         }
     }
 
@@ -4177,7 +4177,7 @@ public enum IRLowerer {
             let setType = IRType.set(element: resolvedElement)
             return LoweredExpr(node: .setLiteral(elements: loweredElements, type: setType), type: setType)
         default:
-            fatalError("IRLowerer: lowerBuiltinAndCollections received expression outside its bucket")
+            invariantFailure("IRLowerer: lowerBuiltinAndCollections received expression outside its bucket")
         }
     }
 
@@ -4302,7 +4302,7 @@ public enum IRLowerer {
                 type: siteType
             )
         default:
-            fatalError("IRLowerer: lowerCallsAndCasts received expression outside its bucket")
+            invariantFailure("IRLowerer: lowerCallsAndCasts received expression outside its bucket")
         }
     }
 

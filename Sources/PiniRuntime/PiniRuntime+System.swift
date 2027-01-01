@@ -31,7 +31,7 @@ internal final class _PiniProcessBox: _PiniBox {
 
     init(process: Process) { self.process = process }
 
-    override func cowCopy() -> _PiniBox { fatalError("进程句柄不可分裂") }
+    override func cowCopy() -> _PiniBox { _piniInvariantFailure("进程句柄不可分裂") }
 
     deinit {
         outHandle?.closeFile()

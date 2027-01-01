@@ -1621,7 +1621,7 @@ public final class IREmitter {
 
         case .storeVar(let name, let type, let value, let adopt, let releaseOld):
             guard let slot = lookupSlot(name) else {
-                fatalError("IREmitter: store to undeclared variable '\(name)' (IRLowerer guarantees declarations)")
+                invariantFailure("IREmitter: store to undeclared variable '\(name)' (IRLowerer guarantees declarations)")
             }
             // `s = s + a + b`：最左叶就是本槽 ⇒ 把槽里那份引用交给最内层拼接消耗。
             // 这是「循环里累加字符串」从每轮重分配掉到摊还 O(1) 的入口；释放旧值那一步由消耗代替。
@@ -1651,7 +1651,7 @@ public final class IREmitter {
 
         case .releaseVar(let name, let type):
             guard let slot = lookupSlot(name) else {
-                fatalError("IREmitter: release of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
+                invariantFailure("IREmitter: release of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
             }
             if frameMode == .formed {
                 releaseSlotValue(address: slot, type: type)
@@ -1770,7 +1770,7 @@ public final class IREmitter {
             usesTaskRuntime = true
             let handle = emitExpr(inner)
             guard handle.llvmType == "ptr" else {
-                fatalError("IREmitter: detach operand is not a task handle (IRLowerer gates the operand)")
+                invariantFailure("IREmitter: detach operand is not a task handle (IRLowerer gates the operand)")
             }
             bodyIR += " call void @pini_task_detach(ptr \(handle.ssaName))\n"
 
@@ -1794,7 +1794,7 @@ public final class IREmitter {
             usesTypedTaskRuntime = true
             usesTaskFrame = true
             guard let handleSlot = lookupSlot(handleVar), let resultSlot = lookupSlot(resultVar) else {
-                fatalError("IREmitter: suspend refers to variables outside the frame slot table")
+                invariantFailure("IREmitter: suspend refers to variables outside the frame slot table")
             }
             _ = resultType
             let handleValue = emitExpr(future)
@@ -1817,7 +1817,7 @@ public final class IREmitter {
         case .resumeBind(let site, let handleVar, let resultVar, let resultType):
             usesTypedTaskRuntime = true
             guard let handleSlot = lookupSlot(handleVar), let resultSlot = lookupSlot(resultVar) else {
-                fatalError("IREmitter: resumeBind refers to variables outside the frame slot table")
+                invariantFailure("IREmitter: resumeBind refers to variables outside the frame slot table")
             }
             _ = resultType
             _ = site
@@ -1900,19 +1900,19 @@ public final class IREmitter {
             guard let aggregate = scrutineeType.nominalAggregateSpelling,
                 let enumDecl = moduleEnums.first(where: { $0.name == enumName })
             else {
-                fatalError("IREmitter: match on unregistered enum (IRLowerer guarantees)")
+                invariantFailure("IREmitter: match on unregistered enum (IRLowerer guarantees)")
             }
             emitTaggedMatch(
                 scrutineeValue: subject, cases: cases, aggregate: aggregate, tagType: "i32",
                 tagFor: { arm in
                     guard let enumCase = enumDecl.cases.first(where: { $0.name == arm.caseName }) else {
-                        fatalError("IREmitter: match case '\(arm.caseName)' not in enum decl (IRLowerer guarantees)")
+                        invariantFailure("IREmitter: match case '\(arm.caseName)' not in enum decl (IRLowerer guarantees)")
                     }
                     return String(enumCase.tag)
                 },
                 payloadSpelling: { (arm, slot) in
                     guard let enumCase = enumDecl.cases.first(where: { $0.name == arm.caseName }) else {
-                        fatalError("IREmitter: match case '\(arm.caseName)' not in enum decl (IRLowerer guarantees)")
+                        invariantFailure("IREmitter: match case '\(arm.caseName)' not in enum decl (IRLowerer guarantees)")
                     }
                     return enumCase.payloadTypes[slot].llvmSpelling
                 },
@@ -2226,7 +2226,7 @@ public final class IREmitter {
             bodyIR += " \(newRaw) = call ptr @pini_dict_set(ptr \(raw), ptr \(keyBox), i32 \(keyWidth), i32 \(keyTag), ptr \(valueBox), i32 \(valueWidth), i32 \(valueTag))\n"
             if case .load(let name, let slotType) = container, slotType.llvmTag == "%pini_dict*" {
                 guard let slot = lookupSlot(name) else {
-                    fatalError("IREmitter: dict store to undeclared container '\(name)' (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: dict store to undeclared container '\(name)' (IRLowerer guarantees)")
                 }
                 let typed = newRaw
                 bodyIR += builder.fmtStore(value: typed, type: "%pini_dict*", ptr: slot) + "\n"
@@ -2250,7 +2250,7 @@ public final class IREmitter {
         emitAggregateElementHooks(newRaw, elementType: elementType)
         if case .load(let name, let slotType) = container, slotType.llvmTag == "%pini_array*" {
             guard let slot = lookupSlot(name) else {
-                fatalError("IREmitter: subscript store to undeclared container '\(name)' (IRLowerer guarantees declarations)")
+                invariantFailure("IREmitter: subscript store to undeclared container '\(name)' (IRLowerer guarantees declarations)")
             }
             let typed = newRaw
             bodyIR += builder.fmtStore(value: typed, type: "%pini_array*", ptr: slot) + "\n"
@@ -2305,7 +2305,7 @@ public final class IREmitter {
 
     private func emitTry(operand: IRExpr, errorVar: String, handler: IRBlock, okTarget: String?, type: IRType) {
         guard case .result(_, let errorType) = type else {
-            fatalError("IREmitter: tryStmt type is not a Result (IRLowerer guarantees)")
+            invariantFailure("IREmitter: tryStmt type is not a Result (IRLowerer guarantees)")
         }
         //  注意  错误变量的槽在让出点**之前**声明 —— 若它落在栈上，续跑路径（入口 `switch` →
         // `de6b.resume.k`）**不支配**它，续跑之后读到的就是一块悬垂地址。故与其余局部槽同规：
@@ -2353,10 +2353,10 @@ public final class IREmitter {
         terminated = false
         if let okTarget = okTarget {
             guard let okSlot = lookupSlot(okTarget) else {
-                fatalError("IREmitter: try ok target '\(okTarget)' undeclared (IRLowerer guarantees the allocation)")
+                invariantFailure("IREmitter: try ok target '\(okTarget)' undeclared (IRLowerer guarantees the allocation)")
             }
             guard case .result(let okType, _) = type else {
-                fatalError("IREmitter: tryStmt type is not a Result (IRLowerer guarantees)")
+                invariantFailure("IREmitter: tryStmt type is not a Result (IRLowerer guarantees)")
             }
             let payload = builder.freshTemp()
             bodyIR += " \(payload) = extractvalue \(aggregate) \(resultValue.ssaName), 1\n"
@@ -2756,7 +2756,7 @@ public final class IREmitter {
 
     private func emitLoadVar(name: String, type: IRType) -> IRValue {
         guard let slot = lookupSlot(name) else {
-            fatalError("IREmitter: load of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
+            invariantFailure("IREmitter: load of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
         }
         let temp = builder.freshTemp()
         bodyIR += builder.fmtLoad(name: temp, type: type.llvmSpelling, ptr: slot) + "\n"
@@ -2884,7 +2884,7 @@ public final class IREmitter {
             } else if case .slice(let element)? = returnType {
                 elementType = element
             } else {
-                fatalError(
+                invariantFailure(
                     "IREmitter: the builtin array append needs a receiver plus one element and an array/slice result (IRLowerer guarantees)"
                 )
             }
@@ -2902,7 +2902,7 @@ public final class IREmitter {
         }
         if function == "Array.pop", args.count == 1, let resultType = returnType {
             guard case .tuple(_, let fields) = resultType, fields.count == 2 else {
-                fatalError(
+                invariantFailure(
                     "IREmitter: the builtin array pop needs a two-field tuple result (IRLowerer guarantees)"
                 )
             }
@@ -2930,7 +2930,7 @@ public final class IREmitter {
         // 调用点只多传一个毫秒值。
         if function == "joinWithin", args.count == 2 {
             guard let type = returnType, case .result(let okType, _) = type else {
-                fatalError(
+                invariantFailure(
                     "IREmitter: joinWithin needs a Result return type (IRLowerer guarantees)")
             }
             return emitJoinWithin(
@@ -3091,7 +3091,7 @@ public final class IREmitter {
 
     private func emitResultConstruct(isOk: Bool, payload: IRExpr, type: IRType) -> IRValue {
         guard case .result(let okType, let errorType) = type else {
-            fatalError("IREmitter: resultConstruct type is not a Result (IRLowerer guarantees)")
+            invariantFailure("IREmitter: resultConstruct type is not a Result (IRLowerer guarantees)")
         }
         let p = emitExpr(payload)
         let aggregate = type.llvmSpelling
@@ -3111,7 +3111,7 @@ public final class IREmitter {
 
     private func emitOptionalConstruct(isSome: Bool, payload: IRExpr?, type: IRType) -> IRValue {
         guard case .optional(let wrapped) = type else {
-            fatalError("IREmitter: optionalConstruct type is not Optional (IRLowerer guarantees)")
+            invariantFailure("IREmitter: optionalConstruct type is not Optional (IRLowerer guarantees)")
         }
         let aggregate = type.llvmSpelling
         let withTag = builder.freshTemp()
@@ -3186,7 +3186,7 @@ public final class IREmitter {
         switch expr {
         case .enumConstruct(let enumName, _, let tag, let payloads, let payloadTypes, let type):
             guard let aggregate = type.nominalAggregateSpelling else {
-                fatalError("IREmitter: enumConstruct on non-enum type (IRLowerer guarantees)")
+                invariantFailure("IREmitter: enumConstruct on non-enum type (IRLowerer guarantees)")
             }
             // 名义箱：分配器写四格头，标签落在头之后的第一格、载荷从下一格起 —— 槽位问布局。
             // 与 `emitMatch` 的 enum 分支同一套偏移。
@@ -3221,7 +3221,7 @@ public final class IREmitter {
             let subject = emitExpr(value)
             if case .enumeration = value.staticType {
                 guard let aggregate = value.staticType?.nominalAggregateSpelling else {
-                    fatalError("IREmitter: enumTagGet on enum without aggregate spelling")
+                    invariantFailure("IREmitter: enumTagGet on enum without aggregate spelling")
                 }
                 let tagPtr = builder.freshTemp()
                 bodyIR +=
@@ -3244,7 +3244,7 @@ public final class IREmitter {
             let subject = emitExpr(value)
             if case .enumeration = value.staticType {
                 guard let aggregate = value.staticType?.nominalAggregateSpelling else {
-                    fatalError("IREmitter: enumPayloadGet on enum without aggregate spelling")
+                    invariantFailure("IREmitter: enumPayloadGet on enum without aggregate spelling")
                 }
                 let fieldPtr = builder.freshTemp()
                 bodyIR +=
@@ -3263,7 +3263,7 @@ public final class IREmitter {
             bodyIR += " \(loaded) = extractvalue \(builder.printed(subject.llvmType)) \(subject.ssaName), \(slot)\n"
             return IRValue(llvmType: type.llvmTag, ssaName: loaded)
         default:
-            fatalError("IREmitter: emitEnumBuiltin called on unexpected node (IRLowerer guarantees)")
+            invariantFailure("IREmitter: emitEnumBuiltin called on unexpected node (IRLowerer guarantees)")
         }
     }
 
@@ -3411,7 +3411,7 @@ public final class IREmitter {
         case .interpString(let parts):
             return emitInterpString(parts: parts)
         default:
-            fatalError("IREmitter: emitStringBuiltin called on unexpected node (IRLowerer guarantees)")
+            invariantFailure("IREmitter: emitStringBuiltin called on unexpected node (IRLowerer guarantees)")
         }
     }
 
@@ -3485,7 +3485,7 @@ public final class IREmitter {
         case .join(let future, let type, let form):
             return emitJoin(future: future, type: type, form: form)
         default:
-            fatalError("IREmitter: emitLeafBuiltin called on unexpected node (IRLowerer guarantees)")
+            invariantFailure("IREmitter: emitLeafBuiltin called on unexpected node (IRLowerer guarantees)")
         }
     }
 
@@ -3747,7 +3747,7 @@ public final class IREmitter {
                 bodyIR += " \(narrowed) = trunc i32 \(v.ssaName) to i8\n"
                 v = IRValue(llvmType: "i8", ssaName: narrowed)
             } else {
-                fatalError("IREmitter: pointerStore cannot shrink \(builder.printed(v.llvmType)) to \(target)")
+                invariantFailure("IREmitter: pointerStore cannot shrink \(builder.printed(v.llvmType)) to \(target)")
             }
         }
         bodyIR += " store \(builder.printed(v.llvmType)) \(v.ssaName), ptr \(p.ssaName)\n"
@@ -3758,7 +3758,7 @@ public final class IREmitter {
     /// 不透明 ptr 按被指类型标注，供后续 load/store 使用。
     private func emitAddressOfVar(name: String, type: IRType) -> IRValue {
         guard let slot = lookupSlot(name) else {
-            fatalError("IREmitter: addressOf of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
+            invariantFailure("IREmitter: addressOf of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
         }
         return IRValue(llvmType: "ptr", ssaName: slot)
     }
@@ -3852,7 +3852,7 @@ public final class IREmitter {
         bodyIR += " call i32 @pini_mutex_lock(i64 \(raw))\n"
         let closureValue = emitExpr(closure)
         guard closureValue.llvmType == "{ ptr, ptr }" else {
-            fatalError("IREmitter: withLock closure is not a function value (IRLowerer guarantees)")
+            invariantFailure("IREmitter: withLock closure is not a function value (IRLowerer guarantees)")
         }
         let code = builder.freshTemp()
         bodyIR += " \(code) = extractvalue { ptr, ptr } \(closureValue.ssaName), 0\n"
@@ -3870,10 +3870,10 @@ public final class IREmitter {
     ) -> IRValue {
         let args = arguments.map { emitExpr($0) }
         guard let cell = args.first, cell.llvmType == "ptr" else {
-            fatalError("IREmitter: atomic receiver is not a pointer (IRLowerer guarantees)")
+            invariantFailure("IREmitter: atomic receiver is not a pointer (IRLowerer guarantees)")
         }
         guard let op = IRAtomicMember(rawValue: function) else {
-            fatalError("IREmitter: unknown atomic member '\(function)' (IRLowerer guarantees)")
+            invariantFailure("IREmitter: unknown atomic member '\(function)' (IRLowerer guarantees)")
         }
         switch op {
         case .load, .loadBool:
@@ -3884,7 +3884,7 @@ public final class IREmitter {
             return narrowAtomicResult(raw, type: returnType ?? .i64)
         case .store:
             guard args.count == 2 else {
-                fatalError("IREmitter: atomic store arity (IRLowerer guarantees)")
+                invariantFailure("IREmitter: atomic store arity (IRLowerer guarantees)")
             }
             let value = widenAtomicOperand(args[1])
             usesAtomicStore = true
@@ -3894,7 +3894,7 @@ public final class IREmitter {
             return IRValue(llvmType: "void", ssaName: "")
         case .add:
             guard args.count == 2 else {
-                fatalError("IREmitter: atomic add arity (IRLowerer guarantees)")
+                invariantFailure("IREmitter: atomic add arity (IRLowerer guarantees)")
             }
             let delta = widenAtomicOperand(args[1])
             usesAtomicAdd = true
@@ -3905,7 +3905,7 @@ public final class IREmitter {
             return narrowAtomicResult(raw, type: returnType ?? .i64)
         case .cas:
             guard args.count == 3 else {
-                fatalError("IREmitter: atomic cas arity (IRLowerer guarantees)")
+                invariantFailure("IREmitter: atomic cas arity (IRLowerer guarantees)")
             }
             let expected = widenAtomicOperand(args[1])
             let next = widenAtomicOperand(args[2])
@@ -3975,7 +3975,7 @@ public final class IREmitter {
         if let capacityArg {
             let cap = emitExpr(capacityArg)
             guard cap.llvmType == "i32" else {
-                fatalError("IREmitter: Chan capacity is not I32 (IRLowerer guarantees)")
+                invariantFailure("IREmitter: Chan capacity is not I32 (IRLowerer guarantees)")
             }
             emitPositiveCapacityGuard(cap.ssaName)
             capacity = cap.ssaName
@@ -4071,15 +4071,15 @@ public final class IREmitter {
         function: String, arguments: [IRExpr], returnType: IRType?
     ) -> IRValue {
         guard let receiverType = arguments[0].staticType, case .chan(let element) = receiverType else {
-            fatalError("IREmitter: Chan member receiver is not a Chan (IRLowerer guarantees)")
+            invariantFailure("IREmitter: Chan member receiver is not a Chan (IRLowerer guarantees)")
         }
         let name = String(function.dropFirst("Chan.".count))
         guard let op = IRChanMember(rawValue: name) else {
-            fatalError("IREmitter: unknown Chan member '\(name)' (IRLowerer guarantees)")
+            invariantFailure("IREmitter: unknown Chan member '\(name)' (IRLowerer guarantees)")
         }
         let receiver = emitExpr(arguments[0])
         guard receiver.llvmType == "ptr" else {
-            fatalError("IREmitter: Chan receiver is not a pointer (IRLowerer guarantees)")
+            invariantFailure("IREmitter: Chan receiver is not a pointer (IRLowerer guarantees)")
         }
         let chan = receiver.ssaName
         let errorType = IRType.enumeration(name: "ErrorValue")
@@ -4113,7 +4113,7 @@ public final class IREmitter {
                 markChanRuntime("pini_chan_send_within")
                 let ms = emitExpr(arguments[2])
                 guard ms.llvmType == "i32" else {
-                    fatalError("IREmitter: sendWithin timeout is not I32 (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: sendWithin timeout is not I32 (IRLowerer guarantees)")
                 }
                 bodyIR +=
                     " \(status) = call i32 @pini_chan_send_within(ptr \(chan), ptr \(box), i32 \(tag), i32 \(ms.ssaName), ptr \(errSlot))\n"
@@ -4167,7 +4167,7 @@ public final class IREmitter {
                 markChanRuntime("pini_chan_recv_within")
                 let ms = emitExpr(arguments[1])
                 guard ms.llvmType == "i32" else {
-                    fatalError("IREmitter: recvWithin timeout is not I32 (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: recvWithin timeout is not I32 (IRLowerer guarantees)")
                 }
                 bodyIR +=
                     " \(status) = call i32 @pini_chan_recv_within(ptr \(chan), ptr \(buffer), i32 \(ms.ssaName), ptr \(errSlot))\n"
@@ -4206,7 +4206,7 @@ public final class IREmitter {
     private func emitCondvarMemberCall(function: String, arguments: [IRExpr]) -> IRValue {
         let name = String(function.dropFirst("Condvar.".count))
         guard let op = IRCondvarMember(rawValue: name) else {
-            fatalError("IREmitter: unknown Condvar member '\(name)' (IRLowerer guarantees)")
+            invariantFailure("IREmitter: unknown Condvar member '\(name)' (IRLowerer guarantees)")
         }
         let receiver = emitExpr(arguments[0])
         let cond = chanHandleWord(receiver)
@@ -4222,7 +4222,7 @@ public final class IREmitter {
             markChanRuntime("pini_cond_timedwait")
             let ms = emitExpr(arguments[2])
             guard ms.llvmType == "i32" else {
-                fatalError("IREmitter: waitWithin timeout is not I32 (IRLowerer guarantees)")
+                invariantFailure("IREmitter: waitWithin timeout is not I32 (IRLowerer guarantees)")
             }
             let raw = builder.freshTemp()
             bodyIR +=
@@ -4248,11 +4248,11 @@ public final class IREmitter {
             case .tuple(_, let components) = okType, components.count == 2,
             components[0] == .i32, case .optional(let element) = components[1]
         else {
-            fatalError("IREmitter: select result is not Result<(I32, Optional<T>), E> (IRLowerer guarantees)")
+            invariantFailure("IREmitter: select result is not Result<(I32, Optional<T>), E> (IRLowerer guarantees)")
         }
         let timeoutValue = emitExpr(timeout)
         guard timeoutValue.llvmType == "i32" else {
-            fatalError("IREmitter: select timeout is not I32 (IRLowerer guarantees)")
+            invariantFailure("IREmitter: select timeout is not I32 (IRLowerer guarantees)")
         }
         let handles: String
         let count: String
@@ -4262,7 +4262,7 @@ public final class IREmitter {
             for (index, elementExpr) in elements.enumerated() {
                 let value = emitExpr(elementExpr)
                 guard value.llvmType == "ptr" else {
-                    fatalError("IREmitter: select channel element is not a Chan handle (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: select channel element is not a Chan handle (IRLowerer guarantees)")
                 }
                 let slot = builder.freshTemp()
                 bodyIR +=
@@ -4274,7 +4274,7 @@ public final class IREmitter {
         } else {
             let arrayValue = emitExpr(channels)
             guard arrayValue.llvmType == "%pini_array*" || arrayValue.llvmType == "ptr" else {
-                fatalError("IREmitter: select channels is not an array handle (IRLowerer guarantees)")
+                invariantFailure("IREmitter: select channels is not an array handle (IRLowerer guarantees)")
             }
             let raw = arrayValue.ssaName
             let n = builder.freshTemp()
@@ -4377,13 +4377,13 @@ public final class IREmitter {
     /// 句柄保持为不透明 `%pini_lazyref*`。
     private func emitLazyRefConstruct(closure: IRExpr, type: IRType) -> IRValue {
         guard case .lazyRef(let element) = type else {
-            fatalError("IREmitter: lazyRefConstruct type is not a lazyRef (IRLowerer guarantees)")
+            invariantFailure("IREmitter: lazyRefConstruct type is not a lazyRef (IRLowerer guarantees)")
         }
         let (elemSpelling, bytes, tag) = lazyRefElemABI(element)
         usesLazyRef = true
         let closureValue = emitExpr(closure)
         guard closureValue.llvmType == "{ ptr, ptr }" else {
-            fatalError("IREmitter: LazyRef initializer is not a closure (IRLowerer guarantees)")
+            invariantFailure("IREmitter: LazyRef initializer is not a closure (IRLowerer guarantees)")
         }
         let code = builder.freshTemp()
         bodyIR += " \(code) = extractvalue { ptr, ptr } \(closureValue.ssaName), 0\n"
@@ -4413,7 +4413,7 @@ public final class IREmitter {
     /// `weak 对象`：只建弱引用旁表项，不碰对象的强计数。句柄与其他容器同用一份 share 计数。
     private func emitWeakRefConstruct(target: IRExpr, type: IRType) -> IRValue {
         guard case .weakRef = type else {
-            fatalError("IREmitter: weakRefConstruct type is not a weakRef (IRLowerer guarantees)")
+            invariantFailure("IREmitter: weakRefConstruct type is not a weakRef (IRLowerer guarantees)")
         }
         usesWeakRef = true
         let targetValue = emitExpr(target)
@@ -4427,7 +4427,7 @@ public final class IREmitter {
     /// 载荷槽在 `none` 时写空指针，SSA 因此不依赖未定义值。
     private func emitWeakRefValue(handle: IRExpr, type: IRType) -> IRValue {
         guard case .optional(let element) = type else {
-            fatalError("IREmitter: weakRefValue type is not Optional (IRLowerer guarantees)")
+            invariantFailure("IREmitter: weakRefValue type is not Optional (IRLowerer guarantees)")
         }
         usesWeakRef = true
         let handleValue = emitExpr(handle)
@@ -4496,7 +4496,7 @@ public final class IREmitter {
     /// 节点里存的就是声明序，这里不再按名字查声明表 —— 名字在降载期已经用掉。
     private func fieldAggregate(of base: IRExpr, slot: Int) -> (aggregate: String, index: Int) {
         guard let baseType = base.staticType, let aggregate = baseType.nominalAggregateSpelling else {
-            fatalError("IREmitter: field access on non-nominal base (IRLowerer guarantees)")
+            invariantFailure("IREmitter: field access on non-nominal base (IRLowerer guarantees)")
         }
         return (aggregate, layout.fieldSlot(of: slot))
     }
@@ -4509,7 +4509,7 @@ public final class IREmitter {
             let aggregate = type.nominalAggregateSpelling,
             moduleTypes.contains(where: { $0.name == name })
         else {
-            fatalError("IREmitter: given box pointer of unknown nominal type (caller gates this)")
+            invariantFailure("IREmitter: given box pointer of unknown nominal type (caller gates this)")
         }
         let slot = ensureGivenSlot(type: type)
         let initializer = ensureGivenInitializer(type: type)
@@ -4572,7 +4572,7 @@ public final class IREmitter {
     /// thunk 直接 `call ret %env(args)`。每个不同的签名一份，按签名缓存。
     private func exportCallbackThunk(_ type: IRType) -> String {
         guard case .function(let params, let returnType, _) = type else {
-            fatalError("IREmitter: export callback thunk requires a function type")
+            invariantFailure("IREmitter: export callback thunk requires a function type")
         }
         let ret = returnType?.llvmSpelling ?? "void"
         let key = ret + "|" + params.map { $0.llvmSpelling }.joined(separator: ",")
@@ -4782,7 +4782,7 @@ public final class IREmitter {
     /// 取（并在首次需要时定义）某类型的存放位符号。
     private func ensureGivenSlot(type: IRType) -> String {
         guard case .nominal(let name, _) = type else {
-            fatalError("IREmitter: given slot for non-nominal type (IRLowerer guarantees)")
+            invariantFailure("IREmitter: given slot for non-nominal type (IRLowerer guarantees)")
         }
         let symbol = "__given_slot_\(IRName.mangle(name))"
         if givenSlotNames.insert(symbol).inserted {
@@ -4799,7 +4799,7 @@ public final class IREmitter {
             let aggregate = type.nominalAggregateSpelling,
             let decl = moduleTypes.first(where: { $0.name == name })
         else {
-            fatalError("IREmitter: given initializer for unknown nominal type (IRLowerer guarantees)")
+            invariantFailure("IREmitter: given initializer for unknown nominal type (IRLowerer guarantees)")
         }
         let symbol = "__given_init_\(IRName.mangle(name))"
         guard givenInitializerNames.insert(symbol).inserted else { return symbol }
@@ -4988,7 +4988,7 @@ public final class IREmitter {
         guard let decl = moduleTypes.first(where: { $0.name == name }),
             let aggregate = type.nominalAggregateSpelling
         else {
-            fatalError("IREmitter: copy glue for unregistered struct (IRLowerer guarantees)")
+            invariantFailure("IREmitter: copy glue for unregistered struct (IRLowerer guarantees)")
         }
         let symbol = "__copy_struct_\(IRName.mangle(name))"
         guard copyFunctionNames.insert(symbol).inserted else { return symbol }
@@ -5126,7 +5126,7 @@ public final class IREmitter {
     /// 自引用类型靠「名字先占位」防合成期无限递归；枚举按 tag 分派，未选中 case 的载荷槽不碰。
     private func ensureReleaseFunction(for type: IRType) -> String {
         guard let kind = nominalKindSpelling(type) else {
-            fatalError("IREmitter: release glue for non-nominal type (caller gates this)")
+            invariantFailure("IREmitter: release glue for non-nominal type (caller gates this)")
         }
         let symbol = "__release_\(kind)"
         guard releaseFunctionNames.insert(symbol).inserted else { return symbol }
@@ -5150,7 +5150,7 @@ public final class IREmitter {
             guard let decl = moduleTypes.first(where: { $0.name == name }),
                 let aggregate = type.nominalAggregateSpelling
             else {
-                fatalError("IREmitter: release glue for unregistered nominal (IRLowerer guarantees)")
+                invariantFailure("IREmitter: release glue for unregistered nominal (IRLowerer guarantees)")
             }
             // 析构先跑：此刻字段还活着，清扫在它之后；类型没声明析构就不出这一行。
             // 实参就是 `%box` 本身：不透明指针下 `ptr` 无需转到具名类型，常量表达式也不再引用它。
@@ -5172,7 +5172,7 @@ public final class IREmitter {
             guard let enumDecl = moduleEnums.first(where: { $0.name == name }),
                 let aggregate = type.nominalAggregateSpelling
             else {
-                fatalError(
+                invariantFailure(
                     "IREmitter: release glue for unregistered enum " + name + " in "
                         + currentFunctionDescription
                         + " (registered: " + moduleEnums.map(\.name).joined(separator: ",") + ")")
@@ -5301,7 +5301,7 @@ public final class IREmitter {
             let aggregate = type.nominalAggregateSpelling,
             let decl = moduleTypes.first(where: { $0.name == name })
         else {
-            fatalError("IREmitter: construct of unknown nominal type (IRLowerer guarantees)")
+            invariantFailure("IREmitter: construct of unknown nominal type (IRLowerer guarantees)")
         }
         // 名义箱：分配器写四格头，字段从头之后的第一格起 —— 槽位问布局。
         // `isObject` 只影响聚合名拼写 —— 头两边都有，字段偏移不再分类讨论。
@@ -5361,7 +5361,7 @@ public final class IREmitter {
         }
 
         guard containerType.isArray || containerType.isSlice else {
-            fatalError("IREmitter: slice on non-array/slice/string type '\(containerType)' (IRLowerer gates)")
+            invariantFailure("IREmitter: slice on non-array/slice/string type '\(containerType)' (IRLowerer gates)")
         }
         let startOpen = sliceBoundIsOpen(start)
         let endOpen = sliceBoundIsOpen(end)
@@ -5384,7 +5384,7 @@ public final class IREmitter {
         guard case .array(let elementType) = resultType,
             case .tuple(_, let fields) = elementType, fields.count == 2
         else {
-            fatalError("IREmitter: Dictionary.toArray result must be Array<(K, V)> (IRLowerer guarantees)")
+            invariantFailure("IREmitter: Dictionary.toArray result must be Array<(K, V)> (IRLowerer guarantees)")
         }
         let keyType = fields[0]
         let valueType = fields[1]
@@ -5453,7 +5453,7 @@ public final class IREmitter {
     /// `Set.toArray()`：按集合遍历序把元素搬进 `Array<T>`；计数元素逐份留。
     private func emitSetToArray(receiver: IRValue, resultType: IRType) -> IRValue {
         guard case .array(let elementType) = resultType else {
-            fatalError("IREmitter: Set.toArray result must be an Array (IRLowerer guarantees)")
+            invariantFailure("IREmitter: Set.toArray result must be an Array (IRLowerer guarantees)")
         }
         let (_, width, elemTag) = arrayElementABI(elementType, allowAggregate: true)
         let raw = receiver.ssaName
@@ -5607,7 +5607,7 @@ public final class IREmitter {
     /// 与字符也取自运行时。聚合经栈槽流转，故分支汇合不需要 phi。
     private func emitOptionalGet(container: IRExpr, index: IRExpr, type: IRType) -> IRValue {
         guard case .optional(let wrapped) = type else {
-            fatalError("IREmitter: optionalGet type is not Optional (IRLowerer guarantees)")
+            invariantFailure("IREmitter: optionalGet type is not Optional (IRLowerer guarantees)")
         }
         let aggregate = type.llvmSpelling
         let containerValue = emitExpr(container)
@@ -6066,7 +6066,7 @@ public final class IREmitter {
 
     private func emitArrayLiteral(elements: [IRExpr], type: IRType) -> IRValue {
         guard case .array(let elementType) = type else {
-            fatalError("IREmitter: arrayLiteral type is not an array (IRLowerer guarantees)")
+            invariantFailure("IREmitter: arrayLiteral type is not an array (IRLowerer guarantees)")
         }
         let (elemSpelling, width, elemTag) = arrayElementABI(elementType, allowAggregate: true)
         if elements.isEmpty {
@@ -6177,7 +6177,7 @@ public final class IREmitter {
 
     private func emitDictLiteral(entries: [IRDictEntry], type: IRType) -> IRValue {
         guard case .dict(let keyType, let valueType) = type else {
-            fatalError("IREmitter: dictLiteral type is not a dict (IRLowerer guarantees)")
+            invariantFailure("IREmitter: dictLiteral type is not a dict (IRLowerer guarantees)")
         }
         let (keySpelling, keyWidth, keyTag) = arrayElementABI(keyType)
         let (valueSpelling, valueWidth, valueTag) = arrayElementABI(valueType)
@@ -6206,7 +6206,7 @@ public final class IREmitter {
 
     private func emitSetLiteral(elements: [IRExpr], type: IRType) -> IRValue {
         guard case .set(let elementType) = type else {
-            fatalError("IREmitter: setLiteral type is not a set (IRLowerer guarantees)")
+            invariantFailure("IREmitter: setLiteral type is not a set (IRLowerer guarantees)")
         }
         let (elemSpelling, width, elemTag) = arrayElementABI(elementType)
         let create = builder.freshTemp()
@@ -6550,7 +6550,7 @@ public final class IREmitter {
         guard let aggregate = IRType.enumeration(name: enumName).nominalAggregateSpelling,
             let enumDecl = moduleEnums.first(where: { $0.name == enumName })
         else {
-            fatalError("IREmitter: comparison on unregistered enum (IRLowerer guarantees)")
+            invariantFailure("IREmitter: comparison on unregistered enum (IRLowerer guarantees)")
         }
         let id = builder.freshLabel()
         let resultSlot = declareLocalSlot(named: "%enum_eq_\(id)", spelling: "i1")
@@ -6686,7 +6686,7 @@ public final class IREmitter {
             let underlying = decl.constantUnderlying,
             let values = decl.constantValues
         else {
-            fatalError("IREmitter: constantEnumText references non-constant enum '\(enumName)'")
+            invariantFailure("IREmitter: constantEnumText references non-constant enum '\(enumName)'")
         }
         let raw = emitExpr(value)
         var result = emitStringConstant("<unknown>")
@@ -6852,7 +6852,7 @@ public final class IREmitter {
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
         default:
-            fatalError("IREmitter: emitPrintArrayOrSlice called on unexpected type")
+            invariantFailure("IREmitter: emitPrintArrayOrSlice called on unexpected type")
         }
     }
 
@@ -6892,7 +6892,7 @@ public final class IREmitter {
             terminated = false
 
         default:
-            fatalError("IREmitter: emitPrintOptional called on unexpected type")
+            invariantFailure("IREmitter: emitPrintOptional called on unexpected type")
         }
     }
 
@@ -6923,7 +6923,7 @@ public final class IREmitter {
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
         default:
-            fatalError("IREmitter: emitPrintTuple called on unexpected type")
+            invariantFailure("IREmitter: emitPrintTuple called on unexpected type")
         }
     }
 
@@ -6936,7 +6936,7 @@ public final class IREmitter {
             guard let decl = moduleTypes.first(where: { $0.name == name }),
                 let aggregate = type.nominalAggregateSpelling
             else {
-                fatalError("IREmitter: printing unregistered nominal (IRLowerer guarantees)")
+                invariantFailure("IREmitter: printing unregistered nominal (IRLowerer guarantees)")
             }
             let open = emitStringConstant("\(name){")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(open.ssaName))\n"
@@ -6973,7 +6973,7 @@ public final class IREmitter {
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
         default:
-            fatalError("IREmitter: emitPrintNominal called on unexpected type")
+            invariantFailure("IREmitter: emitPrintNominal called on unexpected type")
         }
     }
 
@@ -6985,7 +6985,7 @@ public final class IREmitter {
             guard let enumDecl = moduleEnums.first(where: { $0.name == name }),
                 let aggregate = type.nominalAggregateSpelling
             else {
-                fatalError("IREmitter: printing unregistered enum (IRLowerer guarantees)")
+                invariantFailure("IREmitter: printing unregistered enum (IRLowerer guarantees)")
             }
             let tagPtr = builder.freshTemp()
             bodyIR +=
@@ -7048,7 +7048,7 @@ public final class IREmitter {
             terminated = false
 
         default:
-            fatalError("IREmitter: emitPrintEnumeration called on unexpected type")
+            invariantFailure("IREmitter: emitPrintEnumeration called on unexpected type")
         }
     }
 
@@ -7124,7 +7124,7 @@ public final class IREmitter {
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
         default:
-            fatalError("IREmitter: emitPrintDict called on unexpected type")
+            invariantFailure("IREmitter: emitPrintDict called on unexpected type")
         }
     }
 
@@ -7189,7 +7189,7 @@ public final class IREmitter {
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
         default:
-            fatalError("IREmitter: emitPrintSet called on unexpected type")
+            invariantFailure("IREmitter: emitPrintSet called on unexpected type")
         }
     }
 
@@ -7384,7 +7384,7 @@ public final class IREmitter {
             bodyIR += " \(mallocTemp) = call ptr @malloc(i64 \(captures.count * 8))\n"
             for (index, capture) in captures.enumerated() {
                 guard let slot = lookupSlot(capture.name) ?? captureSlots[capture.name] else {
-                    fatalError("IREmitter: capture '\(capture.name)' has no visible slot (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: capture '\(capture.name)' has no visible slot (IRLowerer guarantees)")
                 }
                 let gepTemp = builder.freshTemp()
                 bodyIR += builder.fmtGEP(name: gepTemp, aggregate: envTypeName, base: mallocTemp, indices: [0, index]) + "\n"
@@ -7458,7 +7458,7 @@ public final class IREmitter {
         // 适配层的签名取自原函数 define，而它写在 `bodyIR` 里 —— 与其回头解析
         // 形参类型，不如按 `moduleFunctions`（`emit(module:)` 期间填充）惰性生成。
         guard let function = moduleFunctions[mangled] else {
-            fatalError("IREmitter: adapter for unknown function '\(mangled)' (IRLowerer guarantees)")
+            invariantFailure("IREmitter: adapter for unknown function '\(mangled)' (IRLowerer guarantees)")
         }
         var body = ""
         var callArgs: [String] = []
@@ -7534,7 +7534,7 @@ public final class IREmitter {
             for (index, arg) in args.enumerated() where index < callee.params.count {
                 let param = callee.params[index]
                 guard let slot = callee.frameSlots.first(where: { $0.name == param.name }) else {
-                    fatalError("IREmitter: formed task param '\(param.name)' has no frame slot")
+                    invariantFailure("IREmitter: formed task param '\(param.name)' has no frame slot")
                 }
                 let slotPtr = builder.freshTemp()
                 bodyIR +=
@@ -7543,7 +7543,7 @@ public final class IREmitter {
                 handTaskArgument(arg, type: param.type, effect: argEffects[index])
             }
             guard case .result(let okType, let errorType)? = callee.returnType else {
-                fatalError("IREmitter: formed task body must return Result")
+                invariantFailure("IREmitter: formed task body must return Result")
             }
             let resultType = IRType.result(ok: okType, error: errorType)
             let layout = resultLayoutArguments(for: resultType)
@@ -7556,7 +7556,7 @@ public final class IREmitter {
             emitSchedulerBinding(handle: handle)
             return IRValue(llvmType: "ptr", ssaName: handle)
         }
-        fatalError("IREmitter: async function '\(callee.name)' reached dispatch without formation")
+        invariantFailure("IREmitter: async function '\(callee.name)' reached dispatch without formation")
     }
 
     /// 结果布局参数：整块字节数、ok / err 载荷偏移与字节数、载荷标签与成员钩子。
@@ -7566,7 +7566,7 @@ public final class IREmitter {
         errBytes: String, retain: String, release: String, okRetain: String, okRelease: String)
     {
         guard case .result(let okType, let errorType) = resultType else {
-            fatalError("IREmitter: task result type is not a Result")
+            invariantFailure("IREmitter: task result type is not a Result")
         }
         let spelling = resultType.llvmSpelling
         func offset(_ field: Int) -> String {
@@ -7600,7 +7600,7 @@ public final class IREmitter {
         guard taskBodyNames.insert(name).inserted else { return }
         let trapName = "__task_trap_\(mangled)"
         guard case .result(let okType, let errorType)? = callee.returnType else {
-            fatalError("IREmitter: task body wrapper needs a Result-returning body")
+            invariantFailure("IREmitter: task body wrapper needs a Result-returning body")
         }
         let resultType = IRType.result(ok: okType, error: errorType)
         let resultSpelling = resultType.llvmSpelling
@@ -7657,13 +7657,13 @@ public final class IREmitter {
     /// 到达这里的只剩同步体的阻塞等待；`await` 误入这里即响亮拒绝。
     private func emitJoin(future: IRExpr, type: IRType, form: JoinForm) -> IRValue {
         if form == .awaits {
-            fatalError(
+            invariantFailure(
                 "IREmitter: a resumable `await` must be lowered to a suspend node by the formation pass")
         }
         let handle = emitExpr(future)
         if handle.llvmType != "ptr" { return handle }
         guard case .result = type else {
-            fatalError("IREmitter: join site type is not a Result (IRLowerer guarantees)")
+            invariantFailure("IREmitter: join site type is not a Result (IRLowerer guarantees)")
         }
         usesTypedTaskRuntime = true
         let out = builder.freshTemp()
@@ -7681,10 +7681,10 @@ public final class IREmitter {
     ) -> IRValue {
         usesTypedTaskRuntime = true
         guard case .result = type else {
-            fatalError("IREmitter: joinWithin type is not a Result (IRLowerer guarantees)")
+            invariantFailure("IREmitter: joinWithin type is not a Result (IRLowerer guarantees)")
         }
         guard handle.llvmType == "ptr" else {
-            fatalError("IREmitter: joinWithin operand is not a task handle (IRLowerer guarantees)")
+            invariantFailure("IREmitter: joinWithin operand is not a task handle (IRLowerer guarantees)")
         }
         let out = builder.freshTemp()
         bodyIR += " \(out) = alloca \(type.llvmSpelling), align 8\n"
@@ -7697,11 +7697,11 @@ public final class IREmitter {
     /// `joinAll`：字面量形态把成员句柄排进连续区，变量形态把数组盒交给运行时逐槽取。
     private func emitJoinAll(arguments: [IRExpr], returnType: IRType?) -> IRValue {
         guard let type = returnType, case .result(let okType, let errorType) = type, case .array(let elementType) = okType else {
-            fatalError(
+            invariantFailure(
                 "IREmitter: joinAll needs a Result<Array<...>> return type (IRLowerer guarantees)")
         }
         guard arguments.count == 1 else {
-            fatalError("IREmitter: joinAll takes exactly one array (IRLowerer guarantees)")
+            invariantFailure("IREmitter: joinAll takes exactly one array (IRLowerer guarantees)")
         }
         usesTypedTaskRuntime = true
         let resultType = IRType.result(ok: okType, error: errorType)
@@ -7727,7 +7727,7 @@ public final class IREmitter {
             for (index, element) in elements.enumerated() {
                 let value = emitExpr(element)
                 guard value.llvmType == "ptr" else {
-                    fatalError("IREmitter: joinAll member is not a task handle (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: joinAll member is not a task handle (IRLowerer guarantees)")
                 }
                 let slot = builder.freshTemp()
                 bodyIR += " \(slot) = getelementptr inbounds [\(elements.count) x ptr], ptr \(handles), i64 0, i64 \(index)\n"

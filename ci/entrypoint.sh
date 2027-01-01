@@ -95,6 +95,10 @@ run_body() {
         # 名称权威表与降载/发射两侧双向对表：表外分支与旧字面量都判红。
         python3 tools/name-table-check.py
         ;;
+    "兜底收口门禁")
+        # 裸 fatalError 与 try! 只许留在断言入口定义处，调用点一律走入口。
+        python3 tools/fatal-fallback-check.py
+        ;;
     "坏味道台账（读数）")
         # 只打印读数不拦：大文件、长函数、名称串与兜底的趋势以输出为准。
         python3 tools/smell-census.py
@@ -223,6 +227,7 @@ static_tasks=(
     "能力普查门禁"
     "分发契约门禁"
     "名称表门禁"
+    "兜底收口门禁"
     "坏味道台账（读数）"
 )
 step_begin "静态门禁（${#static_tasks[@]} 项并发）"
