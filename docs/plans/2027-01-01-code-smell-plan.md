@@ -2,7 +2,7 @@
 
 判据一句话：六类坏味道各自钉一条可机检的出口判据——一次性量测可复现、行为等价由 `swift test` 与既有探针背书——逐批收口，判据只服务本轮，不新增持久门禁脚本或 CI 接线。
 
-本件是本计划的唯一载体，只写现况与未来；读数与过程记入提交记录与 `docs/plans/readings/2027-01-01-code-smell-readings.md`。范围覆盖工作区内各项目：`pini-swift`、`pini-bootstrap`、`tree-sitter-pini`、`pini.nvim`、`zed-pini` 的源码面。六批全做；本轮只做一次性检查，量完即删，不改 `ci/` 与既有门禁清单。状态：第三轮收尾，改动留在各仓 `dev-agent-pini-smell` 分支待评审，不提前合并。
+本件是本计划的唯一载体，只写现况与未来；读数与过程记入提交记录与 `docs/plans/readings/2027-01-01-code-smell-readings.md`。范围覆盖工作区内各项目：`pini-swift`、`pini-bootstrap`、`tree-sitter-pini`、`pini.nvim`、`zed-pini` 的源码面。六批全做；本轮只做一次性检查，量完即删，不改 `ci/` 与既有门禁清单。状态：计划全部收口，改动留在各仓 `dev-agent-pini-smell` 分支待评审，不提前合并。
 
 ## 一、现况基线
 
@@ -83,7 +83,7 @@
 
 | 项 | 现况 | 处置 |
 |---|---|---|
-| 自举长函数 | 剩余 28 个（`main` 479、`assemblePackages` 415、`buildWorkspaceSnapshot` 402、`parallelBuildWorkspaceWithCache` 374、`runWaveChunk` 305、`checkUnits` 286、`handleIncomingBody` 271、`cpRunJobChunk` 259、`fpRunChunk` 251、`lowerCall` 248、`cacheSaveWorkspace` 245、`evalBuiltinCall` 239、`lowerMatchStmt` 228、`runCachedPackageFill` 216、`decodePackageState` 213、`lowerPlainCall` 212、`cacheLoadState` 210、`emitChanMember` 201、`workspaceDiagnostics` 200、`emitTestDriver` 192、`inferCall` 189、`emitChanSelect` 188、`publishEarlyClosure` 188、`loadWorkspacePackagesParallel` 178、`translateWorkspaceBuild` 176、`mergeIndependentAssemblies` 163、`inferNode` 159、`runEmitChunk` 158）；已拆 `emitExprCore`、`externSignature`、四个 token 表、`parseBracketDecl`、`elabStmt`、`packageInterfaceOf` | 其余需按块/按状态逐块拆，下一轮 |
+| 自举长函数 | 已全部拆到 ≤150 行（原 28 个：`main` 479→43、`assemblePackages` 417→97、`buildWorkspaceSnapshot` 402→90、`parallelBuildWorkspaceWithCache` 374→108、`checkUnits` 286→104、`handleIncomingBody` 271→59、`lowerCall` 248→141 等，阶段助手均在同文件；长函数读数清零） | 收口完成 |
 | 自举生成物大文件 | `messages.pini` 4799 行由工具生成 | 不拆，纳入生成器议题 |
 | 自举诊断码表 | `codes.pini` 460、`externs.pini` 127、`catalog.pini` 88、`builtin.pini` 47 处字符串匹配为诊断码与模板映射 | 非调用分派，另立议题 |
 | 运行时其余名称串 | `RuntimeOps` 标量名已有 `scalar-set-check.py` 双向对表；`Dispatch.chanBuiltin` 已收敛到 `ChannelBuiltinName` | 已有门禁覆盖的不重复造表 |
