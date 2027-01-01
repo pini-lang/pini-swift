@@ -35,3 +35,9 @@
 - `pini-swift`：177 文件 / 71362 行；大文件 23 个；长函数 33 个（新增读数：`Code.emitExpr` 630、`IRValidator.walk` 598、`TypeInference.infer` 570、`Code.emitStmt` 400）；`case "字面量"` 323 处；`fatalError(` 85、`try!` 2。
 - `pini.nvim`：13 文件 / 1154 行；`tree-sitter-pini`：2 文件 / 857 行（`grammar.js` 777 行）；`zed-pini`：5 文件 / 807 行；三仓长函数、名称串分派、致命兜底均为 0。
 - 注释门禁 `python3 tools/check-comment-lint.py`：通过（375 个文件）。
+
+### 分发契约
+
+- `python3 tools/ir-dispatch-census.py --strict` 退出码 0；连跑两次输出一致。
+- `pini-swift`：`IRExpr` 65 变体 + `IRStmt` 23 变体，六处分发点 `emitter` / `validator` / `embedded` / `json` / `printer` / `async` 均 88/88 显式点名，差集 0，豁免表空（仅表头）。
+- `pini-bootstrap`（读数不判差集）：`IrExprKind` 65、`IrStmtKind` 23（与宿主一一对应）；`validate` 25/88、`expr` 59/88、`stmt` 27/88、`share` 44/88、`async_form` 43/88、`eval_code` 82/88、`llvm_bodies` 1/88；`llvm_bodies` 数字类别比较 67 处（按整数类别码分派，名字未落地，归入名称收敛观察项，不在本批判差集）。
