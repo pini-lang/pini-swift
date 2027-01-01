@@ -89,3 +89,9 @@
 - `pini-swift` 追加：`Dispatch.chanBuiltin` 与 `RuntimeOps.chanCallNames` 收敛到 `ChannelBuiltinName`（16 成员）；`TypeChecker.checkIdentifierCall` 再拆 `checkChanConstruct`（25 行）后 132 行；`swift test` 335 tests / 51 suites 全绿，既有门禁全部 clean。
 - 仍未做：`IRLowerer.lower` 678 行（阶段流水线，待引状态结构体）；自举 39 个长函数。
 
+### 第四轮（自举长函数继续收口）
+
+- `pini-bootstrap` `packages/backend-llvm/src/_internal/bodiesexpr.pini`：`emitExprCore` 309 行拆为外层 52 行 + `emitExprCoreCall`（124 行）+ `emitExprCoreRest`（含 `nodeId` 参数，约 145 行）；两类助手改用局部 `var done: ExprOut = out` 返回新值，语义与原函数一致。
+- 强制重建自举产物成功（源码摘要 `06d9e9bcad43ca4d`），`bash tools/test.sh` 1282 通过 / 0 失败；注释门禁通过。
+- 剩余：`pini-swift` 的 `IRLowerer.lower` 678 行；自举侧 38 个长函数（`main` 479、`assemblePackages` 415、`buildWorkspaceSnapshot` 402、`parallelBuildWorkspaceWithCache` 374、`runWaveChunk` 305、`checkUnits` 286、`externSignature` 277 等）。
+
