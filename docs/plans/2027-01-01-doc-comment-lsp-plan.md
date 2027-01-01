@@ -19,7 +19,7 @@
 
 | 项 | 取值 |
 |---|---|
-| 落点 | 规范改 `pini-swift/docs/spec/pini-reference.md` §2.4；实现与测试只改 `pini-bootstrap`；不开新服务器，不改编译器与宿主 |
+| 落点 | 规范改 `docs/spec/pini-reference.md` §2.4；实现与测试只改 `pini-bootstrap`；不开新服务器，不改编译器与宿主 |
 | 文档注释判定 | 行首（允许前导缩进空白）独占一行、以 `#` 开头的行；实现取旁路注释 `ownLine` 且首字节为 `#` |
 | 归属 | 声明紧邻上方连续的文档注释行归属该声明；空行、`;` 行注释或其他内容行断开；不紧邻任何声明的文档注释不归属任何声明 |
 | 正文 | 去行首空白、`#` 与一个可选空格，行尾空白不计，多行按原序以换行拼接；正文按 Markdown 解释，渲染形式由工具决定 |
@@ -36,13 +36,13 @@
 
 ## 四、修改预案
 
-- `pini-swift/docs/spec/pini-reference.md` §2.4：补「文档注释归属」与「文档注释正文」两段及示例；只写语言面规则，不写实现状态。
+- `docs/spec/pini-reference.md` §2.4：补「文档注释归属」与「文档注释正文」两段及示例；只写语言面规则，不写实现状态。
 - `pini-bootstrap/lsp/src/_internal/features/doc_comments.pini`（新增）：`docIsDocComment` 判文档注释行，`docCommentText` 抽声明文档正文并修剪行尾空白；接替原 `semDocComment`。
 - `semantic_support.pini`：删 `semDocComment`，`semSymbolHover` 改调 `docCommentText`。
 - `completion.pini`：三处补全调用改 `docCommentText`；`CallSig` 增 `doc` 字段，`sigForSymbol` 填 `docCommentText`，`signatureHelpResponse` 在非空时输出 `documentation`。
 - `semantic_tokens.pini`：`collectCommentRows` 对 `docIsDocComment` 命中的注释置 `mods = 32`。
 - `lsp/tests/protocol_test.pini`：新增辅助 `pTestSemanticData` 与 `pTestHasSemanticMods`，新增「文档注释矩阵」用例：字段、方法、类型悬停带文档，签名帮助带文档，语义记号区分文档注释与行注释的修饰位。
-- `pini-bootstrap/lsp/README.md`：能力表三行更新，新增「文档注释」一节写入口径与展示面。
+- `pini-bootstrap` 的 lsp 包 README：能力表三行更新，新增「文档注释」一节写入口径与展示面。
 
 ## 五、批次与状态
 
