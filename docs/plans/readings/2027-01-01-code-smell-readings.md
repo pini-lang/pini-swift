@@ -95,3 +95,9 @@
 - 强制重建自举产物成功（源码摘要 `06d9e9bcad43ca4d`），`bash tools/test.sh` 1282 通过 / 0 失败；注释门禁通过。
 - 剩余：`pini-swift` 的 `IRLowerer.lower` 678 行；自举侧 38 个长函数（`main` 479、`assemblePackages` 415、`buildWorkspaceSnapshot` 402、`parallelBuildWorkspaceWithCache` 374、`runWaveChunk` 305、`checkUnits` 286、`externSignature` 277 等）。
 
+### 第五轮（externSignature 拆分）
+
+- `pini-bootstrap` `packages/backend-llvm/src/_internal/externs.pini`：`externSignature` 277 行拆为外层 6 行 + `externSignatureHead`（约 135 行）+ `externSignatureTail`（约 149 行）；两段仍按名字匹配返回 declare 串，查不到答空串。
+- 强制重建自举产物成功（源码摘要 `d3b91dfab9483382`），`bash tools/test.sh` 1282 通过 / 0 失败；注释门禁通过。
+- 剩余：`pini-swift` 的 `IRLowerer.lower` 678 行；自举侧 37 个长函数。
+
