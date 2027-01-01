@@ -3672,6 +3672,31 @@ public final class TypeChecker {
             return
         }
         switch expr {
+        case .binary, .unary, .tryExpression:
+            try checkBinaryAndTry(expr, allowingTry: allowingTry)
+
+        case .call:
+            try checkCallExpr(expr, allowingTry: allowingTry)
+
+        case .member, .tuple, .tupleIndex, .arrayLiteral,
+            .dictionaryLiteral, .setLiteral, .subscript:
+            try checkCollectionAccess(expr, allowingTry: allowingTry)
+
+        case .genericConstruct:
+            try checkGenericConstruct(expr, allowingTry: allowingTry)
+
+        case .funcLiteral, .integerLiteral, .atBuiltin, .dotCaseRef,
+            .join, .unsafe, .weakRef, .identifier,
+            .floatLiteral, .stringLiteral, .boolLiteral, .stringInterpolation,
+            .selfKeyword, .selfTypeKeyword:
+            try checkBuiltinsAndLambdas(expr, allowingTry: allowingTry)
+
+        case .addressOf, .cast:
+            try checkAddressAndCast(expr, allowingTry: allowingTry)
+        }
+    }
+    private func checkBinaryAndTry(_ expr: Expression, allowingTry: Bool) throws {
+        switch expr {
         case .binary(let left, let op, let right, let location):
             try checkExpression(left)
             try checkExpression(right)
@@ -3745,7 +3770,13 @@ public final class TypeChecker {
             typeEnv.defineVariable(name: errorVar, type: .simple(name: "Any", location: location))
             for s in handler.statements { try checkStatement(s) }
             typeEnv.popScope()
+        default:
+            fatalError("TypeChecker: checkBinaryAndTry received expression outside its bucket")
+        }
+    }
 
+    private func checkCallExpr(_ expr: Expression, allowingTry: Bool) throws {
+        switch expr {
         case .call(let callee, let arguments, let location):
             // `配置()` 是**显式构造**（合法），其 callee 位不是值位引用 ⇒ 豁免上面那条检查。
             if case .identifier(let calleeName, _) = callee, givenBlockTypeNames.contains(calleeName) {
@@ -3996,7 +4027,13 @@ public final class TypeChecker {
                     )
                 }
             }
+        default:
+            fatalError("TypeChecker: checkCallExpr received expression outside its bucket")
+        }
+    }
 
+    private func checkCollectionAccess(_ expr: Expression, allowingTry: Bool) throws {
+        switch expr {
         case .member(let object, let name, let location):
             // 类型名作接收者且成员已登记为本型方法时，接收者不是值，跳过值位检查。
             if case .identifier(let receiverName, _) = object,
@@ -4073,7 +4110,13 @@ public final class TypeChecker {
         case .subscript(let container, let index, _):
             try checkExpression(container)
             try checkExpression(index)
+        default:
+            fatalError("TypeChecker: checkCollectionAccess received expression outside its bucket")
+        }
+    }
 
+    private func checkGenericConstruct(_ expr: Expression, allowingTry: Bool) throws {
+        switch expr {
         case .genericConstruct(let typeName, let typeArgs, let arguments, let location):
             // 泛型函数调用点比对（T 占位通配）——优先于类型构造分派。
             if let expectedG = typeEnv.genericFunctionParamCount(name: typeName) {
@@ -4188,7 +4231,13 @@ public final class TypeChecker {
                     TypeError.genericArgumentCountMismatch(
                         typeName: typeName, expected: 0, got: typeArgs.count, location: location))
             }
+        default:
+            fatalError("TypeChecker: checkGenericConstruct received expression outside its bucket")
+        }
+    }
 
+    private func checkBuiltinsAndLambdas(_ expr: Expression, allowingTry: Bool) throws {
+        switch expr {
         case .funcLiteral(let decl, _):
             // 匿名函数体内部类型检查：复用 checkFuncBody——标注参数定义 + body 语句检查 +
             // 返回类型一致性（闭合缺口①）。无标注参数保持推断（checkFuncBody 跳过无标注参数，
@@ -4272,7 +4321,13 @@ public final class TypeChecker {
                             type: operandType.describe(), location: location))
                 }
             }
+        default:
+            fatalError("TypeChecker: checkBuiltinsAndLambdas received expression outside its bucket")
+        }
+    }
 
+    private func checkAddressAndCast(_ expr: Expression, allowingTry: Bool) throws {
+        switch expr {
         case .addressOf(let operand, let location):
             // `&` 取地址仅在 unsafe 上下文可用。
             guard unsafeContextDepth > 0 else {
@@ -4367,8 +4422,11 @@ public final class TypeChecker {
                     warnings.append(.sameTypeCast(typeName: targetName, location: location))
                 }
             }
+        default:
+            fatalError("TypeChecker: checkAddressAndCast received expression outside its bucket")
         }
     }
+
 
     /// 检查二元运算左右操作数类型是否兼容
     private func checkBinaryOperandTypes(

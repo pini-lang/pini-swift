@@ -3467,6 +3467,49 @@ public enum IRLowerer {
         into context: inout FunctionContext
     ) throws -> LoweredExpr {
         switch expression {
+        case .integerLiteral, .floatLiteral, .boolLiteral, .stringLiteral,
+            .stringInterpolation, .arrayLiteral, .subscript:
+            return try lowerLiteralsAndSubscript(expression, expected: expected, into: &context)
+
+        case .identifier:
+            return try lowerIdentifierExpr(expression, expected: expected, into: &context)
+
+        case .binary:
+            return try lowerBinaryExpr(expression, expected: expected, into: &context)
+
+        case .unary, .selfKeyword:
+            return try lowerUnaryExpr(expression, expected: expected, into: &context)
+
+        case .member:
+            return try lowerMemberExpr(expression, expected: expected, into: &context)
+
+        case .tupleIndex:
+            return try lowerTupleIndexExpr(expression, expected: expected, into: &context)
+
+        case .genericConstruct:
+            return try lowerGenericConstructExpr(expression, expected: expected, into: &context)
+
+        case .atBuiltin, .dotCaseRef, .dictionaryLiteral, .setLiteral:
+            return try lowerBuiltinAndCollections(expression, expected: expected, into: &context)
+
+        case .tuple, .call, .tryExpression, .funcLiteral,
+            .cast, .unsafe, .weakRef, .addressOf,
+            .join:
+            return try lowerCallsAndCasts(expression, expected: expected, into: &context)
+
+        default:
+            throw unsupported(
+                "expression '\(expression.kindName)' is not yet lowered to IR",
+                at: expressionLocation(expression)
+            )
+        }
+    }
+    private static func lowerLiteralsAndSubscript(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .integerLiteral(let value, _):
             // 整数字面量采纳期望的数值类型（默认 I32），与检查器对待无类型整数字面量的方式一致。
             let type = (expected?.isNumeric == true) ? expected! : .i32
@@ -3533,7 +3576,17 @@ public enum IRLowerer {
                 node: .subscriptGet(container: loweredContainer.node, index: loweredIndex.node, type: elementType),
                 type: elementType
             )
+        default:
+            fatalError("IRLowerer: lowerLiteralsAndSubscript received expression outside its bucket")
+        }
+    }
 
+    private static func lowerIdentifierExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .identifier(let name, let location):
             if let type = context.variableTypes[name] {
                 return LoweredExpr(node: .load(name: name, type: type), type: type)
@@ -3600,7 +3653,17 @@ public enum IRLowerer {
                 return LoweredExpr(node: .functionValue(functionName: name, type: type), type: type)
             }
             throw unsupported("reference to undeclared variable '\(name)'", at: location)
+        default:
+            fatalError("IRLowerer: lowerIdentifierExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerBinaryExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .binary(let left, let op, let right, let location):
             // 逻辑与 / 逻辑或短路求值：左值定下结果时右操作数整个不求值，故不能落成二元节点。
             // 两侧都要求 Bool —— 类型检查只查了操作数彼此一致，没查它们是不是 Bool。
@@ -3673,7 +3736,17 @@ public enum IRLowerer {
                 node: .binary(op: irOp, lhs: lhs.node, rhs: rhs.node, type: lhs.type),
                 type: lhs.type
             )
+        default:
+            fatalError("IRLowerer: lowerBinaryExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerUnaryExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .unary(let op, let operand, let location):
             // 前缀 `++`/`--` 是对可赋值目标的读-改-写，并产出写入的值。IR 里没有承载写入的表达式节点，
             // 故只在语句位置与变量初始化器里降载（见 `lowerIncDec`）。走到这条分支说明位置没覆盖。
@@ -3743,7 +3816,17 @@ public enum IRLowerer {
                 throw unsupported("self outside a method body", at: location)
             }
             return LoweredExpr(node: .load(name: "self", type: type), type: type)
+        default:
+            fatalError("IRLowerer: lowerUnaryExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerMemberExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .member(let object, let name, let location):
             // 切片语法里省略的边界以 `Optional.none`（Optional 类型名上的成员）到达 —— 降载成 none 字面量。
             if case .identifier("Optional", _) = object, name == "none" {
@@ -3837,7 +3920,17 @@ public enum IRLowerer {
                 node: .fieldGet(base: base.node, slot: fieldSlot, type: fieldType),
                 type: fieldType
             )
+        default:
+            fatalError("IRLowerer: lowerMemberExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerTupleIndexExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .tupleIndex(let object, let index, let location):
             // `.0` 按位置读：即上面标签成员读的数值版 —— 同一个 extractvalue 节点，
             // 下标取自语法而非标签查找。下标超出静态元数在这里就拒；
@@ -3856,7 +3949,17 @@ public enum IRLowerer {
                 node: .tupleIndexGet(base: loweredBase.node, index: index, type: fieldTypes[index]),
                 type: fieldTypes[index]
             )
+        default:
+            fatalError("IRLowerer: lowerTupleIndexExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerGenericConstructExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .genericConstruct(let typeName, let typeArgs, let arguments, let location):
             // 空容器构造：`Array<T>()`、`Set<T>()`、`Dictionary<K, V>()` 零条目，等价于同类型的空字面量。
             // 放在模板分派之前：内建容器名优先，用户自建同名模板压不住它。
@@ -3975,7 +4078,17 @@ public enum IRLowerer {
                 "unknown generic '\(typeName)' (register a struct or function template)",
                 at: location
             )
+        default:
+            fatalError("IRLowerer: lowerGenericConstructExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerBuiltinAndCollections(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .atBuiltin(let name, let arguments, let location):
             if name == "field", arguments.count == 2,
                 case .stringLiteral(let fieldName, _) = arguments[1].expression
@@ -4063,7 +4176,17 @@ public enum IRLowerer {
             }
             let setType = IRType.set(element: resolvedElement)
             return LoweredExpr(node: .setLiteral(elements: loweredElements, type: setType), type: setType)
+        default:
+            fatalError("IRLowerer: lowerBuiltinAndCollections received expression outside its bucket")
+        }
+    }
 
+    private static func lowerCallsAndCasts(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .tuple(let labels, let elements, let location):
             var loweredElements: [IRExpr] = []
             var fieldTypes: [IRType] = []
@@ -4178,14 +4301,11 @@ public enum IRLowerer {
                 node: .join(future: future.node, type: siteType, form: form),
                 type: siteType
             )
-
         default:
-            throw unsupported(
-                "expression '\(expression.kindName)' is not yet lowered to IR",
-                at: expressionLocation(expression)
-            )
+            fatalError("IRLowerer: lowerCallsAndCasts received expression outside its bucket")
         }
     }
+
 
     // MARK: - 闭包与高阶函数
 

@@ -559,6 +559,48 @@ final class Dispatch {
     private func step(_ instruction: Instruction, frame: Frame) throws {
         let base = frame.slotBase
         switch instruction {
+        case .intConst, .floatConst, .boolConst, .stringConst,
+            .nullConst, .move, .binary, .handleIdentity,
+            .unary, .jump, .jumpIfFalse, .jumpIfTrue,
+            .call, .spawn, .join:
+            try stepBasicFlow(instruction, frame: frame)
+        case .suspend, .resumeBind, .taskCancelled, .detach,
+            .foreignCall, .foreignData, .cFunctionAddress, .given,
+            .fileWrite, .fileAppend, .fileRead, .readLine,
+            .fileTryRead:
+            try stepTasksAndIO(instruction, frame: frame)
+        case .fileTryWrite, .fileTryAppend, .addressOf, .pointerLoad,
+            .pointerStore, .print, .constantEnumText, .printMulti,
+            .assertCall, .panicCall, .returnValue, .stmtStart,
+            .stmtEnd, .makeArray:
+            try stepRuntimeOps(instruction, frame: frame)
+        case .makeTuple, .subscriptGet, .subscriptSet, .pathSet,
+            .length, .tupleItem, .makeDict, .makeSet,
+            .makeClosure, .boxCell, .boxSlot, .emptyCell,
+            .cellDeref:
+            try stepAggregatesAndCells(instruction, frame: frame)
+        case .cellWrite, .releaseSlot, .cellGet, .cellSet,
+            .callClosure, .makeLazy, .lazyValue, .slice,
+            .arrayLast, .arrayPop:
+            try stepCellsAndArrays(instruction, frame: frame)
+        case .arrayAppendInPlace, .arrayAppend, .stringCase, .stringChars,
+            .containerToArray, .stringContains, .stringIndexOf, .stringSubstring:
+            try stepArrayAndString(instruction, frame: frame)
+        case .stringSplit, .stringTrim, .arrayJoin, .asciiDigit,
+            .interp, .makeWeak, .weakValue, .mutexLock,
+            .mutexUnlock:
+            try stepStringAndSync(instruction, frame: frame)
+        case .builtinCall, .makeRecord, .fieldRead, .fieldWrite,
+            .makeTagged:
+            try stepBuiltinsAndRecords(instruction, frame: frame)
+        case .makeOptional, .makeEnum, .lenientGet, .tagOf,
+            .payloadOf, .forInStep, .panic, .gap:
+            try stepEnumAndIteration(instruction, frame: frame)
+        }
+    }
+    private func stepBasicFlow(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .intConst(let slot, let value):
             slots.write(base + slot, .int(value))
         case .floatConst(let slot, let value):
@@ -631,6 +673,14 @@ final class Dispatch {
                     location: IRExecutor.noLocation)
             }
             slots.write(base + slot, RuntimeOps.joinFuture(fut, tables: tables))
+        default:
+            fatalError("Dispatch: stepBasicFlow received instruction outside its bucket")
+        }
+    }
+
+    private func stepTasksAndIO(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .suspend(let site, let futureSlot, let resultSlot):
             let operand = slots.read(base + futureSlot)
             guard case .future(let fut) = operand else {
@@ -723,6 +773,14 @@ final class Dispatch {
                     RuntimeOps.errValue(
                         typeName: "ErrorValue", message: failure.message, tables: tables))
             }
+        default:
+            fatalError("Dispatch: stepTasksAndIO received instruction outside its bucket")
+        }
+    }
+
+    private func stepRuntimeOps(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .fileTryWrite(let slot, let path, let content):
             let target = try stringText(slots.read(base + path))
             let text = try stringText(slots.read(base + content))
@@ -818,6 +876,14 @@ final class Dispatch {
                     adoptFrom(adoptAt(adopts, offset), at: base + elementBase + offset))
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: items))
+        default:
+            fatalError("Dispatch: stepRuntimeOps received instruction outside its bucket")
+        }
+    }
+
+    private func stepAggregatesAndCells(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .makeTuple(let slot, let labels, let elementBase, let count, let adopts):
             var elements: [Value] = []
             elements.reserveCapacity(count)
@@ -912,6 +978,14 @@ final class Dispatch {
                     reason: DiagnosticText.key("E5-006_r20"), location: IRExecutor.noLocation)
             }
             slots.write(base + slot, value)
+        default:
+            fatalError("Dispatch: stepAggregatesAndCells received instruction outside its bucket")
+        }
+    }
+
+    private func stepCellsAndArrays(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .cellWrite(let holder, let value, let adopt, let releaseOld):
             guard case .cell(let cell) = slots.read(base + holder) else {
                 throw RuntimeError.invalidOperation(
@@ -997,6 +1071,14 @@ final class Dispatch {
             slots.write(
                 base + slot,
                 .tuple(labels: [nil, nil], elements: [rest, tables.adopt(.retain, on: last)]))
+        default:
+            fatalError("Dispatch: stepCellsAndArrays received instruction outside its bucket")
+        }
+    }
+
+    private func stepArrayAndString(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .arrayAppendInPlace(let slot, let element, let adopt):
             let box = slots.read(base + slot)
             let added = adoptFrom(adopt, at: base + element)
@@ -1079,6 +1161,14 @@ final class Dispatch {
             slots.write(
                 base + slot,
                 .string(String(decoding: haystack[from..<(from + count)], as: UTF8.self)))
+        default:
+            fatalError("Dispatch: stepArrayAndString received instruction outside its bucket")
+        }
+    }
+
+    private func stepStringAndSync(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .stringSplit(let slot, let receiver, let delimiter):
             let text = try stringText(slots.read(base + receiver))
             let delimiter = try stringText(slots.read(base + delimiter))
@@ -1149,6 +1239,14 @@ final class Dispatch {
                     reason: DiagnosticText.key("E5-006_r32"), location: IRExecutor.noLocation)
             }
             handle.unlock()
+        default:
+            fatalError("Dispatch: stepStringAndSync received instruction outside its bucket")
+        }
+    }
+
+    private func stepBuiltinsAndRecords(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .builtinCall(let slot, let name, let argumentBase, let count):
             let builtin: ([Value]) throws -> Value
             if let registered = RuntimeOps.namedBuiltins[name] {
@@ -1239,6 +1337,14 @@ final class Dispatch {
         case .makeTagged(let slot, let payload, let tag, let name, let adopt):
             let value = adoptFrom(adopt, at: base + payload)
             slots.write(base + slot, .tagged(tag: tag, payloads: [value], name: name))
+        default:
+            fatalError("Dispatch: stepBuiltinsAndRecords received instruction outside its bucket")
+        }
+    }
+
+    private func stepEnumAndIteration(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .makeOptional(let slot, let payload, let isSome):
             if isSome {
                 slots.write(base + slot, .tagged(tag: 0, payloads: [slots.read(base + payload)], name: "some"))
@@ -1300,8 +1406,11 @@ final class Dispatch {
         case .gap(let message):
             throw RuntimeError.invalidOperation(
                 reason: DiagnosticText("E5-006_r04", nested: ["a0": message]), location: IRExecutor.noLocation)
+        default:
+            fatalError("Dispatch: stepEnumAndIteration received instruction outside its bucket")
         }
     }
+
 
     /// 排空析构队列：有析构体的记录转成待办帧，其余当场放字段。
     private func drainDeinitQueue() {
