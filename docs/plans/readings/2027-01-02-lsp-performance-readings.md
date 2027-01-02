@@ -1,0 +1,29 @@
+# 2027-01-02 LSP 性能优化读数
+
+本件记录 `docs/plans/2027-01-02-lsp-performance-plan.md` 的基线读数与每批读数。计划本体只写判据与台账，读数与量法追加在本件，不改写已有段落。
+
+## 基线（2027-01-02 记，数据源为 2026-12-23 工件）
+
+- 工作树：`pini-bootstrap` 的 `dev-agent-pini-doc-comments`（HEAD `8390a3a`），`lsp/src` 36 个文件、12,481 行；Pini 0.56.0。
+- 工件：`.build/release/lsp-acceptance.json`，源码摘要 `6e618c04`；当前源码摘要 `f1d93959`，两者不一致，本基线仅作参照，由 `读数补齐` 重测刷新。
+- 机器：Apple M1 Max，10 核，32 GB；缓存目录由脚本新建空目录。
+
+| 面 | 读数 |
+|---|---|
+| 冷索引 | 墙钟 29,061.6 ms；自报 27,669 ms；units 350；symbols 21,938；peak RSS 408.5 MB；after RSS 380.7 MB |
+| 冷索引阶段 | 装载 0、词法语法 5,512、旁路记号 0、注册 576、类型解析 759、成员环境 417、填表 10,905、泛型实例 34、体检查 5,526、诊断 439、出现表索引 3,874、释放 0 ms |
+| 热请求中位 | hover 0.75、definition 0.6、completion 7.5（47 项）、workspace symbol 29.4、document symbol 2.2 ms |
+| 编辑后重建 | didChange 语法诊断 9.7 ms；重建墙钟 435.5 ms、自报 423 ms；编辑到语义诊断 453.9 ms；peak RSS 381.1 MB |
+| 编辑后重建阶段 | 装载 47、词法语法 21、注册 53、类型解析 10、成员环境 3、填表 32、泛型实例 16、体检查 20、诊断 2、出现表索引 19、释放 1 ms |
+| 磁盘缓存 | 83,013,682 字节、1,057 个文件、1 份清单、1 代；二次启动首查询 120.8 ms（重复查询 28.3）、definition 4.2 ms、references 3.6 ms |
+| 握手与降级 | initialize 4.0 ms；didOpen 到语法诊断 9.6 ms；降级悬停 1.8 ms |
+
+### 量法
+
+- `python3 tools/lsp-acceptance.py --out <json>`：清缓存目录新建，依次跑冷会话、热请求、编辑重建与磁盘缓存二次启动四段；判据由 `--check` 读同一 JSON 的判据表。
+- 冷索引墙钟取 `cold.cold_rebuild.wall_ms`，服务端自报取 `reported_ms`，阶段取 `stages`；内存取 `peak_rss_mb` 与 `after_rss_mb`；缓存取 `cache_after.bytes` 与 `files`；查询取 `hot.*.median_ms`。
+- 机器口径：Apple M1 Max，10 核，32 GB；同轮读数不与其他重任务并行跑。
+
+## 批次读数
+
+待 `读数补齐` 追加。
