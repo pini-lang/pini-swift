@@ -27,3 +27,15 @@
 ## 批次读数
 
 待 `读数补齐` 追加。
+
+## 读数补齐（2027-01-02）
+
+- 脚本：`tools/lsp-acceptance.py` 新增交互请求探针 `code_lens`、`references`、`rename`、`semantic_tokens_full`、`inlay_hint`、`formatting`，只记读数，既有九项上限未动。
+- 工作树：`pini-bootstrap` 分支 `dev-agent-pini-lsp-perf`（自 `main` `7d35255` 切出），Pini 0.56.0，源码摘要 `f1d93959`；机器同基线。
+- 冷索引：墙钟 41,893.7 ms；自报 39,971 ms；units 391；symbols 23,911；peak RSS 483.2 MB；after RSS 459.0 MB。
+- 冷索引阶段：词法语法 10,104、注册 960、类型解析 1,133、成员环境 635、填表 16,159、泛型实例 47、体检查 6,451、诊断 594、出现表索引 3,854、释放 1 ms。
+- 热请求中位：hover 1.1、definition 1.05、completion 9.55（47 项）、workspace symbol 35.8、document symbol 2.75、code lens 184.2（8 项）、references 24.0（8 处）、rename 22.7（1 文件）、semantic tokens full 2.4（754 记号）、inlay hint 25.5（68 项）、formatting 12.5（0 编辑）ms。
+- 编辑后重建：didChange 语法 11.0 ms；重建墙钟 4,277.2 ms、自报 4,234 ms；编辑到语义诊断 4,302.3 ms；peak RSS 458.9 MB；after RSS 452.0 MB；阶段：装载 3,673、词法语法 24、注册 71、类型解析 13、成员环境 4、填表 46、泛型实例 22、体检查 76、诊断 2、出现表 40、释放 2 ms。
+- 磁盘缓存：93,659,951 字节、1,139 个文件（89.32 MB）；二次启动首查询 267.2 ms（重复 34.3）、definition 6.1、references 6.3、hover 2.4 ms。
+- 握手与降级：initialize 9.9 ms；didOpen 到语法诊断 15.0 ms；降级悬停 3.2 ms。
+- 判据：既有九项中「编辑后语义诊断 ≤1,000 ms」实得 4,302.3 ms 不通过，其余八项通过；新读数的上限待 `查询索引` 与 `冷索引提速` 达标后并入判据表。

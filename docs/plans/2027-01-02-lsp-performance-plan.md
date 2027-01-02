@@ -6,22 +6,24 @@
 
 ## 一、现况基线
 
-基线读数出自 `pini-bootstrap` 的 `.build/release/lsp-acceptance.json`（2026-12-23 工件，Pini 0.56.0，源码摘要 `6e618c04`），当时 `lsp/src` 36 个文件、12,481 行；当前源码摘要已变为 `f1d93959`，故本表只作参照，由 `读数补齐` 重测刷新。机器 Apple M1 Max，10 核，32 GB。
+基线读数由 `读数补齐` 以当前源码重测（`pini-bootstrap` 的 `.build/release/lsp-acceptance.json`，Pini 0.56.0，源码摘要 `f1d93959`，`lsp/src` 36 个文件、12,481 行）。机器 Apple M1 Max，10 核，32 GB。
 
 | 面 | 读数 | 现有上限 |
 |---|---|---|
-| 冷索引（350 单元、21,938 符号） | 墙钟 29,061.6 ms、服务端自报 27,669 ms；峰值 RSS 408.5 MB | 无 |
-| 冷索引阶段拆账 | 填表 10,905、体检查 5,526、词法语法 5,512、出现表索引 3,874、类型解析 759、注册 576、诊断 439、成员环境 417、泛型实例 34 ms | — |
-| 编辑后重建 | 墙钟 435.5 ms（自报 423 ms）；编辑到语义诊断 453.9 ms | 语义诊断 ≤1,000 ms |
-| 热请求中位 | hover 0.75、definition 0.6、completion 7.5、workspace symbol 29.4、document symbol 2.2 ms | 50 / 50 / 50 / 200 ms |
-| 索引后常驻 RSS | 380.7 MB | 无 |
-| 磁盘索引缓存 | 79.17 MB、1,057 个文件；二次启动首个查询 120.8 ms | 首个查询 ≤2,000 ms |
-| 握手与降级 | 握手 4.0、打开到语法诊断 9.6、降级悬停 1.8 ms | 50 / 100 / 100 ms |
+| 冷索引（391 单元、23,911 符号） | 墙钟 41,893.7 ms、服务端自报 39,971 ms；峰值 RSS 483.2 MB | 无 |
+| 冷索引阶段拆账 | 填表 16,159、词法语法 10,104、体检查 6,451、出现表索引 3,854、类型解析 1,133、注册 960、成员环境 635、诊断 594、泛型实例 47 ms | — |
+| 编辑后重建 | 墙钟 4,277.2 ms（自报 4,234 ms）；编辑到语义诊断 4,302.3 ms；其中装载阶段占 3,673 ms | 语义诊断 ≤1,000 ms（当前不通过） |
+| 热请求中位 | hover 1.1、definition 1.05、completion 9.55、workspace symbol 35.8、document symbol 2.75 ms | 50 / 50 / 50 / 200 ms |
+| 交互请求中位 | code lens 184.2、references 24.0、rename 22.7、semantic tokens full 2.4、inlay hint 25.5、formatting 12.5 ms | 上限见批次 `查询索引` 的判据 |
+| 索引后常驻 RSS | 459.0 MB | 无 |
+| 磁盘索引缓存 | 89.32 MB、1,139 个文件；二次启动首个查询 267.2 ms | 首个查询 ≤2,000 ms |
+| 握手与降级 | 握手 9.9、打开到语法诊断 15.0、降级悬停 3.2 ms | 50 / 100 / 100 ms |
 
-代码走读已定的两处热点（未实测）：
+代码走读已定的热点：
 
-- `features/completion.pini` 的 `codeLensResponse` 对每个顶层声明各调一次 `targetOccurrences`，后者（`semantic/occurrences.pini`）逐条扫全工作区出现表，代价随声明数与全库出现数的乘积增长。
-- `features/navigation.pini` 的 `workspaceSymbolResponse` 每次线性扫全部符号表，随 21,938 项符号增长，中位 29.4 ms。
+- `features/completion.pini` 的 `codeLensResponse` 对每个顶层声明各调一次 `targetOccurrences`，后者（`semantic/occurrences.pini`）逐条扫全工作区出现表，实测 184.2 ms。
+- `features/navigation.pini` 的 `workspaceSymbolResponse` 每次线性扫全部符号表（23,911 项），实测 35.8 ms。
+- 编辑后重建的装载阶段占 3,673 ms，远高于其余阶段之和；同一工作区冷索引里词法语法与填表合计占 26,263 ms。
 
 ## 二、已定口径（约束锚）
 
@@ -44,7 +46,7 @@
 
 - 扩 `pini-bootstrap/tools/lsp-acceptance.py`：新增交互请求读数——`textDocument/codeLens`、`textDocument/references`、`textDocument/rename`（只记读数不设上限）、`textDocument/semanticTokens/full`、`textDocument/inlayHint`、`textDocument/formatting`；目标文件取 `lsp/src/api/server.pini`，位置与文件与现有探针同口径。
 - 以当前源码重测全套基线并写读数件；本批不动既有九项上限，新读数先只记录。
-- 状态：待开工。
+- 状态：已完成；刷新后「编辑后语义诊断 ≤1,000 ms」即红（4,302.3 ms），归 `冷索引提速` 收口。
 
 ### 2. 查询索引
 
