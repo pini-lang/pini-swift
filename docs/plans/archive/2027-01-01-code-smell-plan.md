@@ -2,7 +2,7 @@
 
 判据一句话：六类坏味道各自钉一条可机检的出口判据——一次性量测可复现、行为等价由 `swift test` 与既有探针背书——逐批收口，判据只服务本轮，不新增持久门禁脚本或 CI 接线。
 
-本件是本计划的唯一载体，只写现况与未来；读数与过程记入提交记录与 `docs/plans/readings/2027-01-01-code-smell-readings.md`。范围覆盖工作区内各项目：`pini-swift`、`pini-bootstrap`、`tree-sitter-pini`、`pini.nvim`、`zed-pini` 的源码面。六批全做；本轮只做一次性检查，量完即删，不改 `ci/` 与既有门禁清单。状态：计划全部收口，改动留在各仓 `dev-agent-pini-smell` 分支待评审，不提前合并。
+本件是本计划的唯一载体，只写现况与未来；读数与过程记入提交记录与 `docs/plans/readings/2027-01-01-code-smell-readings.md`。范围覆盖工作区内各项目：`pini-swift`、`pini-bootstrap`、`tree-sitter-pini`、`pini.nvim`、`zed-pini` 的源码面。六批全做；本轮只做一次性检查，量完即删，不改 `ci/` 与既有门禁清单。状态：六批全部完成，本件归档。
 
 ## 一、现况基线
 
