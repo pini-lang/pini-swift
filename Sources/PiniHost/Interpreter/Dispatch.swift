@@ -559,6 +559,48 @@ final class Dispatch {
     private func step(_ instruction: Instruction, frame: Frame) throws {
         let base = frame.slotBase
         switch instruction {
+        case .intConst, .floatConst, .boolConst, .stringConst,
+            .nullConst, .move, .binary, .handleIdentity,
+            .unary, .jump, .jumpIfFalse, .jumpIfTrue,
+            .call, .spawn, .join:
+            try stepBasicFlow(instruction, frame: frame)
+        case .suspend, .resumeBind, .taskCancelled, .detach,
+            .foreignCall, .foreignData, .cFunctionAddress, .given,
+            .fileWrite, .fileAppend, .fileRead, .readLine,
+            .fileTryRead:
+            try stepTasksAndIO(instruction, frame: frame)
+        case .fileTryWrite, .fileTryAppend, .addressOf, .pointerLoad,
+            .pointerStore, .print, .constantEnumText, .printMulti,
+            .assertCall, .panicCall, .returnValue, .stmtStart,
+            .stmtEnd, .makeArray:
+            try stepRuntimeOps(instruction, frame: frame)
+        case .makeTuple, .subscriptGet, .subscriptSet, .pathSet,
+            .length, .tupleItem, .makeDict, .makeSet,
+            .makeClosure, .boxCell, .boxSlot, .emptyCell,
+            .cellDeref:
+            try stepAggregatesAndCells(instruction, frame: frame)
+        case .cellWrite, .releaseSlot, .cellGet, .cellSet,
+            .callClosure, .makeLazy, .lazyValue, .slice,
+            .arrayLast, .arrayPop:
+            try stepCellsAndArrays(instruction, frame: frame)
+        case .arrayAppendInPlace, .arrayAppend, .stringCase, .stringChars,
+            .containerToArray, .stringContains, .stringIndexOf, .stringSubstring:
+            try stepArrayAndString(instruction, frame: frame)
+        case .stringSplit, .stringTrim, .arrayJoin, .asciiDigit,
+            .interp, .makeWeak, .weakValue, .mutexLock,
+            .mutexUnlock:
+            try stepStringAndSync(instruction, frame: frame)
+        case .builtinCall, .makeRecord, .fieldRead, .fieldWrite,
+            .makeTagged:
+            try stepBuiltinsAndRecords(instruction, frame: frame)
+        case .makeOptional, .makeEnum, .lenientGet, .tagOf,
+            .payloadOf, .forInStep, .panic, .gap:
+            try stepEnumAndIteration(instruction, frame: frame)
+        }
+    }
+    private func stepBasicFlow(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .intConst(let slot, let value):
             slots.write(base + slot, .int(value))
         case .floatConst(let slot, let value):
@@ -631,6 +673,14 @@ final class Dispatch {
                     location: IRExecutor.noLocation)
             }
             slots.write(base + slot, RuntimeOps.joinFuture(fut, tables: tables))
+        default:
+            invariantFailure("Dispatch: stepBasicFlow received instruction outside its bucket")
+        }
+    }
+
+    private func stepTasksAndIO(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .suspend(let site, let futureSlot, let resultSlot):
             let operand = slots.read(base + futureSlot)
             guard case .future(let fut) = operand else {
@@ -723,6 +773,14 @@ final class Dispatch {
                     RuntimeOps.errValue(
                         typeName: "ErrorValue", message: failure.message, tables: tables))
             }
+        default:
+            invariantFailure("Dispatch: stepTasksAndIO received instruction outside its bucket")
+        }
+    }
+
+    private func stepRuntimeOps(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .fileTryWrite(let slot, let path, let content):
             let target = try stringText(slots.read(base + path))
             let text = try stringText(slots.read(base + content))
@@ -818,6 +876,14 @@ final class Dispatch {
                     adoptFrom(adoptAt(adopts, offset), at: base + elementBase + offset))
             }
             slots.write(base + slot, tables.makeContainer(kind: ValueTables.kindList, items: items))
+        default:
+            invariantFailure("Dispatch: stepRuntimeOps received instruction outside its bucket")
+        }
+    }
+
+    private func stepAggregatesAndCells(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .makeTuple(let slot, let labels, let elementBase, let count, let adopts):
             var elements: [Value] = []
             elements.reserveCapacity(count)
@@ -912,6 +978,14 @@ final class Dispatch {
                     reason: DiagnosticText.key("E5-006_r20"), location: IRExecutor.noLocation)
             }
             slots.write(base + slot, value)
+        default:
+            invariantFailure("Dispatch: stepAggregatesAndCells received instruction outside its bucket")
+        }
+    }
+
+    private func stepCellsAndArrays(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .cellWrite(let holder, let value, let adopt, let releaseOld):
             guard case .cell(let cell) = slots.read(base + holder) else {
                 throw RuntimeError.invalidOperation(
@@ -997,6 +1071,14 @@ final class Dispatch {
             slots.write(
                 base + slot,
                 .tuple(labels: [nil, nil], elements: [rest, tables.adopt(.retain, on: last)]))
+        default:
+            invariantFailure("Dispatch: stepCellsAndArrays received instruction outside its bucket")
+        }
+    }
+
+    private func stepArrayAndString(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .arrayAppendInPlace(let slot, let element, let adopt):
             let box = slots.read(base + slot)
             let added = adoptFrom(adopt, at: base + element)
@@ -1079,6 +1161,14 @@ final class Dispatch {
             slots.write(
                 base + slot,
                 .string(String(decoding: haystack[from..<(from + count)], as: UTF8.self)))
+        default:
+            invariantFailure("Dispatch: stepArrayAndString received instruction outside its bucket")
+        }
+    }
+
+    private func stepStringAndSync(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .stringSplit(let slot, let receiver, let delimiter):
             let text = try stringText(slots.read(base + receiver))
             let delimiter = try stringText(slots.read(base + delimiter))
@@ -1149,6 +1239,14 @@ final class Dispatch {
                     reason: DiagnosticText.key("E5-006_r32"), location: IRExecutor.noLocation)
             }
             handle.unlock()
+        default:
+            invariantFailure("Dispatch: stepStringAndSync received instruction outside its bucket")
+        }
+    }
+
+    private func stepBuiltinsAndRecords(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .builtinCall(let slot, let name, let argumentBase, let count):
             let builtin: ([Value]) throws -> Value
             if let registered = RuntimeOps.namedBuiltins[name] {
@@ -1239,6 +1337,14 @@ final class Dispatch {
         case .makeTagged(let slot, let payload, let tag, let name, let adopt):
             let value = adoptFrom(adopt, at: base + payload)
             slots.write(base + slot, .tagged(tag: tag, payloads: [value], name: name))
+        default:
+            invariantFailure("Dispatch: stepBuiltinsAndRecords received instruction outside its bucket")
+        }
+    }
+
+    private func stepEnumAndIteration(_ instruction: Instruction, frame: Frame) throws {
+        let base = frame.slotBase
+        switch instruction {
         case .makeOptional(let slot, let payload, let isSome):
             if isSome {
                 slots.write(base + slot, .tagged(tag: 0, payloads: [slots.read(base + payload)], name: "some"))
@@ -1300,8 +1406,11 @@ final class Dispatch {
         case .gap(let message):
             throw RuntimeError.invalidOperation(
                 reason: DiagnosticText("E5-006_r04", nested: ["a0": message]), location: IRExecutor.noLocation)
+        default:
+            invariantFailure("Dispatch: stepEnumAndIteration received instruction outside its bucket")
         }
     }
+
 
     /// 排空析构队列：有析构体的记录转成待办帧，其余当场放字段。
     private func drainDeinitQueue() {
@@ -1778,8 +1887,12 @@ extension Dispatch {
                 name: cancel ? "cancelled" : "normal")
             return .tagged(tag: 1, payloads: [box], name: "err")
         }
-        switch name {
-        case "Chan":
+        guard let call = ChannelBuiltinName(rawValue: name) else {
+            throw RuntimeError.invalidOperation(
+                reason: DiagnosticText("E5-006_r34", ["a0": String(describing: name)]), location: IRExecutor.noLocation)
+        }
+        switch call {
+        case .chan:
             if args.count == 1, case .int(let capacity) = args[0] {
                 guard capacity > 0 else {
                     throw RuntimeError.invalidOperation(
@@ -1793,14 +1906,14 @@ extension Dispatch {
                     name: "Chan", expected: 1, got: args.count, location: IRExecutor.noLocation)
             }
             return .chan(ChanValue(capacity: 0))
-        case "Condvar":
+        case .condvar:
             return .condvar(CondvarValue())
-        case "Chan.send", "Chan.trySend", "Chan.sendWithin":
+        case .chanSend, .chanTrySend, .chanSendWithin:
             let chan = try chanOf(args[0])
             let value = args[1]
-            let isTry = name == "Chan.trySend"
+            let isTry = call == .chanTrySend
             var timeout: Int32 = -1
-            if name == "Chan.sendWithin" {
+            if call == .chanSendWithin {
                 guard args.count == 3, case .int(let ms) = args[2] else {
                     throw RuntimeError.invalidOperation(
                         reason: DiagnosticText.key("E5-006_r56"), location: IRExecutor.noLocation)
@@ -1825,11 +1938,11 @@ extension Dispatch {
             case .full:
                 return errResult(cancel: true, message: "等待发送超时: \(timeout)ms")
             }
-        case "Chan.recv", "Chan.tryRecv", "Chan.recvWithin":
+        case .chanRecv, .chanTryRecv, .chanRecvWithin:
             let chan = try chanOf(args[0])
-            let isTry = name == "Chan.tryRecv"
+            let isTry = call == .chanTryRecv
             var timeout: Int32 = -1
-            if name == "Chan.recvWithin" {
+            if call == .chanRecvWithin {
                 guard args.count == 2, case .int(let ms) = args[1] else {
                     throw RuntimeError.invalidOperation(
                         reason: DiagnosticText.key("E5-006_r57"), location: IRExecutor.noLocation)
@@ -1856,21 +1969,21 @@ extension Dispatch {
                 }
                 return errResult(cancel: true, message: "任务已取消")
             }
-        case "Chan.close":
+        case .chanClose:
             try chanOf(args[0]).close()
             return .null
-        case "Chan.isClosed":
+        case .chanIsClosed:
             return .bool(try chanOf(args[0]).isClosed)
-        case "Chan.len":
+        case .chanLen:
             return .int(try chanOf(args[0]).count)
-        case "Condvar.wait", "Condvar.waitWithin":
+        case .condvarWait, .condvarWaitWithin:
             guard args.count >= 2, case .condvar(let condvar) = args[0],
                 case .mutex(let mutex) = args[1]
             else {
                 throw RuntimeError.typeMismatch(
                     expected: "Condvar.wait(Mutex)", got: DiagnosticText.key("E5-003_t01"), location: IRExecutor.noLocation)
             }
-            if name == "Condvar.wait" {
+            if call == .condvarWait {
                 condvar.wait(mutex: mutex)
                 return .null
             }
@@ -1882,18 +1995,18 @@ extension Dispatch {
             if clampedMs <= 0 { return .bool(false) }
             let timedOut = condvar.waitWithin(mutex: mutex, ms: clampedMs)
             return .bool(!timedOut)
-        case "Condvar.notify", "Condvar.notifyAll":
+        case .condvarNotify, .condvarNotifyAll:
             guard args.count == 1, case .condvar(let condvar) = args[0] else {
                 throw RuntimeError.typeMismatch(
                     expected: "Condvar", got: DiagnosticText.key("E5-003_t01"), location: IRExecutor.noLocation)
             }
-            if name == "Condvar.notify" {
+            if call == .condvarNotify {
                 condvar.notify()
             } else {
                 condvar.notifyAll()
             }
             return .null
-        case "select":
+        case .select:
             guard args.count == 2, case .int(let timeoutMs) = args[1] else {
                 throw RuntimeError.invalidOperation(
                     reason: DiagnosticText.key("E5-006_r59"), location: IRExecutor.noLocation)
@@ -1927,9 +2040,6 @@ extension Dispatch {
             case .timeout:
                 return errResult(cancel: true, message: "等待通道超时: \(timeoutMs)ms")
             }
-        default:
-            throw RuntimeError.invalidOperation(
-                reason: DiagnosticText("E5-006_r34", ["a0": String(describing: name)]), location: IRExecutor.noLocation)
         }
     }
 }

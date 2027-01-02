@@ -359,77 +359,7 @@ public final class IREmitter {
         // 条件化的运行时段声明据此让位 —— 用户显式声明运行时段入口是合法写法（如 `pini_str_handle_new`）。
         let foreignDeclaredSymbols = Set(module.foreigns.flatMap { $0.funcs.map(\.name) })
         // 用户外建声明与条件尾段可能指向同一符号：声明的文本仍只出一次，后到者让位。
-        func runtimeDeclaration(for symbol: String) -> String {
-            if foreignDeclaredSymbols.contains(symbol) { return "" }
-            return Builtins.declaration(for: symbol)
-        }
-        var header = "; Pini LLVM IR\n"
-        header += "declare i32 @printf(ptr, ...)\n"
-        header += Builtins.declaration(for: "pini_print_lock")
-        header += Builtins.declaration(for: "pini_print_unlock")
-        header += Builtins.declaration(for: "pini_double_to_string")
-        header += "declare void @free(ptr)\n"
-        header += "declare double @sqrt(double)\n"
-        header += "@fmt_int = private constant [3 x i8] c\"%d\\00\"\n"
-        header += "@fmt_bool_true = private constant [6 x i8] c\"true\\00\\00\"\n"
-        header += "@fmt_bool_false = private constant [7 x i8] c\"false\\00\\00\"\n"
-        header += "@fmt_string = private constant [3 x i8] c\"%s\\00\"\n"
-        header += "@fmt_newline = private constant [2 x i8] c\"\\0A\\00\"\n"
-        // 数组族：不透明句柄类型 + 运行时 C ABI 声明。LLVM IR 模块允许前向引用，
-        // 故 declare 一律无条件发射，未用到时只是无害的前向声明。
-        header += "%pini_array = type { ptr }\n"
-        header += Builtins.declaration(for: "pini_array_create")
-        header += Builtins.declaration(for: "pini_array_len")
-        header += Builtins.declaration(for: "pini_array_get")
-        header += Builtins.declaration(for: "pini_array_set")
-        header += Builtins.declaration(for: "pini_array_append")
-        header += Builtins.declaration(for: "pini_array_slice")
-        header += Builtins.declaration(for: "pini_slice_to_array")
-        header += Builtins.declaration(for: "pini_array_set_element_hooks")
-        header += Builtins.declaration(for: "pini_handle_retain")
-        header += Builtins.declaration(for: "pini_handle_ensure_unique")
-        header += Builtins.declaration(for: "pini_array_ensure_unique_at")
-        header += Builtins.declaration(for: "pini_panic")
-        // 默认实例取用（`slot` = 存放位地址，`init_fn` = 合成初始化函数，`bytes` = 聚合体大小）。
-        // 与 `pini_array_*` 同规：无条件声明，未用到时是无害的前向声明。
-        header += Builtins.declaration(for: "pini_given_get")
-        // 字典 / 集合族：不透明句柄 + 运行时 C ABI 声明。
-        header += "%pini_dict = type { ptr }\n"
-        header += "%pini_set = type { ptr }\n"
-        header += Builtins.declaration(for: "pini_dict_create")
-        header += Builtins.declaration(for: "pini_dict_len")
-        header += Builtins.declaration(for: "pini_dict_get")
-        // 字典的宽容读靠它先问存在性：`pini_dict_get` 对缺失键 panic，不能靠「读回空再看」。
-        header += Builtins.declaration(for: "pini_dict_contains")
-        header += Builtins.declaration(for: "pini_dict_set")
-        header += Builtins.declaration(for: "pini_dict_ensure_unique_at")
-        header += Builtins.declaration(for: "pini_dict_key_at")
-        header += Builtins.declaration(for: "pini_dict_val_at")
-        header += Builtins.declaration(for: "pini_set_create")
-        header += Builtins.declaration(for: "pini_set_len")
-        header += Builtins.declaration(for: "pini_set_add")
-        header += Builtins.declaration(for: "pini_set_at")
-        // 容器释放：份额计数归运行时所有，销毁一个仍被别处共享的句柄
-        // 只丢掉本持有者那一份。
-        header += Builtins.declaration(for: "pini_array_destroy")
-        header += Builtins.declaration(for: "pini_dict_destroy")
-        header += Builtins.declaration(for: "pini_set_destroy")
-        // libc 与 LLVM intrinsic：串操作所需的 `strlen`/`strcat` 与数学函数。
-        header += "declare i64 @strlen(ptr)\n"
-        header += "declare ptr @strcat(ptr, ptr)\n"
-        header += "declare ptr @strcpy(ptr, ptr)\n"
-        header += "declare ptr @memcpy(ptr, ptr, i64)\n"
-        header += "declare ptr @strtok(ptr, ptr)\n"
-        header += "declare ptr @strstr(ptr, ptr)\n"
-        header += "declare i32 @toupper(i32)\n"
-        header += "declare i32 @tolower(i32)\n"
-        header += "declare i32 @snprintf(ptr, i64, ptr, ...)\n"
-        header += "declare ptr @malloc(i64)\n"
-        header += "declare double @llvm.sin.f64(double)\n"
-        header += "declare double @llvm.cos.f64(double)\n"
-        // 外部块在这里声明其外部签名；符号在 JIT 链接时解析（libc 走进程镜像，
-        // 动态库走 `--dlopen`）。别处已声明的跳过：libc 在上面的固定头里，
-        // 运行时 shim 在下面的条件尾段里。
+        var header = moduleHeader()
         let predeclared: Set<String> = ["printf", "malloc", "free", "strlen", "memcpy"]
         let runtimeShims: Set<String> = ["toCString"]
         // 外部声明是文件级的，两个文件各写一遍是常态，重复 `declare` 在 clang 眼里是重定义。
@@ -477,71 +407,7 @@ public final class IREmitter {
         }
         header += "\n"
 
-        bodyIR = ""
-        slotAllocas = ""
-        stringConstantDefs = []
-        stringConstants = [:]
-        errorCodeConstantDefs = []
-        errorCodeTableNames = [:]
-        anonymousStringConstantCount = 0
-        usesStrCmp = false
-        usesMemCmp = false
-        usesStringBuilders = false
-        usesLazyRef = false
-        usesWeakRef = false
-        usesFileWrite = false
-        usesFileAppend = false
-        usesFileRead = false
-        usesFileTryRead = false
-        usesFileTryWrite = false
-        usesFileTryAppend = false
-        usesReadLine = false
-        usesTaskRuntime = false
-        usesDivisorCheck = false
-        usesTaskArgRelease = false
-        usesSleepShim = false
-        usesCharacterShims = false
-        usesProcessShims = false
-        usesModuleRootShim = false
-        usesProgramBase = false
-        usesErrorShims = false
-        usesStringShims = false
-        usesTaskFrame = false
-        usesTypedTaskRuntime = false
-        usesSchedBinding = false
-        usesMutexNew = false
-        usesMutexLock = false
-        usesMutexUnlock = false
-        usesAtomicNew = false
-        usesAtomicLoad = false
-        usesAtomicStore = false
-        usesAtomicAdd = false
-        usesAtomicCas = false
-        usedChanRuntime = []
-        frameMode = .none
-        blockDepth = 0
-        usesNominalBoxes = false
-        usesCapturedSlots = false
-        capturedNamesInFunction = []
-        releaseFunctionDefs = []
-        releaseFunctionNames = []
-        aggregateHookDefs = []
-        aggregateHooks = [:]
-        copyFunctionDefs = []
-        copyFunctionNames = []
-        taskBodyDefs = []
-        taskBodyNames = []
-        lazyrefWrappers = []
-        lazyrefWrapperNames = []
-        givenSlotDefs = []
-        givenSlotNames = []
-        givenInitializerDefs = []
-        givenInitializerNames = []
-        // 测试模式的两个**每模一次**的状态：模块级重置（ 行不通  不放在 `emitFunction` 里 ——
-        // 一个发射器的实例可以连发多个模块，留在上一个模块的值会让下一个模块的第一个函数
-        // 误判自己是不是测试）。
-        currentIsTest = false
-        currentTestExitLabel = nil
+        resetModuleState(module: module)
         moduleTypes = module.types
         moduleEnums = module.enums
         layout = module.layout
@@ -621,224 +487,422 @@ public final class IREmitter {
             bodyIR += emitTestDriver(module: module)
         }
 
+        let tailParts = moduleTail(foreignDeclared: foreignDeclaredSymbols)
+        let closureTail = tailParts.closure
+        // 本通道搬不动的地方在发射期只记账：产物反正要丢，收尾一次抛出即可 ——
+        // 比先走一趟预检少一棵树的遍历，判定表仍只有一份。
+        if let refusal = refusals.first { throw refusal }
+        return header + tailParts.prefix + bodyIR + closureTail
+    }
+    private func runtimeDeclaration(for symbol: String, foreignDeclared: Set<String>) -> String {
+        if foreignDeclared.contains(symbol) { return "" }
+        return Builtins.declaration(for: symbol)
+    }
+
+    /// 模块级声明头：类型、运行时入口与 libc 声明一并出；只读 Builtins 清单。
+    private func moduleHeader() -> String {
+        var header = "; Pini LLVM IR\n"
+        header += "declare i32 @printf(ptr, ...)\n"
+        header += Builtins.declaration(for: "pini_print_lock")
+        header += Builtins.declaration(for: "pini_print_unlock")
+        header += Builtins.declaration(for: "pini_double_to_string")
+        header += "declare void @free(ptr)\n"
+        header += "declare double @sqrt(double)\n"
+        header += "@fmt_int = private constant [3 x i8] c\"%d\\00\"\n"
+        header += "@fmt_bool_true = private constant [6 x i8] c\"true\\00\\00\"\n"
+        header += "@fmt_bool_false = private constant [7 x i8] c\"false\\00\\00\"\n"
+        header += "@fmt_string = private constant [3 x i8] c\"%s\\00\"\n"
+        header += "@fmt_newline = private constant [2 x i8] c\"\\0A\\00\"\n"
+        // 数组族：不透明句柄类型 + 运行时 C ABI 声明。LLVM IR 模块允许前向引用，
+        // 故 declare 一律无条件发射，未用到时只是无害的前向声明。
+        header += "%pini_array = type { ptr }\n"
+        header += Builtins.declaration(for: "pini_array_create")
+        header += Builtins.declaration(for: "pini_array_len")
+        header += Builtins.declaration(for: "pini_array_get")
+        header += Builtins.declaration(for: "pini_array_set")
+        header += Builtins.declaration(for: "pini_array_append")
+        header += Builtins.declaration(for: "pini_array_slice")
+        header += Builtins.declaration(for: "pini_slice_to_array")
+        header += Builtins.declaration(for: "pini_array_set_element_hooks")
+        header += Builtins.declaration(for: "pini_handle_retain")
+        header += Builtins.declaration(for: "pini_handle_ensure_unique")
+        header += Builtins.declaration(for: "pini_array_ensure_unique_at")
+        header += Builtins.declaration(for: "pini_panic")
+        // 默认实例取用（`slot` = 存放位地址，`init_fn` = 合成初始化函数，`bytes` = 聚合体大小）。
+        // 与 `pini_array_*` 同规：无条件声明，未用到时是无害的前向声明。
+        header += Builtins.declaration(for: "pini_given_get")
+        // 字典 / 集合族：不透明句柄 + 运行时 C ABI 声明。
+        header += "%pini_dict = type { ptr }\n"
+        header += "%pini_set = type { ptr }\n"
+        header += Builtins.declaration(for: "pini_dict_create")
+        header += Builtins.declaration(for: "pini_dict_len")
+        header += Builtins.declaration(for: "pini_dict_get")
+        // 字典的宽容读靠它先问存在性：`pini_dict_get` 对缺失键 panic，不能靠「读回空再看」。
+        header += Builtins.declaration(for: "pini_dict_contains")
+        header += Builtins.declaration(for: "pini_dict_set")
+        header += Builtins.declaration(for: "pini_dict_ensure_unique_at")
+        header += Builtins.declaration(for: "pini_dict_key_at")
+        header += Builtins.declaration(for: "pini_dict_val_at")
+        header += Builtins.declaration(for: "pini_set_create")
+        header += Builtins.declaration(for: "pini_set_len")
+        header += Builtins.declaration(for: "pini_set_add")
+        header += Builtins.declaration(for: "pini_set_at")
+        // 容器释放：份额计数归运行时所有，销毁一个仍被别处共享的句柄
+        // 只丢掉本持有者那一份。
+        header += Builtins.declaration(for: "pini_array_destroy")
+        header += Builtins.declaration(for: "pini_dict_destroy")
+        header += Builtins.declaration(for: "pini_set_destroy")
+        // libc 与 LLVM intrinsic：串操作所需的 `strlen`/`strcat` 与数学函数。
+        header += "declare i64 @strlen(ptr)\n"
+        header += "declare ptr @strcat(ptr, ptr)\n"
+        header += "declare ptr @strcpy(ptr, ptr)\n"
+        header += "declare ptr @memcpy(ptr, ptr, i64)\n"
+        header += "declare ptr @strtok(ptr, ptr)\n"
+        header += "declare ptr @strstr(ptr, ptr)\n"
+        header += "declare i32 @toupper(i32)\n"
+        header += "declare i32 @tolower(i32)\n"
+        header += "declare i32 @snprintf(ptr, i64, ptr, ...)\n"
+        header += "declare ptr @malloc(i64)\n"
+        header += "declare double @llvm.sin.f64(double)\n"
+        header += "declare double @llvm.cos.f64(double)\n"
+        // 外部块在这里声明其外部签名；符号在 JIT 链接时解析（libc 走进程镜像，
+        // 动态库走 `--dlopen`）。别处已声明的跳过：libc 在上面的固定头里，
+        // 运行时 shim 在下面的条件尾段里。
+            return header
+    }
+
+    /// 每模块一次的重置：清掉上一模块的发射状态，装好本模块的类型、枚举与布局表。
+    private func resetModuleState(module: IRModule) {
+        bodyIR = ""
+        slotAllocas = ""
+        stringConstantDefs = []
+        stringConstants = [:]
+        errorCodeConstantDefs = []
+        errorCodeTableNames = [:]
+        anonymousStringConstantCount = 0
+        usesStrCmp = false
+        usesMemCmp = false
+        usesStringBuilders = false
+        usesLazyRef = false
+        usesWeakRef = false
+        usesFileWrite = false
+        usesFileAppend = false
+        usesFileRead = false
+        usesFileTryRead = false
+        usesFileTryWrite = false
+        usesFileTryAppend = false
+        usesReadLine = false
+        usesTaskRuntime = false
+        usesDivisorCheck = false
+        usesTaskArgRelease = false
+        usesSleepShim = false
+        usesCharacterShims = false
+        usesProcessShims = false
+        usesModuleRootShim = false
+        usesProgramBase = false
+        usesErrorShims = false
+        usesStringShims = false
+        usesTaskFrame = false
+        usesTypedTaskRuntime = false
+        usesSchedBinding = false
+        usesMutexNew = false
+        usesMutexLock = false
+        usesMutexUnlock = false
+        usesAtomicNew = false
+        usesAtomicLoad = false
+        usesAtomicStore = false
+        usesAtomicAdd = false
+        usesAtomicCas = false
+        usedChanRuntime = []
+        frameMode = .none
+        blockDepth = 0
+        usesNominalBoxes = false
+        usesCapturedSlots = false
+        capturedNamesInFunction = []
+        releaseFunctionDefs = []
+        releaseFunctionNames = []
+        aggregateHookDefs = []
+        aggregateHooks = [:]
+        copyFunctionDefs = []
+        copyFunctionNames = []
+        taskBodyDefs = []
+        taskBodyNames = []
+        lazyrefWrappers = []
+        lazyrefWrapperNames = []
+        givenSlotDefs = []
+        givenSlotNames = []
+        givenInitializerDefs = []
+        givenInitializerNames = []
+        // 测试模式的两个**每模一次**的状态：模块级重置（ 行不通  不放在 `emitFunction` 里 ——
+        // 一个发射器的实例可以连发多个模块，留在上一个模块的值会让下一个模块的第一个函数
+        // 误判自己是不是测试）。
+        currentIsTest = false
+        currentTestExitLabel = nil
+    }
+
+    /// 收尾段：常量池、按用到的能力补声明、闭包环境头；返回前段文本与闭包尾段。
+    private func moduleTail(foreignDeclared: Set<String>) -> (prefix: String, closure: String) {
         var tail = ""
         // 进程入口的收尾钩子：`main` 的每条返回前都要调，故与函数数量无关，一律声明。
-        tail += runtimeDeclaration(for: "pini_runtime_cleanup")
+        tail += runtimeDeclaration(for: "pini_runtime_cleanup", foreignDeclared: foreignDeclared)
         // 测试模式的两个模块级插槽（ 行不通  不是运行时段符号，见 `testFailedGlobal` 那条注释）。
         // `internal` 而非 `private`：驱动器与各测试函数都在本模块内，两者都要读写它们。
         if testMode {
-            tail += "@\(Self.testFailedGlobal) = internal global i32 0\n"
-            tail += "@\(Self.testMsgGlobal) = internal global ptr null\n"
-            tail += "@\(Self.testLocGlobal) = internal global ptr null\n"
-            // 逐用例工具帧：接住陷阱、读消息、归还错误箱。别的段已声明过的符号不再重复声明 ——
-            // clang 对重复 `declare` 按重定义拒绝，不按幂等接受。
-            if !usesTaskRuntime {
-                tail += runtimeDeclaration(for: "pini_trap_run")
-            }
-            if !usesErrorShims {
-                tail += runtimeDeclaration(for: "pini_error_message")
-            }
-            usesNominalBoxes = true
-            tail += "declare i32 @_pini_trap_caught()\n"
+        tail += "@\(Self.testFailedGlobal) = internal global i32 0\n"
+        tail += "@\(Self.testMsgGlobal) = internal global ptr null\n"
+        tail += "@\(Self.testLocGlobal) = internal global ptr null\n"
+        // 逐用例工具帧：接住陷阱、读消息、归还错误箱。别的段已声明过的符号不再重复声明 ——
+        // clang 对重复 `declare` 按重定义拒绝，不按幂等接受。
+        if !usesTaskRuntime {
+            tail += runtimeDeclaration(for: "pini_trap_run", foreignDeclared: foreignDeclared)
+        }
+        if !usesErrorShims {
+            tail += runtimeDeclaration(for: "pini_error_message", foreignDeclared: foreignDeclared)
+        }
+        usesNominalBoxes = true
+        tail += "declare i32 @_pini_trap_caught()\n"
         }
         for def in stringConstantDefs {
-            tail += def + "\n"
+        tail += def + "\n"
         }
         for def in errorCodeConstantDefs {
-            tail += def + "\n"
+        tail += def + "\n"
         }
         if usesStrCmp {
-            tail += "declare i32 @strcmp(ptr, ptr)\n"
+        tail += "declare i32 @strcmp(ptr, ptr)\n"
         }
         if usesMemCmp {
-            tail += "declare i32 @memcmp(ptr, ptr, i64)\n"
+        tail += "declare i32 @memcmp(ptr, ptr, i64)\n"
         }
         // LazyRef 句柄类型 + C ABI 声明：只在模块真的创建 / 读取惰性引用时才追加。
         if usesLazyRef {
-            tail += "%pini_lazyref = type { ptr }\n"
-            tail += runtimeDeclaration(for: "pini_lazyref_create")
-            tail += runtimeDeclaration(for: "pini_lazyref_value")
-            tail += runtimeDeclaration(for: "pini_lazyref_destroy")
+        tail += "%pini_lazyref = type { ptr }\n"
+        tail += runtimeDeclaration(for: "pini_lazyref_create", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_lazyref_value", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_lazyref_destroy", foreignDeclared: foreignDeclared)
         }
         if usesWeakRef {
-            tail += "%pini_weakref = type { ptr }\n"
-            tail += runtimeDeclaration(for: "pini_weak_create")
-            tail += runtimeDeclaration(for: "pini_weak_value")
-            tail += runtimeDeclaration(for: "pini_weak_destroy")
+        tail += "%pini_weakref = type { ptr }\n"
+        tail += runtimeDeclaration(for: "pini_weak_create", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_weak_value", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_weak_destroy", foreignDeclared: foreignDeclared)
         }
         // `writeFile` 的 declare，只在实际写入的模块里出现。
         // 落点是运行时 shim 的一次调用 —— 路径解析与写语义都在那一侧，此处不发 libc 写调用。
         if usesFileWrite {
-            tail += runtimeDeclaration(for: "pini_write_file")
+        tail += runtimeDeclaration(for: "pini_write_file", foreignDeclared: foreignDeclared)
         }
         if usesFileAppend {
-            tail += runtimeDeclaration(for: "pini_append_file")
+        tail += runtimeDeclaration(for: "pini_append_file", foreignDeclared: foreignDeclared)
         }
         if usesFileRead {
-            tail += runtimeDeclaration(for: "pini_read_file")
+        tail += runtimeDeclaration(for: "pini_read_file", foreignDeclared: foreignDeclared)
         }
         // 可接住的 IO：读的成功值走返回值、错误走 out 参数；写与追加没有成功值，
         // 错误直接是返回值（`0` = 成功）。三者都**不引线程局部隐状态** —— 那个形状
         // 在嵌套调用下会互相覆盖，而正确性不该靠发射顺序维持。
         if usesFileTryRead {
-            tail += runtimeDeclaration(for: "pini_try_read_file")
+        tail += runtimeDeclaration(for: "pini_try_read_file", foreignDeclared: foreignDeclared)
         }
         if usesFileTryWrite {
-            tail += runtimeDeclaration(for: "pini_try_write_file")
+        tail += runtimeDeclaration(for: "pini_try_write_file", foreignDeclared: foreignDeclared)
         }
         if usesFileTryAppend {
-            tail += runtimeDeclaration(for: "pini_try_append_file")
+        tail += runtimeDeclaration(for: "pini_try_append_file", foreignDeclared: foreignDeclared)
         }
         // `readLine` 走运行时段的一条入口：平台差异（`stdin` 与 `__stdinp`）收在 Swift 侧。
         if usesReadLine {
-            tail += runtimeDeclaration(for: "pini_stdin_read_line")
+        tail += runtimeDeclaration(for: "pini_stdin_read_line", foreignDeclared: foreignDeclared)
         }
         // 任务族的 C ABI。只有真发过派发 / 剪枝的模块才带它们；等待与聚合已切类型化协议。
         if usesTaskRuntime {
-            tail += runtimeDeclaration(for: "pini_task_detach")
-            tail += runtimeDeclaration(for: "pini_trap_run")
-            if usesTaskArgRelease {
-                tail += runtimeDeclaration(for: "pini_handle_release")
-            }
+        tail += runtimeDeclaration(for: "pini_task_detach", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_trap_run", foreignDeclared: foreignDeclared)
+        if usesTaskArgRelease {
+            tail += runtimeDeclaration(for: "pini_handle_release", foreignDeclared: foreignDeclared)
+        }
         }
         if usesTypedTaskRuntime {
-            tail += runtimeDeclaration(for: "pini_task_spawn_typed")
-            tail += runtimeDeclaration(for: "pini_task_join_typed")
-            tail += runtimeDeclaration(for: "pini_task_join_within_typed")
-            tail += runtimeDeclaration(for: "pini_task_await_typed")
-            tail += runtimeDeclaration(for: "pini_task_join_all_typed")
-            tail += runtimeDeclaration(for: "pini_task_join_all_box_typed")
-            tail += runtimeDeclaration(for: "pini_task_is_cancelled")
+        tail += runtimeDeclaration(for: "pini_task_spawn_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_join_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_join_within_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_await_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_join_all_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_join_all_box_typed", foreignDeclared: foreignDeclared)
+        tail += runtimeDeclaration(for: "pini_task_is_cancelled", foreignDeclared: foreignDeclared)
         }
         // 整除检查：除数过这一关，零即陷阱；模块里没除法就不带这两行。
         if usesDivisorCheck {
-            tail += "declare i32 @_pini_check_divisor_i32(i32)\n"
-            tail += "declare i64 @_pini_check_divisor_i64(i64)\n"
+        tail += "declare i32 @_pini_check_divisor_i32(i32)\n"
+        tail += "declare i64 @_pini_check_divisor_i64(i64)\n"
         }
         // 让出族：只有整帧分配还走 C ABI，槽偏移由发射层按 IR 帧槽表算出。
+        tail += moduleTailCapabilities(foreignDeclared: foreignDeclared)
+
+        var closureTail = ""
+        for def in closureDefs {
+        closureTail += def
+        }
+        for def in adapterDefs {
+        closureTail += def
+        }
+        for def in lazyrefWrappers {
+        closureTail += def
+        }
+        for def in givenInitializerDefs {
+        closureTail += def
+        }
+        // 名义箱的释放胶水：按类型合成、按名去重，只在真用到时才有内容。
+        for def in releaseFunctionDefs {
+        closureTail += def
+        }
+        // 聚合元素的成员钩子：与释放胶水同一套「按类型合成、按名去重」。
+        for def in aggregateHookDefs {
+        closureTail += def
+        }
+        // 值语义的拷贝胶水（片 C）：同上，只为结构体合成。
+        for def in copyFunctionDefs {
+        closureTail += def
+        }
+        for def in taskBodyDefs {
+        closureTail += def
+        }
+        var envHeader = ""
+        for envDecl in closureEnvTypeDecls {
+        envHeader += envDecl + "\n"
+        }
+        if !closureEnvTypeDecls.isEmpty {
+        envHeader += "\n"
+        }
+        return (envHeader + tail + "\n", closureTail)
+    }
+
+    /// 按用到的并发、同步、字符与宿主能力补运行时段声明；只列用到的符号。
+    private func moduleTailCapabilities(foreignDeclared: Set<String>) -> String {
+        var tail = ""
         if usesTaskCancel {
-            tail += runtimeDeclaration(for: "pini_task_cancel")
+            tail += runtimeDeclaration(for: "pini_task_cancel", foreignDeclared: foreignDeclared)
         }
         if usesTaskFrame {
-            tail += runtimeDeclaration(for: "pini_task_frame")
+            tail += runtimeDeclaration(for: "pini_task_frame", foreignDeclared: foreignDeclared)
         }
         if usesSleepShim {
-            tail += runtimeDeclaration(for: "pini_sleep")
+            tail += runtimeDeclaration(for: "pini_sleep", foreignDeclared: foreignDeclared)
         }
         // 同步原语族（锁与原子）：声明逐符号按需出现，不碰它们的程序 IR 逐字节不变。
         if usesMutexNew {
-            tail += runtimeDeclaration(for: "pini_mutex_new")
+            tail += runtimeDeclaration(for: "pini_mutex_new", foreignDeclared: foreignDeclared)
         }
         if usesMutexLock {
-            tail += runtimeDeclaration(for: "pini_mutex_lock")
+            tail += runtimeDeclaration(for: "pini_mutex_lock", foreignDeclared: foreignDeclared)
         }
         if usesMutexUnlock {
-            tail += runtimeDeclaration(for: "pini_mutex_unlock")
+            tail += runtimeDeclaration(for: "pini_mutex_unlock", foreignDeclared: foreignDeclared)
         }
         if usesAtomicNew {
-            tail += runtimeDeclaration(for: "pini_atomic_new")
+            tail += runtimeDeclaration(for: "pini_atomic_new", foreignDeclared: foreignDeclared)
         }
         if usesAtomicLoad {
-            tail += runtimeDeclaration(for: "pini_atomic_load_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_load_i64", foreignDeclared: foreignDeclared)
         }
         if usesAtomicStore {
-            tail += runtimeDeclaration(for: "pini_atomic_store_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_store_i64", foreignDeclared: foreignDeclared)
         }
         if usesAtomicAdd {
-            tail += runtimeDeclaration(for: "pini_atomic_add_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_add_i64", foreignDeclared: foreignDeclared)
         }
         if usesAtomicCas {
-            tail += runtimeDeclaration(for: "pini_atomic_cas_i64")
+            tail += runtimeDeclaration(for: "pini_atomic_cas_i64", foreignDeclared: foreignDeclared)
         }
         // 通道与条件变量族：逐符号按需声明，不碰它们的程序 IR 逐字节不变。
         for symbol in Self.chanRuntimeOrder where usedChanRuntime.contains(symbol) {
-            tail += runtimeDeclaration(for: symbol)
+            tail += runtimeDeclaration(for: symbol, foreignDeclared: foreignDeclared)
         }
         // 字符内建与宿主环境查询的**运行时段落地**。
         //  注意  与上面同规：只有真调用过才带这几个 declare ⇒ 不碰它们的程序 IR 逐字节不变。
         //  行不通  谓词与 `ord` 一律 `i32` 返回（收敛到 i1 由调用点做，见 `.call` 那条注释）。
         if usesCharacterShims {
-            tail += runtimeDeclaration(for: "pini_chars")
-            tail += runtimeDeclaration(for: "pini_temp_utf8_bytes")
-            tail += runtimeDeclaration(for: "pini_temp_byte_to_int")
-            tail += runtimeDeclaration(for: "pini_temp_int_to_byte")
-            tail += runtimeDeclaration(for: "pini_chr")
-            tail += runtimeDeclaration(for: "pini_ord")
-            tail += runtimeDeclaration(for: "pini_is_letter")
-            tail += runtimeDeclaration(for: "pini_is_number")
-            tail += runtimeDeclaration(for: "pini_char_to_heap_string")
-            tail += runtimeDeclaration(for: "pini_char_retain")
-            tail += runtimeDeclaration(for: "pini_char_release")
-            tail += runtimeDeclaration(for: "pini_char_equal")
-            tail += runtimeDeclaration(for: "pini_char_equal_string")
+            tail += runtimeDeclaration(for: "pini_chars", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_temp_utf8_bytes", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_temp_byte_to_int", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_temp_int_to_byte", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_chr", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_ord", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_is_letter", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_is_number", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_char_to_heap_string", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_char_retain", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_char_release", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_char_equal", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_char_equal_string", foreignDeclared: foreignDeclared)
         }
         if usesProcessShims {
-            tail += runtimeDeclaration(for: "pini_argv")
-            tail += runtimeDeclaration(for: "pini_list_dir")
+            tail += runtimeDeclaration(for: "pini_argv", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_list_dir", foreignDeclared: foreignDeclared)
             // 探测类：`i32` 返回（0/1），收敛到 `i1` 由调用点做 —— 同谓词那条。
-            tail += runtimeDeclaration(for: "pini_exists")
-            tail += runtimeDeclaration(for: "pini_is_dir")
-            tail += runtimeDeclaration(for: "pini_ensure_dir")
-            tail += runtimeDeclaration(for: "pini_rename_file")
+            tail += runtimeDeclaration(for: "pini_exists", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_is_dir", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_ensure_dir", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_rename_file", foreignDeclared: foreignDeclared)
         }
         if usesModuleRootShim {
-            tail += runtimeDeclaration(for: "pini_module_root")
+            tail += runtimeDeclaration(for: "pini_module_root", foreignDeclared: foreignDeclared)
         }
         if usesErrorShims {
             // `print(e)` 只读消息；消息读口保留，构造与取消判定已退标准库。
-            tail += runtimeDeclaration(for: "pini_error_message")
+            tail += runtimeDeclaration(for: "pini_error_message", foreignDeclared: foreignDeclared)
             // `calc_strerror` 的查表入口：码表与名字表由发射层按导出面生成，运行时只负责扫。
-            tail += runtimeDeclaration(for: "pini_error_lookup")
+            tail += runtimeDeclaration(for: "pini_error_lookup", foreignDeclared: foreignDeclared)
         }
         if usesProgramBase {
-            tail += runtimeDeclaration(for: "pini_set_program_base")
+            tail += runtimeDeclaration(for: "pini_set_program_base", foreignDeclared: foreignDeclared)
         }
         if usesCStrShim {
-            tail += runtimeDeclaration(for: "pini_cstr")
+            tail += runtimeDeclaration(for: "pini_cstr", foreignDeclared: foreignDeclared)
         }
         if usesCStrRetrieval {
-            tail += runtimeDeclaration(for: "pini_str_from_cstr")
+            tail += runtimeDeclaration(for: "pini_str_from_cstr", foreignDeclared: foreignDeclared)
         }
-        if usesStringHandleNew, !foreignDeclaredSymbols.contains("pini_str_handle_new") {
-            tail += runtimeDeclaration(for: "pini_str_handle_new")
+        if usesStringHandleNew, !foreignDeclared.contains("pini_str_handle_new") {
+            tail += runtimeDeclaration(for: "pini_str_handle_new", foreignDeclared: foreignDeclared)
         }
         if usesCapturedSlots {
-            tail += runtimeDeclaration(for: "pini_slot_alloc")
+            tail += runtimeDeclaration(for: "pini_slot_alloc", foreignDeclared: foreignDeclared)
         }
         if usesNominalBoxes {
-            tail += runtimeDeclaration(for: "pini_nominal_alloc")
-            tail += runtimeDeclaration(for: "pini_nominal_retain")
-            tail += runtimeDeclaration(for: "pini_nominal_release")
+            tail += runtimeDeclaration(for: "pini_nominal_alloc", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_nominal_retain", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_nominal_release", foreignDeclared: foreignDeclared)
         }
         // 字符串的引用计数。与上一条同规 —— 只有真发过 retain / release 的模块才带，
         // 故「不碰计数字符串」的程序 IR 逐字节不变。
         if usesStringRefcount {
-            tail += runtimeDeclaration(for: "pini_str_dup")
-            tail += runtimeDeclaration(for: "pini_str_retain")
-            tail += runtimeDeclaration(for: "pini_str_release")
+            tail += runtimeDeclaration(for: "pini_str_dup", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_str_retain", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_str_release", foreignDeclared: foreignDeclared)
         }
         if usesStringBuilders {
-            tail += runtimeDeclaration(for: "pini_str_concat")
-            tail += runtimeDeclaration(for: "pini_str_append_cstr")
+            tail += runtimeDeclaration(for: "pini_str_concat", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_str_append_cstr", foreignDeclared: foreignDeclared)
         }
         if usesStringShims {
-            tail += runtimeDeclaration(for: "pini_substring")
-            tail += runtimeDeclaration(for: "pini_string_count")
-            tail += runtimeDeclaration(for: "pini_string_char_at")
-            tail += runtimeDeclaration(for: "pini_string_slice")
-            tail += runtimeDeclaration(for: "pini_string_upper")
-            tail += runtimeDeclaration(for: "pini_string_lower")
-            tail += runtimeDeclaration(for: "pini_string_contains")
-            tail += runtimeDeclaration(for: "pini_string_split")
-            tail += runtimeDeclaration(for: "pini_string_trim_left")
-            tail += runtimeDeclaration(for: "pini_string_trim_right")
-            tail += runtimeDeclaration(for: "pini_string_index_of")
+            tail += runtimeDeclaration(for: "pini_substring", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_count", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_char_at", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_slice", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_upper", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_lower", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_contains", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_split", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_trim_left", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_trim_right", foreignDeclared: foreignDeclared)
+            tail += runtimeDeclaration(for: "pini_string_index_of", foreignDeclared: foreignDeclared)
         }
         // 调度驱动面：派发点把调度器绑定交给运行时。与上面同规 ——
         // 只有真发过派发的模块才带。 注意  观测符号 `pini_task_state` **不在这里** ——
         // 它没有调用点（发射层从不发射它），它是给宿主与判据用的 C ABI 观测面。
         if usesSchedBinding {
-            tail += runtimeDeclaration(for: "pini_task_bind_sched")
+            tail += runtimeDeclaration(for: "pini_task_bind_sched", foreignDeclared: foreignDeclared)
         }
         // 默认实例的存放位：模块级全局、初值 null ⇒ 首调由运行时建盒。
         for def in givenSlotDefs {
@@ -846,46 +910,9 @@ public final class IREmitter {
         }
         // 环境结构体类型声明先于其使用点：创建点的 GEP 在函数体里，
         // lli 在 GEP 处需要带尺寸的基元素类型。闭包 / 适配层的 define 排在模块末尾。
-        var closureTail = ""
-        for def in closureDefs {
-            closureTail += def
-        }
-        for def in adapterDefs {
-            closureTail += def
-        }
-        for def in lazyrefWrappers {
-            closureTail += def
-        }
-        for def in givenInitializerDefs {
-            closureTail += def
-        }
-        // 名义箱的释放胶水：按类型合成、按名去重，只在真用到时才有内容。
-        for def in releaseFunctionDefs {
-            closureTail += def
-        }
-        // 聚合元素的成员钩子：与释放胶水同一套「按类型合成、按名去重」。
-        for def in aggregateHookDefs {
-            closureTail += def
-        }
-        // 值语义的拷贝胶水（片 C）：同上，只为结构体合成。
-        for def in copyFunctionDefs {
-            closureTail += def
-        }
-        for def in taskBodyDefs {
-            closureTail += def
-        }
-        var envHeader = ""
-        for envDecl in closureEnvTypeDecls {
-            envHeader += envDecl + "\n"
-        }
-        if !closureEnvTypeDecls.isEmpty {
-            envHeader += "\n"
-        }
-        // 本通道搬不动的地方在发射期只记账：产物反正要丢，收尾一次抛出即可 ——
-        // 比先走一趟预检少一棵树的遍历，判定表仍只有一份。
-        if let refusal = refusals.first { throw refusal }
-        return header + envHeader + tail + "\n" + bodyIR + closureTail
+        return tail
     }
+
 
     /// 本通道搬不动的地方。`BackendError` 是能力声明的执行面：族取契约小节，reason 说缺哪种能力。
     private var refusals: [BackendError] = []
@@ -1621,7 +1648,7 @@ public final class IREmitter {
 
         case .storeVar(let name, let type, let value, let adopt, let releaseOld):
             guard let slot = lookupSlot(name) else {
-                fatalError("IREmitter: store to undeclared variable '\(name)' (IRLowerer guarantees declarations)")
+                invariantFailure("IREmitter: store to undeclared variable '\(name)' (IRLowerer guarantees declarations)")
             }
             // `s = s + a + b`：最左叶就是本槽 ⇒ 把槽里那份引用交给最内层拼接消耗。
             // 这是「循环里累加字符串」从每轮重分配掉到摊还 O(1) 的入口；释放旧值那一步由消耗代替。
@@ -1651,7 +1678,7 @@ public final class IREmitter {
 
         case .releaseVar(let name, let type):
             guard let slot = lookupSlot(name) else {
-                fatalError("IREmitter: release of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
+                invariantFailure("IREmitter: release of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
             }
             if frameMode == .formed {
                 releaseSlotValue(address: slot, type: type)
@@ -1770,7 +1797,7 @@ public final class IREmitter {
             usesTaskRuntime = true
             let handle = emitExpr(inner)
             guard handle.llvmType == "ptr" else {
-                fatalError("IREmitter: detach operand is not a task handle (IRLowerer gates the operand)")
+                invariantFailure("IREmitter: detach operand is not a task handle (IRLowerer gates the operand)")
             }
             bodyIR += " call void @pini_task_detach(ptr \(handle.ssaName))\n"
 
@@ -1794,7 +1821,7 @@ public final class IREmitter {
             usesTypedTaskRuntime = true
             usesTaskFrame = true
             guard let handleSlot = lookupSlot(handleVar), let resultSlot = lookupSlot(resultVar) else {
-                fatalError("IREmitter: suspend refers to variables outside the frame slot table")
+                invariantFailure("IREmitter: suspend refers to variables outside the frame slot table")
             }
             _ = resultType
             let handleValue = emitExpr(future)
@@ -1817,7 +1844,7 @@ public final class IREmitter {
         case .resumeBind(let site, let handleVar, let resultVar, let resultType):
             usesTypedTaskRuntime = true
             guard let handleSlot = lookupSlot(handleVar), let resultSlot = lookupSlot(resultVar) else {
-                fatalError("IREmitter: resumeBind refers to variables outside the frame slot table")
+                invariantFailure("IREmitter: resumeBind refers to variables outside the frame slot table")
             }
             _ = resultType
             _ = site
@@ -1900,19 +1927,19 @@ public final class IREmitter {
             guard let aggregate = scrutineeType.nominalAggregateSpelling,
                 let enumDecl = moduleEnums.first(where: { $0.name == enumName })
             else {
-                fatalError("IREmitter: match on unregistered enum (IRLowerer guarantees)")
+                invariantFailure("IREmitter: match on unregistered enum (IRLowerer guarantees)")
             }
             emitTaggedMatch(
                 scrutineeValue: subject, cases: cases, aggregate: aggregate, tagType: "i32",
                 tagFor: { arm in
                     guard let enumCase = enumDecl.cases.first(where: { $0.name == arm.caseName }) else {
-                        fatalError("IREmitter: match case '\(arm.caseName)' not in enum decl (IRLowerer guarantees)")
+                        invariantFailure("IREmitter: match case '\(arm.caseName)' not in enum decl (IRLowerer guarantees)")
                     }
                     return String(enumCase.tag)
                 },
                 payloadSpelling: { (arm, slot) in
                     guard let enumCase = enumDecl.cases.first(where: { $0.name == arm.caseName }) else {
-                        fatalError("IREmitter: match case '\(arm.caseName)' not in enum decl (IRLowerer guarantees)")
+                        invariantFailure("IREmitter: match case '\(arm.caseName)' not in enum decl (IRLowerer guarantees)")
                     }
                     return enumCase.payloadTypes[slot].llvmSpelling
                 },
@@ -2226,7 +2253,7 @@ public final class IREmitter {
             bodyIR += " \(newRaw) = call ptr @pini_dict_set(ptr \(raw), ptr \(keyBox), i32 \(keyWidth), i32 \(keyTag), ptr \(valueBox), i32 \(valueWidth), i32 \(valueTag))\n"
             if case .load(let name, let slotType) = container, slotType.llvmTag == "%pini_dict*" {
                 guard let slot = lookupSlot(name) else {
-                    fatalError("IREmitter: dict store to undeclared container '\(name)' (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: dict store to undeclared container '\(name)' (IRLowerer guarantees)")
                 }
                 let typed = newRaw
                 bodyIR += builder.fmtStore(value: typed, type: "%pini_dict*", ptr: slot) + "\n"
@@ -2250,7 +2277,7 @@ public final class IREmitter {
         emitAggregateElementHooks(newRaw, elementType: elementType)
         if case .load(let name, let slotType) = container, slotType.llvmTag == "%pini_array*" {
             guard let slot = lookupSlot(name) else {
-                fatalError("IREmitter: subscript store to undeclared container '\(name)' (IRLowerer guarantees declarations)")
+                invariantFailure("IREmitter: subscript store to undeclared container '\(name)' (IRLowerer guarantees declarations)")
             }
             let typed = newRaw
             bodyIR += builder.fmtStore(value: typed, type: "%pini_array*", ptr: slot) + "\n"
@@ -2305,7 +2332,7 @@ public final class IREmitter {
 
     private func emitTry(operand: IRExpr, errorVar: String, handler: IRBlock, okTarget: String?, type: IRType) {
         guard case .result(_, let errorType) = type else {
-            fatalError("IREmitter: tryStmt type is not a Result (IRLowerer guarantees)")
+            invariantFailure("IREmitter: tryStmt type is not a Result (IRLowerer guarantees)")
         }
         //  注意  错误变量的槽在让出点**之前**声明 —— 若它落在栈上，续跑路径（入口 `switch` →
         // `de6b.resume.k`）**不支配**它，续跑之后读到的就是一块悬垂地址。故与其余局部槽同规：
@@ -2353,10 +2380,10 @@ public final class IREmitter {
         terminated = false
         if let okTarget = okTarget {
             guard let okSlot = lookupSlot(okTarget) else {
-                fatalError("IREmitter: try ok target '\(okTarget)' undeclared (IRLowerer guarantees the allocation)")
+                invariantFailure("IREmitter: try ok target '\(okTarget)' undeclared (IRLowerer guarantees the allocation)")
             }
             guard case .result(let okType, _) = type else {
-                fatalError("IREmitter: tryStmt type is not a Result (IRLowerer guarantees)")
+                invariantFailure("IREmitter: tryStmt type is not a Result (IRLowerer guarantees)")
             }
             let payload = builder.freshTemp()
             bodyIR += " \(payload) = extractvalue \(aggregate) \(resultValue.ssaName), 1\n"
@@ -2634,13 +2661,7 @@ public final class IREmitter {
     private func emitExprValue(_ expr: IRExpr) -> IRValue {
         switch expr {
         case .intConst(let value, let type):
-            //  注意  指针类型上不能写整数字面量：`ret ptr 0` 会让**整个模块**被 lli 拒
-            // （integer constant must have integer type）⇒ 指针位的零要写成 `null`。
-            // 那个零的**含义**就是空指针 —— 「这个句柄没有指向任何东西」。
-            if case .pointer = type, value == 0 {
-                return IRValue(llvmType: type.llvmTag, ssaName: "null")
-            }
-            return IRValue(llvmType: type.llvmTag, ssaName: String(value))
+            return emitIntConst(value: value, type: type)
 
         case .floatConst(let value):
             return IRValue(llvmType: "double", ssaName: doubleLiteral(value))
@@ -2652,12 +2673,7 @@ public final class IREmitter {
             return emitStringConstant(value)
 
         case .load(let name, let type):
-            guard let slot = lookupSlot(name) else {
-                fatalError("IREmitter: load of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
-            }
-            let temp = builder.freshTemp()
-            bodyIR += builder.fmtLoad(name: temp, type: type.llvmSpelling, ptr: slot) + "\n"
-            return IRValue(llvmType: type.llvmTag, ssaName: temp)
+            return emitLoadVar(name: name, type: type)
 
         case .binary(let op, let lhs, let rhs, let type):
             return emitBinary(op: op, lhs: lhs, rhs: rhs, type: type)
@@ -2666,321 +2682,10 @@ public final class IREmitter {
             return emitShortCircuit(op: op, lhs: lhs, rhs: rhs)
 
         case .unary(let op, let operand, let type):
-            let lowered = emitExpr(operand)
-            let temp = builder.freshTemp()
-            switch op {
-            case .negate:
-                if lowered.llvmType == "double" {
-                    bodyIR += " \(temp) = fneg double \(lowered.ssaName)\n"
-                } else {
-                    bodyIR += " \(temp) = sub \(builder.printed(lowered.llvmType)) 0, \(lowered.ssaName)\n"
-                }
-            case .logicalNot:
-                bodyIR += " \(temp) = xor i1 \(lowered.ssaName), 1\n"
-            case .bitwiseNot:
-                // `~v` 即 `v ^ -1`；运算数是 I32（由降载层保证）。
-                bodyIR += " \(temp) = xor \(builder.printed(lowered.llvmType)) \(lowered.ssaName), -1\n"
-            case .abs:
-                let neg = builder.freshTemp()
-                bodyIR += " \(neg) = sub \(builder.printed(lowered.llvmType)) 0, \(lowered.ssaName)\n"
-                let cond = builder.freshTemp()
-                bodyIR += " \(cond) = icmp slt \(builder.printed(lowered.llvmType)) \(lowered.ssaName), 0\n"
-                bodyIR += " \(temp) = select i1 \(cond), \(builder.printed(lowered.llvmType)) \(neg), \(builder.printed(lowered.llvmType)) \(lowered.ssaName)\n"
-            case .cast:
-                // 源类型取自操作数的 IR 类型，不能只比 llvmType 串：`i8` 同时是 I8 与 U8 的拼写，
-                // 靠字符串分不出符号性，会让零扩展误发成符号扩展。
-                let source = irType(of: operand)
-                let target = type
-                if source.llvmSpelling == target.llvmSpelling { return lowered }
-                let opcode: String
-                if source.llvmSpelling == "double" {
-                    opcode = target.isUnsignedIRType ? "fptoui" : "fptosi"
-                } else if target.llvmSpelling == "double" {
-                    opcode = source.isUnsignedIRType ? "uitofp" : "sitofp"
-                } else if target.integerBitWidth > source.integerBitWidth {
-                    opcode = source.isUnsignedIRType ? "zext" : "sext"
-                } else {
-                    opcode = "trunc"
-                }
-                bodyIR +=
-                    " \(temp) = \(opcode) \(source.llvmSpelling) \(lowered.ssaName) to \(target.llvmSpelling)\n"
-            }
-            return IRValue(llvmType: type.llvmTag, ssaName: temp)
+            return emitUnaryExpr(op: op, operand: operand, type: type)
 
         case .call(let function, let arguments, let returnType):
-            // `joinAll([a, b, ...])` 吃的是**句柄数组**而不是一个普通实参：字面量形态直接展开，
-            // 免得先建一个数组再拆回来。
-            if function == "joinAll" {
-                return emitJoinAll(arguments: arguments, returnType: returnType)
-            }
-            // 同步原语：构造与带锁调用各展开成运行时段符号；原子成员调用按接收者类型识别。
-            if function == "Mutex", arguments.isEmpty, returnType == .mutex {
-                return emitMutexNew()
-            }
-            if let returnType, arguments.count == 1,
-                (function == "AtomicI32" && returnType == .atomicI32)
-                    || (function == "AtomicI64" && returnType == .atomicI64)
-                    || (function == "AtomicBool" && returnType == .atomicBool)
-            {
-                return emitAtomicNew(value: arguments[0])
-            }
-            if function == "withLock", arguments.count == 2,
-                arguments[0].staticType == .mutex
-            {
-                return emitWithLock(lock: arguments[0], closure: arguments[1])
-            }
-            if ["load", "loadBool", "store", "add", "cas"].contains(function),
-                let receiverType = arguments.first?.staticType,
-                receiverType == .atomicI32 || receiverType == .atomicI64
-                    || receiverType == .atomicBool
-            {
-                return emitAtomicMemberCall(
-                    function: function, arguments: arguments, returnType: returnType)
-            }
-            // 通道与条件变量：构造、成员与多路等待自由函数。
-            if function == "Chan", let type = returnType, case .chan(let element) = type {
-                return emitChanNew(element: element, capacityArg: arguments.first)
-            }
-            if function == "Condvar", arguments.isEmpty, returnType == .condvar {
-                return emitCondvarNew()
-            }
-            if function.hasPrefix("Chan."), arguments.count >= 1 {
-                return emitChanMemberCall(
-                    function: function, arguments: arguments, returnType: returnType)
-            }
-            if function.hasPrefix("Condvar."), arguments.count >= 1 {
-                return emitCondvarMemberCall(function: function, arguments: arguments)
-            }
-            if function == "select", arguments.count == 2, let type = returnType {
-                return emitChanSelect(channels: arguments[0], timeout: arguments[1], type: type)
-            }
-            let args = arguments.map { emitExpr($0) }
-            // 异步被调者的调用点就是派发点：判据取被调者自己的 `isAsync`，不取类型。
-            // 调用节点上带的是体协议（`Result`，被调方真的返回什么），句柄类型只活在签名表里 ——
-            // 于是「这次调用是不是派发」只有函数自己的事实能回答。
-            if let callee = moduleFunctions[Self.mangle(function)], callee.isAsync,
-                let bodyReturn = callee.returnType, case .result = bodyReturn
-            {
-                // 派发不走借用：帧把实参整体搬走，名义箱那份 +1 就此归任务 ⇒ 调用点一条也不还。
-                return emitTaskSpawn(
-                    callee: callee, mangled: Self.mangle(function), args: args,
-                    argEffects: arguments.map(\.shareEffect))
-            }
-            // `F64(x)` 是一条指令而不是符号：落到 `call @F64` 会引用未定义的值，
-            // 而命令照样以 0 退出。double 原样交出，整型用 sitofp 拓宽。
-            if function == "F64", args.count == 1 {
-                let operand = args[0]
-                if operand.llvmType == "double" { return operand }
-                let temp = builder.freshTemp()
-                bodyIR += " \(temp) = sitofp \(builder.printed(operand.llvmType)) \(operand.ssaName) to double\n"
-                return IRValue(llvmType: "double", ssaName: temp)
-            }
-
-            // `append` 以具名调用到达发射器而非专门节点，解释器则由运行时段应答。
-            // 这里接到数组族的符号上，元素 ABI 表与 `pini_array_set` 共用。
-            if function == "Array.append" {
-                let elementType: IRType
-                if case .array(let element)? = returnType {
-                    elementType = element
-                } else if case .slice(let element)? = returnType {
-                    elementType = element
-                } else {
-                    fatalError(
-                        "IREmitter: the builtin array append needs a receiver plus one element and an array/slice result (IRLowerer guarantees)"
-                    )
-                }
-                return emitArrayAppend(
-                    receiver: args[0], elementNode: arguments[1], elementValue: args[1],
-                    elementType: elementType)
-            }
-
-            // `last` / `pop` 同走这条命名调用通道：返回值是接收者里的元素，而运行时只有
-            // `pini_array_get` 能读它 —— 空数组的终止就落在那条负下标判定上。
-            // 接收者只借一次：临时数组在读完元素后当场还，元素自己那一份已由发射层留住。
-            if function == "Array.last", args.count == 1, let elementType = returnType {
-                defer { releaseOperand(arguments[0], args[0]) }
-                return emitArrayLast(receiver: args[0], elementType: elementType)
-            }
-            if function == "Array.pop", args.count == 1, let resultType = returnType {
-                guard case .tuple(_, let fields) = resultType, fields.count == 2 else {
-                    fatalError(
-                        "IREmitter: the builtin array pop needs a two-field tuple result (IRLowerer guarantees)"
-                    )
-                }
-                defer { releaseOperand(arguments[0], args[0]) }
-                return emitArrayPop(
-                    receiver: args[0], elementType: fields[1], resultType: resultType)
-            }
-
-            if function == "Dictionary.toArray", args.count == 1, let resultType = returnType {
-                defer { releaseOperand(arguments[0], args[0]) }
-                return emitDictionaryToArray(receiver: args[0], resultType: resultType)
-            }
-            if function == "Set.toArray", args.count == 1, let resultType = returnType {
-                defer { releaseOperand(arguments[0], args[0]) }
-                return emitSetToArray(receiver: args[0], resultType: resultType)
-            }
-            if function == "Slice.toArray", args.count == 1, let resultType = returnType {
-                defer { releaseOperand(arguments[0], args[0]) }
-                let copied = builder.freshTemp()
-                bodyIR += " \(copied) = call ptr @pini_slice_to_array(ptr \(args[0].ssaName))\n"
-                return IRValue(llvmType: resultType.llvmTag, ssaName: copied)
-            }
-
-            // `joinWithin(future, ms)` 是三槽 join 的带时限形态：超时归约为取消在运行时做，
-            // 调用点只多传一个毫秒值。
-            if function == "joinWithin", args.count == 2 {
-                guard let type = returnType, case .result(let okType, _) = type else {
-                    fatalError(
-                        "IREmitter: joinWithin needs a Result return type (IRLowerer guarantees)")
-                }
-                return emitJoinWithin(
-                    handle: args[0], timeout: args[1], type: type, okType: okType)
-            }
-
-            // 变参尾的实参要在调用点按 C 的默认实参提升改写形状；固定前缀原样传。
-            let variadic = variadicForeignFunctions[Self.mangle(function)]
-            let argList: String
-            if let variadic {
-                argList = emitVariadicArguments(
-                    arguments: arguments, values: args, fixedCount: variadic.fixedCount)
-            } else {
-                argList = args.map { "\(builder.printed($0.llvmType)) \($0.ssaName)" }
-                    .joined(separator: ", ")
-            }
-            // 字符内建由解释器侧的 `RuntimeOps.characterBuiltins` 按名回答，这里接到 `pini_<名字>` 运行时段上；
-            // 表即白名单，与降载侧同一条规矩 ⇒ 不存在「降下来了却没人答」的名字。
-            //  行不通  谓词不用 C 的 `_Bool`（零扩展的 i8）而回 `i32`：本层 Bool 是 i1，收敛在这里显式做掉。
-            if BuiltinSurface.character.contains(function) {
-                usesCharacterShims = true
-                // 临时入口的 C 符号保持下划线命名；其余字符内建由语言名直出 `pini_<名字>`。
-                let symbol: String
-                switch function {
-                case "tempUtf8Bytes": symbol = "pini_temp_utf8_bytes"
-                case "tempByteToInt": symbol = "pini_temp_byte_to_int"
-                case "tempIntToByte": symbol = "pini_temp_int_to_byte"
-                default: symbol = "pini_\(function)"
-                }
-                let result: IRValue
-                switch function {
-                case "chars", "tempUtf8Bytes":
-                    let temp = builder.freshTemp()
-                    bodyIR += " \(temp) = call ptr @\(symbol)(\(argList))\n"
-                    result = IRValue(llvmType: "%pini_array*", ssaName: temp)
-                case "tempByteToInt":
-                    let temp = builder.freshTemp()
-                    bodyIR += " \(temp) = call i32 @\(symbol)(\(argList))\n"
-                    result = IRValue(llvmType: "i32", ssaName: temp)
-                case "tempIntToByte":
-                    let temp = builder.freshTemp()
-                    bodyIR += " \(temp) = call i8 @\(symbol)(\(argList))\n"
-                    result = IRValue(llvmType: "i8", ssaName: temp)
-                case "chr":
-                    let temp = builder.freshTemp()
-                    bodyIR += " \(temp) = call i64 @\(symbol)(\(argList))\n"
-                    result = IRValue(llvmType: "i64", ssaName: temp)
-                case "ord":
-                    let temp = builder.freshTemp()
-                    bodyIR += " \(temp) = call i32 @\(symbol)(\(argList))\n"
-                    result = IRValue(llvmType: "i32", ssaName: temp)
-                default:
-                    let raw = builder.freshTemp()
-                    bodyIR += " \(raw) = call i32 @\(symbol)(\(argList))\n"
-                    let flag = builder.freshTemp()
-                    bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
-                    result = IRValue(llvmType: "i1", ssaName: flag)
-                }
-                releaseCallArguments(args)
-                return result
-            }
-            // 探测类内建：符号返 `i32`（0/1），此处收敛到 `i1` —— 与谓词同规。
-            if function == "exists" || function == "isDir" {
-                usesProcessShims = true
-                let symbol = function == "exists" ? "pini_exists" : "pini_is_dir"
-                let raw = builder.freshTemp()
-                bodyIR += " \(raw) = call i32 @\(symbol)(\(argList))\n"
-                let flag = builder.freshTemp()
-                bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
-                releaseCallArguments(args)
-                return IRValue(llvmType: "i1", ssaName: flag)
-            }
-            // 建目录：无值，`call void` 收场。与 `writeFile` 的收口同形（那里也只有副作用），
-            // 返回值给空拼写，调用点若把它当值用会由语义层先拒。
-            if function == "ensureDir" {
-                usesProcessShims = true
-                bodyIR += " call void @pini_ensure_dir(\(argList))\n"
-                releaseCallArguments(args)
-                return IRValue(llvmType: "void", ssaName: "")
-            }
-            // 重命名/替换：同目录临时文件写完后原子改名；同样 `call void` 收场。
-            if function == "renameFile" {
-                usesProcessShims = true
-                bodyIR += " call void @pini_rename_file(\(argList))\n"
-                releaseCallArguments(args)
-                return IRValue(llvmType: "void", ssaName: "")
-            }
-            let symbolName: String
-            if function == "toCString" {
-                usesCStrShim = true
-                symbolName = "pini_cstr"
-            } else if function == "fromCString" {
-                usesCStrRetrieval = true
-                symbolName = "pini_str_from_cstr"
-            } else if function == IRLowerer.stringHandleMakeName {
-                // 句柄位上的 Pini 串：运行时段复制一份并记 +1，指针交给 C。
-                // 名字带点 ⇒ 降载层产出，不可能是用户函数。
-                usesStringHandleNew = true
-                symbolName = "pini_str_handle_new"
-            } else if function == "sleep" {
-                // `sleep` 是并发内建里**唯一**被降载成一条普通调用、却又必须由后端实现的：
-                // 它按片睡、每片查一次取消 ⇒ 落点是原语层的运行时符号，不是 libc 的睡眠
-                // （理由见 `PiniRuntime` 里 `pini_sleep` 的注释）。
-                usesSleepShim = true
-                symbolName = "pini_sleep"
-            } else if function == "argv" {
-                // 宿主环境查询内建：降载侧按名降成既有 `call` 节点，解释器侧由执行器按名回答，
-                // LLVM 侧只差符号本身。接 `pini_argv`（无参、回字符串数组 = `%pini_array*`）。
-                usesProcessShims = true
-                symbolName = "pini_argv"
-            } else if function == "moduleRoot" {
-                // 程序基准查询：解释器的答案是 `programBase ?? 进程 CWD`，LLVM 侧由入口注入
-                // 同一个值（`pini_set_program_base`），这里取回它，故两通道同一串。
-                usesProcessShims = true
-                usesModuleRootShim = true
-                symbolName = "pini_module_root"
-            } else if function == "listDir" {
-                // 目录枚举，同上：降载侧在册，LLVM 侧接 `pini_list_dir`
-                // （一参 String、回**条目名字**数组，排序与错误语义镜像解释器）。
-                usesProcessShims = true
-                symbolName = "pini_list_dir"
-            } else if function == "cancel" {
-                // `Future.cancel()` 降载成一条普通调用；落点是运行时的取消入口，不是同名外部符号。
-                usesTaskCancel = true
-                symbolName = "pini_task_cancel"
-            } else if function == "pini.err.message" {
-                // 只由降载层产出（`print(e)` 与 `e.message`）， 行不通  不是语言内建。
-                // 名字带点 ⇒ 不可能是合法的 Pini 标识符，与用户函数无从重名。
-                usesErrorShims = true
-                symbolName = "pini_error_message"
-            } else {
-                symbolName = Self.mangle(function)
-            }
-            let callee = "@\(symbolName)"
-            if let returnType = returnType {
-                let temp = builder.freshTemp()
-                let head =
-                    variadic.map { "\(returnType.llvmSpelling) \($0.callType)" }
-                    ?? returnType.llvmSpelling
-                bodyIR += " \(temp) = call \(head) \(callee)(\(argList))\n"
-                releaseCallArguments(args)
-                let produced = IRValue(llvmType: returnType.llvmTag, ssaName: temp)
-                holdCallResult(produced, type: returnType)
-                return produced
-            }
-            let head = variadic.map { "void \($0.callType)" } ?? "void"
-            bodyIR += " call \(head) \(callee)(\(argList))\n"
-            releaseCallArguments(args)
-            return IRValue(llvmType: "void", ssaName: "")
+            return emitCallExpr(function: function, arguments: arguments, returnType: returnType)
 
         case .printCall(let argument):
             return emitPrint(argument)
@@ -3005,23 +2710,7 @@ public final class IREmitter {
             return emitIndirectCall(callee: callee, arguments: arguments, returnType: returnType)
 
         case .resultConstruct(let isOk, let payload, let type):
-            guard case .result(let okType, let errorType) = type else {
-                fatalError("IREmitter: resultConstruct type is not a Result (IRLowerer guarantees)")
-            }
-            let p = emitExpr(payload)
-            let aggregate = type.llvmSpelling
-            let withTag = builder.freshTemp()
-            bodyIR += " \(withTag) = insertvalue \(aggregate) undef, i64 \(isOk ? 0 : 1), 0\n"
-            let filled = builder.freshTemp()
-            let slotType = isOk ? okType : errorType
-            if slotType.holdsAShare {
-                _ = retainCounted(p, type: slotType)
-                releaseHeldTemporary(p)
-            }
-            bodyIR +=
-                " \(filled) = insertvalue \(aggregate) \(withTag),"
-                + " \(slotType.llvmSpelling) \(p.ssaName), \(isOk ? 1 : 2)\n"
-            return IRValue(llvmType: aggregate, ssaName: filled)
+            return emitResultConstruct(isOk: isOk, payload: payload, type: type)
 
         case .arrayLiteral(let elements, let type):
             return emitArrayLiteral(elements: elements, type: type)
@@ -3036,24 +2725,7 @@ public final class IREmitter {
             return emitOptionalGet(container: container, index: index, type: type)
 
         case .optionalConstruct(let isSome, let payload, let type):
-            guard case .optional(let wrapped) = type else {
-                fatalError("IREmitter: optionalConstruct type is not Optional (IRLowerer guarantees)")
-            }
-            let aggregate = type.llvmSpelling
-            let withTag = builder.freshTemp()
-            bodyIR += " \(withTag) = insertvalue \(aggregate) undef, i64 \(isSome ? 0 : 1), 0\n"
-            guard isSome, let payload = payload else {
-                return IRValue(llvmType: aggregate, ssaName: withTag)
-            }
-            let p = emitExpr(payload)
-            // 聚合持有一份独立份额：先保留，再还掉临时值那一份；借用值不在账上，净效果都是 +1。
-            if wrapped.holdsAShare {
-                _ = retainCounted(p, type: wrapped)
-                releaseHeldTemporary(p)
-            }
-            let filled = builder.freshTemp()
-            bodyIR += " \(filled) = insertvalue \(aggregate) \(withTag), \(builder.printed(p.llvmType)) \(p.ssaName), 1\n"
-            return IRValue(llvmType: aggregate, ssaName: filled)
+            return emitOptionalConstruct(isSome: isSome, payload: payload, type: type)
 
         case .sliceCall(let container, let start, let end, let type):
             return emitSliceCall(container: container, start: start, end: end, type: type)
@@ -3061,9 +2733,487 @@ public final class IREmitter {
         case .construct(let type):
             return emitConstruct(type: type)
 
+        case .enumConstruct, .enumTagGet, .enumPayloadGet:
+            return emitEnumBuiltin(expr)
+
+        case .dictLiteral(let entries, let type):
+            return emitDictLiteral(entries: entries, type: type)
+
+        case .setLiteral(let elements, let type):
+            return emitSetLiteral(elements: elements, type: type)
+
+        case .tupleConstruct(_, let elements, let type):
+            return emitTupleConstruct(elements: elements, type: type)
+
+        case .tupleIndexGet(let base, let index, let type):
+            return emitTupleIndexGet(base: base, index: index, type: type)
+
+        case .fieldGet(let base, let slot, let type):
+            return emitFieldGet(base: base, slot: slot, type: type)
+
+        case .stringCase, .stringContains, .stringSubstring, .stringSplit,
+            .stringTrimLeft, .stringTrimRight, .stringIndexOf, .arrayJoin,
+            .stringConcat, .interpString:
+            return emitStringBuiltin(expr)
+
+        case .lazyRefConstruct, .lazyRefValue, .weakRefConstruct, .weakRefValue,
+            .unownedRefConstruct, .unownedRefValue, .pointerLoad, .pointerStore,
+            .addressOfVar, .foreignDataAddress, .printMulti, .assertCall,
+            .panicCall, .fileWrite, .fileAppend, .fileRead,
+            .fileTryWrite, .fileTryAppend, .fileTryRead, .readLine,
+            .isAsciiDigit, .join:
+            return emitLeafBuiltin(expr)
+
+        case .taskCancelled:
+            return emitTaskCancelled()
+
+        case .givenInstance(let type):
+            return emitGivenInstance(type: type)
+        }
+    }
+    private func emitIntConst(value: Int, type: IRType) -> IRValue {
+        //  注意  指针类型上不能写整数字面量：`ret ptr 0` 会让**整个模块**被 lli 拒
+        // （integer constant must have integer type）⇒ 指针位的零要写成 `null`。
+        // 那个零的**含义**就是空指针 —— 「这个句柄没有指向任何东西」。
+        if case .pointer = type, value == 0 {
+            return IRValue(llvmType: type.llvmTag, ssaName: "null")
+        }
+        return IRValue(llvmType: type.llvmTag, ssaName: String(value))
+    }
+
+    private func emitLoadVar(name: String, type: IRType) -> IRValue {
+        guard let slot = lookupSlot(name) else {
+            invariantFailure("IREmitter: load of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
+        }
+        let temp = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: temp, type: type.llvmSpelling, ptr: slot) + "\n"
+        return IRValue(llvmType: type.llvmTag, ssaName: temp)
+    }
+
+    private func emitUnaryExpr(op: IRUnaryOp, operand: IRExpr, type: IRType) -> IRValue {
+        let lowered = emitExpr(operand)
+        let temp = builder.freshTemp()
+        switch op {
+        case .negate:
+            if lowered.llvmType == "double" {
+                bodyIR += " \(temp) = fneg double \(lowered.ssaName)\n"
+            } else {
+                bodyIR += " \(temp) = sub \(builder.printed(lowered.llvmType)) 0, \(lowered.ssaName)\n"
+            }
+        case .logicalNot:
+            bodyIR += " \(temp) = xor i1 \(lowered.ssaName), 1\n"
+        case .bitwiseNot:
+            // `~v` 即 `v ^ -1`；运算数是 I32（由降载层保证）。
+            bodyIR += " \(temp) = xor \(builder.printed(lowered.llvmType)) \(lowered.ssaName), -1\n"
+        case .abs:
+            let neg = builder.freshTemp()
+            bodyIR += " \(neg) = sub \(builder.printed(lowered.llvmType)) 0, \(lowered.ssaName)\n"
+            let cond = builder.freshTemp()
+            bodyIR += " \(cond) = icmp slt \(builder.printed(lowered.llvmType)) \(lowered.ssaName), 0\n"
+            bodyIR += " \(temp) = select i1 \(cond), \(builder.printed(lowered.llvmType)) \(neg), \(builder.printed(lowered.llvmType)) \(lowered.ssaName)\n"
+        case .cast:
+            // 源类型取自操作数的 IR 类型，不能只比 llvmType 串：`i8` 同时是 I8 与 U8 的拼写，
+            // 靠字符串分不出符号性，会让零扩展误发成符号扩展。
+            let source = irType(of: operand)
+            let target = type
+            if source.llvmSpelling == target.llvmSpelling { return lowered }
+            let opcode: String
+            if source.llvmSpelling == "double" {
+                opcode = target.isUnsignedIRType ? "fptoui" : "fptosi"
+            } else if target.llvmSpelling == "double" {
+                opcode = source.isUnsignedIRType ? "uitofp" : "sitofp"
+            } else if target.integerBitWidth > source.integerBitWidth {
+                opcode = source.isUnsignedIRType ? "zext" : "sext"
+            } else {
+                opcode = "trunc"
+            }
+            bodyIR +=
+                " \(temp) = \(opcode) \(source.llvmSpelling) \(lowered.ssaName) to \(target.llvmSpelling)\n"
+        }
+        return IRValue(llvmType: type.llvmTag, ssaName: temp)
+    }
+
+    private func emitCallExpr(function: String, arguments: [IRExpr], returnType: IRType?) -> IRValue {
+        // `joinAll([a, b, ...])` 吃的是**句柄数组**而不是一个普通实参：字面量形态直接展开，
+        // 免得先建一个数组再拆回来。
+        if function == "joinAll" {
+            return emitJoinAll(arguments: arguments, returnType: returnType)
+        }
+        // 同步原语：构造与带锁调用各展开成运行时段符号；原子成员调用按接收者类型识别。
+        if function == "Mutex", arguments.isEmpty, returnType == .mutex {
+            return emitMutexNew()
+        }
+        if let returnType, arguments.count == 1,
+            (function == "AtomicI32" && returnType == .atomicI32)
+                || (function == "AtomicI64" && returnType == .atomicI64)
+                || (function == "AtomicBool" && returnType == .atomicBool)
+        {
+            return emitAtomicNew(value: arguments[0])
+        }
+        if function == "withLock", arguments.count == 2,
+            arguments[0].staticType == .mutex
+        {
+            return emitWithLock(lock: arguments[0], closure: arguments[1])
+        }
+        if IRAtomicMember(rawValue: function) != nil,
+            let receiverType = arguments.first?.staticType,
+            receiverType == .atomicI32 || receiverType == .atomicI64
+                || receiverType == .atomicBool
+        {
+            return emitAtomicMemberCall(
+                function: function, arguments: arguments, returnType: returnType)
+        }
+        // 通道与条件变量：构造、成员与多路等待自由函数。
+        if function == "Chan", let type = returnType, case .chan(let element) = type {
+            return emitChanNew(element: element, capacityArg: arguments.first)
+        }
+        if function == "Condvar", arguments.isEmpty, returnType == .condvar {
+            return emitCondvarNew()
+        }
+        if function.hasPrefix("Chan."), arguments.count >= 1 {
+            return emitChanMemberCall(
+                function: function, arguments: arguments, returnType: returnType)
+        }
+        if function.hasPrefix("Condvar."), arguments.count >= 1 {
+            return emitCondvarMemberCall(function: function, arguments: arguments)
+        }
+        if function == "select", arguments.count == 2, let type = returnType {
+            return emitChanSelect(channels: arguments[0], timeout: arguments[1], type: type)
+        }
+        let args = arguments.map { emitExpr($0) }
+        // 异步被调者的调用点就是派发点：判据取被调者自己的 `isAsync`，不取类型。
+        // 调用节点上带的是体协议（`Result`，被调方真的返回什么），句柄类型只活在签名表里 ——
+        // 于是「这次调用是不是派发」只有函数自己的事实能回答。
+        if let callee = moduleFunctions[Self.mangle(function)], callee.isAsync,
+            let bodyReturn = callee.returnType, case .result = bodyReturn
+        {
+            // 派发不走借用：帧把实参整体搬走，名义箱那份 +1 就此归任务 ⇒ 调用点一条也不还。
+            return emitTaskSpawn(
+                callee: callee, mangled: Self.mangle(function), args: args,
+                argEffects: arguments.map(\.shareEffect))
+        }
+        // `F64(x)` 是一条指令而不是符号：落到 `call @F64` 会引用未定义的值，
+        // 而命令照样以 0 退出。double 原样交出，整型用 sitofp 拓宽。
+        if function == "F64", args.count == 1 {
+            let operand = args[0]
+            if operand.llvmType == "double" { return operand }
+            let temp = builder.freshTemp()
+            bodyIR += " \(temp) = sitofp \(builder.printed(operand.llvmType)) \(operand.ssaName) to double\n"
+            return IRValue(llvmType: "double", ssaName: temp)
+        }
+
+        // `append` 以具名调用到达发射器而非专门节点，解释器则由运行时段应答。
+        // 这里接到数组族的符号上，元素 ABI 表与 `pini_array_set` 共用。
+        if function == "Array.append" {
+            let elementType: IRType
+            if case .array(let element)? = returnType {
+                elementType = element
+            } else if case .slice(let element)? = returnType {
+                elementType = element
+            } else {
+                invariantFailure(
+                    "IREmitter: the builtin array append needs a receiver plus one element and an array/slice result (IRLowerer guarantees)"
+                )
+            }
+            return emitArrayAppend(
+                receiver: args[0], elementNode: arguments[1], elementValue: args[1],
+                elementType: elementType)
+        }
+
+        // `last` / `pop` 同走这条命名调用通道：返回值是接收者里的元素，而运行时只有
+        // `pini_array_get` 能读它 —— 空数组的终止就落在那条负下标判定上。
+        // 接收者只借一次：临时数组在读完元素后当场还，元素自己那一份已由发射层留住。
+        if function == "Array.last", args.count == 1, let elementType = returnType {
+            defer { releaseOperand(arguments[0], args[0]) }
+            return emitArrayLast(receiver: args[0], elementType: elementType)
+        }
+        if function == "Array.pop", args.count == 1, let resultType = returnType {
+            guard case .tuple(_, let fields) = resultType, fields.count == 2 else {
+                invariantFailure(
+                    "IREmitter: the builtin array pop needs a two-field tuple result (IRLowerer guarantees)"
+                )
+            }
+            defer { releaseOperand(arguments[0], args[0]) }
+            return emitArrayPop(
+                receiver: args[0], elementType: fields[1], resultType: resultType)
+        }
+
+        if function == "Dictionary.toArray", args.count == 1, let resultType = returnType {
+            defer { releaseOperand(arguments[0], args[0]) }
+            return emitDictionaryToArray(receiver: args[0], resultType: resultType)
+        }
+        if function == "Set.toArray", args.count == 1, let resultType = returnType {
+            defer { releaseOperand(arguments[0], args[0]) }
+            return emitSetToArray(receiver: args[0], resultType: resultType)
+        }
+        if function == "Slice.toArray", args.count == 1, let resultType = returnType {
+            defer { releaseOperand(arguments[0], args[0]) }
+            let copied = builder.freshTemp()
+            bodyIR += " \(copied) = call ptr @pini_slice_to_array(ptr \(args[0].ssaName))\n"
+            return IRValue(llvmType: resultType.llvmTag, ssaName: copied)
+        }
+
+        // `joinWithin(future, ms)` 是三槽 join 的带时限形态：超时归约为取消在运行时做，
+        // 调用点只多传一个毫秒值。
+        if function == "joinWithin", args.count == 2 {
+            guard let type = returnType, case .result(let okType, _) = type else {
+                invariantFailure(
+                    "IREmitter: joinWithin needs a Result return type (IRLowerer guarantees)")
+            }
+            return emitJoinWithin(
+                handle: args[0], timeout: args[1], type: type, okType: okType)
+        }
+
+        return emitForeignOrBuiltinCall(function: function, arguments: arguments, args: args, returnType: returnType)
+    }
+    /// 字符内建、探测类内建与外部符号调用：实参已求值，按变参尾与返回类型收口。
+    private func emitForeignOrBuiltinCall(
+        function: String, arguments: [IRExpr], args: [IRValue], returnType: IRType?
+    ) -> IRValue {
+        // 变参尾的实参要在调用点按 C 的默认实参提升改写形状；固定前缀原样传。
+        let variadic = variadicForeignFunctions[Self.mangle(function)]
+        let argList: String
+        if let variadic {
+            argList = emitVariadicArguments(
+                arguments: arguments, values: args, fixedCount: variadic.fixedCount)
+        } else {
+            argList = args.map { "\(builder.printed($0.llvmType)) \($0.ssaName)" }
+                .joined(separator: ", ")
+        }
+        // 字符内建由解释器侧的 `RuntimeOps.characterBuiltins` 按名回答，这里接到 `pini_<名字>` 运行时段上；
+        // 表即白名单，与降载侧同一条规矩 ⇒ 不存在「降下来了却没人答」的名字。
+        //  行不通  谓词不用 C 的 `_Bool`（零扩展的 i8）而回 `i32`：本层 Bool 是 i1，收敛在这里显式做掉。
+        if BuiltinSurface.character.contains(function) {
+            usesCharacterShims = true
+            // 临时入口的 C 符号保持下划线命名；其余字符内建由语言名直出 `pini_<名字>`。
+            let symbol: String
+            switch function {
+            case "tempUtf8Bytes": symbol = "pini_temp_utf8_bytes"
+            case "tempByteToInt": symbol = "pini_temp_byte_to_int"
+            case "tempIntToByte": symbol = "pini_temp_int_to_byte"
+            default: symbol = "pini_\(function)"
+            }
+            let result: IRValue
+            switch function {
+            case "chars", "tempUtf8Bytes":
+                let temp = builder.freshTemp()
+                bodyIR += " \(temp) = call ptr @\(symbol)(\(argList))\n"
+                result = IRValue(llvmType: "%pini_array*", ssaName: temp)
+            case "tempByteToInt":
+                let temp = builder.freshTemp()
+                bodyIR += " \(temp) = call i32 @\(symbol)(\(argList))\n"
+                result = IRValue(llvmType: "i32", ssaName: temp)
+            case "tempIntToByte":
+                let temp = builder.freshTemp()
+                bodyIR += " \(temp) = call i8 @\(symbol)(\(argList))\n"
+                result = IRValue(llvmType: "i8", ssaName: temp)
+            case "chr":
+                let temp = builder.freshTemp()
+                bodyIR += " \(temp) = call i64 @\(symbol)(\(argList))\n"
+                result = IRValue(llvmType: "i64", ssaName: temp)
+            case "ord":
+                let temp = builder.freshTemp()
+                bodyIR += " \(temp) = call i32 @\(symbol)(\(argList))\n"
+                result = IRValue(llvmType: "i32", ssaName: temp)
+            default:
+                let raw = builder.freshTemp()
+                bodyIR += " \(raw) = call i32 @\(symbol)(\(argList))\n"
+                let flag = builder.freshTemp()
+                bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
+                result = IRValue(llvmType: "i1", ssaName: flag)
+            }
+            releaseCallArguments(args)
+            return result
+        }
+        // 探测类内建：符号返 `i32`（0/1），此处收敛到 `i1` —— 与谓词同规。
+        if function == "exists" || function == "isDir" {
+            usesProcessShims = true
+            let symbol = function == "exists" ? "pini_exists" : "pini_is_dir"
+            let raw = builder.freshTemp()
+            bodyIR += " \(raw) = call i32 @\(symbol)(\(argList))\n"
+            let flag = builder.freshTemp()
+            bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
+            releaseCallArguments(args)
+            return IRValue(llvmType: "i1", ssaName: flag)
+        }
+        // 建目录：无值，`call void` 收场。与 `writeFile` 的收口同形（那里也只有副作用），
+        // 返回值给空拼写，调用点若把它当值用会由语义层先拒。
+        if function == "ensureDir" {
+            usesProcessShims = true
+            bodyIR += " call void @pini_ensure_dir(\(argList))\n"
+            releaseCallArguments(args)
+            return IRValue(llvmType: "void", ssaName: "")
+        }
+        // 重命名/替换：同目录临时文件写完后原子改名；同样 `call void` 收场。
+        if function == "renameFile" {
+            usesProcessShims = true
+            bodyIR += " call void @pini_rename_file(\(argList))\n"
+            releaseCallArguments(args)
+            return IRValue(llvmType: "void", ssaName: "")
+        }
+        let symbolName: String
+        if function == "toCString" {
+            usesCStrShim = true
+            symbolName = "pini_cstr"
+        } else if function == "fromCString" {
+            usesCStrRetrieval = true
+            symbolName = "pini_str_from_cstr"
+        } else if function == IRLowerer.stringHandleMakeName {
+            // 句柄位上的 Pini 串：运行时段复制一份并记 +1，指针交给 C。
+            // 名字带点 ⇒ 降载层产出，不可能是用户函数。
+            usesStringHandleNew = true
+            symbolName = "pini_str_handle_new"
+        } else if function == "sleep" {
+            // `sleep` 是并发内建里**唯一**被降载成一条普通调用、却又必须由后端实现的：
+            // 它按片睡、每片查一次取消 ⇒ 落点是原语层的运行时符号，不是 libc 的睡眠
+            // （理由见 `PiniRuntime` 里 `pini_sleep` 的注释）。
+            usesSleepShim = true
+            symbolName = "pini_sleep"
+        } else if function == "argv" {
+            // 宿主环境查询内建：降载侧按名降成既有 `call` 节点，解释器侧由执行器按名回答，
+            // LLVM 侧只差符号本身。接 `pini_argv`（无参、回字符串数组 = `%pini_array*`）。
+            usesProcessShims = true
+            symbolName = "pini_argv"
+        } else if function == "moduleRoot" {
+            // 程序基准查询：解释器的答案是 `programBase ?? 进程 CWD`，LLVM 侧由入口注入
+            // 同一个值（`pini_set_program_base`），这里取回它，故两通道同一串。
+            usesProcessShims = true
+            usesModuleRootShim = true
+            symbolName = "pini_module_root"
+        } else if function == "listDir" {
+            // 目录枚举，同上：降载侧在册，LLVM 侧接 `pini_list_dir`
+            // （一参 String、回**条目名字**数组，排序与错误语义镜像解释器）。
+            usesProcessShims = true
+            symbolName = "pini_list_dir"
+        } else if function == "cancel" {
+            // `Future.cancel()` 降载成一条普通调用；落点是运行时的取消入口，不是同名外部符号。
+            usesTaskCancel = true
+            symbolName = "pini_task_cancel"
+        } else if function == "pini.err.message" {
+            // 只由降载层产出（`print(e)` 与 `e.message`）， 行不通  不是语言内建。
+            // 名字带点 ⇒ 不可能是合法的 Pini 标识符，与用户函数无从重名。
+            usesErrorShims = true
+            symbolName = "pini_error_message"
+        } else {
+            symbolName = Self.mangle(function)
+        }
+        let callee = "@\(symbolName)"
+        if let returnType = returnType {
+            let temp = builder.freshTemp()
+            let head =
+                variadic.map { "\(returnType.llvmSpelling) \($0.callType)" }
+                ?? returnType.llvmSpelling
+            bodyIR += " \(temp) = call \(head) \(callee)(\(argList))\n"
+            releaseCallArguments(args)
+            let produced = IRValue(llvmType: returnType.llvmTag, ssaName: temp)
+            holdCallResult(produced, type: returnType)
+            return produced
+        }
+        let head = variadic.map { "void \($0.callType)" } ?? "void"
+        bodyIR += " call \(head) \(callee)(\(argList))\n"
+        releaseCallArguments(args)
+        return IRValue(llvmType: "void", ssaName: "")
+    }
+
+
+    private func emitResultConstruct(isOk: Bool, payload: IRExpr, type: IRType) -> IRValue {
+        guard case .result(let okType, let errorType) = type else {
+            invariantFailure("IREmitter: resultConstruct type is not a Result (IRLowerer guarantees)")
+        }
+        let p = emitExpr(payload)
+        let aggregate = type.llvmSpelling
+        let withTag = builder.freshTemp()
+        bodyIR += " \(withTag) = insertvalue \(aggregate) undef, i64 \(isOk ? 0 : 1), 0\n"
+        let filled = builder.freshTemp()
+        let slotType = isOk ? okType : errorType
+        if slotType.holdsAShare {
+            _ = retainCounted(p, type: slotType)
+            releaseHeldTemporary(p)
+        }
+        bodyIR +=
+            " \(filled) = insertvalue \(aggregate) \(withTag),"
+            + " \(slotType.llvmSpelling) \(p.ssaName), \(isOk ? 1 : 2)\n"
+        return IRValue(llvmType: aggregate, ssaName: filled)
+    }
+
+    private func emitOptionalConstruct(isSome: Bool, payload: IRExpr?, type: IRType) -> IRValue {
+        guard case .optional(let wrapped) = type else {
+            invariantFailure("IREmitter: optionalConstruct type is not Optional (IRLowerer guarantees)")
+        }
+        let aggregate = type.llvmSpelling
+        let withTag = builder.freshTemp()
+        bodyIR += " \(withTag) = insertvalue \(aggregate) undef, i64 \(isSome ? 0 : 1), 0\n"
+        guard isSome, let payload = payload else {
+            return IRValue(llvmType: aggregate, ssaName: withTag)
+        }
+        let p = emitExpr(payload)
+        // 聚合持有一份独立份额：先保留，再还掉临时值那一份；借用值不在账上，净效果都是 +1。
+        if wrapped.holdsAShare {
+            _ = retainCounted(p, type: wrapped)
+            releaseHeldTemporary(p)
+        }
+        let filled = builder.freshTemp()
+        bodyIR += " \(filled) = insertvalue \(aggregate) \(withTag), \(builder.printed(p.llvmType)) \(p.ssaName), 1\n"
+        return IRValue(llvmType: aggregate, ssaName: filled)
+    }
+
+    private func emitTupleConstruct(elements: [IRExpr], type: IRType) -> IRValue {
+        let aggregate = type.llvmSpelling
+        var assembled = "undef"
+        for (index, element) in elements.enumerated() {
+            let value = emitExpr(element)
+            let elementType = irType(of: element)
+            if elementType.holdsAShare {
+                _ = retainCounted(value, type: elementType)
+                releaseHeldTemporary(value)
+            }
+            let next = builder.freshTemp()
+            bodyIR += " \(next) = insertvalue \(aggregate) \(assembled), \(builder.printed(value.llvmType)) \(value.ssaName), \(index)\n"
+            assembled = next
+        }
+        return IRValue(llvmType: aggregate, ssaName: assembled)
+    }
+
+    private func emitTupleIndexGet(base: IRExpr, index: Int, type: IRType) -> IRValue {
+        let baseValue = emitExpr(base)
+        let value = builder.freshTemp()
+        bodyIR += " \(value) = extractvalue \(builder.printed(baseValue.llvmType)) \(baseValue.ssaName), \(index)\n"
+        let extracted = IRValue(llvmType: type.llvmTag, ssaName: value)
+        // 成员读是借出：份额仍归元组，接收动作按类别保留或拷贝，这一层不另留一份。
+        // 元组是本层造的临时值时先不还：成员还指着它，还掉就悬垂。借用方向宁可漏一条份额。
+        if !type.holdsAShare { releaseHeldTemporary(baseValue) }
+        return extracted
+    }
+
+    private func emitFieldGet(base: IRExpr, slot: Int, type: IRType) -> IRValue {
+        let baseValue = emitExpr(base)
+        let (aggregate, fieldIndex) = fieldAggregate(of: base, slot: slot)
+        let fieldPtr = builder.freshTemp()
+        bodyIR += builder.fmtGEP(name: fieldPtr, aggregate: aggregate, base: baseValue.ssaName, indices: [0, fieldIndex]) + "\n"
+        let value = builder.freshTemp()
+        bodyIR += builder.fmtLoad(name: value, type: type.llvmSpelling, ptr: fieldPtr) + "\n"
+        return IRValue(llvmType: type.llvmTag, ssaName: value)
+    }
+
+    private func emitTaskCancelled() -> IRValue {
+        usesTypedTaskRuntime = true
+        let raw = builder.freshTemp()
+        bodyIR += " \(raw) = call i32 @pini_task_is_cancelled()\n"
+        let flag = builder.freshTemp()
+        bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
+        return IRValue(llvmType: "i1", ssaName: flag)
+    }
+
+    private func emitGivenInstance(type: IRType) -> IRValue {
+        // 隐式 `using` 位交出的是默认实例本身（同一地址），不是它的副本。
+        return emitGivenBoxPointer(type: type)
+    }
+
+    private func emitEnumBuiltin(_ expr: IRExpr) -> IRValue {
+        switch expr {
         case .enumConstruct(let enumName, _, let tag, let payloads, let payloadTypes, let type):
             guard let aggregate = type.nominalAggregateSpelling else {
-                fatalError("IREmitter: enumConstruct on non-enum type (IRLowerer guarantees)")
+                invariantFailure("IREmitter: enumConstruct on non-enum type (IRLowerer guarantees)")
             }
             // 名义箱：分配器写四格头，标签落在头之后的第一格、载荷从下一格起 —— 槽位问布局。
             // 与 `emitMatch` 的 enum 分支同一套偏移。
@@ -3098,7 +3248,7 @@ public final class IREmitter {
             let subject = emitExpr(value)
             if case .enumeration = value.staticType {
                 guard let aggregate = value.staticType?.nominalAggregateSpelling else {
-                    fatalError("IREmitter: enumTagGet on enum without aggregate spelling")
+                    invariantFailure("IREmitter: enumTagGet on enum without aggregate spelling")
                 }
                 let tagPtr = builder.freshTemp()
                 bodyIR +=
@@ -3121,7 +3271,7 @@ public final class IREmitter {
             let subject = emitExpr(value)
             if case .enumeration = value.staticType {
                 guard let aggregate = value.staticType?.nominalAggregateSpelling else {
-                    fatalError("IREmitter: enumPayloadGet on enum without aggregate spelling")
+                    invariantFailure("IREmitter: enumPayloadGet on enum without aggregate spelling")
                 }
                 let fieldPtr = builder.freshTemp()
                 bodyIR +=
@@ -3139,48 +3289,13 @@ public final class IREmitter {
             let loaded = builder.freshTemp()
             bodyIR += " \(loaded) = extractvalue \(builder.printed(subject.llvmType)) \(subject.ssaName), \(slot)\n"
             return IRValue(llvmType: type.llvmTag, ssaName: loaded)
+        default:
+            invariantFailure("IREmitter: emitEnumBuiltin called on unexpected node (IRLowerer guarantees)")
+        }
+    }
 
-        case .dictLiteral(let entries, let type):
-            return emitDictLiteral(entries: entries, type: type)
-
-        case .setLiteral(let elements, let type):
-            return emitSetLiteral(elements: elements, type: type)
-
-        case .tupleConstruct(_, let elements, let type):
-            let aggregate = type.llvmSpelling
-            var assembled = "undef"
-            for (index, element) in elements.enumerated() {
-                let value = emitExpr(element)
-                let elementType = irType(of: element)
-                if elementType.holdsAShare {
-                    _ = retainCounted(value, type: elementType)
-                    releaseHeldTemporary(value)
-                }
-                let next = builder.freshTemp()
-                bodyIR += " \(next) = insertvalue \(aggregate) \(assembled), \(builder.printed(value.llvmType)) \(value.ssaName), \(index)\n"
-                assembled = next
-            }
-            return IRValue(llvmType: aggregate, ssaName: assembled)
-
-        case .tupleIndexGet(let base, let index, let type):
-            let baseValue = emitExpr(base)
-            let value = builder.freshTemp()
-            bodyIR += " \(value) = extractvalue \(builder.printed(baseValue.llvmType)) \(baseValue.ssaName), \(index)\n"
-            let extracted = IRValue(llvmType: type.llvmTag, ssaName: value)
-            // 成员读是借出：份额仍归元组，接收动作按类别保留或拷贝，这一层不另留一份。
-            // 元组是本层造的临时值时先不还：成员还指着它，还掉就悬垂。借用方向宁可漏一条份额。
-            if !type.holdsAShare { releaseHeldTemporary(baseValue) }
-            return extracted
-
-        case .fieldGet(let base, let slot, let type):
-            let baseValue = emitExpr(base)
-            let (aggregate, fieldIndex) = fieldAggregate(of: base, slot: slot)
-            let fieldPtr = builder.freshTemp()
-            bodyIR += builder.fmtGEP(name: fieldPtr, aggregate: aggregate, base: baseValue.ssaName, indices: [0, fieldIndex]) + "\n"
-            let value = builder.freshTemp()
-            bodyIR += builder.fmtLoad(name: value, type: type.llvmSpelling, ptr: fieldPtr) + "\n"
-            return IRValue(llvmType: type.llvmTag, ssaName: value)
-
+    private func emitStringBuiltin(_ expr: IRExpr) -> IRValue {
+        switch expr {
         case .stringCase(let isUpper, let receiver):
             let receiverValue = emitExpr(receiver)
             let converted = emitStringCase(isUpper: isUpper, source: receiverValue.ssaName)
@@ -3322,7 +3437,13 @@ public final class IREmitter {
 
         case .interpString(let parts):
             return emitInterpString(parts: parts)
+        default:
+            invariantFailure("IREmitter: emitStringBuiltin called on unexpected node (IRLowerer guarantees)")
+        }
+    }
 
+    private func emitLeafBuiltin(_ expr: IRExpr) -> IRValue {
+        switch expr {
         case .lazyRefConstruct(let closure, let type):
             return emitLazyRefConstruct(closure: closure, type: type)
 
@@ -3390,20 +3511,11 @@ public final class IREmitter {
 
         case .join(let future, let type, let form):
             return emitJoin(future: future, type: type, form: form)
-
-        case .taskCancelled:
-            usesTypedTaskRuntime = true
-            let raw = builder.freshTemp()
-            bodyIR += " \(raw) = call i32 @pini_task_is_cancelled()\n"
-            let flag = builder.freshTemp()
-            bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
-            return IRValue(llvmType: "i1", ssaName: flag)
-
-        case .givenInstance(let type):
-            // 隐式 `using` 位交出的是默认实例本身（同一地址），不是它的副本。
-            return emitGivenBoxPointer(type: type)
+        default:
+            invariantFailure("IREmitter: emitLeafBuiltin called on unexpected node (IRLowerer guarantees)")
         }
     }
+
 
     /// libc 调用或运行时 shim 回 NULL 时在这里 panic，而不是把 NULL 往下传：
     /// 否则陷阱发生在 libc 内部，连一条消息都没有。`message` 由调用方给定、不插值 ——
@@ -3662,7 +3774,7 @@ public final class IREmitter {
                 bodyIR += " \(narrowed) = trunc i32 \(v.ssaName) to i8\n"
                 v = IRValue(llvmType: "i8", ssaName: narrowed)
             } else {
-                fatalError("IREmitter: pointerStore cannot shrink \(builder.printed(v.llvmType)) to \(target)")
+                invariantFailure("IREmitter: pointerStore cannot shrink \(builder.printed(v.llvmType)) to \(target)")
             }
         }
         bodyIR += " store \(builder.printed(v.llvmType)) \(v.ssaName), ptr \(p.ssaName)\n"
@@ -3673,7 +3785,7 @@ public final class IREmitter {
     /// 不透明 ptr 按被指类型标注，供后续 load/store 使用。
     private func emitAddressOfVar(name: String, type: IRType) -> IRValue {
         guard let slot = lookupSlot(name) else {
-            fatalError("IREmitter: addressOf of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
+            invariantFailure("IREmitter: addressOf of undeclared variable '\(name)' (IRLowerer guarantees declarations)")
         }
         return IRValue(llvmType: "ptr", ssaName: slot)
     }
@@ -3767,7 +3879,7 @@ public final class IREmitter {
         bodyIR += " call i32 @pini_mutex_lock(i64 \(raw))\n"
         let closureValue = emitExpr(closure)
         guard closureValue.llvmType == "{ ptr, ptr }" else {
-            fatalError("IREmitter: withLock closure is not a function value (IRLowerer guarantees)")
+            invariantFailure("IREmitter: withLock closure is not a function value (IRLowerer guarantees)")
         }
         let code = builder.freshTemp()
         bodyIR += " \(code) = extractvalue { ptr, ptr } \(closureValue.ssaName), 0\n"
@@ -3785,18 +3897,21 @@ public final class IREmitter {
     ) -> IRValue {
         let args = arguments.map { emitExpr($0) }
         guard let cell = args.first, cell.llvmType == "ptr" else {
-            fatalError("IREmitter: atomic receiver is not a pointer (IRLowerer guarantees)")
+            invariantFailure("IREmitter: atomic receiver is not a pointer (IRLowerer guarantees)")
         }
-        switch function {
-        case "load", "loadBool":
+        guard let op = IRAtomicMember(rawValue: function) else {
+            invariantFailure("IREmitter: unknown atomic member '\(function)' (IRLowerer guarantees)")
+        }
+        switch op {
+        case .load, .loadBool:
             usesAtomicLoad = true
             let raw = builder.freshTemp()
             bodyIR += " \(raw) = call i64 @pini_atomic_load_i64(ptr \(cell.ssaName))\n"
             releaseCallArguments(args)
             return narrowAtomicResult(raw, type: returnType ?? .i64)
-        case "store":
+        case .store:
             guard args.count == 2 else {
-                fatalError("IREmitter: atomic store arity (IRLowerer guarantees)")
+                invariantFailure("IREmitter: atomic store arity (IRLowerer guarantees)")
             }
             let value = widenAtomicOperand(args[1])
             usesAtomicStore = true
@@ -3804,9 +3919,9 @@ public final class IREmitter {
                 " call void @pini_atomic_store_i64(ptr \(cell.ssaName), i64 \(value))\n"
             releaseCallArguments(args)
             return IRValue(llvmType: "void", ssaName: "")
-        case "add":
+        case .add:
             guard args.count == 2 else {
-                fatalError("IREmitter: atomic add arity (IRLowerer guarantees)")
+                invariantFailure("IREmitter: atomic add arity (IRLowerer guarantees)")
             }
             let delta = widenAtomicOperand(args[1])
             usesAtomicAdd = true
@@ -3815,9 +3930,9 @@ public final class IREmitter {
                 " \(raw) = call i64 @pini_atomic_add_i64(ptr \(cell.ssaName), i64 \(delta))\n"
             releaseCallArguments(args)
             return narrowAtomicResult(raw, type: returnType ?? .i64)
-        case "cas":
+        case .cas:
             guard args.count == 3 else {
-                fatalError("IREmitter: atomic cas arity (IRLowerer guarantees)")
+                invariantFailure("IREmitter: atomic cas arity (IRLowerer guarantees)")
             }
             let expected = widenAtomicOperand(args[1])
             let next = widenAtomicOperand(args[2])
@@ -3829,8 +3944,6 @@ public final class IREmitter {
             bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
             releaseCallArguments(args)
             return IRValue(llvmType: "i1", ssaName: flag)
-        default:
-            fatalError("IREmitter: unknown atomic member '\(function)' (IRLowerer guarantees)")
         }
     }
 
@@ -3889,7 +4002,7 @@ public final class IREmitter {
         if let capacityArg {
             let cap = emitExpr(capacityArg)
             guard cap.llvmType == "i32" else {
-                fatalError("IREmitter: Chan capacity is not I32 (IRLowerer guarantees)")
+                invariantFailure("IREmitter: Chan capacity is not I32 (IRLowerer guarantees)")
             }
             emitPositiveCapacityGuard(cap.ssaName)
             capacity = cap.ssaName
@@ -3985,20 +4098,23 @@ public final class IREmitter {
         function: String, arguments: [IRExpr], returnType: IRType?
     ) -> IRValue {
         guard let receiverType = arguments[0].staticType, case .chan(let element) = receiverType else {
-            fatalError("IREmitter: Chan member receiver is not a Chan (IRLowerer guarantees)")
+            invariantFailure("IREmitter: Chan member receiver is not a Chan (IRLowerer guarantees)")
         }
         let name = String(function.dropFirst("Chan.".count))
+        guard let op = IRChanMember(rawValue: name) else {
+            invariantFailure("IREmitter: unknown Chan member '\(name)' (IRLowerer guarantees)")
+        }
         let receiver = emitExpr(arguments[0])
         guard receiver.llvmType == "ptr" else {
-            fatalError("IREmitter: Chan receiver is not a pointer (IRLowerer guarantees)")
+            invariantFailure("IREmitter: Chan receiver is not a pointer (IRLowerer guarantees)")
         }
         let chan = receiver.ssaName
         let errorType = IRType.enumeration(name: "ErrorValue")
         let (spelling, _, tag) = arrayElementABI(element, allowAggregate: true)
-        switch name {
-        case "send", "sendWithin", "trySend":
+        switch op {
+        case .send, .sendWithin, .trySend:
             let (box, transferred) = prepareChanElement(element: element, node: arguments[1])
-            if name == "trySend" {
+            if op == .trySend {
                 markChanRuntime("pini_chan_try_send")
                 let raw = builder.freshTemp()
                 bodyIR +=
@@ -4016,7 +4132,7 @@ public final class IREmitter {
             bodyIR += builder.fmtGEPByteOffset(name: errSlot, base: out, offset: "16") + "\n"
             bodyIR += " store i64 0, ptr \(errSlot)\n"
             let status = builder.freshTemp()
-            if name == "send" {
+            if op == .send {
                 markChanRuntime("pini_chan_send")
                 bodyIR +=
                     " \(status) = call i32 @pini_chan_send(ptr \(chan), ptr \(box), i32 \(tag), ptr \(errSlot))\n"
@@ -4024,7 +4140,7 @@ public final class IREmitter {
                 markChanRuntime("pini_chan_send_within")
                 let ms = emitExpr(arguments[2])
                 guard ms.llvmType == "i32" else {
-                    fatalError("IREmitter: sendWithin timeout is not I32 (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: sendWithin timeout is not I32 (IRLowerer guarantees)")
                 }
                 bodyIR +=
                     " \(status) = call i32 @pini_chan_send_within(ptr \(chan), ptr \(box), i32 \(tag), i32 \(ms.ssaName), ptr \(errSlot))\n"
@@ -4039,12 +4155,12 @@ public final class IREmitter {
             bodyIR += builder.fmtGEPByteOffset(name: okSlot, base: out, offset: "8") + "\n"
             bodyIR += " store i32 0, ptr \(okSlot)\n"
             return collectResult(from: out, type: resultType, okType: okType, errorType: errorType)
-        case "recv", "recvWithin", "tryRecv":
+        case .recv, .recvWithin, .tryRecv:
             let printed = builder.printed(spelling)
             let buffer = builder.freshTemp()
             entryAlloca(name: buffer, type: printed)
             bodyIR += builder.fmtStore(value: Self.zeroLiteral(for: element), type: spelling, ptr: buffer) + "\n"
-            if name == "tryRecv" {
+            if op == .tryRecv {
                 markChanRuntime("pini_chan_try_recv")
                 let raw = builder.freshTemp()
                 bodyIR += " \(raw) = call i32 @pini_chan_try_recv(ptr \(chan), ptr \(buffer))\n"
@@ -4070,7 +4186,7 @@ public final class IREmitter {
             bodyIR += builder.fmtGEPByteOffset(name: errSlot, base: out, offset: "16") + "\n"
             bodyIR += " store i64 0, ptr \(errSlot)\n"
             let status = builder.freshTemp()
-            if name == "recv" {
+            if op == .recv {
                 markChanRuntime("pini_chan_recv")
                 bodyIR +=
                     " \(status) = call i32 @pini_chan_recv(ptr \(chan), ptr \(buffer), ptr \(errSlot))\n"
@@ -4078,7 +4194,7 @@ public final class IREmitter {
                 markChanRuntime("pini_chan_recv_within")
                 let ms = emitExpr(arguments[1])
                 guard ms.llvmType == "i32" else {
-                    fatalError("IREmitter: recvWithin timeout is not I32 (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: recvWithin timeout is not I32 (IRLowerer guarantees)")
                 }
                 bodyIR +=
                     " \(status) = call i32 @pini_chan_recv_within(ptr \(chan), ptr \(buffer), i32 \(ms.ssaName), ptr \(errSlot))\n"
@@ -4094,37 +4210,38 @@ public final class IREmitter {
             bodyIR += builder.fmtLoad(name: loaded, type: spelling, ptr: buffer) + "\n"
             bodyIR += builder.fmtStore(value: loaded, type: spelling, ptr: okSlot) + "\n"
             return collectResult(from: out, type: resultType, okType: element, errorType: errorType)
-        case "close":
+        case .close:
             markChanRuntime("pini_chan_close")
             bodyIR += " call void @pini_chan_close(ptr \(chan))\n"
             return IRValue(llvmType: "void", ssaName: "")
-        case "isClosed":
+        case .isClosed:
             markChanRuntime("pini_chan_is_closed")
             let raw = builder.freshTemp()
             bodyIR += " \(raw) = call i32 @pini_chan_is_closed(ptr \(chan))\n"
             let flag = builder.freshTemp()
             bodyIR += " \(flag) = icmp ne i32 \(raw), 0\n"
             return IRValue(llvmType: "i1", ssaName: flag)
-        case "len":
+        case .len:
             markChanRuntime("pini_chan_len")
             let raw = builder.freshTemp()
             bodyIR += " \(raw) = call i32 @pini_chan_len(ptr \(chan))\n"
             return IRValue(llvmType: "i32", ssaName: raw)
-        default:
-            fatalError("IREmitter: unknown Chan member '\(name)' (IRLowerer guarantees)")
         }
     }
 
     /// 条件变量成员：句柄在运行时是 `i64`，调用点做 `ptr` 与 `i64` 的转换。
     private func emitCondvarMemberCall(function: String, arguments: [IRExpr]) -> IRValue {
         let name = String(function.dropFirst("Condvar.".count))
+        guard let op = IRCondvarMember(rawValue: name) else {
+            invariantFailure("IREmitter: unknown Condvar member '\(name)' (IRLowerer guarantees)")
+        }
         let receiver = emitExpr(arguments[0])
         let cond = chanHandleWord(receiver)
-        switch name {
-        case "wait", "waitWithin":
+        switch op {
+        case .wait, .waitWithin:
             let mutexValue = emitExpr(arguments[1])
             let mutex = chanHandleWord(mutexValue)
-            if name == "wait" {
+            if op == .wait {
                 markChanRuntime("pini_cond_wait")
                 bodyIR += " call i32 @pini_cond_wait(i64 \(cond), i64 \(mutex))\n"
                 return IRValue(llvmType: "void", ssaName: "")
@@ -4132,7 +4249,7 @@ public final class IREmitter {
             markChanRuntime("pini_cond_timedwait")
             let ms = emitExpr(arguments[2])
             guard ms.llvmType == "i32" else {
-                fatalError("IREmitter: waitWithin timeout is not I32 (IRLowerer guarantees)")
+                invariantFailure("IREmitter: waitWithin timeout is not I32 (IRLowerer guarantees)")
             }
             let raw = builder.freshTemp()
             bodyIR +=
@@ -4140,16 +4257,14 @@ public final class IREmitter {
             let flag = builder.freshTemp()
             bodyIR += " \(flag) = icmp eq i32 \(raw), 0\n"
             return IRValue(llvmType: "i1", ssaName: flag)
-        case "notify":
+        case .notify:
             markChanRuntime("pini_cond_signal")
             bodyIR += " call void @pini_cond_signal(i64 \(cond))\n"
             return IRValue(llvmType: "void", ssaName: "")
-        case "notifyAll":
+        case .notifyAll:
             markChanRuntime("pini_cond_broadcast")
             bodyIR += " call void @pini_cond_broadcast(i64 \(cond))\n"
             return IRValue(llvmType: "void", ssaName: "")
-        default:
-            fatalError("IREmitter: unknown Condvar member '\(name)' (IRLowerer guarantees)")
         }
     }
 
@@ -4160,11 +4275,11 @@ public final class IREmitter {
             case .tuple(_, let components) = okType, components.count == 2,
             components[0] == .i32, case .optional(let element) = components[1]
         else {
-            fatalError("IREmitter: select result is not Result<(I32, Optional<T>), E> (IRLowerer guarantees)")
+            invariantFailure("IREmitter: select result is not Result<(I32, Optional<T>), E> (IRLowerer guarantees)")
         }
         let timeoutValue = emitExpr(timeout)
         guard timeoutValue.llvmType == "i32" else {
-            fatalError("IREmitter: select timeout is not I32 (IRLowerer guarantees)")
+            invariantFailure("IREmitter: select timeout is not I32 (IRLowerer guarantees)")
         }
         let handles: String
         let count: String
@@ -4174,7 +4289,7 @@ public final class IREmitter {
             for (index, elementExpr) in elements.enumerated() {
                 let value = emitExpr(elementExpr)
                 guard value.llvmType == "ptr" else {
-                    fatalError("IREmitter: select channel element is not a Chan handle (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: select channel element is not a Chan handle (IRLowerer guarantees)")
                 }
                 let slot = builder.freshTemp()
                 bodyIR +=
@@ -4186,7 +4301,7 @@ public final class IREmitter {
         } else {
             let arrayValue = emitExpr(channels)
             guard arrayValue.llvmType == "%pini_array*" || arrayValue.llvmType == "ptr" else {
-                fatalError("IREmitter: select channels is not an array handle (IRLowerer guarantees)")
+                invariantFailure("IREmitter: select channels is not an array handle (IRLowerer guarantees)")
             }
             let raw = arrayValue.ssaName
             let n = builder.freshTemp()
@@ -4289,13 +4404,13 @@ public final class IREmitter {
     /// 句柄保持为不透明 `%pini_lazyref*`。
     private func emitLazyRefConstruct(closure: IRExpr, type: IRType) -> IRValue {
         guard case .lazyRef(let element) = type else {
-            fatalError("IREmitter: lazyRefConstruct type is not a lazyRef (IRLowerer guarantees)")
+            invariantFailure("IREmitter: lazyRefConstruct type is not a lazyRef (IRLowerer guarantees)")
         }
         let (elemSpelling, bytes, tag) = lazyRefElemABI(element)
         usesLazyRef = true
         let closureValue = emitExpr(closure)
         guard closureValue.llvmType == "{ ptr, ptr }" else {
-            fatalError("IREmitter: LazyRef initializer is not a closure (IRLowerer guarantees)")
+            invariantFailure("IREmitter: LazyRef initializer is not a closure (IRLowerer guarantees)")
         }
         let code = builder.freshTemp()
         bodyIR += " \(code) = extractvalue { ptr, ptr } \(closureValue.ssaName), 0\n"
@@ -4325,7 +4440,7 @@ public final class IREmitter {
     /// `weak 对象`：只建弱引用旁表项，不碰对象的强计数。句柄与其他容器同用一份 share 计数。
     private func emitWeakRefConstruct(target: IRExpr, type: IRType) -> IRValue {
         guard case .weakRef = type else {
-            fatalError("IREmitter: weakRefConstruct type is not a weakRef (IRLowerer guarantees)")
+            invariantFailure("IREmitter: weakRefConstruct type is not a weakRef (IRLowerer guarantees)")
         }
         usesWeakRef = true
         let targetValue = emitExpr(target)
@@ -4339,7 +4454,7 @@ public final class IREmitter {
     /// 载荷槽在 `none` 时写空指针，SSA 因此不依赖未定义值。
     private func emitWeakRefValue(handle: IRExpr, type: IRType) -> IRValue {
         guard case .optional(let element) = type else {
-            fatalError("IREmitter: weakRefValue type is not Optional (IRLowerer guarantees)")
+            invariantFailure("IREmitter: weakRefValue type is not Optional (IRLowerer guarantees)")
         }
         usesWeakRef = true
         let handleValue = emitExpr(handle)
@@ -4408,7 +4523,7 @@ public final class IREmitter {
     /// 节点里存的就是声明序，这里不再按名字查声明表 —— 名字在降载期已经用掉。
     private func fieldAggregate(of base: IRExpr, slot: Int) -> (aggregate: String, index: Int) {
         guard let baseType = base.staticType, let aggregate = baseType.nominalAggregateSpelling else {
-            fatalError("IREmitter: field access on non-nominal base (IRLowerer guarantees)")
+            invariantFailure("IREmitter: field access on non-nominal base (IRLowerer guarantees)")
         }
         return (aggregate, layout.fieldSlot(of: slot))
     }
@@ -4421,7 +4536,7 @@ public final class IREmitter {
             let aggregate = type.nominalAggregateSpelling,
             moduleTypes.contains(where: { $0.name == name })
         else {
-            fatalError("IREmitter: given box pointer of unknown nominal type (caller gates this)")
+            invariantFailure("IREmitter: given box pointer of unknown nominal type (caller gates this)")
         }
         let slot = ensureGivenSlot(type: type)
         let initializer = ensureGivenInitializer(type: type)
@@ -4484,7 +4599,7 @@ public final class IREmitter {
     /// thunk 直接 `call ret %env(args)`。每个不同的签名一份，按签名缓存。
     private func exportCallbackThunk(_ type: IRType) -> String {
         guard case .function(let params, let returnType, _) = type else {
-            fatalError("IREmitter: export callback thunk requires a function type")
+            invariantFailure("IREmitter: export callback thunk requires a function type")
         }
         let ret = returnType?.llvmSpelling ?? "void"
         let key = ret + "|" + params.map { $0.llvmSpelling }.joined(separator: ",")
@@ -4694,7 +4809,7 @@ public final class IREmitter {
     /// 取（并在首次需要时定义）某类型的存放位符号。
     private func ensureGivenSlot(type: IRType) -> String {
         guard case .nominal(let name, _) = type else {
-            fatalError("IREmitter: given slot for non-nominal type (IRLowerer guarantees)")
+            invariantFailure("IREmitter: given slot for non-nominal type (IRLowerer guarantees)")
         }
         let symbol = "__given_slot_\(IRName.mangle(name))"
         if givenSlotNames.insert(symbol).inserted {
@@ -4711,7 +4826,7 @@ public final class IREmitter {
             let aggregate = type.nominalAggregateSpelling,
             let decl = moduleTypes.first(where: { $0.name == name })
         else {
-            fatalError("IREmitter: given initializer for unknown nominal type (IRLowerer guarantees)")
+            invariantFailure("IREmitter: given initializer for unknown nominal type (IRLowerer guarantees)")
         }
         let symbol = "__given_init_\(IRName.mangle(name))"
         guard givenInitializerNames.insert(symbol).inserted else { return symbol }
@@ -4900,7 +5015,7 @@ public final class IREmitter {
         guard let decl = moduleTypes.first(where: { $0.name == name }),
             let aggregate = type.nominalAggregateSpelling
         else {
-            fatalError("IREmitter: copy glue for unregistered struct (IRLowerer guarantees)")
+            invariantFailure("IREmitter: copy glue for unregistered struct (IRLowerer guarantees)")
         }
         let symbol = "__copy_struct_\(IRName.mangle(name))"
         guard copyFunctionNames.insert(symbol).inserted else { return symbol }
@@ -5038,7 +5153,7 @@ public final class IREmitter {
     /// 自引用类型靠「名字先占位」防合成期无限递归；枚举按 tag 分派，未选中 case 的载荷槽不碰。
     private func ensureReleaseFunction(for type: IRType) -> String {
         guard let kind = nominalKindSpelling(type) else {
-            fatalError("IREmitter: release glue for non-nominal type (caller gates this)")
+            invariantFailure("IREmitter: release glue for non-nominal type (caller gates this)")
         }
         let symbol = "__release_\(kind)"
         guard releaseFunctionNames.insert(symbol).inserted else { return symbol }
@@ -5062,7 +5177,7 @@ public final class IREmitter {
             guard let decl = moduleTypes.first(where: { $0.name == name }),
                 let aggregate = type.nominalAggregateSpelling
             else {
-                fatalError("IREmitter: release glue for unregistered nominal (IRLowerer guarantees)")
+                invariantFailure("IREmitter: release glue for unregistered nominal (IRLowerer guarantees)")
             }
             // 析构先跑：此刻字段还活着，清扫在它之后；类型没声明析构就不出这一行。
             // 实参就是 `%box` 本身：不透明指针下 `ptr` 无需转到具名类型，常量表达式也不再引用它。
@@ -5084,7 +5199,7 @@ public final class IREmitter {
             guard let enumDecl = moduleEnums.first(where: { $0.name == name }),
                 let aggregate = type.nominalAggregateSpelling
             else {
-                fatalError(
+                invariantFailure(
                     "IREmitter: release glue for unregistered enum " + name + " in "
                         + currentFunctionDescription
                         + " (registered: " + moduleEnums.map(\.name).joined(separator: ",") + ")")
@@ -5213,7 +5328,7 @@ public final class IREmitter {
             let aggregate = type.nominalAggregateSpelling,
             let decl = moduleTypes.first(where: { $0.name == name })
         else {
-            fatalError("IREmitter: construct of unknown nominal type (IRLowerer guarantees)")
+            invariantFailure("IREmitter: construct of unknown nominal type (IRLowerer guarantees)")
         }
         // 名义箱：分配器写四格头，字段从头之后的第一格起 —— 槽位问布局。
         // `isObject` 只影响聚合名拼写 —— 头两边都有，字段偏移不再分类讨论。
@@ -5273,7 +5388,7 @@ public final class IREmitter {
         }
 
         guard containerType.isArray || containerType.isSlice else {
-            fatalError("IREmitter: slice on non-array/slice/string type '\(containerType)' (IRLowerer gates)")
+            invariantFailure("IREmitter: slice on non-array/slice/string type '\(containerType)' (IRLowerer gates)")
         }
         let startOpen = sliceBoundIsOpen(start)
         let endOpen = sliceBoundIsOpen(end)
@@ -5296,7 +5411,7 @@ public final class IREmitter {
         guard case .array(let elementType) = resultType,
             case .tuple(_, let fields) = elementType, fields.count == 2
         else {
-            fatalError("IREmitter: Dictionary.toArray result must be Array<(K, V)> (IRLowerer guarantees)")
+            invariantFailure("IREmitter: Dictionary.toArray result must be Array<(K, V)> (IRLowerer guarantees)")
         }
         let keyType = fields[0]
         let valueType = fields[1]
@@ -5365,7 +5480,7 @@ public final class IREmitter {
     /// `Set.toArray()`：按集合遍历序把元素搬进 `Array<T>`；计数元素逐份留。
     private func emitSetToArray(receiver: IRValue, resultType: IRType) -> IRValue {
         guard case .array(let elementType) = resultType else {
-            fatalError("IREmitter: Set.toArray result must be an Array (IRLowerer guarantees)")
+            invariantFailure("IREmitter: Set.toArray result must be an Array (IRLowerer guarantees)")
         }
         let (_, width, elemTag) = arrayElementABI(elementType, allowAggregate: true)
         let raw = receiver.ssaName
@@ -5519,7 +5634,7 @@ public final class IREmitter {
     /// 与字符也取自运行时。聚合经栈槽流转，故分支汇合不需要 phi。
     private func emitOptionalGet(container: IRExpr, index: IRExpr, type: IRType) -> IRValue {
         guard case .optional(let wrapped) = type else {
-            fatalError("IREmitter: optionalGet type is not Optional (IRLowerer guarantees)")
+            invariantFailure("IREmitter: optionalGet type is not Optional (IRLowerer guarantees)")
         }
         let aggregate = type.llvmSpelling
         let containerValue = emitExpr(container)
@@ -5978,7 +6093,7 @@ public final class IREmitter {
 
     private func emitArrayLiteral(elements: [IRExpr], type: IRType) -> IRValue {
         guard case .array(let elementType) = type else {
-            fatalError("IREmitter: arrayLiteral type is not an array (IRLowerer guarantees)")
+            invariantFailure("IREmitter: arrayLiteral type is not an array (IRLowerer guarantees)")
         }
         let (elemSpelling, width, elemTag) = arrayElementABI(elementType, allowAggregate: true)
         if elements.isEmpty {
@@ -6089,7 +6204,7 @@ public final class IREmitter {
 
     private func emitDictLiteral(entries: [IRDictEntry], type: IRType) -> IRValue {
         guard case .dict(let keyType, let valueType) = type else {
-            fatalError("IREmitter: dictLiteral type is not a dict (IRLowerer guarantees)")
+            invariantFailure("IREmitter: dictLiteral type is not a dict (IRLowerer guarantees)")
         }
         let (keySpelling, keyWidth, keyTag) = arrayElementABI(keyType)
         let (valueSpelling, valueWidth, valueTag) = arrayElementABI(valueType)
@@ -6118,7 +6233,7 @@ public final class IREmitter {
 
     private func emitSetLiteral(elements: [IRExpr], type: IRType) -> IRValue {
         guard case .set(let elementType) = type else {
-            fatalError("IREmitter: setLiteral type is not a set (IRLowerer guarantees)")
+            invariantFailure("IREmitter: setLiteral type is not a set (IRLowerer guarantees)")
         }
         let (elemSpelling, width, elemTag) = arrayElementABI(elementType)
         let create = builder.freshTemp()
@@ -6462,7 +6577,7 @@ public final class IREmitter {
         guard let aggregate = IRType.enumeration(name: enumName).nominalAggregateSpelling,
             let enumDecl = moduleEnums.first(where: { $0.name == enumName })
         else {
-            fatalError("IREmitter: comparison on unregistered enum (IRLowerer guarantees)")
+            invariantFailure("IREmitter: comparison on unregistered enum (IRLowerer guarantees)")
         }
         let id = builder.freshLabel()
         let resultSlot = declareLocalSlot(named: "%enum_eq_\(id)", spelling: "i1")
@@ -6598,7 +6713,7 @@ public final class IREmitter {
             let underlying = decl.constantUnderlying,
             let values = decl.constantValues
         else {
-            fatalError("IREmitter: constantEnumText references non-constant enum '\(enumName)'")
+            invariantFailure("IREmitter: constantEnumText references non-constant enum '\(enumName)'")
         }
         let raw = emitExpr(value)
         var result = emitStringConstant("<unknown>")
@@ -6668,6 +6783,44 @@ public final class IREmitter {
     /// 字面片段取自 `emitStringConstant`（模块级去重常量）。
     private func emitValuePrint(value: IRValue, type: IRType) {
         switch type {
+        case .array, .slice:
+            emitPrintArrayOrSlice(value: value, type: type)
+        case .optional:
+            emitPrintOptional(value: value, type: type)
+        case .tuple:
+            emitPrintTuple(value: value, type: type)
+        case .nominal:
+            emitPrintNominal(value: value, type: type)
+        case .enumeration:
+            emitPrintEnumeration(value: value, type: type)
+        case .dict:
+            emitPrintDict(value: value, type: type)
+        case .set:
+            emitPrintSet(value: value, type: type)
+        case .mutex, .atomicI32, .atomicI64, .atomicBool, .chan, .condvar:
+            // 同步与通道句柄只打印种类名，不泄露地址 —— 与解释器 stringify 的固定文本同口径。
+            let label: String
+            switch type {
+            case .mutex: label = "Mutex"
+            case .condvar: label = "Condvar"
+            case .chan: label = "Chan"
+            default: label = "Atomic"
+            }
+            let text = emitStringConstant(label)
+            bodyIR += " call i32 (ptr, ...) @printf(ptr \(text.ssaName))\n"
+
+        case .char:
+            // `Char` 是八字节内联值，标量打印会把它当整数打出来；先落成 C 串再走 `%s`。
+            let text = charToCString(value)
+            bodyIR += " call i32 (ptr, ...) @printf(ptr \(text.ssaName))\n"
+            releaseHeldString(text)
+
+        default:
+            emitScalarPrint(value, type: type)
+        }
+    }
+    private func emitPrintArrayOrSlice(value: IRValue, type: IRType) {
+        switch type {
         case .array(let elementType), .slice(let elementType):
             let open = emitStringConstant("[")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(open.ssaName))\n"
@@ -6725,6 +6878,13 @@ public final class IREmitter {
             let close = emitStringConstant("]")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
+        default:
+            invariantFailure("IREmitter: emitPrintArrayOrSlice called on unexpected type")
+        }
+    }
+
+    private func emitPrintOptional(value: IRValue, type: IRType) {
+        switch type {
         case .optional(let wrapped):
             let aggregate = type.llvmSpelling
             let tag = builder.freshTemp()
@@ -6758,6 +6918,13 @@ public final class IREmitter {
             bodyIR += "\(endLabel):\n"
             terminated = false
 
+        default:
+            invariantFailure("IREmitter: emitPrintOptional called on unexpected type")
+        }
+    }
+
+    private func emitPrintTuple(value: IRValue, type: IRType) {
+        switch type {
         case .tuple(let labels, let fieldTypes):
             // `[v1, v2]`，带标签的字段写作 `label: v` —— 与解释器 stringify 同形。
             // 聚合的载荷经 extractvalue 取出，按字段类型递归。
@@ -6782,6 +6949,13 @@ public final class IREmitter {
             let close = emitStringConstant("]")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
+        default:
+            invariantFailure("IREmitter: emitPrintTuple called on unexpected type")
+        }
+    }
+
+    private func emitPrintNominal(value: IRValue, type: IRType) {
+        switch type {
         case .nominal(let name, _):
             // 结构体 / 对象渲染（与解释器 stringify 同形）：`Name{field: value, ...}`，
             // 字段按名字排序。顺序在这里就定死、不放到运行期 —— 位置是静态的，
@@ -6789,7 +6963,7 @@ public final class IREmitter {
             guard let decl = moduleTypes.first(where: { $0.name == name }),
                 let aggregate = type.nominalAggregateSpelling
             else {
-                fatalError("IREmitter: printing unregistered nominal (IRLowerer guarantees)")
+                invariantFailure("IREmitter: printing unregistered nominal (IRLowerer guarantees)")
             }
             let open = emitStringConstant("\(name){")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(open.ssaName))\n"
@@ -6825,13 +6999,20 @@ public final class IREmitter {
             let close = emitStringConstant("}")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
+        default:
+            invariantFailure("IREmitter: emitPrintNominal called on unexpected type")
+        }
+    }
+
+    private func emitPrintEnumeration(value: IRValue, type: IRType) {
+        switch type {
         case .enumeration(let name):
             // 枚举值渲染（与解释器 stringify 同形）：`caseName(p1, p2)` ——
             // 按运行期 tag 分派，载荷按声明类型递归打印。
             guard let enumDecl = moduleEnums.first(where: { $0.name == name }),
                 let aggregate = type.nominalAggregateSpelling
             else {
-                fatalError("IREmitter: printing unregistered enum (IRLowerer guarantees)")
+                invariantFailure("IREmitter: printing unregistered enum (IRLowerer guarantees)")
             }
             let tagPtr = builder.freshTemp()
             bodyIR +=
@@ -6893,6 +7074,13 @@ public final class IREmitter {
             bodyIR += "\(endLabel):\n"
             terminated = false
 
+        default:
+            invariantFailure("IREmitter: emitPrintEnumeration called on unexpected type")
+        }
+    }
+
+    private func emitPrintDict(value: IRValue, type: IRType) {
+        switch type {
         case .dict(let keyType, let valueType):
             // 字典渲染（与解释器 stringify 同形）：`{k: v, ...}`，
             // 经下标访问器遍历，键与值各按自身类型打印。
@@ -6962,6 +7150,13 @@ public final class IREmitter {
             let close = emitStringConstant("}")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
+        default:
+            invariantFailure("IREmitter: emitPrintDict called on unexpected type")
+        }
+    }
+
+    private func emitPrintSet(value: IRValue, type: IRType) {
+        switch type {
         case .set(let elementType):
             // 集合渲染：`{e1, e2, ...}`，用 `pini_set_at` 按序取元素。
             let open = emitStringConstant("{")
@@ -7020,28 +7215,11 @@ public final class IREmitter {
             let close = emitStringConstant("}")
             bodyIR += " call i32 (ptr, ...) @printf(ptr \(close.ssaName))\n"
 
-        case .mutex, .atomicI32, .atomicI64, .atomicBool, .chan, .condvar:
-            // 同步与通道句柄只打印种类名，不泄露地址 —— 与解释器 stringify 的固定文本同口径。
-            let label: String
-            switch type {
-            case .mutex: label = "Mutex"
-            case .condvar: label = "Condvar"
-            case .chan: label = "Chan"
-            default: label = "Atomic"
-            }
-            let text = emitStringConstant(label)
-            bodyIR += " call i32 (ptr, ...) @printf(ptr \(text.ssaName))\n"
-
-        case .char:
-            // `Char` 是八字节内联值，标量打印会把它当整数打出来；先落成 C 串再走 `%s`。
-            let text = charToCString(value)
-            bodyIR += " call i32 (ptr, ...) @printf(ptr \(text.ssaName))\n"
-            releaseHeldString(text)
-
         default:
-            emitScalarPrint(value, type: type)
+            invariantFailure("IREmitter: emitPrintSet called on unexpected type")
         }
     }
+
 
     /// 登记一个字符串常量（去重），返回它的全局名与字节长度。与 `emitStringConstant` 只差「取串的 GEP 由谁发」：
     /// 那个函数写进 `bodyIR`，而帧序要一条能排在任何块之前的取串指令，由调用方发。
@@ -7233,7 +7411,7 @@ public final class IREmitter {
             bodyIR += " \(mallocTemp) = call ptr @malloc(i64 \(captures.count * 8))\n"
             for (index, capture) in captures.enumerated() {
                 guard let slot = lookupSlot(capture.name) ?? captureSlots[capture.name] else {
-                    fatalError("IREmitter: capture '\(capture.name)' has no visible slot (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: capture '\(capture.name)' has no visible slot (IRLowerer guarantees)")
                 }
                 let gepTemp = builder.freshTemp()
                 bodyIR += builder.fmtGEP(name: gepTemp, aggregate: envTypeName, base: mallocTemp, indices: [0, index]) + "\n"
@@ -7307,7 +7485,7 @@ public final class IREmitter {
         // 适配层的签名取自原函数 define，而它写在 `bodyIR` 里 —— 与其回头解析
         // 形参类型，不如按 `moduleFunctions`（`emit(module:)` 期间填充）惰性生成。
         guard let function = moduleFunctions[mangled] else {
-            fatalError("IREmitter: adapter for unknown function '\(mangled)' (IRLowerer guarantees)")
+            invariantFailure("IREmitter: adapter for unknown function '\(mangled)' (IRLowerer guarantees)")
         }
         var body = ""
         var callArgs: [String] = []
@@ -7383,7 +7561,7 @@ public final class IREmitter {
             for (index, arg) in args.enumerated() where index < callee.params.count {
                 let param = callee.params[index]
                 guard let slot = callee.frameSlots.first(where: { $0.name == param.name }) else {
-                    fatalError("IREmitter: formed task param '\(param.name)' has no frame slot")
+                    invariantFailure("IREmitter: formed task param '\(param.name)' has no frame slot")
                 }
                 let slotPtr = builder.freshTemp()
                 bodyIR +=
@@ -7392,7 +7570,7 @@ public final class IREmitter {
                 handTaskArgument(arg, type: param.type, effect: argEffects[index])
             }
             guard case .result(let okType, let errorType)? = callee.returnType else {
-                fatalError("IREmitter: formed task body must return Result")
+                invariantFailure("IREmitter: formed task body must return Result")
             }
             let resultType = IRType.result(ok: okType, error: errorType)
             let layout = resultLayoutArguments(for: resultType)
@@ -7405,7 +7583,7 @@ public final class IREmitter {
             emitSchedulerBinding(handle: handle)
             return IRValue(llvmType: "ptr", ssaName: handle)
         }
-        fatalError("IREmitter: async function '\(callee.name)' reached dispatch without formation")
+        invariantFailure("IREmitter: async function '\(callee.name)' reached dispatch without formation")
     }
 
     /// 结果布局参数：整块字节数、ok / err 载荷偏移与字节数、载荷标签与成员钩子。
@@ -7415,7 +7593,7 @@ public final class IREmitter {
         errBytes: String, retain: String, release: String, okRetain: String, okRelease: String)
     {
         guard case .result(let okType, let errorType) = resultType else {
-            fatalError("IREmitter: task result type is not a Result")
+            invariantFailure("IREmitter: task result type is not a Result")
         }
         let spelling = resultType.llvmSpelling
         func offset(_ field: Int) -> String {
@@ -7449,7 +7627,7 @@ public final class IREmitter {
         guard taskBodyNames.insert(name).inserted else { return }
         let trapName = "__task_trap_\(mangled)"
         guard case .result(let okType, let errorType)? = callee.returnType else {
-            fatalError("IREmitter: task body wrapper needs a Result-returning body")
+            invariantFailure("IREmitter: task body wrapper needs a Result-returning body")
         }
         let resultType = IRType.result(ok: okType, error: errorType)
         let resultSpelling = resultType.llvmSpelling
@@ -7506,13 +7684,13 @@ public final class IREmitter {
     /// 到达这里的只剩同步体的阻塞等待；`await` 误入这里即响亮拒绝。
     private func emitJoin(future: IRExpr, type: IRType, form: JoinForm) -> IRValue {
         if form == .awaits {
-            fatalError(
+            invariantFailure(
                 "IREmitter: a resumable `await` must be lowered to a suspend node by the formation pass")
         }
         let handle = emitExpr(future)
         if handle.llvmType != "ptr" { return handle }
         guard case .result = type else {
-            fatalError("IREmitter: join site type is not a Result (IRLowerer guarantees)")
+            invariantFailure("IREmitter: join site type is not a Result (IRLowerer guarantees)")
         }
         usesTypedTaskRuntime = true
         let out = builder.freshTemp()
@@ -7530,10 +7708,10 @@ public final class IREmitter {
     ) -> IRValue {
         usesTypedTaskRuntime = true
         guard case .result = type else {
-            fatalError("IREmitter: joinWithin type is not a Result (IRLowerer guarantees)")
+            invariantFailure("IREmitter: joinWithin type is not a Result (IRLowerer guarantees)")
         }
         guard handle.llvmType == "ptr" else {
-            fatalError("IREmitter: joinWithin operand is not a task handle (IRLowerer guarantees)")
+            invariantFailure("IREmitter: joinWithin operand is not a task handle (IRLowerer guarantees)")
         }
         let out = builder.freshTemp()
         bodyIR += " \(out) = alloca \(type.llvmSpelling), align 8\n"
@@ -7546,11 +7724,11 @@ public final class IREmitter {
     /// `joinAll`：字面量形态把成员句柄排进连续区，变量形态把数组盒交给运行时逐槽取。
     private func emitJoinAll(arguments: [IRExpr], returnType: IRType?) -> IRValue {
         guard let type = returnType, case .result(let okType, let errorType) = type, case .array(let elementType) = okType else {
-            fatalError(
+            invariantFailure(
                 "IREmitter: joinAll needs a Result<Array<...>> return type (IRLowerer guarantees)")
         }
         guard arguments.count == 1 else {
-            fatalError("IREmitter: joinAll takes exactly one array (IRLowerer guarantees)")
+            invariantFailure("IREmitter: joinAll takes exactly one array (IRLowerer guarantees)")
         }
         usesTypedTaskRuntime = true
         let resultType = IRType.result(ok: okType, error: errorType)
@@ -7576,7 +7754,7 @@ public final class IREmitter {
             for (index, element) in elements.enumerated() {
                 let value = emitExpr(element)
                 guard value.llvmType == "ptr" else {
-                    fatalError("IREmitter: joinAll member is not a task handle (IRLowerer guarantees)")
+                    invariantFailure("IREmitter: joinAll member is not a task handle (IRLowerer guarantees)")
                 }
                 let slot = builder.freshTemp()
                 bodyIR += " \(slot) = getelementptr inbounds [\(elements.count) x ptr], ptr \(handles), i64 0, i64 \(index)\n"

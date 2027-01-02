@@ -308,665 +308,726 @@ public enum IRLowerer {
         /// 码表只依赖声明与导出面，先于函数体降载建好：`err(...)` 造 Result 时要按载荷类型取码。
         /// 分配逻辑在语义层（`ErrorCodePlan`），E7-004 警告与这里共用同一份结果。
         let errorCodePlan = ErrorCodePlan.build(module: module)
-        // 特征登记前置扫描：带体的默认实现签名与普通具名函数一样进签名表；抽象签名跳过，
-        // 检查器已验过一致性。两张表都是模块级。
-        var traits: [String: TraitDecl] = [:]
-        var typeTraits: [String: [String]] = [:]
-        for decl in module.declarations {
-            switch decl {
-            case .traitDecl(let td): traits[td.name] = td
-            case .structDecl(let sd) where !sd.traits.isEmpty: typeTraits[sd.name] = sd.traits
-            case .objectDecl(let od) where !od.traits.isEmpty: typeTraits[od.name] = od.traits
-            case .enumDecl(let ed) where !ed.traits.isEmpty: typeTraits[ed.name] = ed.traits
-            case .givenDecl(let gd) where !gd.traits.isEmpty: typeTraits[gd.name] = gd.traits
-            default: break
-            }
-        }
-        // 通用实现块头 `[[名::impl 特征+特征]]` 声明遵循并入类型遵循表，供默认方法派发。
-        for decl in module.declarations {
-            guard case .implDecl(let ext) = decl, !ext.conformsTraits.isEmpty else { continue }
-            var merged = typeTraits[ext.targetType] ?? []
-            for trait in ext.conformsTraits where !merged.contains(trait) { merged.append(trait) }
-            typeTraits[ext.targetType] = merged
-        }
-        // 编译器内置的 Collection 骨架先登记，标准库的特征实现块随后并入其默认成员。
-        if traits["Collection"] == nil {
-            traits["Collection"] = BuiltinRegistry.collectionTrait()
-        }
-        // 特征实现块（`<<T>>` 与通用形 `[[T]]`）的成员并入特征体：默认回退按这张表找同名带体签名，
-        // 只留 `<T>` 体内那一份，实现块写的默认实现就永远命中不到。
-        for decl in module.declarations {
-            guard case .implDecl(let ext) = decl,
-                ext.kind == .traitImpl || ext.kind == .universalImpl,
-                let trait = traits[ext.targetType]
-            else { continue }
-            traits[ext.targetType] = TraitDecl(
-                name: trait.name,
-                genericParams: trait.genericParams,
-                signatures: trait.signatures + ext.methods,
-                location: trait.location
-            )
-        }
-        let traitRegistry = TraitRegistry(traits: traits, typeTraits: typeTraits)
-        let traitDefaultsCollector = TraitDefaultCollector()
-        // 名义类型登记前置扫描：struct / object，加上从实现块 `((T))` / `{{T}}` 并入的方法。
-        var nominals: [String: NominalInfo] = [:]
-        var genericStructTemplates: [String: StructDecl] = [:]
-        var genericFuncTemplates: [String: FuncDecl] = [:]
-        // 泛型枚举模板，加上 case -> 归属枚举的索引 —— 裸构造写法靠它反查（泛型枚举构造形态）。
-        // 限定写法自己就点明了枚举，无需索引。
-        var genericEnumTemplates: [String: EnumDecl] = [:]
-        var genericEnumCaseOwners: [String: [String]] = [:]
-        // 预置声明（宿主提供）中未被本模块占用名字的那些 —— 见 `visiblePredefined`。落在这里而非各入口：
-        // 整包降载会把各文件摊平成一个模块再走本函数，一处即覆盖两条路。名义表又是 `userTypes` 的来源，
-        // 故这一步同时让 `using` 形参的类型标注找得到这个名字。
-        let predefined = IRLowerer.visiblePredefined(in: module)
-        for decl in predefined {
-            guard case .givenDecl(let gd) = decl else { continue }
-            nominals[gd.name] = NominalInfo(name: gd.name, isObject: false, decl: decl)
-        }
-        for decl in module.declarations {
-            switch decl {
-            case .structDecl(let sd):
-                if sd.genericParams.isEmpty {
-                    nominals[sd.name] = NominalInfo(name: sd.name, isObject: false, decl: decl)
-                } else {
-                    genericStructTemplates[sd.name] = sd
-                }
-            case .objectDecl(let od): nominals[od.name] = NominalInfo(name: od.name, isObject: true, decl: decl)
-            // 给定块与结构 / 对象同规进入归并表 ⇒ `[[给定块名]]` 的方法能归并进来；`[[X]]` 的覆盖面由这张表
-            // 决定，与括号形无关。`isObject: false` 与类型层现状对齐：`TypeChecker` 不把给定块登记进
-            // `referenceTypeNames`，故此处不预裁值 / 引用语义；将来若改判，改这一处即可。
-            case .givenDecl(let gd): nominals[gd.name] = NominalInfo(name: gd.name, isObject: false, decl: decl)
-            case .funcDecl(let fd) where !fd.genericParams.isEmpty:
-                genericFuncTemplates[fd.name] = fd
-            case .enumDecl(let ed) where !ed.genericParams.isEmpty:
-                genericEnumTemplates[ed.name] = ed
-                for enumCase in ed.cases {
-                    genericEnumCaseOwners[enumCase.name, default: []].append(ed.name)
-                }
-            default: break
-            }
-        }
-        let genericEnums = IRGenericEnumIndex(
-            templates: genericEnumTemplates, caseOwners: genericEnumCaseOwners
-        )
-        // 实现块的目标按实际注册类别分四类处置。放过但不归并的名单 = 已声明、却不在 `nominals` 里的
-        // 类型名：枚举（含泛型枚举）无归并路径；泛型结构模板在特化段落按 `盒_<实参>` 另行归并。
-        // 内建类型（`String` / `Array`）同样不归并 —— 它们的实现块体由下方 `builtinImplMethods` 通道降载。
-        var toleratedImplTargets: Set<String> = []
-        var traitImplTargets: Set<String> = []
-        for decl in module.declarations {
-            switch decl {
-            case .enumDecl(let ed): toleratedImplTargets.insert(ed.name)
-            case .structDecl(let sd) where !sd.genericParams.isEmpty:
-                toleratedImplTargets.insert(sd.name)
-            case .traitDecl(let td): traitImplTargets.insert(td.name)
-            default: break
-            }
-        }
-        for decl in module.declarations {
-            // `.universalImpl`（方括号）与 `((` / `{{` 两形同权：归并条件只看「目标是否注册为名义类型」，不看
-            // kind 本身。四类处置：在 `nominals` 里 ⇒ 归并；内建类型 ⇒ 放过（另有降载通道）；在
-            // `toleratedImplTargets` 里（枚举 / 泛型模板）⇒ 放过；其余 ⇒ 响亮拒绝 —— 静默丢弃无从定位。
-            if case .implDecl(let ext) = decl,
-                ext.kind == .structImpl || ext.kind == .objectImpl || ext.kind == .universalImpl
-            {
-                // 通用实现块指向特征：成员已在语义层并入特征签名表，这里不归并、也不报无法归并。
-                if ext.kind == .universalImpl, traitImplTargets.contains(ext.targetType) {
-                    continue
-                }
-                if nominals[ext.targetType] != nil {
-                    nominals[ext.targetType]!.implMethods.append(contentsOf: ext.methods)
-                } else if !toleratedImplTargets.contains(ext.targetType),
-                    builtinReceiverType(named: ext.targetType) == nil
-                {
-                    let spelling =
-                        ext.kind == .structImpl ? "((\(ext.targetType)))"
-                        : ext.kind == .objectImpl ? "{{\(ext.targetType)}}" : "[[\(ext.targetType)]]"
-                    throw IRLoweringError(
-                        text: DiagnosticText("E6-006_r01", ["a0": String(describing: spelling), "a1": String(describing: ext.targetType)]),
-                        location: ext.location,
-                        code: "\(DiagnosticDomain.irgen.rawValue)-006"
-                    )
-                }
-            }
-        }
-
-        // 结构组合摊平：体第一行是裸父类型名的结构体内嵌该父级 —— 先子字段/方法，
-        // 再追加父级未被覆盖的。父方法以子类型的 self 重新降载，故摊平后的名字是 `方法__子类型`。
-        flattenComposedNominals(&nominals)
-
-        /// 前处理给每个 funcLiteral 分配稳定闭包 id，键为 "行:列"，按源码顺序编号。
-        var closureIds: [String: Int] = [:]
-        var closureCounter = 0
-        for decl in module.declarations {
-            switch decl {
-            case .funcDecl(let fd):
-                precollectClosureIds(in: fd.body?.statements ?? [], counter: &closureCounter, into: &closureIds)
-            case .structDecl(let sd):
-                for m in sd.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &closureCounter, into: &closureIds) }
-            case .objectDecl(let od):
-                for m in od.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &closureCounter, into: &closureIds) }
-            case .implDecl(let ext):
-                for m in ext.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &closureCounter, into: &closureIds) }
-            default: break
-            }
-        }
-
-        // 单态化预扫描：扫模块里的泛型构造/调用点（`盒<I32>()`），按类型实参组合登记
-        // 特化后的名义类型（字段已替换）或函数声明，并并入登记表，
-        // 让后续降载只看到具体类型。
-        var specializationState = G10SpecializationState()
-        specializationState.genericEnums = genericEnums
-        for decl in module.declarations {
-            precollectGenericUses(
-                in: decl,
-                genericStructTemplates: genericStructTemplates,
-                genericFuncTemplates: genericFuncTemplates,
-                nominals: &nominals,
-                state: &specializationState)
-        }
-        for (specializedName, specialized) in specializationState.structSpecializations {
-            nominals[specializedName] = NominalInfo(name: specializedName, isObject: false, decl: .structDecl(specialized))
-            let substitution = specializationState.structSubstitutions[specializedName] ?? [:]
-            // `((盒<T>))` 解析出的 targetType 是 `盒`（类型参数已剥掉），而实例名是 `盒_I32`，
-            // 故模板按前缀 `盒_` 或全名 `盒` 匹配；同名非泛型结构体无法与该模板共存。
-            for decl in module.declarations {
-                if case .implDecl(let ext) = decl, ext.kind == .structImpl,
-                    specializedName == ext.targetType || specializedName.hasPrefix("\(ext.targetType)_")
-                {
-                    // 泛型结构体模板的方法经 `((盒<T>))` 实现块到达；按实例逐个重新特化。
-                    for method in ext.methods {
-                        let specializedMethod = specializeMethodForGenericStruct(
-                            method, structTemplate: specialized,
-                            substitution: substitution,
-                            specializedName: specializedName
-                        )
-                        nominals[specializedName]!.implMethods.append(specializedMethod)
-                    }
-                }
-            }
-        }
-
-        // 枚举登记表，外加注解解析用的用户类型表：先收名字，再收载荷注解（后者可能引用别的用户类型）。
-        // 泛型枚举是模板而非类型 —— 它的载荷写的是类型参数 —— 故只登记特化体，不登记模板。
-        var enums: [String: IREnumDecl] = [:]
-        // 声明序单独记一份：`IRModule.enums` 是数组，而 `Array(enums.values)` 取字典遍历序 —— String 哈希
-        // 带逐进程随机种子 ⇒ 多枚举模块每次运行的类型定义段顺序都不同，发射器逐条发定义 ⇒ 产物不可复现。
-        // 这里记声明序，特化枚举按特化名定序排在声明枚举之后，两者都确定。
-        var enumOrder: [String] = []
-        var userTypes: [String: IRType] = [:]
-        for decl in module.declarations {
-            switch decl {
-            case .enumDecl(let ed):
-                try registerEnumDecl(
-                    ed, enumOrder: &enumOrder, enums: &enums, userTypes: &userTypes)
-            default: break
-            }
-        }
-        // 错误值由内建名驻留：不装标准库时源码里没有它的声明，而内建签名固定引用它。
-        // 释放粘合要读用例载荷，故缺声明时补一条与标准库同形的两用例声明。
-        if enums["ErrorValue"] == nil {
-            enumOrder.append("ErrorValue")
-            enums["ErrorValue"] = IREnumDecl(
-                name: "ErrorValue",
-                cases: [
-                    IREnumCase(name: "normal", tag: 0, payloadTypes: [.string]),
-                    IREnumCase(name: "cancelled", tag: 1, payloadTypes: [.string]),
-                ])
-            userTypes["ErrorValue"] = .enumeration(name: "ErrorValue")
-        }
-        for (name, info) in nominals {
-            userTypes[name] = .nominal(name: name, isObject: info.isObject)
-        }
-        for specializedName in specializationState.enumSpecializations.keys {
-            userTypes[specializedName] = .enumeration(name: specializedName)
-        }
-        for decl in module.declarations {
-            if case .enumDecl(let ed) = decl, ed.genericParams.isEmpty,
-                enums[ed.name]?.isConstant != true
-            {
-                enums[ed.name] = try resolveEnumPayloads(ed, userTypes: userTypes)
-            }
-        }
-        // 特化体现在已是普通枚举（不再带类型参数），故走同一个解析调用。遍历用 `.sorted()`：
-        // 这个字典的键序同样是哈希随机，而这些名字会进 `IRModule.enums` 的尾部，
-        // 不排序的遍历会再次产出不可复现的顺序。
-        for specializedName in specializationState.enumSpecializations.keys.sorted() {
-            guard let specialized = specializationState.enumSpecializations[specializedName] else {
-                continue
-            }
-            enums[specializedName] = try resolveEnumPayloads(specialized, userTypes: userTypes)
-            enumOrder.append(specializedName)
-        }
-
-        // 泛型给定块的模板与被用到的特化。位置是承重的：必须排在签名表构造之前 —— 签名表要解析每个形参的
-        // 类型标注，而 `using 箱: 匣<I32>` 的标注是泛型形，特化得先登记进 `userTypes`，否则当场报「缺可解析
-        // 标量类型」。只有 `using` 形参这一个可达入口（无构造点、无调用点），故在此单独扫一段，只登记可达集合。
-        var genericGivenTemplates: [String: GivenDecl] = [:]
-        for decl in module.declarations {
-            guard case .givenDecl(let gd) = decl, !gd.genericParams.isEmpty else { continue }
-            genericGivenTemplates[gd.name] = gd
-        }
-        if !genericGivenTemplates.isEmpty {
-            for decl in module.declarations {
-                for params in usingAnnotationParamLists(of: decl) {
-                    for parameter in params {
-                        guard case .generic(let typeName, let typeArgs, _)? = parameter.typeAnnotation,
-                            let template = genericGivenTemplates[typeName],
-                            typeArgs.count == template.genericParams.count
-                        else { continue }
-                        let specialized = registerGivenSpecialization(
-                            template, typeArgs: typeArgs, state: &specializationState)
-                        // 登记进 `nominals`（方法表 / 字段表由此可查）与 `userTypes`（类型标注
-                        // 可解析）。`isObject: false` 与 `nominals` 里的登记一致：值/引用语义不预裁。
-                        if nominals[specialized.name] == nil {
-                            nominals[specialized.name] = NominalInfo(
-                                name: specialized.name, isObject: false, decl: .givenDecl(specialized))
-                        }
-                        userTypes[specialized.name] = .nominal(name: specialized.name, isObject: false)
-                    }
-                }
-            }
-        }
-
-        // 常量枚举的 C 面标量名表：FFI 签名按底层标量归一，枚举身份由语义层保留。
-        var constantEnumScalars: [String: String] = [:]
-        for (name, decl) in enums where decl.isConstant {
-            if let underlying = decl.constantUnderlying,
-                let scalarName = ffiScalarName(of: underlying)
-            {
-                constantEnumScalars[name] = scalarName
-            }
-        }
-
-        var signatures: [String: IRLowererSignatureInfo] = [:]
-
-        /// 特征默认实现的签名信息。带头的 `self` 形参（注解为 nil —— 特征体不标它）剥掉；
-        /// 其余形参照常解析。
-        func traitSignatureInfo(_ sig: FuncDecl, userTypes: [String: IRType]) throws -> IRLowererSignatureInfo {
-            let bodyParams = sig.params.first?.name == "self" ? Array(sig.params.dropFirst()) : sig.params
-            let paramTypes = try bodyParams.map { parameter -> IRType in
-                guard let annotation = parameter.typeAnnotation,
-                    let type = resolveAnnotationType(annotation, userTypes: userTypes)
-                else {
-                    throw unsupported(
-                        "parameter '\(parameter.name)' of trait default '\(sig.name)' lacks a resolvable scalar type",
-                        at: sig.location
-                    )
-                }
-                return type
-            }
-            let returnType = try resolveReturnType(
-                sig, userTypes: userTypes, subject: "trait default '\(sig.name)'"
-            )
-            return IRLowererSignatureInfo(paramTypes: paramTypes, returnType: returnType)
-        }
-
-        for decl in module.declarations {
-            switch decl {
-            case .traitDecl(let td):
-                // 默认实现体进签名表（体内可能调用后声明的顶层函数）；抽象签名跳过。
-                for sig in td.signatures where sig.body != nil && sig.genericParams.isEmpty {
-                    signatures[sig.name] = try traitSignatureInfo(sig, userTypes: userTypes)
-                }
-            case .funcDecl(let funcDecl):
-                // 泛型模板从不直接降载 —— 只有其特化体降载。模板的形参注解引用类型参数，在这里解析不出来。
-                guard funcDecl.genericParams.isEmpty else { continue }
-                let paramTypes = try resolveParamTypes(funcDecl, userTypes: userTypes)
-                let returnType = try resolveReturnType(
-                    funcDecl, userTypes: userTypes, subject: "'\(funcDecl.name)'"
-                )
-                // 声明为空的顶层函数若实际返回值，取生效后的返回类型：签名表驱动调用点，
-                // 必须与定义侧的上提一致。
-                let effectiveReturn =
-                    try effectiveReturnType(
-                        decl: funcDecl, userTypes: userTypes, nominals: nominals
-                    ) ?? returnType
-                signatures[funcDecl.name] = IRLowererSignatureInfo(
-                    paramTypes: paramTypes,
-                    returnType: asyncSignatureReturnType(
-                        declared: effectiveReturn, isAsync: funcDecl.isAsync),
-                    bodyReturnType: asyncBodyReturnType(
-                        declared: effectiveReturn, isAsync: funcDecl.isAsync),
-                    untypedParamIndices: untypedParamIndices(funcDecl),
-                    usingParamIndices: usingParamIndices(funcDecl)
-                )
-            case .foreignDecl(let foreignDecl):
-                // 外部函数签名并入共享签名表，调用点照常解析。数据符号不进这张表：
-                // 它不是可调用的，按名读到的是存储而不是函数。
-                for symbol in foreignDecl.symbols where symbol.isFunction {
-                    let signature = try resolveForeignSignature(symbol, constantEnumScalars: constantEnumScalars)
-                    signatures[symbol.name] = IRLowererSignatureInfo(
-                        paramTypes: signature.params.map(\.irType),
-                        returnType: signature.returnType?.irType,
-                        isVariadic: symbol.isVariadic,
-                        handleParamIndices: Set(
-                            signature.params.enumerated()
-                                .filter { $0.element == .stringHandle }.map(\.offset))
-                    )
-                }
-            default: break
-            }
-        }
-        // 特化后的泛型函数进签名表（它们的体现在只引用具体类型）。
-        for (_, specialized) in specializationState.funcSpecializations {
-            let paramTypes = try resolveParamTypes(specialized, userTypes: userTypes)
-            let returnType = try resolveReturnType(
-                specialized, userTypes: userTypes, subject: "'\(specialized.name)'"
-            )
-            signatures[specialized.name] = IRLowererSignatureInfo(
-                paramTypes: paramTypes, returnType: returnType, untypedParamIndices: untypedParamIndices(specialized),
-                usingParamIndices: usingParamIndices(specialized)
-            )
-        }
-
-        // 跨模块限定名键：`别名.符号` 与裸名共用同一份签名，只在键上带别名前缀。
-        // 于是限定调用不必另开解析路径，也不会与变量的成员访问混淆 ——
-        // 变量 `a.b(...)` 的键永远不会出现在签名表里。
-        for (alias, symbols) in moduleAliases {
-            for symbol in symbols {
-                if let info = signatures[symbol] { signatures["\(alias).\(symbol)"] = info }
-            }
-        }
-
-        var functions: [IRFunction] = []
-
-        // 三级派发（用户实现块 > 标准库 > 宿主原生）的第一级。内建类型（`String` / `Array`）不是名义声明，
-        // 上面的实现块注册收不到它们，方法体从未降载 ⇒ 这里降载成普通 `IRFunction`（IR 名 `方法__类型`），
-        // 调用点按名分派。必须先于函数降载跑，否则该表进不了先降载函数的上下文。`Array` 的 self 取 i32 占位。
-        var builtinImplMethods: [String: [String: (irName: String, returnType: IRType)]] = [:]
-        for decl in module.declarations {
-            guard case .implDecl(let ext) = decl,
-                ext.kind == .structImpl || ext.kind == .objectImpl || ext.kind == .universalImpl,
-                let selfType = builtinReceiverType(named: ext.targetType)
-            else { continue }
-            for method in ext.methods {
-                let lowered = try lowerMethod(
-                    method, typeName: ext.targetType, selfType: selfType,
-                    typeInference: typeInference, moduleSignatures: signatures,
-                    nominalTypes: nominals, userTypes: userTypes, enums: enums,
-                    aliasSymbols: moduleAliases, genericEnums: genericEnums,
-                    genericFuncTemplates: genericFuncTemplates,
-                    closureIds: closureIds, traitRegistry: traitRegistry,
-                    traitDefaultsCollector: traitDefaultsCollector
-                )
-                functions.append(lowered)
-                builtinImplMethods[ext.targetType, default: [:]][method.name] =
-                    (irName: lowered.name, returnType: lowered.returnType ?? .i32)
-            }
-        }
-
-        // 本型方法以类型名为接收者：不带 self，降载成顶层函数，调用点按 IR 名直发。
-        // 只认实现块写法，故枚举目标也在这里落地，不经名义类型归并。
-        for decl in module.declarations {
-            guard case .implDecl(let ext) = decl else { continue }
-            for method in ext.methods where method.modifiers.contains("own") {
-                functions.append(
-                    try lowerMethod(
-                        method, typeName: ext.targetType, selfType: .i32, isOwn: true,
-                        typeInference: typeInference, moduleSignatures: signatures,
-                        nominalTypes: nominals, userTypes: userTypes, enums: enums,
-                        aliasSymbols: moduleAliases, genericEnums: genericEnums,
-                        genericFuncTemplates: genericFuncTemplates,
-                        closureIds: closureIds, traitRegistry: traitRegistry,
-                        traitDefaultsCollector: traitDefaultsCollector
-                    ))
-            }
-        }
-
-        // 外部数据符号先建表再降载函数体：声明块可以在文件里写在函数之后，边降载边查会漏。
-        // 宏常量不进这张表——它没有存储，读它是读一个字面量，取址更无从谈起。
-        var foreignData: [String: IRType] = [:]
-        var constantTable: [String: IRForeignConstant] = [:]
-        for constant in foreignConstants { constantTable[constant.name] = constant }
-        for decl in module.declarations {
-            guard case .foreignDecl(let block) = decl else { continue }
-            for symbol in block.symbols
-            where !symbol.isFunction && !symbol.flags.contains("macro") {
-                let type = try ffiType(
-                    symbol.annotation, at: .data, symbol: symbol,
-                    constantEnumScalars: constantEnumScalars)
-                foreignData[symbol.name] = type.irType
-            }
-        }
-        /// 声明了但没值的宏不进常量表：未求值已由 check 报过，这里不再逐条打红。
-        /// 名字仍记下，读点遇到时给一条比「未定义变量」更近的兜底。
-        var declaredMacroNames: Set<String> = []
-        for decl in module.declarations {
-            guard case .foreignDecl(let block) = decl else { continue }
-            for symbol in block.symbols where symbol.flags.contains("macro") {
-                declaredMacroNames.insert(symbol.name)
-            }
-        }
-
-        for decl in module.declarations {
-            switch decl {
-            case .funcDecl(let funcDecl):
-                // 泛型模板不发射 —— 只发射其特化体（单态化）。
-                guard funcDecl.genericParams.isEmpty else { continue }
-                functions.append(
-                    try lowerFunction(
-                        funcDecl, typeInference: typeInference, moduleSignatures: signatures,
-                        nominalTypes: nominals, userTypes: userTypes, enums: enums,
-                        aliasSymbols: moduleAliases, genericEnums: genericEnums,
-                        genericFuncTemplates: genericFuncTemplates, closureIds: closureIds,
-                        traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector,
-                        builtinImplMethods: builtinImplMethods,
-                        foreignData: foreignData, foreignConstants: constantTable,
-                        declaredMacros: declaredMacroNames,
-                        errorCodeByType: errorCodePlan.byType,
-                        hashedErrorCodes: errorCodePlan.hashedTables)
-                )
-            case .traitDecl, .structDecl, .objectDecl, .implDecl, .enumDecl:
-                // 由下面的名义类型 / 枚举各趟处理；特征默认体在各自的派发点特化。
-                continue
-            case .foreignDecl:
-                // 纯声明面 —— 下面降载进 `foreigns`，没有函数体要发射。
-                continue
-            case .givenDecl(let givenDecl):
-                // 给定块与结构 / 对象同规进入类型面，默认实例由 `using` 取用点物化。字段初值必须齐全：默认实例的
-                // 定义就是「各字段初值合起来」⇒ 缺一个就没有完整默认值，故降载期对每个给定块报错，不区分是否被用到
-                // —— 未被任何 `using` 使用的给定块同样报错：字段留空、以后显式构造这种写法因此不被接受。
-                for field in givenDecl.fields where field.initializer == nil {
-                    throw rejected(
-                        text: DiagnosticText("E6-007_r01", ["a0": String(describing: givenDecl.name), "a1": String(describing: field.name)]),
-                        code: noDefaultInstanceCode, at: field.location
-                    )
-                }
-                continue
-            default:
-                throw unsupported(
-                    "top-level construct outside the slice (named functions + struct/object types)",
-                    at: module.location
-                )
-            }
-        }
-        // 发射特化后的泛型函数体。
-        for (_, specialized) in specializationState.funcSpecializations {
-            functions.append(
-                try lowerFunction(
-                    specialized, typeInference: typeInference, moduleSignatures: signatures,
-                    nominalTypes: nominals, userTypes: userTypes, enums: enums,
-                    aliasSymbols: moduleAliases, genericEnums: genericEnums,
-                    genericFuncTemplates: genericFuncTemplates, closureIds: closureIds,
-                    traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector,
-                    builtinImplMethods: builtinImplMethods,
-                    foreignData: foreignData, foreignConstants: constantTable,
-                    declaredMacros: declaredMacroNames)
-            )
-        }
+        var s = LowerState()
+        try prepareTraitAndNominalTables(&s, module: module)
+        try prepareSpecializationAndEnums(&s, module: module)
+        try prepareSignaturesAndAliases(&s, module: module, moduleAliases: moduleAliases)
+        try lowerModuleFunctions(
+            &s, module: module, typeInference: typeInference,
+            moduleAliases: moduleAliases, errorCodePlan: errorCodePlan,
+            foreignConstants: foreignConstants)
         if requiresMain {
-            guard functions.contains(where: { $0.name == "main" }) else {
+            guard s.functions.contains(where: { $0.name == "main" }) else {
                 throw unsupported("no 'main' function found", at: module.location)
             }
         }
+        try lowerNominalTypes(
+            &s, module: module, typeInference: typeInference, moduleAliases: moduleAliases)
+        return try finishLoweredModule(&s, module: module, errorCodePlan: errorCodePlan)
+    }
 
-        // 降载名义类型声明：字段默认值走一个临时上下文，方法降载成以 self 为首参的函数，
-        // IR 名为 `方法__类型`，故不会与顶层函数撞名。
-        // 字段取自登记表而非原始声明 —— 组合摊平已把继承来的成员并进去了。
-
-        // 给定块字段初值里的两类边：取了哪个给定块、调了哪个顶层函数。键都是给定块名，与函数体的同类边
-        // 合成同两张表，环检测读的就是它们。
+    private struct LowerState {
+        var traits: [String: TraitDecl] = [:]
+        var typeTraits: [String: [String]] = [:]
+        var traitRegistry = TraitRegistry(traits: [:], typeTraits: [:])
+        var traitDefaultsCollector = TraitDefaultCollector()
+        var nominals: [String: NominalInfo] = [:]
+        var genericStructTemplates: [String: StructDecl] = [:]
+        var genericFuncTemplates: [String: FuncDecl] = [:]
+        var genericEnumTemplates: [String: EnumDecl] = [:]
+        var genericEnumCaseOwners: [String: [String]] = [:]
+        var predefined: [TopLevelDecl] = []
+        var genericEnums: IRGenericEnumIndex = .empty
+        var toleratedImplTargets: Set<String> = []
+        var traitImplTargets: Set<String> = []
+        var closureIds: [String: Int] = [:]
+        var closureCounter = 0
+        var specializationState = G10SpecializationState()
+        var enums: [String: IREnumDecl] = [:]
+        var enumOrder: [String] = []
+        var userTypes: [String: IRType] = [:]
+        var genericGivenTemplates: [String: GivenDecl] = [:]
+        var constantEnumScalars: [String: String] = [:]
+        var signatures: [String: IRLowererSignatureInfo] = [:]
+        var functions: [IRFunction] = []
+        var builtinImplMethods: [String: [String: (irName: String, returnType: IRType)]] = [:]
+        var foreignData: [String: IRType] = [:]
+        var constantTable: [String: IRForeignConstant] = [:]
+        var declaredMacroNames: Set<String> = []
         var edges = DependencyEdges()
         var typeDecls: [IRTypeDecl] = []
-        // 预置声明（宿主提供）也进本表：名义表只让类型名可解析，本表才是执行器建类型表并物化默认实例的
-        // 来源 —— 只进名义表会让实例「类型上存在、字段上空」。用同一份 `predefined`：本表是数组，两条同名项
-        // 会让下游拿到两份定义（执行器后者胜、发射器发两份）⇒ 在入口处消歧。
-        for decl in predefined + module.declarations {
-            switch decl {
-            case .structDecl(let sd):
-                // 泛型模板不产出 typeDecl —— 由特化体产出（登记为名义类型，下面从登记表发射）。
-                guard sd.genericParams.isEmpty else { continue }
-                let info = nominals[sd.name]!
-                typeDecls.append(
-                    try lowerNominal(
-                        name: sd.name, isObject: false, fields: info.fields,
-                        methods: info.methods,
-                        typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                        userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges,
-                        genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
-                        closureIds: closureIds,
-                        traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector
-                    ))
-            case .objectDecl(let od):
-                let info = nominals[od.name]!
-                typeDecls.append(
-                    try lowerNominal(
-                        name: od.name, isObject: true, fields: info.fields,
-                        methods: info.methods,
-                        typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                        userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges,
-                        genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
-                        closureIds: closureIds,
-                        traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector
-                    ))
-            case .givenDecl(let gd):
-                /// 给定块进**类型面**：既登记 `nominals`，也进 `types` ⇒ 有聚合体、可构造
-                /// （`配置()` 合法），默认实例才物化得出来。`isObject: false` 与 `nominals` 的
-                /// 登记一致：值 / 引用语义不预裁。
-                let info = nominals[gd.name]!
-                typeDecls.append(
-                    try lowerNominal(
-                        name: gd.name, isObject: false, fields: info.fields,
-                        methods: info.methods,
-                        typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                        userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges, recordsDependencyEdges: true,
-                        genericEnums: genericEnums,
-                        genericFuncTemplates: genericFuncTemplates,
-                        closureIds: closureIds,
-                        traitRegistry: traitRegistry, traitDefaultsCollector: traitDefaultsCollector
-                    ))
-            default:
-                break
-            }
-        }
-
-        // 泛型给定块的特化进同一张类型表，只到降载面：发射与引擎沿用非泛型路径，故这里只保证「类型存在且
-        // 字段已替换」，不新增特化专属的槽位或初始化函数。
-        for specializedName in specializationState.givenSpecializations.keys.sorted() {
-            let info = nominals[specializedName]!
-            typeDecls.append(
-                try lowerNominal(
-                    name: specializedName, isObject: false, fields: info.fields,
-                    methods: info.methods,
-                    typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                    userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges, recordsDependencyEdges: true,
-                    genericEnums: genericEnums,
-                    genericFuncTemplates: genericFuncTemplates,
-                    closureIds: closureIds
-                ))
-        }
-
-        // 为特化后的结构实例发射 typeDecl（字段 + 重新特化的实现块方法，两者都已登记进 `nominals`）。
-        for specializedName in specializationState.structSpecializations.keys {
-            let info = nominals[specializedName]!
-            guard case .structDecl(let sd) = info.decl else { continue }
-            typeDecls.append(
-                try lowerNominal(
-                    name: specializedName, isObject: false, fields: sd.fields,
-                    methods: info.methods,
-                    typeInference: typeInference, moduleSignatures: signatures, nominalTypes: nominals,
-                    userTypes: userTypes, enums: enums, aliasSymbols: moduleAliases, edges: &edges,
-                    genericEnums: genericEnums, genericFuncTemplates: genericFuncTemplates,
-                    closureIds: closureIds
-                ))
-        }
-        // 在派发点特化的特征默认体并入函数表（按 IR 名去重已在派发处完成）。
-        functions.append(contentsOf: traitDefaultsCollector.functions)
-
-        // 把 foreign 块降载进纯声明面。
         var foreigns: [IRForeignBlock] = []
-        for decl in module.declarations {
-            guard case .foreignDecl(let foreignDecl) = decl else { continue }
-            var foreignFuncs: [IRForeignFunction] = []
-            var foreignDataEntries: [IRForeignData] = []
-            for symbol in foreignDecl.symbols where symbol.isFunction {
-                let signature = try resolveForeignSignature(
-                    symbol, constantEnumScalars: constantEnumScalars)
-                foreignFuncs.append(
-                    IRForeignFunction(
-                        name: symbol.name, params: signature.params, returnType: signature.returnType,
-                        isVariadic: symbol.isVariadic
+    }
+
+    // 降载前段：特征、名义类型、初始化闭包与单态化登记。
+    private static func prepareTraitAndNominalTables(_ s: inout LowerState, module: Module) throws {
+            // 特征登记前置扫描：带体的默认实现签名与普通具名函数一样进签名表；抽象签名跳过，
+            // 检查器已验过一致性。两张表都是模块级。
+            s.traits = [:]
+            s.typeTraits = [:]
+            for decl in module.declarations {
+                switch decl {
+                case .traitDecl(let td): s.traits[td.name] = td
+                case .structDecl(let sd) where !sd.traits.isEmpty: s.typeTraits[sd.name] = sd.traits
+                case .objectDecl(let od) where !od.traits.isEmpty: s.typeTraits[od.name] = od.traits
+                case .enumDecl(let ed) where !ed.traits.isEmpty: s.typeTraits[ed.name] = ed.traits
+                case .givenDecl(let gd) where !gd.traits.isEmpty: s.typeTraits[gd.name] = gd.traits
+                default: break
+                }
+            }
+            // 通用实现块头 `[[名::impl 特征+特征]]` 声明遵循并入类型遵循表，供默认方法派发。
+            for decl in module.declarations {
+                guard case .implDecl(let ext) = decl, !ext.conformsTraits.isEmpty else { continue }
+                var merged = s.typeTraits[ext.targetType] ?? []
+                for trait in ext.conformsTraits where !merged.contains(trait) { merged.append(trait) }
+                s.typeTraits[ext.targetType] = merged
+            }
+            // 编译器内置的 Collection 骨架先登记，标准库的特征实现块随后并入其默认成员。
+            if s.traits["Collection"] == nil {
+                s.traits["Collection"] = BuiltinRegistry.collectionTrait()
+            }
+            // 特征实现块（`<<T>>` 与通用形 `[[T]]`）的成员并入特征体：默认回退按这张表找同名带体签名，
+            // 只留 `<T>` 体内那一份，实现块写的默认实现就永远命中不到。
+            for decl in module.declarations {
+                guard case .implDecl(let ext) = decl,
+                    ext.kind == .traitImpl || ext.kind == .universalImpl,
+                    let trait = s.traits[ext.targetType]
+                else { continue }
+                s.traits[ext.targetType] = TraitDecl(
+                    name: trait.name,
+                    genericParams: trait.genericParams,
+                    signatures: trait.signatures + ext.methods,
+                    location: trait.location
+                )
+            }
+            s.traitRegistry = TraitRegistry(traits: s.traits, typeTraits: s.typeTraits)
+            s.traitDefaultsCollector = TraitDefaultCollector()
+            // 名义类型登记前置扫描：struct / object，加上从实现块 `((T))` / `{{T}}` 并入的方法。
+            s.nominals = [:]
+            s.genericStructTemplates = [:]
+            s.genericFuncTemplates = [:]
+            // 泛型枚举模板，加上 case -> 归属枚举的索引 —— 裸构造写法靠它反查（泛型枚举构造形态）。
+            // 限定写法自己就点明了枚举，无需索引。
+            s.genericEnumTemplates = [:]
+            s.genericEnumCaseOwners = [:]
+            // 预置声明（宿主提供）中未被本模块占用名字的那些 —— 见 `visiblePredefined`。落在这里而非各入口：
+            // 整包降载会把各文件摊平成一个模块再走本函数，一处即覆盖两条路。名义表又是 `userTypes` 的来源，
+            // 故这一步同时让 `using` 形参的类型标注找得到这个名字。
+            s.predefined = IRLowerer.visiblePredefined(in: module)
+            for decl in s.predefined {
+                guard case .givenDecl(let gd) = decl else { continue }
+                s.nominals[gd.name] = NominalInfo(name: gd.name, isObject: false, decl: decl)
+            }
+            for decl in module.declarations {
+                switch decl {
+                case .structDecl(let sd):
+                    if sd.genericParams.isEmpty {
+                        s.nominals[sd.name] = NominalInfo(name: sd.name, isObject: false, decl: decl)
+                    } else {
+                        s.genericStructTemplates[sd.name] = sd
+                    }
+                case .objectDecl(let od): s.nominals[od.name] = NominalInfo(name: od.name, isObject: true, decl: decl)
+                // 给定块与结构 / 对象同规进入归并表 ⇒ `[[给定块名]]` 的方法能归并进来；`[[X]]` 的覆盖面由这张表
+                // 决定，与括号形无关。`isObject: false` 与类型层现状对齐：`TypeChecker` 不把给定块登记进
+                // `referenceTypeNames`，故此处不预裁值 / 引用语义；将来若改判，改这一处即可。
+                case .givenDecl(let gd): s.nominals[gd.name] = NominalInfo(name: gd.name, isObject: false, decl: decl)
+                case .funcDecl(let fd) where !fd.genericParams.isEmpty:
+                    s.genericFuncTemplates[fd.name] = fd
+                case .enumDecl(let ed) where !ed.genericParams.isEmpty:
+                    s.genericEnumTemplates[ed.name] = ed
+                    for enumCase in ed.cases {
+                        s.genericEnumCaseOwners[enumCase.name, default: []].append(ed.name)
+                    }
+                default: break
+                }
+            }
+            s.genericEnums = IRGenericEnumIndex(
+                templates: s.genericEnumTemplates, caseOwners: s.genericEnumCaseOwners
+            )
+            // 实现块的目标按实际注册类别分四类处置。放过但不归并的名单 = 已声明、却不在 `nominals` 里的
+            // 类型名：枚举（含泛型枚举）无归并路径；泛型结构模板在特化段落按 `盒_<实参>` 另行归并。
+            // 内建类型（`String` / `Array`）同样不归并 —— 它们的实现块体由下方 `builtinImplMethods` 通道降载。
+            s.toleratedImplTargets = []
+            s.traitImplTargets = []
+            for decl in module.declarations {
+                switch decl {
+                case .enumDecl(let ed): s.toleratedImplTargets.insert(ed.name)
+                case .structDecl(let sd) where !sd.genericParams.isEmpty:
+                    s.toleratedImplTargets.insert(sd.name)
+                case .traitDecl(let td): s.traitImplTargets.insert(td.name)
+                default: break
+                }
+            }
+            for decl in module.declarations {
+                // `.universalImpl`（方括号）与 `((` / `{{` 两形同权：归并条件只看「目标是否注册为名义类型」，不看
+                // kind 本身。四类处置：在 `nominals` 里 ⇒ 归并；内建类型 ⇒ 放过（另有降载通道）；在
+                // `toleratedImplTargets` 里（枚举 / 泛型模板）⇒ 放过；其余 ⇒ 响亮拒绝 —— 静默丢弃无从定位。
+                if case .implDecl(let ext) = decl,
+                    ext.kind == .structImpl || ext.kind == .objectImpl || ext.kind == .universalImpl
+                {
+                    // 通用实现块指向特征：成员已在语义层并入特征签名表，这里不归并、也不报无法归并。
+                    if ext.kind == .universalImpl, s.traitImplTargets.contains(ext.targetType) {
+                        continue
+                    }
+                    if s.nominals[ext.targetType] != nil {
+                        s.nominals[ext.targetType]!.implMethods.append(contentsOf: ext.methods)
+                    } else if !s.toleratedImplTargets.contains(ext.targetType),
+                        builtinReceiverType(named: ext.targetType) == nil
+                    {
+                        let spelling =
+                            ext.kind == .structImpl ? "((\(ext.targetType)))"
+                            : ext.kind == .objectImpl ? "{{\(ext.targetType)}}" : "[[\(ext.targetType)]]"
+                        throw IRLoweringError(
+                            text: DiagnosticText("E6-006_r01", ["a0": String(describing: spelling), "a1": String(describing: ext.targetType)]),
+                            location: ext.location,
+                            code: "\(DiagnosticDomain.irgen.rawValue)-006"
+                        )
+                    }
+                }
+            }
+
+    }
+
+    private static func prepareSpecializationAndEnums(_ s: inout LowerState, module: Module) throws {
+            // 再追加父级未被覆盖的。父方法以子类型的 self 重新降载，故摊平后的名字是 `方法__子类型`。
+            flattenComposedNominals(&s.nominals)
+
+            /// 前处理给每个 funcLiteral 分配稳定闭包 id，键为 "行:列"，按源码顺序编号。
+            s.closureIds = [:]
+            s.closureCounter = 0
+            for decl in module.declarations {
+                switch decl {
+                case .funcDecl(let fd):
+                    precollectClosureIds(in: fd.body?.statements ?? [], counter: &s.closureCounter, into: &s.closureIds)
+                case .structDecl(let sd):
+                    for m in sd.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &s.closureCounter, into: &s.closureIds) }
+                case .objectDecl(let od):
+                    for m in od.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &s.closureCounter, into: &s.closureIds) }
+                case .implDecl(let ext):
+                    for m in ext.methods { precollectClosureIds(in: m.body?.statements ?? [], counter: &s.closureCounter, into: &s.closureIds) }
+                default: break
+                }
+            }
+
+            // 单态化预扫描：扫模块里的泛型构造/调用点（`盒<I32>()`），按类型实参组合登记
+            // 特化后的名义类型（字段已替换）或函数声明，并并入登记表，
+            // 让后续降载只看到具体类型。
+            s.specializationState = G10SpecializationState()
+            s.specializationState.genericEnums = s.genericEnums
+            for decl in module.declarations {
+                precollectGenericUses(
+                    in: decl,
+                    genericStructTemplates: s.genericStructTemplates,
+                    genericFuncTemplates: s.genericFuncTemplates,
+                    nominals: &s.nominals,
+                    state: &s.specializationState)
+            }
+            for (specializedName, specialized) in s.specializationState.structSpecializations {
+                s.nominals[specializedName] = NominalInfo(name: specializedName, isObject: false, decl: .structDecl(specialized))
+                let substitution = s.specializationState.structSubstitutions[specializedName] ?? [:]
+                // `((盒<T>))` 解析出的 targetType 是 `盒`（类型参数已剥掉），而实例名是 `盒_I32`，
+                // 故模板按前缀 `盒_` 或全名 `盒` 匹配；同名非泛型结构体无法与该模板共存。
+                for decl in module.declarations {
+                    if case .implDecl(let ext) = decl, ext.kind == .structImpl,
+                        specializedName == ext.targetType || specializedName.hasPrefix("\(ext.targetType)_")
+                    {
+                        // 泛型结构体模板的方法经 `((盒<T>))` 实现块到达；按实例逐个重新特化。
+                        for method in ext.methods {
+                            let specializedMethod = specializeMethodForGenericStruct(
+                                method, structTemplate: specialized,
+                                substitution: substitution,
+                                specializedName: specializedName
+                            )
+                            s.nominals[specializedName]!.implMethods.append(specializedMethod)
+                        }
+                    }
+                }
+            }
+
+            // 枚举登记表，外加注解解析用的用户类型表：先收名字，再收载荷注解（后者可能引用别的用户类型）。
+            // 泛型枚举是模板而非类型 —— 它的载荷写的是类型参数 —— 故只登记特化体，不登记模板。
+            s.enums = [:]
+            // 声明序单独记一份：`IRModule.enums` 是数组，而 `Array(enums.values)` 取字典遍历序 —— String 哈希
+            // 带逐进程随机种子 ⇒ 多枚举模块每次运行的类型定义段顺序都不同，发射器逐条发定义 ⇒ 产物不可复现。
+            // 这里记声明序，特化枚举按特化名定序排在声明枚举之后，两者都确定。
+            s.enumOrder = []
+            s.userTypes = [:]
+            for decl in module.declarations {
+                switch decl {
+                case .enumDecl(let ed):
+                    try registerEnumDecl(
+                        ed, enumOrder: &s.enumOrder, enums: &s.enums, userTypes: &s.userTypes)
+                default: break
+                }
+            }
+            // 错误值由内建名驻留：不装标准库时源码里没有它的声明，而内建签名固定引用它。
+            // 释放粘合要读用例载荷，故缺声明时补一条与标准库同形的两用例声明。
+            if s.enums["ErrorValue"] == nil {
+                s.enumOrder.append("ErrorValue")
+                s.enums["ErrorValue"] = IREnumDecl(
+                    name: "ErrorValue",
+                    cases: [
+                        IREnumCase(name: "normal", tag: 0, payloadTypes: [.string]),
+                        IREnumCase(name: "cancelled", tag: 1, payloadTypes: [.string]),
+                    ])
+                s.userTypes["ErrorValue"] = .enumeration(name: "ErrorValue")
+            }
+            for (name, info) in s.nominals {
+                s.userTypes[name] = .nominal(name: name, isObject: info.isObject)
+            }
+            for specializedName in s.specializationState.enumSpecializations.keys {
+                s.userTypes[specializedName] = .enumeration(name: specializedName)
+            }
+            for decl in module.declarations {
+                if case .enumDecl(let ed) = decl, ed.genericParams.isEmpty,
+                    s.enums[ed.name]?.isConstant != true
+                {
+                    s.enums[ed.name] = try resolveEnumPayloads(ed, userTypes: s.userTypes)
+                }
+            }
+            // 特化体现在已是普通枚举（不再带类型参数），故走同一个解析调用。遍历用 `.sorted()`：
+            // 这个字典的键序同样是哈希随机，而这些名字会进 `IRModule.enums` 的尾部，
+            // 不排序的遍历会再次产出不可复现的顺序。
+            for specializedName in s.specializationState.enumSpecializations.keys.sorted() {
+                guard let specialized = s.specializationState.enumSpecializations[specializedName] else {
+                    continue
+                }
+                s.enums[specializedName] = try resolveEnumPayloads(specialized, userTypes: s.userTypes)
+                s.enumOrder.append(specializedName)
+            }
+
+            // 泛型给定块的模板与被用到的特化。位置是承重的：必须排在签名表构造之前 —— 签名表要解析每个形参的
+            // 类型标注，而 `using 箱: 匣<I32>` 的标注是泛型形，特化得先登记进 `userTypes`，否则当场报「缺可解析
+            // 标量类型」。只有 `using` 形参这一个可达入口（无构造点、无调用点），故在此单独扫一段，只登记可达集合。
+            s.genericGivenTemplates = [:]
+            for decl in module.declarations {
+                guard case .givenDecl(let gd) = decl, !gd.genericParams.isEmpty else { continue }
+                s.genericGivenTemplates[gd.name] = gd
+            }
+    }
+
+    private static func prepareSignaturesAndAliases(_ s: inout LowerState, module: Module, moduleAliases: [String: Set<String>]) throws {
+            if !s.genericGivenTemplates.isEmpty {
+                for decl in module.declarations {
+                    for params in usingAnnotationParamLists(of: decl) {
+                        for parameter in params {
+                            guard case .generic(let typeName, let typeArgs, _)? = parameter.typeAnnotation,
+                                let template = s.genericGivenTemplates[typeName],
+                                typeArgs.count == template.genericParams.count
+                            else { continue }
+                            let specialized = registerGivenSpecialization(
+                                template, typeArgs: typeArgs, state: &s.specializationState)
+                            // 登记进 `nominals`（方法表 / 字段表由此可查）与 `userTypes`（类型标注
+                            // 可解析）。`isObject: false` 与 `nominals` 里的登记一致：值/引用语义不预裁。
+                            if s.nominals[specialized.name] == nil {
+                                s.nominals[specialized.name] = NominalInfo(
+                                    name: specialized.name, isObject: false, decl: .givenDecl(specialized))
+                            }
+                            s.userTypes[specialized.name] = .nominal(name: specialized.name, isObject: false)
+                        }
+                    }
+                }
+            }
+
+            // 常量枚举的 C 面标量名表：FFI 签名按底层标量归一，枚举身份由语义层保留。
+            s.constantEnumScalars = [:]
+            for (name, decl) in s.enums where decl.isConstant {
+                if let underlying = decl.constantUnderlying,
+                    let scalarName = ffiScalarName(of: underlying)
+                {
+                    s.constantEnumScalars[name] = scalarName
+                }
+            }
+
+            s.signatures = [:]
+
+            /// 特征默认实现的签名信息。带头的 `self` 形参（注解为 nil —— 特征体不标它）剥掉；
+            /// 其余形参照常解析。
+            func traitSignatureInfo(_ sig: FuncDecl, userTypes: [String: IRType]) throws -> IRLowererSignatureInfo {
+                let bodyParams = sig.params.first?.name == "self" ? Array(sig.params.dropFirst()) : sig.params
+                let paramTypes = try bodyParams.map { parameter -> IRType in
+                    guard let annotation = parameter.typeAnnotation,
+                        let type = resolveAnnotationType(annotation, userTypes: userTypes)
+                    else {
+                        throw unsupported(
+                            "parameter '\(parameter.name)' of trait default '\(sig.name)' lacks a resolvable scalar type",
+                            at: sig.location
+                        )
+                    }
+                    return type
+                }
+                let returnType = try resolveReturnType(
+                    sig, userTypes: userTypes, subject: "trait default '\(sig.name)'"
+                )
+                return IRLowererSignatureInfo(paramTypes: paramTypes, returnType: returnType)
+            }
+
+            for decl in module.declarations {
+                switch decl {
+                case .traitDecl(let td):
+                    // 默认实现体进签名表（体内可能调用后声明的顶层函数）；抽象签名跳过。
+                    for sig in td.signatures where sig.body != nil && sig.genericParams.isEmpty {
+                        s.signatures[sig.name] = try traitSignatureInfo(sig, userTypes: s.userTypes)
+                    }
+                case .funcDecl(let funcDecl):
+                    // 泛型模板从不直接降载 —— 只有其特化体降载。模板的形参注解引用类型参数，在这里解析不出来。
+                    guard funcDecl.genericParams.isEmpty else { continue }
+                    let paramTypes = try resolveParamTypes(funcDecl, userTypes: s.userTypes)
+                    let returnType = try resolveReturnType(
+                        funcDecl, userTypes: s.userTypes, subject: "'\(funcDecl.name)'"
+                    )
+                    // 声明为空的顶层函数若实际返回值，取生效后的返回类型：签名表驱动调用点，
+                    // 必须与定义侧的上提一致。
+                    let effectiveReturn =
+                        try effectiveReturnType(
+                            decl: funcDecl, userTypes: s.userTypes, nominals: s.nominals
+                        ) ?? returnType
+                    s.signatures[funcDecl.name] = IRLowererSignatureInfo(
+                        paramTypes: paramTypes,
+                        returnType: asyncSignatureReturnType(
+                            declared: effectiveReturn, isAsync: funcDecl.isAsync),
+                        bodyReturnType: asyncBodyReturnType(
+                            declared: effectiveReturn, isAsync: funcDecl.isAsync),
+                        untypedParamIndices: untypedParamIndices(funcDecl),
+                        usingParamIndices: usingParamIndices(funcDecl)
+                    )
+                case .foreignDecl(let foreignDecl):
+                    // 外部函数签名并入共享签名表，调用点照常解析。数据符号不进这张表：
+                    // 它不是可调用的，按名读到的是存储而不是函数。
+                    for symbol in foreignDecl.symbols where symbol.isFunction {
+                        let signature = try resolveForeignSignature(symbol, constantEnumScalars: s.constantEnumScalars)
+                        s.signatures[symbol.name] = IRLowererSignatureInfo(
+                            paramTypes: signature.params.map(\.irType),
+                            returnType: signature.returnType?.irType,
+                            isVariadic: symbol.isVariadic,
+                            handleParamIndices: Set(
+                                signature.params.enumerated()
+                                    .filter { $0.element == .stringHandle }.map(\.offset))
+                        )
+                    }
+                default: break
+                }
+            }
+            // 特化后的泛型函数进签名表（它们的体现在只引用具体类型）。
+            for (_, specialized) in s.specializationState.funcSpecializations {
+                let paramTypes = try resolveParamTypes(specialized, userTypes: s.userTypes)
+                let returnType = try resolveReturnType(
+                    specialized, userTypes: s.userTypes, subject: "'\(specialized.name)'"
+                )
+                s.signatures[specialized.name] = IRLowererSignatureInfo(
+                    paramTypes: paramTypes, returnType: returnType, untypedParamIndices: untypedParamIndices(specialized),
+                    usingParamIndices: usingParamIndices(specialized)
+                )
+            }
+
+            // 跨模块限定名键：`别名.符号` 与裸名共用同一份签名，只在键上带别名前缀。
+            // 于是限定调用不必另开解析路径，也不会与变量的成员访问混淆 ——
+            // 变量 `a.b(...)` 的键永远不会出现在签名表里。
+            for (alias, symbols) in moduleAliases {
+                for symbol in symbols {
+                    if let info = s.signatures[symbol] { s.signatures["\(alias).\(symbol)"] = info }
+                }
+            }
+
+    }
+
+    private static func lowerModuleFunctions(_ s: inout LowerState, module: Module, typeInference: TypeInference?, moduleAliases: [String: Set<String>], errorCodePlan: ErrorCodePlan, foreignConstants: [IRForeignConstant]) throws {
+            s.functions = []
+
+            // 三级派发（用户实现块 > 标准库 > 宿主原生）的第一级。内建类型（`String` / `Array`）不是名义声明，
+            // 上面的实现块注册收不到它们，方法体从未降载 ⇒ 这里降载成普通 `IRFunction`（IR 名 `方法__类型`），
+            // 调用点按名分派。必须先于函数降载跑，否则该表进不了先降载函数的上下文。`Array` 的 self 取 i32 占位。
+            s.builtinImplMethods = [:]
+            for decl in module.declarations {
+                guard case .implDecl(let ext) = decl,
+                    ext.kind == .structImpl || ext.kind == .objectImpl || ext.kind == .universalImpl,
+                    let selfType = builtinReceiverType(named: ext.targetType)
+                else { continue }
+                for method in ext.methods {
+                    let lowered = try lowerMethod(
+                        method, typeName: ext.targetType, selfType: selfType,
+                        typeInference: typeInference, moduleSignatures: s.signatures,
+                        nominalTypes: s.nominals, userTypes: s.userTypes, enums: s.enums,
+                        aliasSymbols: moduleAliases, genericEnums: s.genericEnums,
+                        genericFuncTemplates: s.genericFuncTemplates,
+                        closureIds: s.closureIds, traitRegistry: s.traitRegistry,
+                        traitDefaultsCollector: s.traitDefaultsCollector
+                    )
+                    s.functions.append(lowered)
+                    s.builtinImplMethods[ext.targetType, default: [:]][method.name] =
+                        (irName: lowered.name, returnType: lowered.returnType ?? .i32)
+                }
+            }
+
+            // 本型方法以类型名为接收者：不带 self，降载成顶层函数，调用点按 IR 名直发。
+            // 只认实现块写法，故枚举目标也在这里落地，不经名义类型归并。
+            for decl in module.declarations {
+                guard case .implDecl(let ext) = decl else { continue }
+                for method in ext.methods where method.modifiers.contains("own") {
+                    s.functions.append(
+                        try lowerMethod(
+                            method, typeName: ext.targetType, selfType: .i32, isOwn: true,
+                            typeInference: typeInference, moduleSignatures: s.signatures,
+                            nominalTypes: s.nominals, userTypes: s.userTypes, enums: s.enums,
+                            aliasSymbols: moduleAliases, genericEnums: s.genericEnums,
+                            genericFuncTemplates: s.genericFuncTemplates,
+                            closureIds: s.closureIds, traitRegistry: s.traitRegistry,
+                            traitDefaultsCollector: s.traitDefaultsCollector
+                        ))
+                }
+            }
+
+            // 外部数据符号先建表再降载函数体：声明块可以在文件里写在函数之后，边降载边查会漏。
+            // 宏常量不进这张表——它没有存储，读它是读一个字面量，取址更无从谈起。
+            s.foreignData = [:]
+            s.constantTable = [:]
+            for constant in foreignConstants { s.constantTable[constant.name] = constant }
+            for decl in module.declarations {
+                guard case .foreignDecl(let block) = decl else { continue }
+                for symbol in block.symbols
+                where !symbol.isFunction && !symbol.flags.contains("macro") {
+                    let type = try ffiType(
+                        symbol.annotation, at: .data, symbol: symbol,
+                        constantEnumScalars: s.constantEnumScalars)
+                    s.foreignData[symbol.name] = type.irType
+                }
+            }
+            /// 声明了但没值的宏不进常量表：未求值已由 check 报过，这里不再逐条打红。
+            /// 名字仍记下，读点遇到时给一条比「未定义变量」更近的兜底。
+            s.declaredMacroNames = []
+            for decl in module.declarations {
+                guard case .foreignDecl(let block) = decl else { continue }
+                for symbol in block.symbols where symbol.flags.contains("macro") {
+                    s.declaredMacroNames.insert(symbol.name)
+                }
+            }
+
+            for decl in module.declarations {
+                switch decl {
+                case .funcDecl(let funcDecl):
+                    // 泛型模板不发射 —— 只发射其特化体（单态化）。
+                    guard funcDecl.genericParams.isEmpty else { continue }
+                    s.functions.append(
+                        try lowerFunction(
+                            funcDecl, typeInference: typeInference, moduleSignatures: s.signatures,
+                            nominalTypes: s.nominals, userTypes: s.userTypes, enums: s.enums,
+                            aliasSymbols: moduleAliases, genericEnums: s.genericEnums,
+                            genericFuncTemplates: s.genericFuncTemplates, closureIds: s.closureIds,
+                            traitRegistry: s.traitRegistry, traitDefaultsCollector: s.traitDefaultsCollector,
+                            builtinImplMethods: s.builtinImplMethods,
+                            foreignData: s.foreignData, foreignConstants: s.constantTable,
+                            declaredMacros: s.declaredMacroNames,
+                            errorCodeByType: errorCodePlan.byType,
+                            hashedErrorCodes: errorCodePlan.hashedTables)
+                    )
+                case .traitDecl, .structDecl, .objectDecl, .implDecl, .enumDecl:
+                    // 由下面的名义类型 / 枚举各趟处理；特征默认体在各自的派发点特化。
+                    continue
+                case .foreignDecl:
+                    // 纯声明面 —— 下面降载进 `foreigns`，没有函数体要发射。
+                    continue
+                case .givenDecl(let givenDecl):
+                    // 给定块与结构 / 对象同规进入类型面，默认实例由 `using` 取用点物化。字段初值必须齐全：默认实例的
+                    // 定义就是「各字段初值合起来」⇒ 缺一个就没有完整默认值，故降载期对每个给定块报错，不区分是否被用到
+                    // —— 未被任何 `using` 使用的给定块同样报错：字段留空、以后显式构造这种写法因此不被接受。
+                    for field in givenDecl.fields where field.initializer == nil {
+                        throw rejected(
+                            text: DiagnosticText("E6-007_r01", ["a0": String(describing: givenDecl.name), "a1": String(describing: field.name)]),
+                            code: noDefaultInstanceCode, at: field.location
+                        )
+                    }
+                    continue
+                default:
+                    throw unsupported(
+                        "top-level construct outside the slice (named functions + struct/object types)",
+                        at: module.location
+                    )
+                }
+            }
+            // 发射特化后的泛型函数体。
+            for (_, specialized) in s.specializationState.funcSpecializations {
+                s.functions.append(
+                    try lowerFunction(
+                        specialized, typeInference: typeInference, moduleSignatures: s.signatures,
+                        nominalTypes: s.nominals, userTypes: s.userTypes, enums: s.enums,
+                        aliasSymbols: moduleAliases, genericEnums: s.genericEnums,
+                        genericFuncTemplates: s.genericFuncTemplates, closureIds: s.closureIds,
+                        traitRegistry: s.traitRegistry, traitDefaultsCollector: s.traitDefaultsCollector,
+                        builtinImplMethods: s.builtinImplMethods,
+                        foreignData: s.foreignData, foreignConstants: s.constantTable,
+                        declaredMacros: s.declaredMacroNames)
+                )
+            }
+    }
+
+    private static func lowerNominalTypes(_ s: inout LowerState, module: Module, typeInference: TypeInference?, moduleAliases: [String: Set<String>]) throws {
+            // 降载名义类型声明：字段默认值走一个临时上下文，方法降载成以 self 为首参的函数，
+            // IR 名为 `方法__类型`，故不会与顶层函数撞名。
+            // 字段取自登记表而非原始声明 —— 组合摊平已把继承来的成员并进去了。
+
+            // 给定块字段初值里的两类边：取了哪个给定块、调了哪个顶层函数。键都是给定块名，与函数体的同类边
+            // 合成同两张表，环检测读的就是它们。
+            s.edges = DependencyEdges()
+            s.typeDecls = []
+            // 预置声明（宿主提供）也进本表：名义表只让类型名可解析，本表才是执行器建类型表并物化默认实例的
+            // 来源 —— 只进名义表会让实例「类型上存在、字段上空」。用同一份 `predefined`：本表是数组，两条同名项
+            // 会让下游拿到两份定义（执行器后者胜、发射器发两份）⇒ 在入口处消歧。
+            for decl in s.predefined + module.declarations {
+                switch decl {
+                case .structDecl(let sd):
+                    // 泛型模板不产出 typeDecl —— 由特化体产出（登记为名义类型，下面从登记表发射）。
+                    guard sd.genericParams.isEmpty else { continue }
+                    let info = s.nominals[sd.name]!
+                    s.typeDecls.append(
+                        try lowerNominal(
+                            name: sd.name, isObject: false, fields: info.fields,
+                            methods: info.methods,
+                            typeInference: typeInference, moduleSignatures: s.signatures, nominalTypes: s.nominals,
+                            userTypes: s.userTypes, enums: s.enums, aliasSymbols: moduleAliases, edges: &s.edges,
+                            genericEnums: s.genericEnums, genericFuncTemplates: s.genericFuncTemplates,
+                            closureIds: s.closureIds,
+                            traitRegistry: s.traitRegistry, traitDefaultsCollector: s.traitDefaultsCollector
+                        ))
+                case .objectDecl(let od):
+                    let info = s.nominals[od.name]!
+                    s.typeDecls.append(
+                        try lowerNominal(
+                            name: od.name, isObject: true, fields: info.fields,
+                            methods: info.methods,
+                            typeInference: typeInference, moduleSignatures: s.signatures, nominalTypes: s.nominals,
+                            userTypes: s.userTypes, enums: s.enums, aliasSymbols: moduleAliases, edges: &s.edges,
+                            genericEnums: s.genericEnums, genericFuncTemplates: s.genericFuncTemplates,
+                            closureIds: s.closureIds,
+                            traitRegistry: s.traitRegistry, traitDefaultsCollector: s.traitDefaultsCollector
+                        ))
+                case .givenDecl(let gd):
+                    /// 给定块进**类型面**：既登记 `nominals`，也进 `types` ⇒ 有聚合体、可构造
+                    /// （`配置()` 合法），默认实例才物化得出来。`isObject: false` 与 `nominals` 的
+                    /// 登记一致：值 / 引用语义不预裁。
+                    let info = s.nominals[gd.name]!
+                    s.typeDecls.append(
+                        try lowerNominal(
+                            name: gd.name, isObject: false, fields: info.fields,
+                            methods: info.methods,
+                            typeInference: typeInference, moduleSignatures: s.signatures, nominalTypes: s.nominals,
+                            userTypes: s.userTypes, enums: s.enums, aliasSymbols: moduleAliases, edges: &s.edges, recordsDependencyEdges: true,
+                            genericEnums: s.genericEnums,
+                            genericFuncTemplates: s.genericFuncTemplates,
+                            closureIds: s.closureIds,
+                            traitRegistry: s.traitRegistry, traitDefaultsCollector: s.traitDefaultsCollector
+                        ))
+                default:
+                    break
+                }
+            }
+
+            // 泛型给定块的特化进同一张类型表，只到降载面：发射与引擎沿用非泛型路径，故这里只保证「类型存在且
+            // 字段已替换」，不新增特化专属的槽位或初始化函数。
+            for specializedName in s.specializationState.givenSpecializations.keys.sorted() {
+                let info = s.nominals[specializedName]!
+                s.typeDecls.append(
+                    try lowerNominal(
+                        name: specializedName, isObject: false, fields: info.fields,
+                        methods: info.methods,
+                        typeInference: typeInference, moduleSignatures: s.signatures, nominalTypes: s.nominals,
+                        userTypes: s.userTypes, enums: s.enums, aliasSymbols: moduleAliases, edges: &s.edges, recordsDependencyEdges: true,
+                        genericEnums: s.genericEnums,
+                        genericFuncTemplates: s.genericFuncTemplates,
+                        closureIds: s.closureIds
                     ))
             }
-            for symbol in foreignDecl.symbols
-            where !symbol.isFunction && !symbol.flags.contains("macro") {
-                guard let type = foreignData[symbol.name] else {
-                    throw unsupportedText(DiagnosticText("E6-004_r01", ["a0": String(describing: symbol.name)]), at: symbol.location)
-                }
-                foreignDataEntries.append(
-                    IRForeignData(
-                        name: symbol.name, type: type,
-                        isReadonly: symbol.flags.contains("readonly")))
-            }
-            var constantEntries: [IRForeignConstant] = []
-            for symbol in foreignDecl.symbols where symbol.flags.contains("macro") {
-                // 没值的宏不进 IR：未求值由 check 在使用点报，这里只收求到值的那几条。
-                if let constant = constantTable[symbol.name] {
-                    constantEntries.append(constant)
-                }
-            }
-            foreigns.append(
-                IRForeignBlock(
-                    name: foreignDecl.name, funcs: foreignFuncs, data: foreignDataEntries,
-                    constants: constantEntries))
-        }
 
-        // 两路键不同源（函数名 / 给定块名），合成一张表而不做覆盖检查：符号表已禁止两者同名。
-        // 方法体不在 `functions` 里，要单独并进来：漏了它，经方法的环在方法那里断成两截，整条看不见。
-        let methodFunctions = typeDecls.flatMap(\.methods)
-        var references = Self.givenReferences(of: functions + methodFunctions)
-        for (name, targets) in edges.given { references[name] = targets }
-        var calls = Self.callReferences(of: functions + methodFunctions)
-        for (name, targets) in edges.call { calls[name] = targets }
-        var exportBlock: IRExportBlock?
-        let cBlocks = module.exports.filter { block in
-            block.entries.contains { $0.target == .c }
-        }
-        if cBlocks.count > 1 {
-            throw unsupportedText(
-                DiagnosticText("E6-004_r02", ["a0": String(describing: cBlocks[1].location.fileName)]),
-                at: cBlocks[1].location)
-        }
-        if let block = cBlocks.first {
-            exportBlock = try Self.lowerExportBlock(
-                block, declarations: module.declarations, userTypes: userTypes,
-                errorCodes: errorCodePlan.entries,
-                errorCodeByType: errorCodePlan.byType,
-                hashedErrorCodes: errorCodePlan.hashedTables)
-        }
-        let loweredModule = IRModule(
-            functions: functions, types: typeDecls,
-            enums: enumOrder.compactMap { enums[$0] },
-            foreigns: foreigns,
-            export: exportBlock,
-            // 物化依赖留痕：这里**不产诊断**。环检测是后置的，此表只保证后置检测
-            // 加一条遍历即可，不必重扫降载结果。
-            givenReferences: references, callReferences: calls)
-        return AsyncStateMachine.form(module: loweredModule)
+            // 为特化后的结构实例发射 typeDecl（字段 + 重新特化的实现块方法，两者都已登记进 `nominals`）。
+            for specializedName in s.specializationState.structSpecializations.keys {
+                let info = s.nominals[specializedName]!
+                guard case .structDecl(let sd) = info.decl else { continue }
+                s.typeDecls.append(
+                    try lowerNominal(
+                        name: specializedName, isObject: false, fields: sd.fields,
+                        methods: info.methods,
+                        typeInference: typeInference, moduleSignatures: s.signatures, nominalTypes: s.nominals,
+                        userTypes: s.userTypes, enums: s.enums, aliasSymbols: moduleAliases, edges: &s.edges,
+                        genericEnums: s.genericEnums, genericFuncTemplates: s.genericFuncTemplates,
+                        closureIds: s.closureIds
+                    ))
+            }
+            // 在派发点特化的特征默认体并入函数表（按 IR 名去重已在派发处完成）。
+            s.functions.append(contentsOf: s.traitDefaultsCollector.functions)
     }
+
+    private static func finishLoweredModule(_ s: inout LowerState, module: Module, errorCodePlan: ErrorCodePlan) throws -> IRModule {
+            // 把 foreign 块降载进纯声明面。
+            s.foreigns = []
+            for decl in module.declarations {
+                guard case .foreignDecl(let foreignDecl) = decl else { continue }
+                var foreignFuncs: [IRForeignFunction] = []
+                var foreignDataEntries: [IRForeignData] = []
+                for symbol in foreignDecl.symbols where symbol.isFunction {
+                    let signature = try resolveForeignSignature(
+                        symbol, constantEnumScalars: s.constantEnumScalars)
+                    foreignFuncs.append(
+                        IRForeignFunction(
+                            name: symbol.name, params: signature.params, returnType: signature.returnType,
+                            isVariadic: symbol.isVariadic
+                        ))
+                }
+                for symbol in foreignDecl.symbols
+                where !symbol.isFunction && !symbol.flags.contains("macro") {
+                    guard let type = s.foreignData[symbol.name] else {
+                        throw unsupportedText(DiagnosticText("E6-004_r01", ["a0": String(describing: symbol.name)]), at: symbol.location)
+                    }
+                    foreignDataEntries.append(
+                        IRForeignData(
+                            name: symbol.name, type: type,
+                            isReadonly: symbol.flags.contains("readonly")))
+                }
+                var constantEntries: [IRForeignConstant] = []
+                for symbol in foreignDecl.symbols where symbol.flags.contains("macro") {
+                    // 没值的宏不进 IR：未求值由 check 在使用点报，这里只收求到值的那几条。
+                    if let constant = s.constantTable[symbol.name] {
+                        constantEntries.append(constant)
+                    }
+                }
+                s.foreigns.append(
+                    IRForeignBlock(
+                        name: foreignDecl.name, funcs: foreignFuncs, data: foreignDataEntries,
+                        constants: constantEntries))
+            }
+
+            // 两路键不同源（函数名 / 给定块名），合成一张表而不做覆盖检查：符号表已禁止两者同名。
+            // 方法体不在 `functions` 里，要单独并进来：漏了它，经方法的环在方法那里断成两截，整条看不见。
+            let methodFunctions = s.typeDecls.flatMap(\.methods)
+            var references = Self.givenReferences(of: s.functions + methodFunctions)
+            for (name, targets) in s.edges.given { references[name] = targets }
+            var calls = Self.callReferences(of: s.functions + methodFunctions)
+            for (name, targets) in s.edges.call { calls[name] = targets }
+            var exportBlock: IRExportBlock?
+            let cBlocks = module.exports.filter { block in
+                block.entries.contains { $0.target == .c }
+            }
+            if cBlocks.count > 1 {
+                throw unsupportedText(
+                    DiagnosticText("E6-004_r02", ["a0": String(describing: cBlocks[1].location.fileName)]),
+                    at: cBlocks[1].location)
+            }
+            if let block = cBlocks.first {
+                exportBlock = try Self.lowerExportBlock(
+                    block, declarations: module.declarations, userTypes: s.userTypes,
+                    errorCodes: errorCodePlan.entries,
+                    errorCodeByType: errorCodePlan.byType,
+                    hashedErrorCodes: errorCodePlan.hashedTables)
+            }
+            let loweredModule = IRModule(
+                functions: s.functions, types: s.typeDecls,
+                enums: s.enumOrder.compactMap { s.enums[$0] },
+                foreigns: s.foreigns,
+                export: exportBlock,
+                // 物化依赖留痕：这里**不产诊断**。环检测是后置的，此表只保证后置检测
+                // 加一条遍历即可，不必重扫降载结果。
+                givenReferences: references, callReferences: calls)
+            return AsyncStateMachine.form(module: loweredModule)
+    }
+
 
     /// 导出桩的错误码来源：按返回位的错误类型取基址、是否带标签与码表。
     /// `ErrorValue` 不在码表里，基址留 1，导出桩按基址加 tag 算普通/取消。
@@ -1987,50 +2048,51 @@ public enum IRLowerer {
         // 内建容器只在元素也是内建时才被 `IRType(from:)` 接住；`Array<用户类型>` 这类字段要逐层
         // 走用户类型表，否则字段查得到却解析不出类型，报出来像是「字段不存在」。
         if case .generic(let container, let params, _) = annotation {
-            switch container {
-            case "Array" where params.count == 1:
+            guard let kind = IRGenericContainer(rawValue: container) else { return nil }
+            switch kind {
+            case .array where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else {
                     return nil
                 }
                 return .array(element: element)
-            case "Slice" where params.count == 1:
+            case .slice where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else {
                     return nil
                 }
                 return .slice(element: element)
-            case "Optional" where params.count == 1:
+            case .optional where params.count == 1:
                 guard let wrapped = resolveAnnotationType(params[0], userTypes: userTypes) else {
                     return nil
                 }
                 return .optional(wrapped: wrapped)
-            case "Set" where params.count == 1:
+            case .set where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else {
                     return nil
                 }
                 return .set(element: element)
             // 字典的两种拼写都收：语言面写 `Dictionary<K, V>`，IR 侧的历史拼写是 `Dict<K, V>`。
-            case "Dict" where params.count == 2, "Dictionary" where params.count == 2:
+            case .dict where params.count == 2, .dictionary where params.count == 2:
                 guard let key = resolveAnnotationType(params[0], userTypes: userTypes),
                     let value = resolveAnnotationType(params[1], userTypes: userTypes)
                 else { return nil }
                 return .dict(key: key, value: value)
             /// 三种引用句柄的元素可以是用户类型，`IRType(from:)` 只认内建元素，故在此逐层重解。
-            case "WeakRef" where params.count == 1:
+            case .weakRef where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .weakRef(element: element)
-            case "UnownedRef" where params.count == 1:
+            case .unownedRef where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .unownedRef(element: element)
-            case "LazyRef" where params.count == 1:
+            case .lazyRef where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .lazyRef(element: element)
-            case "Chan" where params.count == 1:
+            case .chan where params.count == 1:
                 guard let element = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .chan(element: element)
-            case "Result" where params.count == 1:
+            case .result where params.count == 1:
                 guard let ok = resolveAnnotationType(params[0], userTypes: userTypes) else { return nil }
                 return .result(ok: ok, error: .enumeration(name: "ErrorValue"))
-            case "Result" where params.count == 2:
+            case .result where params.count == 2:
                 guard let ok = resolveAnnotationType(params[0], userTypes: userTypes),
                     let error = resolveAnnotationType(params[1], userTypes: userTypes)
                 else { return nil }
@@ -3466,6 +3528,49 @@ public enum IRLowerer {
         into context: inout FunctionContext
     ) throws -> LoweredExpr {
         switch expression {
+        case .integerLiteral, .floatLiteral, .boolLiteral, .stringLiteral,
+            .stringInterpolation, .arrayLiteral, .subscript:
+            return try lowerLiteralsAndSubscript(expression, expected: expected, into: &context)
+
+        case .identifier:
+            return try lowerIdentifierExpr(expression, expected: expected, into: &context)
+
+        case .binary:
+            return try lowerBinaryExpr(expression, expected: expected, into: &context)
+
+        case .unary, .selfKeyword:
+            return try lowerUnaryExpr(expression, expected: expected, into: &context)
+
+        case .member:
+            return try lowerMemberExpr(expression, expected: expected, into: &context)
+
+        case .tupleIndex:
+            return try lowerTupleIndexExpr(expression, expected: expected, into: &context)
+
+        case .genericConstruct:
+            return try lowerGenericConstructExpr(expression, expected: expected, into: &context)
+
+        case .atBuiltin, .dotCaseRef, .dictionaryLiteral, .setLiteral:
+            return try lowerBuiltinAndCollections(expression, expected: expected, into: &context)
+
+        case .tuple, .call, .tryExpression, .funcLiteral,
+            .cast, .unsafe, .weakRef, .addressOf,
+            .join:
+            return try lowerCallsAndCasts(expression, expected: expected, into: &context)
+
+        default:
+            throw unsupported(
+                "expression '\(expression.kindName)' is not yet lowered to IR",
+                at: expressionLocation(expression)
+            )
+        }
+    }
+    private static func lowerLiteralsAndSubscript(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .integerLiteral(let value, _):
             // 整数字面量采纳期望的数值类型（默认 I32），与检查器对待无类型整数字面量的方式一致。
             let type = (expected?.isNumeric == true) ? expected! : .i32
@@ -3532,7 +3637,17 @@ public enum IRLowerer {
                 node: .subscriptGet(container: loweredContainer.node, index: loweredIndex.node, type: elementType),
                 type: elementType
             )
+        default:
+            invariantFailure("IRLowerer: lowerLiteralsAndSubscript received expression outside its bucket")
+        }
+    }
 
+    private static func lowerIdentifierExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .identifier(let name, let location):
             if let type = context.variableTypes[name] {
                 return LoweredExpr(node: .load(name: name, type: type), type: type)
@@ -3599,7 +3714,17 @@ public enum IRLowerer {
                 return LoweredExpr(node: .functionValue(functionName: name, type: type), type: type)
             }
             throw unsupported("reference to undeclared variable '\(name)'", at: location)
+        default:
+            invariantFailure("IRLowerer: lowerIdentifierExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerBinaryExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .binary(let left, let op, let right, let location):
             // 逻辑与 / 逻辑或短路求值：左值定下结果时右操作数整个不求值，故不能落成二元节点。
             // 两侧都要求 Bool —— 类型检查只查了操作数彼此一致，没查它们是不是 Bool。
@@ -3672,7 +3797,17 @@ public enum IRLowerer {
                 node: .binary(op: irOp, lhs: lhs.node, rhs: rhs.node, type: lhs.type),
                 type: lhs.type
             )
+        default:
+            invariantFailure("IRLowerer: lowerBinaryExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerUnaryExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .unary(let op, let operand, let location):
             // 前缀 `++`/`--` 是对可赋值目标的读-改-写，并产出写入的值。IR 里没有承载写入的表达式节点，
             // 故只在语句位置与变量初始化器里降载（见 `lowerIncDec`）。走到这条分支说明位置没覆盖。
@@ -3730,10 +3865,10 @@ public enum IRLowerer {
                 )
             case .abs:
                 // 只有 abs 内建处理器会构造它；AST 的一元运算符路径从不产出。
-                fatalError("IRLowerer: .abs outside the abs intrinsic handler")
+                invariantFailure("IRLowerer: .abs outside the abs intrinsic handler")
             case .cast:
                 // 转换由 `.cast` 表达式分支直接构造，不经一元运算符路径。
-                fatalError("IRLowerer: .cast outside the cast handler")
+                invariantFailure("IRLowerer: .cast outside the cast handler")
             }
 
         case .selfKeyword(let location):
@@ -3742,7 +3877,17 @@ public enum IRLowerer {
                 throw unsupported("self outside a method body", at: location)
             }
             return LoweredExpr(node: .load(name: "self", type: type), type: type)
+        default:
+            invariantFailure("IRLowerer: lowerUnaryExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerMemberExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .member(let object, let name, let location):
             // 切片语法里省略的边界以 `Optional.none`（Optional 类型名上的成员）到达 —— 降载成 none 字面量。
             if case .identifier("Optional", _) = object, name == "none" {
@@ -3836,7 +3981,17 @@ public enum IRLowerer {
                 node: .fieldGet(base: base.node, slot: fieldSlot, type: fieldType),
                 type: fieldType
             )
+        default:
+            invariantFailure("IRLowerer: lowerMemberExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerTupleIndexExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .tupleIndex(let object, let index, let location):
             // `.0` 按位置读：即上面标签成员读的数值版 —— 同一个 extractvalue 节点，
             // 下标取自语法而非标签查找。下标超出静态元数在这里就拒；
@@ -3855,7 +4010,17 @@ public enum IRLowerer {
                 node: .tupleIndexGet(base: loweredBase.node, index: index, type: fieldTypes[index]),
                 type: fieldTypes[index]
             )
+        default:
+            invariantFailure("IRLowerer: lowerTupleIndexExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerGenericConstructExpr(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .genericConstruct(let typeName, let typeArgs, let arguments, let location):
             // 空容器构造：`Array<T>()`、`Set<T>()`、`Dictionary<K, V>()` 零条目，等价于同类型的空字面量。
             // 放在模板分派之前：内建容器名优先，用户自建同名模板压不住它。
@@ -3974,7 +4139,17 @@ public enum IRLowerer {
                 "unknown generic '\(typeName)' (register a struct or function template)",
                 at: location
             )
+        default:
+            invariantFailure("IRLowerer: lowerGenericConstructExpr received expression outside its bucket")
+        }
+    }
 
+    private static func lowerBuiltinAndCollections(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .atBuiltin(let name, let arguments, let location):
             if name == "field", arguments.count == 2,
                 case .stringLiteral(let fieldName, _) = arguments[1].expression
@@ -4062,7 +4237,17 @@ public enum IRLowerer {
             }
             let setType = IRType.set(element: resolvedElement)
             return LoweredExpr(node: .setLiteral(elements: loweredElements, type: setType), type: setType)
+        default:
+            invariantFailure("IRLowerer: lowerBuiltinAndCollections received expression outside its bucket")
+        }
+    }
 
+    private static func lowerCallsAndCasts(
+        _ expression: Expression,
+        expected: IRType?,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        switch expression {
         case .tuple(let labels, let elements, let location):
             var loweredElements: [IRExpr] = []
             var fieldTypes: [IRType] = []
@@ -4177,14 +4362,11 @@ public enum IRLowerer {
                 node: .join(future: future.node, type: siteType, form: form),
                 type: siteType
             )
-
         default:
-            throw unsupported(
-                "expression '\(expression.kindName)' is not yet lowered to IR",
-                at: expressionLocation(expression)
-            )
+            invariantFailure("IRLowerer: lowerCallsAndCasts received expression outside its bucket")
         }
     }
+
 
     // MARK: - 闭包与高阶函数
 
@@ -4806,43 +4988,46 @@ public enum IRLowerer {
             throw unsupportedText(DiagnosticText.key("E6-004_r12"), at: location)
         }
         let target = receiver.node
-        switch memberName {
-        case "load":
+        guard let op = IRAtomicMember(rawValue: memberName) else {
+            throw unsupportedText(DiagnosticText("E6-004_r13", ["a0": String(describing: memberName)]), at: location)
+        }
+        switch op {
+        case .load:
             guard arguments.isEmpty else {
                 throw unsupported("load expects no arguments", at: location)
             }
             // 布尔原子的读要答 `true` / `false`：宿主的值层按整数与布尔分家，名字分开才分得出来。
-            let called = element == .boolean ? "loadBool" : "load"
+            let called = element == .boolean ? IRAtomicMember.loadBool.rawValue : op.rawValue
             context.recordCall(called)
             return LoweredExpr(
                 node: .call(function: called, arguments: [target], returnType: element),
                 type: element)
-        case "cas":
+        case .loadBool:
+            throw unsupportedText(DiagnosticText("E6-004_r13", ["a0": String(describing: memberName)]), at: location)
+        case .cas:
             guard arguments.count == 2 else {
                 throw unsupported("cas expects exactly two arguments", at: location)
             }
             let expected = try lowerExpr(arguments[0].expression, expected: element, into: &context)
             let next = try lowerExpr(arguments[1].expression, expected: element, into: &context)
-            context.recordCall(memberName)
+            context.recordCall(op.rawValue)
             return LoweredExpr(
                 node: .call(
-                    function: memberName, arguments: [target, expected.node, next.node],
+                    function: op.rawValue, arguments: [target, expected.node, next.node],
                     returnType: .boolean),
                 type: .boolean)
-        case "store", "add":
+        case .store, .add:
             guard arguments.count == 1 else {
-                throw unsupported("\(memberName) expects exactly one argument", at: location)
+                throw unsupported("\(op.rawValue) expects exactly one argument", at: location)
             }
             let value = try lowerExpr(arguments[0].expression, expected: element, into: &context)
             // `add` 答加完之后的值，`store` 无返回；两者共用同一条调用与实参形状。
-            let returned: IRType? = memberName == "add" ? element : nil
-            context.recordCall(memberName)
+            let returned: IRType? = op == .add ? element : nil
+            context.recordCall(op.rawValue)
             return LoweredExpr(
                 node: .call(
-                    function: memberName, arguments: [target, value.node], returnType: returned),
+                    function: op.rawValue, arguments: [target, value.node], returnType: returned),
                 type: returned ?? .tuple(labels: [], fieldTypes: []))
-        default:
-            throw unsupportedText(DiagnosticText("E6-004_r13", ["a0": String(describing: memberName)]), at: location)
         }
     }
 
@@ -4932,15 +5117,18 @@ public enum IRLowerer {
         let voidResult = IRType.result(ok: .tuple(labels: [], fieldTypes: []), error: errorType)
         let valueResult = IRType.result(ok: element, error: errorType)
         let called = "Chan.\(memberName)"
-        switch memberName {
-        case "send", "sendWithin":
-            guard arguments.count == (memberName == "send" ? 1 : 2) else {
-                throw unsupported("\(memberName) expects \(memberName == "send" ? 1 : 2) arguments", at: location)
+        guard let op = IRChanMember(rawValue: memberName) else {
+            throw unsupported("unknown Chan member '\(memberName)'", at: location)
+        }
+        switch op {
+        case .send, .sendWithin:
+            guard arguments.count == (op == .send ? 1 : 2) else {
+                throw unsupported("\(memberName) expects \(op == .send ? 1 : 2) arguments", at: location)
             }
             let value = try lowerExpr(arguments[0].expression, expected: element, into: &context)
             try requireAssignable(value.type, to: element, at: location)
             var nodes = [receiver.node, value.node]
-            if memberName == "sendWithin" {
+            if op == .sendWithin {
                 let ms = try lowerExpr(arguments[1].expression, expected: .i32, into: &context)
                 guard ms.type == .i32 else { throw unsupported("ms must be I32", at: location) }
                 nodes.append(ms.node)
@@ -4949,7 +5137,7 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: nodes, returnType: voidResult),
                 type: voidResult)
-        case "recv":
+        case .recv:
             guard arguments.isEmpty else {
                 throw unsupported("recv takes no arguments", at: location)
             }
@@ -4957,7 +5145,7 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: valueResult),
                 type: valueResult)
-        case "recvWithin":
+        case .recvWithin:
             guard arguments.count == 1 else {
                 throw unsupported("recvWithin expects one argument", at: location)
             }
@@ -4968,7 +5156,7 @@ public enum IRLowerer {
                 node: .call(
                     function: called, arguments: [receiver.node, ms.node], returnType: valueResult),
                 type: valueResult)
-        case "trySend":
+        case .trySend:
             guard arguments.count == 1 else {
                 throw unsupported("trySend expects one argument", at: location)
             }
@@ -4980,7 +5168,7 @@ public enum IRLowerer {
                     function: called, arguments: [receiver.node, value.node],
                     returnType: .boolean),
                 type: .boolean)
-        case "tryRecv":
+        case .tryRecv:
             guard arguments.isEmpty else {
                 throw unsupported("tryRecv takes no arguments", at: location)
             }
@@ -4989,7 +5177,7 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: resultType),
                 type: resultType)
-        case "close", "notify":
+        case .close:
             guard arguments.isEmpty else {
                 throw unsupported("\(memberName) takes no arguments", at: location)
             }
@@ -4997,7 +5185,7 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: nil),
                 type: .tuple(labels: [], fieldTypes: []))
-        case "isClosed":
+        case .isClosed:
             guard arguments.isEmpty else {
                 throw unsupported("isClosed takes no arguments", at: location)
             }
@@ -5005,7 +5193,7 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: .boolean),
                 type: .boolean)
-        case "len":
+        case .len:
             guard arguments.isEmpty else {
                 throw unsupported("len takes no arguments", at: location)
             }
@@ -5013,8 +5201,6 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: .i32),
                 type: .i32)
-        default:
-            throw unsupported("unknown Chan member '\(memberName)'", at: location)
         }
     }
 
@@ -5025,8 +5211,11 @@ public enum IRLowerer {
         into context: inout FunctionContext
     ) throws -> LoweredExpr {
         let called = "Condvar.\(memberName)"
-        switch memberName {
-        case "wait":
+        guard let op = IRCondvarMember(rawValue: memberName) else {
+            throw unsupported("unknown Condvar member '\(memberName)'", at: location)
+        }
+        switch op {
+        case .wait:
             guard arguments.count == 1 else {
                 throw unsupported("wait expects a mutex argument", at: location)
             }
@@ -5039,7 +5228,7 @@ public enum IRLowerer {
                 node: .call(
                     function: called, arguments: [receiver.node, mutex.node], returnType: nil),
                 type: .tuple(labels: [], fieldTypes: []))
-        case "waitWithin":
+        case .waitWithin:
             guard arguments.count == 2 else {
                 throw unsupported("waitWithin expects a mutex and a timeout", at: location)
             }
@@ -5055,7 +5244,7 @@ public enum IRLowerer {
                     function: called, arguments: [receiver.node, mutex.node, ms.node],
                     returnType: .boolean),
                 type: .boolean)
-        case "notify", "notifyAll":
+        case .notify, .notifyAll:
             guard arguments.isEmpty else {
                 throw unsupported("\(memberName) takes no arguments", at: location)
             }
@@ -5063,8 +5252,6 @@ public enum IRLowerer {
             return LoweredExpr(
                 node: .call(function: called, arguments: [receiver.node], returnType: nil),
                 type: .tuple(labels: [], fieldTypes: []))
-        default:
-            throw unsupported("unknown Condvar member '\(memberName)'", at: location)
         }
     }
 
@@ -5188,10 +5375,11 @@ public enum IRLowerer {
     /// 内建接收者类型名 → `IRType`。`Array` 在实现块里不署名元素类型 ⇒ 取 i32 占位；这个值只用于登记实现块
     /// 方法（`lowerMethod` 需要一个 self 类型），调用点的接收者类型由实际值决定，故占位不参与语义。
     private static func builtinReceiverType(named name: String) -> IRType? {
-        switch name {
-        case "String": return .string
-        case "Array": return .array(element: .i32)
-        case "Slice": return .slice(element: .i32)
+        if name == "String" { return .string }
+        guard let kind = IRGenericContainer(rawValue: name) else { return nil }
+        switch kind {
+        case .array: return .array(element: .i32)
+        case .slice: return .slice(element: .i32)
         default: return nil
         }
     }
@@ -5200,8 +5388,8 @@ public enum IRLowerer {
     private static func builtinReceiverName(of type: IRType) -> String? {
         switch type {
         case .string: return "String"
-        case .array: return "Array"
-        case .slice: return "Slice"
+        case .array: return IRGenericContainer.array.rawValue
+        case .slice: return IRGenericContainer.slice.rawValue
         default: return nil
         }
     }
@@ -5223,6 +5411,762 @@ public enum IRLowerer {
     }
 
     /// 调用表达式的降载：点 case 构造、成员调用、内建与普通函数调用都在此分派。
+    private static func lowerPointerAndPrintBuiltins(
+        functionName: String, arguments: [CallArgument], loweredArgs: [LoweredExpr],
+        expected: IRType?, at location: SourceLocation, into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+        // 指针内建 load/store：对应解释器的 registerPointerBuiltins 面
+        // （与签名无关 —— 指针的元素类型决定解码/编码）。
+        if functionName == "load" {
+            guard loweredArgs.count == 1, case .pointer(let element) = loweredArgs[0].type else {
+                throw unsupported("load expects exactly one *T pointer argument", at: location)
+            }
+            return LoweredExpr(
+                node: .pointerLoad(pointer: loweredArgs[0].node, type: element),
+                type: element
+            )
+        }
+        if functionName == "store" {
+            guard arguments.count == 2,
+                case .pointer(let element) = loweredArgs[0].type
+            else {
+                throw unsupported("store expects (pointer, value) arguments", at: location)
+            }
+            // 值会按指针的元素类型重新降载，无类型字面量因此采纳它（`*U8` 上 `store(p, 42)` 写 u8）。
+            // 有声明类型的值保持自身类型 —— 编码会截断，I32 存进 `*U8` 写低字节，与解释器一致。
+            let value = try lowerExpr(arguments[1].expression, expected: element, into: &context)
+            return LoweredExpr(
+                node: .pointerStore(pointer: loweredArgs[0].node, value: value.node, type: element),
+                type: .i32
+            )
+        }
+        // 取回：`*U8 → String`，与 `toCString` 反向。读法归运行时段，发射层只接一个调用名。
+        if functionName == "fromCString" {
+            guard loweredArgs.count == 1, case .pointer = loweredArgs[0].type else {
+                throw unsupported("fromCString expects one *U8 pointer argument", at: location)
+            }
+            return LoweredExpr(
+                node: .call(
+                    function: functionName,
+                    arguments: loweredArgs.map { $0.node },
+                    returnType: .string),
+                type: .string
+            )
+        }
+        // 无条件陷阱 `panic(消息)`：消息是 String，产出不返回值；测试降载由发射层登记失败。
+        if functionName == "panic" {
+            guard loweredArgs.count == 1, loweredArgs[0].type == .string else {
+                throw unsupported("panic expects one String message", at: location)
+            }
+            return LoweredExpr(node: .panicCall(message: loweredArgs[0].node), type: .i32)
+        }
+        // 内建 `assert`：`assert(cond)` 或 `assert(cond, message)`。条件必须是 Bool，
+        // 为假经运行时的 panic 路径终止；测试块从不被 harness 执行，但降载路径仍需存在。
+        if functionName == "assert" {
+            guard loweredArgs.count == 1 || loweredArgs.count == 2 else {
+                throw unsupported("assert expects (condition) or (condition, message)", at: location)
+            }
+            guard loweredArgs[0].type == .boolean else {
+                throw unsupported("assert condition must be Bool", at: location)
+            }
+            if loweredArgs.count == 2 {
+                guard loweredArgs[1].type == .string else {
+                    throw unsupported("assert message must be String", at: location)
+                }
+            }
+            return LoweredExpr(
+                node: .assertCall(
+                    condition: loweredArgs[0].node,
+                    message: loweredArgs.count == 2 ? loweredArgs[1].node : nil
+                ),
+                type: .i32
+            )
+        }
+        // 内建 `print`：单实参形式保留原有门禁；多实参形式逐个字符串化，用空格连成一行。
+        // 那条路径上没有 Result 与名义类型的门禁 —— FFI 语料要打印标量、字符串和指针。
+        if functionName == "print" {
+            // 零实参形式就是一个换行：解释器把空实参表连接成空串交给 sink，
+            // 无参的 `printMulti` 做的是同一件事。
+            if loweredArgs.isEmpty {
+                return LoweredExpr(node: .printMulti(arguments: []), type: .i32)
+            }
+            if loweredArgs.count == 1 {
+                if isErrorFaced(loweredArgs[0].node, context) {
+                    // err 绑定是一个字；`print` 打的是它的**消息**（与 `e.message` 同一个读口）。
+                    let message = lowerErrorMessage(loweredArgs[0].node, at: location)
+                    return LoweredExpr(node: .printCall(argument: message.node), type: .i32)
+                }
+                if case .result = loweredArgs[0].type {
+                    throw unsupported("printing a Result value is outside the slice", at: location)
+                }
+                let node = printedArgumentNode(
+                    loweredArgs[0].node, argument: arguments.first?.expression, context: &context)
+                return LoweredExpr(node: .printCall(argument: node), type: .i32)
+            }
+            return LoweredExpr(
+                node: .printMulti(
+                    arguments: printedArguments(loweredArgs, arguments: arguments, into: &context)),
+                type: .i32)
+        }
+        return nil
+    }
+
+    private static func lowerHostBuiltins(
+        functionName: String, arguments: [CallArgument], loweredArgs: [LoweredExpr],
+        expected: IRType?, at location: SourceLocation, into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+        // 宿主环境查询内建：二者零参、由执行器按名回答，故降成同形的 `call`（与 `print` 一样不需要新节点）。
+        // `argv` 取参数字符串数组，`moduleRoot` 取程序基准的绝对路径；值由运行时段给，本层不解析。
+        if functionName == "argv" || functionName == "moduleRoot" {
+            guard loweredArgs.isEmpty else {
+                throw unsupported("\(functionName) takes no arguments", at: location)
+            }
+            let queryType: IRType =
+                functionName == "argv"
+                ? .array(element: .string)
+                : .string
+            return LoweredExpr(
+                node: .call(function: functionName, arguments: [], returnType: queryType),
+                type: queryType
+            )
+        }
+        // 目录枚举内建：与上面两条同形 —— 降成既有 `call`，由执行器按名回答，不新增 IR 节点
+        // （节点集与契约因此不动，覆盖检查不受影响）。路径由运行时段解释，本层只透传。
+        if functionName == "listDir" {
+            guard loweredArgs.count == 1 else {
+                throw unsupported("listDir expects (path)", at: location)
+            }
+            guard loweredArgs[0].type == .string else {
+                throw unsupported("listDir expects a String path", at: location)
+            }
+            return LoweredExpr(
+                node: .call(
+                    function: functionName,
+                    arguments: loweredArgs.map { $0.node },
+                    returnType: .array(element: .string)
+                ),
+                type: .array(element: .string)
+            )
+        }
+        // 探测类内建：与 `listDir` 同形（降成既有 `call`， 行不通  不新增节点）。
+        // 与操作类相反 —— 路径不存在是**正常答案**，故不 panic 且不改判 bool 面。
+        if functionName == "exists" || functionName == "isDir" {
+            guard loweredArgs.count == 1 else {
+                throw unsupported("\(functionName) expects (path)", at: location)
+            }
+            guard loweredArgs[0].type == .string else {
+                throw unsupported("\(functionName) expects a String path", at: location)
+            }
+            return LoweredExpr(
+                node: .call(
+                    function: functionName,
+                    arguments: loweredArgs.map { $0.node },
+                    returnType: .boolean
+                ),
+                type: .boolean
+            )
+        }
+        // 建目录：与探测类同形（`call` 节点，不新增 IR 节点），差在无值 —— 发射时是
+        // `call void`。`IRType` 没有 void 成员，返回类型照 `writeFile` 的成例记 `.i32` 占位，
+        // 该字段对无值调用点不参与任何判定。
+        if functionName == "ensureDir" {
+            guard loweredArgs.count == 1 else {
+                throw unsupported("ensureDir expects (path)", at: location)
+            }
+            guard loweredArgs[0].type == .string else {
+                throw unsupported("ensureDir expects a String path", at: location)
+            }
+            return LoweredExpr(
+                node: .call(
+                    function: functionName,
+                    arguments: loweredArgs.map { $0.node },
+                    returnType: .i32
+                ),
+                type: .i32
+            )
+        }
+        // 重命名/替换：无返回值，落 `call void`；两路径都按 `String` 校验。
+        if functionName == "renameFile" {
+            guard loweredArgs.count == 2 else {
+                throw unsupported("renameFile expects (path, newPath)", at: location)
+            }
+            guard loweredArgs[0].type == .string, loweredArgs[1].type == .string else {
+                throw unsupported("renameFile expects String path and newPath", at: location)
+            }
+            return LoweredExpr(
+                node: .call(
+                    function: functionName,
+                    arguments: loweredArgs.map { $0.node },
+                    returnType: .i32
+                ),
+                type: .i32
+            )
+        }
+        // 字符类内建。形状与其他内建相同 —— 降载成按名由执行器应答的 `call` ——
+        // 而名单就是那张表本身，故不会出现这里降载了、那里无人应答的名字。
+        if BuiltinSurface.character.contains(functionName) {
+            guard loweredArgs.count == 1 else {
+                throw unsupported("\(functionName) expects exactly one argument", at: location)
+            }
+            let resultType: IRType
+            switch functionName {
+            // `chars` 的**元素**与 `chr` 的**结果**都是 `Char`（窄化的另两个构造点）；
+            // `ord` 仍是 `I32`、其余三个谓词仍是 `Bool`。
+            case "chars": resultType = .array(element: .char)
+            case "tempUtf8Bytes": resultType = .array(element: .u8)
+            case "tempByteToInt": resultType = .i32
+            case "tempIntToByte": resultType = .u8
+            case "chr": resultType = .char
+            case "ord": resultType = .i32
+            default: resultType = .boolean
+            }
+            return LoweredExpr(
+                node: .call(
+                    function: functionName,
+                    arguments: loweredArgs.map { $0.node },
+                    returnType: resultType),
+                type: resultType
+            )
+        }
+
+        // 普通调用能承载的并发内建：`sleep` 阻塞；错误构造已退标准库。
+        // 名单即那张表，故不会出现这里降载了、执行器却不应答的名字。
+        // 与 `Future` 值打交道的名字不在此列：IR 还表达不了它。
+        if BuiltinSurface.synchronousConcurrency.contains(functionName) {
+            // 阻塞且不产出值，值被丢弃。无返回类型的 call 正是本降载器对 void 被调方发出的形状。
+            guard loweredArgs.count == 1, loweredArgs[0].type == .i32 else {
+                throw unsupported("sleep expects one I32 argument", at: location)
+            }
+            return LoweredExpr(
+                node: .call(
+                    function: functionName,
+                    arguments: loweredArgs.map { $0.node },
+                    returnType: nil),
+                type: .i32
+            )
+        }
+        return nil
+    }
+
+    private static func lowerConcurrentBuiltins(
+        functionName: String, arguments: [CallArgument], loweredArgs: [LoweredExpr],
+        expected: IRType?, at location: SourceLocation, into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+        // 产出 Future 的并发内建。它们不在共享表里，因为应答它们需要调度器与任务上下文，
+        // 无状态表带不了；两边按名字逐一对应。IR 用异步调用返回的 `Result<T>` 表示 future ——
+        // 节点类型就是它的 join 值。
+        if functionName == "joinAll" {
+            // 字面量与变量两种形态都接：前者由发射器排成连续句柄区，后者由运行时遍历数组盒。
+            // 空字面量无元素可推：按默认 I32 载荷造 Future 元素，结果照常是空数组。
+            if arguments.count == 1,
+                case .arrayLiteral(let elements, _) = arguments[0].expression,
+                elements.isEmpty
+            {
+                let memberType = IRType.future(ok: .i32)
+                let arrayType = IRType.array(element: memberType)
+                let aggregated = IRType.result(
+                    ok: .array(element: .i32), error: .enumeration(name: "ErrorValue"))
+                let emptyArray = LoweredExpr(
+                    node: .arrayLiteral(elements: [], type: arrayType), type: arrayType)
+                return LoweredExpr(
+                    node: .call(
+                        function: functionName, arguments: [emptyArray.node],
+                        returnType: aggregated),
+                    type: aggregated)
+            }
+            // 元素必须是 `Future` —— 不是就到此为止，不让发射器以 fatalError 兜底。
+            guard loweredArgs.count == 1,
+                case .array(let element) = loweredArgs[0].type,
+                case .future(let memberOK) = element
+            else {
+                throw unsupported("joinAll expects one array of futures", at: location)
+            }
+            /// 聚合结果是各成员 **ok 载荷** 的数组，不是句柄数组：`join` 之后元素已结算。
+            let aggregated = IRType.result(
+                ok: .array(element: memberOK), error: .enumeration(name: "ErrorValue"))
+            return LoweredExpr(
+                node: .call(
+                    function: functionName,
+                    arguments: loweredArgs.map { $0.node },
+                    returnType: aggregated),
+                type: aggregated
+            )
+        }
+        if functionName == "joinWithin" {
+            guard loweredArgs.count == 2, loweredArgs[1].type == .i32 else {
+                throw unsupported("joinWithin expects a future and an I32 timeout", at: location)
+            }
+            /// 与 `join` 同一条翻译：句柄进、`Result` 出。沿用实参类型会把 Future 当成站点类型，
+            /// 而三槽装配要的是 Result。
+            let bounded = loweredArgs[0].type.joinedResultType ?? loweredArgs[0].type
+            return LoweredExpr(
+                node: .call(
+                    function: functionName,
+                    arguments: loweredArgs.map { $0.node },
+                    returnType: bounded),
+                type: bounded
+            )
+        }
+        // 裸名 `Chan()` / `Chan(capacity:)`：元素类型取自期望标注（`let c: Chan<I32> = Chan()`）。
+        if functionName == "Chan" {
+            return try lowerChanBareConstruct(
+                expected: expected, arguments: arguments, at: location, into: &context)
+        }
+        // `select(channels, timeoutMs)`：多路等待，结果 `Result<(I32, Optional<T>), ErrorValue>`。
+        if functionName == "select" {
+            return try lowerSelectBuiltin(
+                functionName: functionName, loweredArgs: loweredArgs, at: location,
+                into: &context)
+        }
+        return nil
+    }
+
+    private static func lowerNumericBuiltins(
+        functionName: String, arguments: [CallArgument], loweredArgs: [LoweredExpr],
+        expected: IRType?, at location: SourceLocation, into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+        // `F64(x)`：数值构造函数。浮点直接通过，整数经一次 `call` 加宽（执行器按名应答），
+        // 其余类型在这里就拒，与运行时自己的拒绝一致。
+        if functionName == "F64" {
+            guard loweredArgs.count == 1 else {
+                throw unsupported("F64 expects exactly one argument", at: location)
+            }
+            switch loweredArgs[0].type {
+            case .f64:
+                return loweredArgs[0]
+            case .i32, .i64, .u64:
+                return LoweredExpr(
+                    node: .call(
+                        function: "F64",
+                        arguments: loweredArgs.map { $0.node },
+                        returnType: .f64),
+                    type: .f64
+                )
+            default:
+                throw unsupported("F64 expects a numeric argument (int or float)", at: location)
+            }
+        }
+        // `LazyRef(closure)`：推断写法，与泛型构造分支降载的 `LazyRef<T>(closure)` 是同一物。
+        // 元素类型取自初始化闭包自己的返回类型；读不出返回类型的闭包直接拒，不去猜。
+        if functionName == "LazyRef" {
+            guard loweredArgs.count == 1 else {
+                throw unsupported(
+                    "LazyRef expects exactly one argument (initializer closure)", at: location
+                )
+            }
+            guard case .function(_, let closureReturn, _) = loweredArgs[0].type,
+                let element = closureReturn
+            else {
+                throw unsupported(
+                    "LazyRef argument must be an initializer closure with a readable return type",
+                    at: location
+                )
+            }
+            let type = IRType.lazyRef(element: element)
+            return LoweredExpr(
+                node: .lazyRefConstruct(closure: loweredArgs[0].node, type: type),
+                type: type
+            )
+        }
+        // `UnownedRef(对象)`：省略类型实参的形态，元素类型取自实参。
+        if functionName == "UnownedRef" {
+            guard loweredArgs.count == 1 else {
+                throw unsupported("UnownedRef expects exactly one object argument", at: location)
+            }
+            let type = IRType.unownedRef(element: loweredArgs[0].type)
+            return LoweredExpr(
+                node: .unownedRefConstruct(target: loweredArgs[0].node, type: type),
+                type: type
+            )
+        }
+        if functionName == "sqrt" {
+            guard loweredArgs.count == 1, loweredArgs[0].type == .f64 else {
+                throw unsupported("sqrt expects exactly one F64 argument", at: location)
+            }
+            return LoweredExpr(
+                node: .call(function: "sqrt", arguments: loweredArgs.map { $0.node }, returnType: .f64),
+                type: .f64
+            )
+        }
+        // 数学内建：sin/cos 走 llvm intrinsics，tan 展开为 sin/cos，abs/min/max 落在 I32。
+        if functionName == "sin" || functionName == "cos" {
+            guard loweredArgs.count == 1, loweredArgs[0].type == .f64 else {
+                throw unsupported("\(functionName) expects exactly one F64 argument", at: location)
+            }
+            return LoweredExpr(
+                node: .call(function: "llvm.\(functionName).f64", arguments: loweredArgs.map { $0.node }, returnType: .f64),
+                type: .f64
+            )
+        }
+        if functionName == "tan" {
+            guard loweredArgs.count == 1, loweredArgs[0].type == .f64 else {
+                throw unsupported("tan expects exactly one F64 argument", at: location)
+            }
+            let arg = loweredArgs[0].node
+            return LoweredExpr(
+                node: .binary(
+                    op: .divide,
+                    lhs: .call(function: "llvm.sin.f64", arguments: [arg], returnType: .f64),
+                    rhs: .call(function: "llvm.cos.f64", arguments: [arg], returnType: .f64),
+                    type: .f64),
+                type: .f64
+            )
+        }
+        if functionName == "abs" {
+            guard loweredArgs.count == 1, loweredArgs[0].type == .i32 else {
+                throw unsupported("abs expects exactly one I32 argument", at: location)
+            }
+            return LoweredExpr(
+                node: .unary(op: .abs, operand: loweredArgs[0].node, type: .i32),
+                type: .i32
+            )
+        }
+        if functionName == "min" || functionName == "max" {
+            guard loweredArgs.count == 2, loweredArgs[0].type == .i32, loweredArgs[1].type == .i32 else {
+                throw unsupported("\(functionName) expects exactly two I32 arguments", at: location)
+            }
+            return LoweredExpr(
+                node: .binary(
+                    op: functionName == "min" ? .minOf : .maxOf,
+                    lhs: loweredArgs[0].node, rhs: loweredArgs[1].node, type: .i32),
+                type: .i32
+            )
+        }
+        return nil
+    }
+
+    private static func lowerLenAndIOBuiltins(
+        functionName: String, arguments: [CallArgument], loweredArgs: [LoweredExpr],
+        expected: IRType?, at location: SourceLocation, into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+        // 内建 len：数组/字典/集合走运行时句柄，字符串走运行时字素计数；
+        // 遵循 Collection 的用户名义类型分派到其 `len::self` 实现方法。
+        if functionName == "len" {
+            guard loweredArgs.count == 1 else {
+                throw unsupported("len expects exactly one argument", at: location)
+            }
+            switch loweredArgs[0].type {
+            case .array, .slice, .dict, .set, .string:
+                return LoweredExpr(node: .lenCall(argument: loweredArgs[0].node), type: .i32)
+            case .nominal(let typeName, _):
+                guard let info = context.nominalTypes[typeName],
+                    info.methods.contains(where: { $0.name == "len" })
+                else {
+                    throw unsupported(
+                        "len on '\(loweredArgs[0].type)' has no Collection len implementation",
+                        at: location)
+                }
+                let irName = "\(IRName.mangle("len"))__\(IRName.mangle(typeName))"
+                context.recordCall(irName)
+                return LoweredExpr(
+                    node: .call(
+                        function: irName, arguments: [loweredArgs[0].node], returnType: .i32),
+                    type: .i32)
+            default:
+                throw unsupported(
+                    "len on '\(loweredArgs[0].type)' is outside this grid",
+                    at: location
+                )
+            }
+        }
+        // 文件 IO 内建 writeFile/readFile：路径不在这里解析 —— 发射器把程序基址注入运行时，
+        // 两条通道按同一条规则解析相对路径（`RuntimeOps.resolveIOPath`）。
+        // `writeFile` 不返回值却标成 `.i32`：`IRType` 没有 void 成员，这个字段也没人读。
+        if functionName == "writeFile" {
+            guard loweredArgs.count == 2 else {
+                throw unsupported("writeFile expects (path, content)", at: location)
+            }
+            guard loweredArgs[0].type == .string, loweredArgs[1].type == .string else {
+                throw unsupported("writeFile expects two String arguments", at: location)
+            }
+            return LoweredExpr(
+                node: .fileWrite(path: loweredArgs[0].node, content: loweredArgs[1].node),
+                type: .i32
+            )
+        }
+        if functionName == "appendFile" {
+            guard loweredArgs.count == 2 else {
+                throw unsupported("appendFile expects (path, content)", at: location)
+            }
+            guard loweredArgs[0].type == .string, loweredArgs[1].type == .string else {
+                throw unsupported("appendFile expects two String arguments", at: location)
+            }
+            return LoweredExpr(
+                node: .fileAppend(path: loweredArgs[0].node, content: loweredArgs[1].node),
+                type: .i32
+            )
+        }
+        if functionName == "readFile" {
+            guard loweredArgs.count == 1 else {
+                throw unsupported("readFile expects (path)", at: location)
+            }
+            guard loweredArgs[0].type == .string else {
+                throw unsupported("readFile expects a String path", at: location)
+            }
+            return LoweredExpr(node: .fileRead(path: loweredArgs[0].node), type: .string)
+        }
+        // 可接住的 IO：与上面三条**同一个操作、另一种失败形态**。判据是源码写的
+        // 那个名字， 行不通  不是运行时开关 —— 一次调用只可能有一种失败形态。
+        // 载荷：读是内容，写与追加是空元组（见 `IRNode` 那三个 case 的注释）。
+        if functionName == "tryWriteFile" || functionName == "tryAppendFile" {
+            guard loweredArgs.count == 2 else {
+                throw unsupported("\(functionName) expects (path, content)", at: location)
+            }
+            guard loweredArgs[0].type == .string, loweredArgs[1].type == .string else {
+                throw unsupported("\(functionName) expects two String arguments", at: location)
+            }
+            let node: IRExpr =
+                functionName == "tryWriteFile"
+                ? .fileTryWrite(
+                    path: loweredArgs[0].node, content: loweredArgs[1].node)
+                : .fileTryAppend(
+                    path: loweredArgs[0].node, content: loweredArgs[1].node)
+            return LoweredExpr(
+                node: node,
+                type: .result(
+                    ok: .tuple(labels: [], fieldTypes: []),
+                    error: .enumeration(name: "ErrorValue")))
+        }
+        if functionName == "tryReadFile" {
+            guard loweredArgs.count == 1 else {
+                throw unsupported("tryReadFile expects (path)", at: location)
+            }
+            guard loweredArgs[0].type == .string else {
+                throw unsupported("tryReadFile expects a String path", at: location)
+            }
+            return LoweredExpr(
+                node: .fileTryRead(path: loweredArgs[0].node),
+                type: .result(ok: .string, error: .enumeration(name: "ErrorValue")))
+        }
+        // 门禁之下剩下的两个语料内建：`readLine()`（无参）与 `is_ascii_digit(s)`。
+        if functionName == "readLine" {
+            guard loweredArgs.isEmpty else {
+                throw unsupported("readLine expects no arguments", at: location)
+            }
+            return LoweredExpr(node: .readLine, type: .string)
+        }
+        if functionName == "is_ascii_digit" {
+            // 参数面是 `Char`。判据取**字符串面**而非字面 `.char` —— 两者表示同构，
+            // 且 `Char` 加宽到 `String` 合法，故两种都该收，
+            // 否则一个本该合法的实参会在此被响亮拒绝。
+            guard loweredArgs.count == 1, loweredArgs[0].type.isStringFaced else {
+                throw unsupported("is_ascii_digit expects one Char argument", at: location)
+            }
+            return LoweredExpr(
+                node: .isAsciiDigit(argument: loweredArgs[0].node), type: .boolean
+            )
+        }
+        return nil
+    }
+
+    private static func lowerDotCaseRefCall(
+        dotName: String, arguments: [CallArgument], expected: IRType?,
+        at location: SourceLocation, into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+            if dotName == "none" {
+                return LoweredExpr(
+                    node: .optionalConstruct(isSome: false, payload: nil, type: .optional(wrapped: .i32)),
+                    type: .optional(wrapped: .i32)
+                )
+            }
+            if dotName == "some" {
+                guard arguments.count == 1 else {
+                    throw unsupported("Optional.some expects exactly one argument", at: location)
+                }
+                let loweredPayload = try lowerExpr(arguments[0].expression, expected: nil, into: &context)
+                let type = IRType.optional(wrapped: loweredPayload.type)
+                return LoweredExpr(
+                    node: .optionalConstruct(isSome: true, payload: loweredPayload.node, type: type),
+                    type: type
+                )
+            }
+            if dotName == "ok" || dotName == "err" {
+                return try lowerResultConstructor(
+                    isOk: dotName == "ok", arguments: arguments, expected: expected,
+                    at: location, into: &context)
+            }
+            if let (enumDecl, enumCase) = try resolveEnumCase(dotName, at: location, in: context) {
+                return try lowerEnumCaseConstructor(
+                    enumDecl: enumDecl, enumCase: enumCase, arguments: arguments,
+                    at: location, into: &context
+                )
+            }
+            throw unsupported(
+                "dot-case construction '.\(dotName)' has no resolvable enum case",
+                at: location
+            )
+        return nil
+    }
+
+    private static func lowerIndirectAndConstructCalls(
+        functionName: String, callee: Expression, arguments: [CallArgument],
+        loweredArgs: inout [LoweredExpr], expected: IRType?, at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+        // 经函数值间接调用：被调方是持有闭包或具名函数的变量（函数类型形参 `f(x)`、
+        // 闭包变量 `sq(6)`）；using 位随该函数类型一起流动，省略的写法由实例节点补上。裸调用见下文。
+        if let signature = context.variableTypes[functionName],
+            case .function(let paramTypes, let functionReturn, let variableUsing) = signature
+        {
+            let mapping = try usingParamMapping(
+                callee: functionName, paramCount: paramTypes.count,
+                usingParamIndices: variableUsing, argumentCount: loweredArgs.count, at: location
+            )
+            for (index, argument) in loweredArgs.enumerated() {
+                let coerced = widenedInteger(argument, to: paramTypes[mapping[index]])
+                try requireAssignable(coerced.type, to: paramTypes[mapping[index]], at: location)
+                loweredArgs[index] = coerced
+            }
+            let nodes = try fillUsingArguments(
+                retypedArgs: loweredArgs, paramIndices: mapping, paramTypes: paramTypes,
+                usingParamIndices: variableUsing,
+                omittedForm: loweredArgs.count != paramTypes.count,
+                callee: functionName, at: location, into: &context
+            )
+            return LoweredExpr(
+                node: .indirectCall(
+                    callee: .load(name: functionName, type: signature),
+                    arguments: nodes,
+                    returnType: functionReturn
+                ),
+                type: functionReturn ?? .i32
+            )
+        }
+        // 内联闭包字面量上的直接调用 `sq(6)`：callee 是 `.funcLiteral`，没有具名符号。
+        // 内联字面量的取用位**就在声明里**，比经变量更直接。
+        if case .funcLiteral(let literalDecl, let literalLocation) = callee {
+            let loweredCallee = try lowerFuncLiteral(
+                decl: literalDecl, expected: nil, at: literalLocation, into: &context
+            )
+            guard case .function(let literalParams, let literalReturn, _) = loweredCallee.type else {
+                throw unsupported("inline anonymous function resolved to a non-function type", at: location)
+            }
+            let literalUsing = usingParamIndices(literalDecl)
+            let mapping = try usingParamMapping(
+                callee: "<anon>", paramCount: literalParams.count,
+                usingParamIndices: literalUsing, argumentCount: loweredArgs.count, at: location
+            )
+            for (index, argument) in loweredArgs.enumerated() {
+                try requireAssignable(argument.type, to: literalParams[mapping[index]], at: location)
+            }
+            let nodes = try fillUsingArguments(
+                retypedArgs: loweredArgs, paramIndices: mapping, paramTypes: literalParams,
+                usingParamIndices: literalUsing,
+                omittedForm: loweredArgs.count != literalParams.count,
+                callee: "<anon>", at: location, into: &context
+            )
+            return LoweredExpr(
+                node: .indirectCall(
+                    callee: loweredCallee.node,
+                    arguments: nodes,
+                    returnType: literalReturn
+                ),
+                type: literalReturn ?? .i32
+            )
+        }
+        // 常量枚举的显式构造 `颜色(整数)`：实参按底层标量求值，结果就是该标量。
+        if let constructed = try lowerConstantEnumConstruction(
+            callee: callee, arguments: arguments, at: location, into: &context)
+        {
+            return constructed
+        }
+        // 枚举 case 构造 `圆(2.0)` / `identifier(text= "x")`：在函数签名表之前解析 ——
+        // case 名与函数共用标识符命名空间。
+        if case .identifier(let caseName, _) = callee,
+            let (enumDecl, enumCase) = try resolveEnumCase(caseName, at: location, in: context)
+        {
+            if enumCase.payloadTypes.isEmpty && arguments.isEmpty {
+                return try lowerBareEnumCase(caseName, at: location, into: &context)!
+            }
+            return try lowerEnumCaseConstructor(
+                enumDecl: enumDecl, enumCase: enumCase, arguments: arguments,
+                at: location, into: &context
+            )
+        }
+        // 名义类型构造 `名()`：字段取声明里的默认值；构造函数实参不在当前支持面内。
+        if let info = context.nominalTypes[functionName] {
+            guard loweredArgs.isEmpty else {
+                throw unsupported(
+                    "constructor '\(functionName)' arguments are not supported this grid",
+                    at: location
+                )
+            }
+            let type = IRType.nominal(name: functionName, isObject: info.isObject)
+            return LoweredExpr(node: .construct(type: type), type: type)
+        }
+        return nil
+    }
+
+    private static func lowerNamedModuleCall(
+        functionName: String, arguments: [CallArgument], loweredArgs: [LoweredExpr],
+        expected: IRType?, at location: SourceLocation, into context: inout FunctionContext
+    ) throws -> LoweredExpr {
+        // 同步原语构造：`Mutex()` 无形参、原子各收一个初值；落地由运行时段同名内建负责。
+        // 只认这四个名字 —— 其余内建各有专属路径，一并拦下会改掉既有行为。
+        if ["Mutex", "AtomicI32", "AtomicI64", "AtomicBool", "Condvar"].contains(functionName) {
+            let produced: IRType
+            switch functionName {
+            case "Mutex": produced = .mutex
+            case "AtomicI32": produced = .atomicI32
+            case "AtomicI64": produced = .atomicI64
+            case "Condvar": produced = .condvar
+            default: produced = .atomicBool
+            }
+            context.recordCall(functionName)
+            return LoweredExpr(
+                node: .call(
+                    function: functionName, arguments: loweredArgs.map(\.node),
+                    returnType: produced),
+                type: produced)
+        }
+        guard let signature = context.moduleSignatures[functionName] else {
+            throw unsupported(
+                "call to unknown function '\(functionName)' (intrinsics beyond print are later grids)",
+                at: location
+            )
+        }
+        // 用每个形参的类型作为期望上下文逐位降载实参，无标注的整数字面量因此采用非 I32 的槽位（U64 形参下 64 是 u64）。
+        // `using` 形参的实参可由编译器插入：先问实参对哪些形参位，再逐位降载，`using` 位在填充阶段补取用点。
+        let argumentNodes: [IRExpr]
+        if signature.isVariadic {
+            // 变参放宽的是上限：固定前缀照签名逐位对，多出来的按默认实参提升口径接。
+            argumentNodes = try lowerVariadicArguments(
+                callee: functionName, arguments: arguments, signature: signature,
+                at: location, into: &context)
+        } else {
+            let paramIndices = try usingParamMapping(
+                callee: functionName, paramCount: signature.paramTypes.count,
+                usingParamIndices: signature.usingParamIndices, argumentCount: arguments.count,
+                at: location)
+            let retypedArgs = try zip(arguments, paramIndices).map { argument, paramIndex in
+                try lowerCallArgument(
+                    argument.expression, paramIndex: paramIndex, signature: signature,
+                    at: location, into: &context)
+            }
+            for (position, argument) in retypedArgs.enumerated()
+            where !signature.untypedParamIndices.contains(paramIndices[position])
+                && !signature.handleParamIndices.contains(paramIndices[position])
+            {
+                try requireAssignable(
+                    argument.type, to: signature.paramTypes[paramIndices[position]], at: location)
+            }
+            argumentNodes = try fillUsingArguments(
+                retypedArgs: retypedArgs, paramIndices: paramIndices,
+                paramTypes: signature.paramTypes, usingParamIndices: signature.usingParamIndices,
+                omittedForm: arguments.count != signature.paramTypes.count,
+                callee: functionName, at: location, into: &context)
+        }
+        context.recordCall(functionName)
+        return LoweredExpr(
+            node: .call(
+                function: functionName,
+                arguments: argumentNodes,
+                returnType: signature.bodyReturnType
+            ),
+            type: signature.returnType ?? .i32
+        )
+    }
+
     private static func lowerCallExpr(
         callee: Expression,
         arguments: [CallArgument],
@@ -5234,38 +6178,12 @@ public enum IRLowerer {
             // 其余方法调用仍门禁。点 case 构造 `.Case(args)` 是成员标记，按唯一的 case 名
             // 或期望类型解析，`.none` / `.some` 先归 Optional。
             if case .dotCaseRef(let dotName, _) = callee {
-                if dotName == "none" {
-                    return LoweredExpr(
-                        node: .optionalConstruct(isSome: false, payload: nil, type: .optional(wrapped: .i32)),
-                        type: .optional(wrapped: .i32)
-                    )
+                if let handled = try lowerDotCaseRefCall(
+                    dotName: dotName, arguments: arguments, expected: expected,
+                    at: location, into: &context
+                ) {
+                    return handled
                 }
-                if dotName == "some" {
-                    guard arguments.count == 1 else {
-                        throw unsupported("Optional.some expects exactly one argument", at: location)
-                    }
-                    let loweredPayload = try lowerExpr(arguments[0].expression, expected: nil, into: &context)
-                    let type = IRType.optional(wrapped: loweredPayload.type)
-                    return LoweredExpr(
-                        node: .optionalConstruct(isSome: true, payload: loweredPayload.node, type: type),
-                        type: type
-                    )
-                }
-                if dotName == "ok" || dotName == "err" {
-                    return try lowerResultConstructor(
-                        isOk: dotName == "ok", arguments: arguments, expected: expected,
-                        at: location, into: &context)
-                }
-                if let (enumDecl, enumCase) = try resolveEnumCase(dotName, at: location, in: context) {
-                    return try lowerEnumCaseConstructor(
-                        enumDecl: enumDecl, enumCase: enumCase, arguments: arguments,
-                        at: location, into: &context
-                    )
-                }
-                throw unsupported(
-                    "dot-case construction '.\(dotName)' has no resolvable enum case",
-                    at: location
-                )
             }
             // 限定泛型枚举 case 构造（`结果<I32, String>.ok(42)`）以零实参泛型构造作成员的接收者到来：
             // 限定词点明枚举，父枚举与类型实参都写在源码里。
@@ -5297,518 +6215,35 @@ public enum IRLowerer {
             var loweredArgs = try arguments.map { argument in
                 try lowerExpr(argument.expression, expected: nil, into: &context)
             }
-            // 指针内建 load/store：对应解释器的 registerPointerBuiltins 面
-            // （与签名无关 —— 指针的元素类型决定解码/编码）。
-            if functionName == "load" {
-                guard loweredArgs.count == 1, case .pointer(let element) = loweredArgs[0].type else {
-                    throw unsupported("load expects exactly one *T pointer argument", at: location)
-                }
-                return LoweredExpr(
-                    node: .pointerLoad(pointer: loweredArgs[0].node, type: element),
-                    type: element
-                )
+            if let handled = try lowerPointerAndPrintBuiltins(
+                functionName: functionName, arguments: arguments, loweredArgs: loweredArgs,
+                expected: expected, at: location, into: &context
+            ) {
+                return handled
             }
-            if functionName == "store" {
-                guard arguments.count == 2,
-                    case .pointer(let element) = loweredArgs[0].type
-                else {
-                    throw unsupported("store expects (pointer, value) arguments", at: location)
-                }
-                // 值会按指针的元素类型重新降载，无类型字面量因此采纳它（`*U8` 上 `store(p, 42)` 写 u8）。
-                // 有声明类型的值保持自身类型 —— 编码会截断，I32 存进 `*U8` 写低字节，与解释器一致。
-                let value = try lowerExpr(arguments[1].expression, expected: element, into: &context)
-                return LoweredExpr(
-                    node: .pointerStore(pointer: loweredArgs[0].node, value: value.node, type: element),
-                    type: .i32
-                )
+            if let handled = try lowerHostBuiltins(
+                functionName: functionName, arguments: arguments, loweredArgs: loweredArgs,
+                expected: expected, at: location, into: &context
+            ) {
+                return handled
             }
-            // 取回：`*U8 → String`，与 `toCString` 反向。读法归运行时段，发射层只接一个调用名。
-            if functionName == "fromCString" {
-                guard loweredArgs.count == 1, case .pointer = loweredArgs[0].type else {
-                    throw unsupported("fromCString expects one *U8 pointer argument", at: location)
-                }
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName,
-                        arguments: loweredArgs.map { $0.node },
-                        returnType: .string),
-                    type: .string
-                )
+            if let handled = try lowerConcurrentBuiltins(
+                functionName: functionName, arguments: arguments, loweredArgs: loweredArgs,
+                expected: expected, at: location, into: &context
+            ) {
+                return handled
             }
-            // 无条件陷阱 `panic(消息)`：消息是 String，产出不返回值；测试降载由发射层登记失败。
-            if functionName == "panic" {
-                guard loweredArgs.count == 1, loweredArgs[0].type == .string else {
-                    throw unsupported("panic expects one String message", at: location)
-                }
-                return LoweredExpr(node: .panicCall(message: loweredArgs[0].node), type: .i32)
+            if let handled = try lowerNumericBuiltins(
+                functionName: functionName, arguments: arguments, loweredArgs: loweredArgs,
+                expected: expected, at: location, into: &context
+            ) {
+                return handled
             }
-            // 内建 `assert`：`assert(cond)` 或 `assert(cond, message)`。条件必须是 Bool，
-            // 为假经运行时的 panic 路径终止；测试块从不被 harness 执行，但降载路径仍需存在。
-            if functionName == "assert" {
-                guard loweredArgs.count == 1 || loweredArgs.count == 2 else {
-                    throw unsupported("assert expects (condition) or (condition, message)", at: location)
-                }
-                guard loweredArgs[0].type == .boolean else {
-                    throw unsupported("assert condition must be Bool", at: location)
-                }
-                if loweredArgs.count == 2 {
-                    guard loweredArgs[1].type == .string else {
-                        throw unsupported("assert message must be String", at: location)
-                    }
-                }
-                return LoweredExpr(
-                    node: .assertCall(
-                        condition: loweredArgs[0].node,
-                        message: loweredArgs.count == 2 ? loweredArgs[1].node : nil
-                    ),
-                    type: .i32
-                )
-            }
-            // 内建 `print`：单实参形式保留原有门禁；多实参形式逐个字符串化，用空格连成一行。
-            // 那条路径上没有 Result 与名义类型的门禁 —— FFI 语料要打印标量、字符串和指针。
-            if functionName == "print" {
-                // 零实参形式就是一个换行：解释器把空实参表连接成空串交给 sink，
-                // 无参的 `printMulti` 做的是同一件事。
-                if loweredArgs.isEmpty {
-                    return LoweredExpr(node: .printMulti(arguments: []), type: .i32)
-                }
-                if loweredArgs.count == 1 {
-                    if isErrorFaced(loweredArgs[0].node, context) {
-                        // err 绑定是一个字；`print` 打的是它的**消息**（与 `e.message` 同一个读口）。
-                        let message = lowerErrorMessage(loweredArgs[0].node, at: location)
-                        return LoweredExpr(node: .printCall(argument: message.node), type: .i32)
-                    }
-                    if case .result = loweredArgs[0].type {
-                        throw unsupported("printing a Result value is outside the slice", at: location)
-                    }
-                    let node = printedArgumentNode(
-                        loweredArgs[0].node, argument: arguments.first?.expression, context: &context)
-                    return LoweredExpr(node: .printCall(argument: node), type: .i32)
-                }
-                return LoweredExpr(
-                    node: .printMulti(
-                        arguments: printedArguments(loweredArgs, arguments: arguments, into: &context)),
-                    type: .i32)
-            }
-            // 宿主环境查询内建：二者零参、由执行器按名回答，故降成同形的 `call`（与 `print` 一样不需要新节点）。
-            // `argv` 取参数字符串数组，`moduleRoot` 取程序基准的绝对路径；值由运行时段给，本层不解析。
-            if functionName == "argv" || functionName == "moduleRoot" {
-                guard loweredArgs.isEmpty else {
-                    throw unsupported("\(functionName) takes no arguments", at: location)
-                }
-                let queryType: IRType =
-                    functionName == "argv"
-                    ? .array(element: .string)
-                    : .string
-                return LoweredExpr(
-                    node: .call(function: functionName, arguments: [], returnType: queryType),
-                    type: queryType
-                )
-            }
-            // 目录枚举内建：与上面两条同形 —— 降成既有 `call`，由执行器按名回答，不新增 IR 节点
-            // （节点集与契约因此不动，覆盖检查不受影响）。路径由运行时段解释，本层只透传。
-            if functionName == "listDir" {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("listDir expects (path)", at: location)
-                }
-                guard loweredArgs[0].type == .string else {
-                    throw unsupported("listDir expects a String path", at: location)
-                }
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName,
-                        arguments: loweredArgs.map { $0.node },
-                        returnType: .array(element: .string)
-                    ),
-                    type: .array(element: .string)
-                )
-            }
-            // 探测类内建：与 `listDir` 同形（降成既有 `call`， 行不通  不新增节点）。
-            // 与操作类相反 —— 路径不存在是**正常答案**，故不 panic 且不改判 bool 面。
-            if functionName == "exists" || functionName == "isDir" {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("\(functionName) expects (path)", at: location)
-                }
-                guard loweredArgs[0].type == .string else {
-                    throw unsupported("\(functionName) expects a String path", at: location)
-                }
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName,
-                        arguments: loweredArgs.map { $0.node },
-                        returnType: .boolean
-                    ),
-                    type: .boolean
-                )
-            }
-            // 建目录：与探测类同形（`call` 节点，不新增 IR 节点），差在无值 —— 发射时是
-            // `call void`。`IRType` 没有 void 成员，返回类型照 `writeFile` 的成例记 `.i32` 占位，
-            // 该字段对无值调用点不参与任何判定。
-            if functionName == "ensureDir" {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("ensureDir expects (path)", at: location)
-                }
-                guard loweredArgs[0].type == .string else {
-                    throw unsupported("ensureDir expects a String path", at: location)
-                }
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName,
-                        arguments: loweredArgs.map { $0.node },
-                        returnType: .i32
-                    ),
-                    type: .i32
-                )
-            }
-            // 重命名/替换：无返回值，落 `call void`；两路径都按 `String` 校验。
-            if functionName == "renameFile" {
-                guard loweredArgs.count == 2 else {
-                    throw unsupported("renameFile expects (path, newPath)", at: location)
-                }
-                guard loweredArgs[0].type == .string, loweredArgs[1].type == .string else {
-                    throw unsupported("renameFile expects String path and newPath", at: location)
-                }
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName,
-                        arguments: loweredArgs.map { $0.node },
-                        returnType: .i32
-                    ),
-                    type: .i32
-                )
-            }
-            // 字符类内建。形状与其他内建相同 —— 降载成按名由执行器应答的 `call` ——
-            // 而名单就是那张表本身，故不会出现这里降载了、那里无人应答的名字。
-            if BuiltinSurface.character.contains(functionName) {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("\(functionName) expects exactly one argument", at: location)
-                }
-                let resultType: IRType
-                switch functionName {
-                // `chars` 的**元素**与 `chr` 的**结果**都是 `Char`（窄化的另两个构造点）；
-                // `ord` 仍是 `I32`、其余三个谓词仍是 `Bool`。
-                case "chars": resultType = .array(element: .char)
-                case "tempUtf8Bytes": resultType = .array(element: .u8)
-                case "tempByteToInt": resultType = .i32
-                case "tempIntToByte": resultType = .u8
-                case "chr": resultType = .char
-                case "ord": resultType = .i32
-                default: resultType = .boolean
-                }
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName,
-                        arguments: loweredArgs.map { $0.node },
-                        returnType: resultType),
-                    type: resultType
-                )
-            }
-
-            // 普通调用能承载的并发内建：`sleep` 阻塞；错误构造已退标准库。
-            // 名单即那张表，故不会出现这里降载了、执行器却不应答的名字。
-            // 与 `Future` 值打交道的名字不在此列：IR 还表达不了它。
-            if BuiltinSurface.synchronousConcurrency.contains(functionName) {
-                // 阻塞且不产出值，值被丢弃。无返回类型的 call 正是本降载器对 void 被调方发出的形状。
-                guard loweredArgs.count == 1, loweredArgs[0].type == .i32 else {
-                    throw unsupported("sleep expects one I32 argument", at: location)
-                }
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName,
-                        arguments: loweredArgs.map { $0.node },
-                        returnType: nil),
-                    type: .i32
-                )
-            }
-            // 产出 Future 的并发内建。它们不在共享表里，因为应答它们需要调度器与任务上下文，
-            // 无状态表带不了；两边按名字逐一对应。IR 用异步调用返回的 `Result<T>` 表示 future ——
-            // 节点类型就是它的 join 值。
-            if functionName == "joinAll" {
-                // 字面量与变量两种形态都接：前者由发射器排成连续句柄区，后者由运行时遍历数组盒。
-                // 空字面量无元素可推：按默认 I32 载荷造 Future 元素，结果照常是空数组。
-                if arguments.count == 1,
-                    case .arrayLiteral(let elements, _) = arguments[0].expression,
-                    elements.isEmpty
-                {
-                    let memberType = IRType.future(ok: .i32)
-                    let arrayType = IRType.array(element: memberType)
-                    let aggregated = IRType.result(
-                        ok: .array(element: .i32), error: .enumeration(name: "ErrorValue"))
-                    let emptyArray = LoweredExpr(
-                        node: .arrayLiteral(elements: [], type: arrayType), type: arrayType)
-                    return LoweredExpr(
-                        node: .call(
-                            function: functionName, arguments: [emptyArray.node],
-                            returnType: aggregated),
-                        type: aggregated)
-                }
-                // 元素必须是 `Future` —— 不是就到此为止，不让发射器以 fatalError 兜底。
-                guard loweredArgs.count == 1,
-                    case .array(let element) = loweredArgs[0].type,
-                    case .future(let memberOK) = element
-                else {
-                    throw unsupported("joinAll expects one array of futures", at: location)
-                }
-                /// 聚合结果是各成员 **ok 载荷** 的数组，不是句柄数组：`join` 之后元素已结算。
-                let aggregated = IRType.result(
-                    ok: .array(element: memberOK), error: .enumeration(name: "ErrorValue"))
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName,
-                        arguments: loweredArgs.map { $0.node },
-                        returnType: aggregated),
-                    type: aggregated
-                )
-            }
-            if functionName == "joinWithin" {
-                guard loweredArgs.count == 2, loweredArgs[1].type == .i32 else {
-                    throw unsupported("joinWithin expects a future and an I32 timeout", at: location)
-                }
-                /// 与 `join` 同一条翻译：句柄进、`Result` 出。沿用实参类型会把 Future 当成站点类型，
-                /// 而三槽装配要的是 Result。
-                let bounded = loweredArgs[0].type.joinedResultType ?? loweredArgs[0].type
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName,
-                        arguments: loweredArgs.map { $0.node },
-                        returnType: bounded),
-                    type: bounded
-                )
-            }
-            // 裸名 `Chan()` / `Chan(capacity:)`：元素类型取自期望标注（`let c: Chan<I32> = Chan()`）。
-            if functionName == "Chan" {
-                return try lowerChanBareConstruct(
-                    expected: expected, arguments: arguments, at: location, into: &context)
-            }
-            // `select(channels, timeoutMs)`：多路等待，结果 `Result<(I32, Optional<T>), ErrorValue>`。
-            if functionName == "select" {
-                return try lowerSelectBuiltin(
-                    functionName: functionName, loweredArgs: loweredArgs, at: location,
-                    into: &context)
-            }
-            // `F64(x)`：数值构造函数。浮点直接通过，整数经一次 `call` 加宽（执行器按名应答），
-            // 其余类型在这里就拒，与运行时自己的拒绝一致。
-            if functionName == "F64" {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("F64 expects exactly one argument", at: location)
-                }
-                switch loweredArgs[0].type {
-                case .f64:
-                    return loweredArgs[0]
-                case .i32, .i64, .u64:
-                    return LoweredExpr(
-                        node: .call(
-                            function: "F64",
-                            arguments: loweredArgs.map { $0.node },
-                            returnType: .f64),
-                        type: .f64
-                    )
-                default:
-                    throw unsupported("F64 expects a numeric argument (int or float)", at: location)
-                }
-            }
-            // `LazyRef(closure)`：推断写法，与泛型构造分支降载的 `LazyRef<T>(closure)` 是同一物。
-            // 元素类型取自初始化闭包自己的返回类型；读不出返回类型的闭包直接拒，不去猜。
-            if functionName == "LazyRef" {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported(
-                        "LazyRef expects exactly one argument (initializer closure)", at: location
-                    )
-                }
-                guard case .function(_, let closureReturn, _) = loweredArgs[0].type,
-                    let element = closureReturn
-                else {
-                    throw unsupported(
-                        "LazyRef argument must be an initializer closure with a readable return type",
-                        at: location
-                    )
-                }
-                let type = IRType.lazyRef(element: element)
-                return LoweredExpr(
-                    node: .lazyRefConstruct(closure: loweredArgs[0].node, type: type),
-                    type: type
-                )
-            }
-            // `UnownedRef(对象)`：省略类型实参的形态，元素类型取自实参。
-            if functionName == "UnownedRef" {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("UnownedRef expects exactly one object argument", at: location)
-                }
-                let type = IRType.unownedRef(element: loweredArgs[0].type)
-                return LoweredExpr(
-                    node: .unownedRefConstruct(target: loweredArgs[0].node, type: type),
-                    type: type
-                )
-            }
-            if functionName == "sqrt" {
-                guard loweredArgs.count == 1, loweredArgs[0].type == .f64 else {
-                    throw unsupported("sqrt expects exactly one F64 argument", at: location)
-                }
-                return LoweredExpr(
-                    node: .call(function: "sqrt", arguments: loweredArgs.map { $0.node }, returnType: .f64),
-                    type: .f64
-                )
-            }
-            // 数学内建：sin/cos 走 llvm intrinsics，tan 展开为 sin/cos，abs/min/max 落在 I32。
-            if functionName == "sin" || functionName == "cos" {
-                guard loweredArgs.count == 1, loweredArgs[0].type == .f64 else {
-                    throw unsupported("\(functionName) expects exactly one F64 argument", at: location)
-                }
-                return LoweredExpr(
-                    node: .call(function: "llvm.\(functionName).f64", arguments: loweredArgs.map { $0.node }, returnType: .f64),
-                    type: .f64
-                )
-            }
-            if functionName == "tan" {
-                guard loweredArgs.count == 1, loweredArgs[0].type == .f64 else {
-                    throw unsupported("tan expects exactly one F64 argument", at: location)
-                }
-                let arg = loweredArgs[0].node
-                return LoweredExpr(
-                    node: .binary(
-                        op: .divide,
-                        lhs: .call(function: "llvm.sin.f64", arguments: [arg], returnType: .f64),
-                        rhs: .call(function: "llvm.cos.f64", arguments: [arg], returnType: .f64),
-                        type: .f64),
-                    type: .f64
-                )
-            }
-            if functionName == "abs" {
-                guard loweredArgs.count == 1, loweredArgs[0].type == .i32 else {
-                    throw unsupported("abs expects exactly one I32 argument", at: location)
-                }
-                return LoweredExpr(
-                    node: .unary(op: .abs, operand: loweredArgs[0].node, type: .i32),
-                    type: .i32
-                )
-            }
-            if functionName == "min" || functionName == "max" {
-                guard loweredArgs.count == 2, loweredArgs[0].type == .i32, loweredArgs[1].type == .i32 else {
-                    throw unsupported("\(functionName) expects exactly two I32 arguments", at: location)
-                }
-                return LoweredExpr(
-                    node: .binary(
-                        op: functionName == "min" ? .minOf : .maxOf,
-                        lhs: loweredArgs[0].node, rhs: loweredArgs[1].node, type: .i32),
-                    type: .i32
-                )
-            }
-            // 内建 len：数组/字典/集合走运行时句柄，字符串走运行时字素计数；
-            // 遵循 Collection 的用户名义类型分派到其 `len::self` 实现方法。
-            if functionName == "len" {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("len expects exactly one argument", at: location)
-                }
-                switch loweredArgs[0].type {
-                case .array, .slice, .dict, .set, .string:
-                    return LoweredExpr(node: .lenCall(argument: loweredArgs[0].node), type: .i32)
-                case .nominal(let typeName, _):
-                    guard let info = context.nominalTypes[typeName],
-                        info.methods.contains(where: { $0.name == "len" })
-                    else {
-                        throw unsupported(
-                            "len on '\(loweredArgs[0].type)' has no Collection len implementation",
-                            at: location)
-                    }
-                    let irName = "\(IRName.mangle("len"))__\(IRName.mangle(typeName))"
-                    context.recordCall(irName)
-                    return LoweredExpr(
-                        node: .call(
-                            function: irName, arguments: [loweredArgs[0].node], returnType: .i32),
-                        type: .i32)
-                default:
-                    throw unsupported(
-                        "len on '\(loweredArgs[0].type)' is outside this grid",
-                        at: location
-                    )
-                }
-            }
-            // 文件 IO 内建 writeFile/readFile：路径不在这里解析 —— 发射器把程序基址注入运行时，
-            // 两条通道按同一条规则解析相对路径（`RuntimeOps.resolveIOPath`）。
-            // `writeFile` 不返回值却标成 `.i32`：`IRType` 没有 void 成员，这个字段也没人读。
-            if functionName == "writeFile" {
-                guard loweredArgs.count == 2 else {
-                    throw unsupported("writeFile expects (path, content)", at: location)
-                }
-                guard loweredArgs[0].type == .string, loweredArgs[1].type == .string else {
-                    throw unsupported("writeFile expects two String arguments", at: location)
-                }
-                return LoweredExpr(
-                    node: .fileWrite(path: loweredArgs[0].node, content: loweredArgs[1].node),
-                    type: .i32
-                )
-            }
-            if functionName == "appendFile" {
-                guard loweredArgs.count == 2 else {
-                    throw unsupported("appendFile expects (path, content)", at: location)
-                }
-                guard loweredArgs[0].type == .string, loweredArgs[1].type == .string else {
-                    throw unsupported("appendFile expects two String arguments", at: location)
-                }
-                return LoweredExpr(
-                    node: .fileAppend(path: loweredArgs[0].node, content: loweredArgs[1].node),
-                    type: .i32
-                )
-            }
-            if functionName == "readFile" {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("readFile expects (path)", at: location)
-                }
-                guard loweredArgs[0].type == .string else {
-                    throw unsupported("readFile expects a String path", at: location)
-                }
-                return LoweredExpr(node: .fileRead(path: loweredArgs[0].node), type: .string)
-            }
-            // 可接住的 IO：与上面三条**同一个操作、另一种失败形态**。判据是源码写的
-            // 那个名字， 行不通  不是运行时开关 —— 一次调用只可能有一种失败形态。
-            // 载荷：读是内容，写与追加是空元组（见 `IRNode` 那三个 case 的注释）。
-            if functionName == "tryWriteFile" || functionName == "tryAppendFile" {
-                guard loweredArgs.count == 2 else {
-                    throw unsupported("\(functionName) expects (path, content)", at: location)
-                }
-                guard loweredArgs[0].type == .string, loweredArgs[1].type == .string else {
-                    throw unsupported("\(functionName) expects two String arguments", at: location)
-                }
-                let node: IRExpr =
-                    functionName == "tryWriteFile"
-                    ? .fileTryWrite(
-                        path: loweredArgs[0].node, content: loweredArgs[1].node)
-                    : .fileTryAppend(
-                        path: loweredArgs[0].node, content: loweredArgs[1].node)
-                return LoweredExpr(
-                    node: node,
-                    type: .result(
-                        ok: .tuple(labels: [], fieldTypes: []),
-                        error: .enumeration(name: "ErrorValue")))
-            }
-            if functionName == "tryReadFile" {
-                guard loweredArgs.count == 1 else {
-                    throw unsupported("tryReadFile expects (path)", at: location)
-                }
-                guard loweredArgs[0].type == .string else {
-                    throw unsupported("tryReadFile expects a String path", at: location)
-                }
-                return LoweredExpr(
-                    node: .fileTryRead(path: loweredArgs[0].node),
-                    type: .result(ok: .string, error: .enumeration(name: "ErrorValue")))
-            }
-            // 门禁之下剩下的两个语料内建：`readLine()`（无参）与 `is_ascii_digit(s)`。
-            if functionName == "readLine" {
-                guard loweredArgs.isEmpty else {
-                    throw unsupported("readLine expects no arguments", at: location)
-                }
-                return LoweredExpr(node: .readLine, type: .string)
-            }
-            if functionName == "is_ascii_digit" {
-                // 参数面是 `Char`。判据取**字符串面**而非字面 `.char` —— 两者表示同构，
-                // 且 `Char` 加宽到 `String` 合法，故两种都该收，
-                // 否则一个本该合法的实参会在此被响亮拒绝。
-                guard loweredArgs.count == 1, loweredArgs[0].type.isStringFaced else {
-                    throw unsupported("is_ascii_digit expects one Char argument", at: location)
-                }
-                return LoweredExpr(
-                    node: .isAsciiDigit(argument: loweredArgs[0].node), type: .boolean
-                )
+            if let handled = try lowerLenAndIOBuiltins(
+                functionName: functionName, arguments: arguments, loweredArgs: loweredArgs,
+                expected: expected, at: location, into: &context
+            ) {
+                return handled
             }
             // Result case 构造（`ok` / `err`）：要求处在 Result 类型的上下文里（返回位置、
             // Result 类型赋值），静态 Result 类型才已知。`^T` 不约束错误类型，故 `err(e)` 采纳上下文的那一个。
@@ -5817,161 +6252,459 @@ public enum IRLowerer {
                     isOk: functionName == "ok", arguments: arguments, expected: expected,
                     at: location, into: &context)
             }
-            // 经函数值间接调用：被调方是持有闭包或具名函数的变量（函数类型形参 `f(x)`、
-            // 闭包变量 `sq(6)`）；using 位随该函数类型一起流动，省略的写法由实例节点补上。裸调用见下文。
-            if let signature = context.variableTypes[functionName],
-                case .function(let paramTypes, let functionReturn, let variableUsing) = signature
-            {
-                let mapping = try usingParamMapping(
-                    callee: functionName, paramCount: paramTypes.count,
-                    usingParamIndices: variableUsing, argumentCount: loweredArgs.count, at: location
-                )
-                for (index, argument) in loweredArgs.enumerated() {
-                    let coerced = widenedInteger(argument, to: paramTypes[mapping[index]])
-                    try requireAssignable(coerced.type, to: paramTypes[mapping[index]], at: location)
-                    loweredArgs[index] = coerced
-                }
-                let nodes = try fillUsingArguments(
-                    retypedArgs: loweredArgs, paramIndices: mapping, paramTypes: paramTypes,
-                    usingParamIndices: variableUsing,
-                    omittedForm: loweredArgs.count != paramTypes.count,
-                    callee: functionName, at: location, into: &context
-                )
-                return LoweredExpr(
-                    node: .indirectCall(
-                        callee: .load(name: functionName, type: signature),
-                        arguments: nodes,
-                        returnType: functionReturn
-                    ),
-                    type: functionReturn ?? .i32
-                )
+            if let handled = try lowerIndirectAndConstructCalls(
+                functionName: functionName, callee: callee, arguments: arguments,
+                loweredArgs: &loweredArgs, expected: expected, at: location, into: &context
+            ) {
+                return handled
             }
-            // 内联闭包字面量上的直接调用 `sq(6)`：callee 是 `.funcLiteral`，没有具名符号。
-            // 内联字面量的取用位**就在声明里**，比经变量更直接。
-            if case .funcLiteral(let literalDecl, let literalLocation) = callee {
-                let loweredCallee = try lowerFuncLiteral(
-                    decl: literalDecl, expected: nil, at: literalLocation, into: &context
-                )
-                guard case .function(let literalParams, let literalReturn, _) = loweredCallee.type else {
-                    throw unsupported("inline anonymous function resolved to a non-function type", at: location)
-                }
-                let literalUsing = usingParamIndices(literalDecl)
-                let mapping = try usingParamMapping(
-                    callee: "<anon>", paramCount: literalParams.count,
-                    usingParamIndices: literalUsing, argumentCount: loweredArgs.count, at: location
-                )
-                for (index, argument) in loweredArgs.enumerated() {
-                    try requireAssignable(argument.type, to: literalParams[mapping[index]], at: location)
-                }
-                let nodes = try fillUsingArguments(
-                    retypedArgs: loweredArgs, paramIndices: mapping, paramTypes: literalParams,
-                    usingParamIndices: literalUsing,
-                    omittedForm: loweredArgs.count != literalParams.count,
-                    callee: "<anon>", at: location, into: &context
-                )
-                return LoweredExpr(
-                    node: .indirectCall(
-                        callee: loweredCallee.node,
-                        arguments: nodes,
-                        returnType: literalReturn
-                    ),
-                    type: literalReturn ?? .i32
-                )
-            }
-            // 常量枚举的显式构造 `颜色(整数)`：实参按底层标量求值，结果就是该标量。
-            if let constructed = try lowerConstantEnumConstruction(
-                callee: callee, arguments: arguments, at: location, into: &context)
-            {
-                return constructed
-            }
-            // 枚举 case 构造 `圆(2.0)` / `identifier(text= "x")`：在函数签名表之前解析 ——
-            // case 名与函数共用标识符命名空间。
-            if case .identifier(let caseName, _) = callee,
-                let (enumDecl, enumCase) = try resolveEnumCase(caseName, at: location, in: context)
-            {
-                if enumCase.payloadTypes.isEmpty && arguments.isEmpty {
-                    return try lowerBareEnumCase(caseName, at: location, into: &context)!
-                }
-                return try lowerEnumCaseConstructor(
-                    enumDecl: enumDecl, enumCase: enumCase, arguments: arguments,
-                    at: location, into: &context
-                )
-            }
-            // 名义类型构造 `名()`：字段取声明里的默认值；构造函数实参不在当前支持面内。
-            if let info = context.nominalTypes[functionName] {
-                guard loweredArgs.isEmpty else {
+            return try lowerNamedModuleCall(
+                functionName: functionName, arguments: arguments, loweredArgs: loweredArgs,
+                expected: expected, at: location, into: &context
+            )
+    }
+
+    private static func lowerStaticMemberCall(
+        object: Expression, memberName: String, arguments: [CallArgument],
+        expected: IRType?, at location: SourceLocation, into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+    if case .identifier(let aliasName, _) = object,
+        context.variableTypes[aliasName] == nil,
+        let signature = context.moduleSignatures["\(aliasName).\(memberName)"]
+    {
+        return try lowerModuleQualifiedCall(
+            functionName: memberName, signature: signature,
+            arguments: arguments, at: location, into: &context
+        )
+    }
+
+    // 模块别名限定的类型构造 `别名.类型(…)`：目标模块的声明已并入同一虚拟模块，
+    // 结构体与枚举构造按裸名走既有路径。不先解包，别名会被当变量降载并报「未声明变量」。
+    if case .identifier(let aliasName, _) = object,
+        context.variableTypes[aliasName] == nil,
+        context.moduleSignatures["\(aliasName).\(memberName)"] == nil,
+        isModuleAlias(aliasName, context: context)
+    {
+        return try lowerExpr(
+            .call(
+                callee: .identifier(name: memberName, location: location),
+                arguments: arguments, location: location),
+            expected: expected, into: &context)
+    }
+
+    // 本型方法以类型名为接收者：先于枚举用例构造决议，receiver 不是值故不降载。
+    if case .identifier(let typeName, _) = object,
+        let sig = context.typeInference?.environment?.lookupOwnMethod(
+            typeName: typeName, methodName: memberName)
+    {
+        guard sig.returns.count <= 1 else {
+            throw unsupported(
+                "own method '\(memberName)' with multiple return slots is not supported",
+                at: location)
+        }
+        let returnType = sig.returns.first.flatMap {
+            resolveAnnotationType($0, userTypes: context.userTypes)
+        }
+        let loweredArgs = try arguments.map {
+            try lowerExpr($0.expression, expected: nil, into: &context)
+        }
+        let irName = IRName.ownMethod(memberName, on: typeName)
+        context.recordCall(irName)
+        return LoweredExpr(
+            node: .call(function: irName, arguments: loweredArgs.map(\.node), returnType: returnType),
+            type: returnType ?? .i32
+        )
+    }
+
+    // 限定 case 构造 `Enum.Case(args)`：接收者是用户**类型名**，不是变量。
+    if case .identifier(let typeName, _) = object, let enumDecl = context.enums[typeName],
+        let enumCase = enumDecl.cases.first(where: { $0.name == memberName })
+    {
+        return try lowerEnumCaseConstructor(
+            enumDecl: enumDecl, enumCase: enumCase, arguments: arguments,
+            at: location, into: &context
+        )
+    }
+
+    // Optional 类型名上的成员调用：`Optional.some(v)` 直接构造 some；
+    // `Optional.none`（不带调用）在上面 `.member` 分支里处理。
+    if case .identifier("Optional", _) = object, memberName == "some" {
+        guard arguments.count == 1 else {
+            throw unsupported("Optional.some expects exactly one argument", at: location)
+        }
+        let payloadExpected = expected?.optionalWrapped
+        let loweredPayload = try lowerExpr(arguments[0].expression, expected: payloadExpected, into: &context)
+        let type = IRType.optional(wrapped: loweredPayload.type)
+        if let payloadExpected = payloadExpected {
+            try requireAssignable(loweredPayload.type, to: payloadExpected, at: location)
+        }
+        return LoweredExpr(
+            node: .optionalConstruct(isSome: true, payload: loweredPayload.node, type: type),
+            type: type
+        )
+    }
+
+        return nil
+    }
+
+    private static func lowerTypedMemberCall(
+        objectType: IRType, loweredObject: LoweredExpr, memberName: String,
+        arguments: [CallArgument], expected: IRType?, at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+    if objectType == .mutex, memberName == "withLock" {
+        guard arguments.count == 1 else {
+            throw unsupported("withLock expects exactly one closure argument", at: location)
+        }
+        let closureExpected: IRType = .function(params: [], returnType: nil, usingIndices: [])
+        let closure = try lowerExpr(
+            arguments[0].expression, expected: closureExpected, into: &context)
+        guard case .function(let closureParams, let closureReturn, _) = closure.type,
+            closureParams.isEmpty, closureReturn == nil
+        else {
+            throw unsupported("withLock argument must be a synchronous closure () -> ()", at: location)
+        }
+        context.recordCall("withLock")
+        return LoweredExpr(
+            node: .call(
+                function: "withLock",
+                arguments: [loweredObject.node, closure.node],
+                returnType: nil),
+            type: .tuple(labels: [], fieldTypes: [])
+        )
+    }
+    // 数组成员方法 `join`：节点把每个元素字符串化并插入分隔符，
+    // 解释器的 `join` 分支对数组里装什么都这么干 —— 故元素类型不必是字符串。
+    if case .array = objectType, memberName == "join" {
+        guard arguments.count == 1 else {
+            throw unsupported("join expects exactly one argument", at: location)
+        }
+        let loweredSep = try lowerExpr(arguments[0].expression, expected: .string, into: &context)
+        return LoweredExpr(
+            node: .arrayJoin(receiver: loweredObject.node, separator: loweredSep.node),
+            type: .string
+        )
+    }
+    if case .slice = objectType, memberName == "join" {
+        guard arguments.count == 1 else {
+            throw unsupported("join expects exactly one argument", at: location)
+        }
+        let loweredSep = try lowerExpr(arguments[0].expression, expected: .string, into: &context)
+        return LoweredExpr(
+            node: .arrayJoin(receiver: loweredObject.node, separator: loweredSep.node),
+            type: .string
+        )
+    }
+
+    // LazyRef `.value` 的调用形式 `r.value()` —— 与字段形式同一个节点；
+    // 只接受零实参（与解释器的属性式读法一致）。
+    if case .lazyRef(let element) = objectType, memberName == "value" {
+        guard arguments.isEmpty else {
+            throw unsupported("LazyRef .value takes no arguments", at: location)
+        }
+        return LoweredExpr(
+            node: .lazyRefValue(handle: loweredObject.node, type: element),
+            type: element
+        )
+    }
+
+    // 名义方法派发：接收者是隐式第一个实参，被调方是 mangled 的 IR 名 `方法__类型`。
+    // 该名义类型没有同名自有或实现块方法时，回退到已实现 trait 的默认体，
+    // 并按接收者类型特化。
+    if case .nominal(let typeName, _) = objectType {
+        let dispatchInfo = context.nominalTypes[typeName]
+        if let method = dispatchInfo?.methods.first(where: { $0.name == memberName }) {
+            /// 方法位与自由函数位同规 —— `using` 形参可省略，
+            /// 实参由编译器在该位插入默认实例取用。
+            let methodParamTypes: [IRType] = try method.params.map { parameter -> IRType in
+                guard let annotation = parameter.typeAnnotation,
+                    let paramType = resolveUsingParamType(annotation, userTypes: context.userTypes)
+                else {
                     throw unsupported(
-                        "constructor '\(functionName)' arguments are not supported this grid",
+                        "parameter '\(parameter.name)' of '\(memberName)' lacks a resolvable type",
                         at: location
                     )
                 }
-                let type = IRType.nominal(name: functionName, isObject: info.isObject)
-                return LoweredExpr(node: .construct(type: type), type: type)
+                return paramType
             }
-            // 同步原语构造：`Mutex()` 无形参、原子各收一个初值；落地由运行时段同名内建负责。
-            // 只认这四个名字 —— 其余内建各有专属路径，一并拦下会改掉既有行为。
-            if ["Mutex", "AtomicI32", "AtomicI64", "AtomicBool", "Condvar"].contains(functionName) {
-                let produced: IRType
-                switch functionName {
-                case "Mutex": produced = .mutex
-                case "AtomicI32": produced = .atomicI32
-                case "AtomicI64": produced = .atomicI64
-                case "Condvar": produced = .condvar
-                default: produced = .atomicBool
-                }
-                context.recordCall(functionName)
-                return LoweredExpr(
-                    node: .call(
-                        function: functionName, arguments: loweredArgs.map(\.node),
-                        returnType: produced),
-                    type: produced)
+            let methodUsingIndices = usingParamIndices(method)
+            let methodParamIndices = try usingParamMapping(
+                callee: memberName, paramCount: methodParamTypes.count,
+                usingParamIndices: methodUsingIndices, argumentCount: arguments.count,
+                at: location)
+            // 调用点用方法的有效返回类型：声明为 void 而体返回值的，升级到那个类型，与定义侧一致。
+            // 回退走宽的 `resolveReturnType` —— 窄的 `IRType(from:)` 拒用户声明类型 ——
+            // 于是多返回槽折叠成元组。
+            let returnType =
+                try effectiveReturnType(
+                    decl: method, userTypes: context.userTypes,
+                    nominals: context.nominalTypesMap, selfTypeName: typeName
+                )
+                ?? resolveReturnType(
+                    method, userTypes: context.userTypes,
+                    subject: "method '\(memberName)'"
+                )
+            var retypedArgs: [LoweredExpr] = []
+            for (position, argument) in arguments.enumerated() {
+                let paramType = methodParamTypes[methodParamIndices[position]]
+                let loweredArg = try lowerExpr(argument.expression, expected: paramType, into: &context)
+                try requireAssignable(loweredArg.type, to: paramType, at: location)
+                retypedArgs.append(loweredArg)
             }
-            guard let signature = context.moduleSignatures[functionName] else {
+            var arguments_ir = [loweredObject.node]
+            arguments_ir.append(
+                contentsOf: try fillUsingArguments(
+                    retypedArgs: retypedArgs, paramIndices: methodParamIndices,
+                    paramTypes: methodParamTypes, usingParamIndices: methodUsingIndices,
+                    omittedForm: arguments.count != methodParamTypes.count,
+                    callee: memberName, at: location, into: &context))
+            let irName = "\(IRName.mangle(memberName))__\(IRName.mangle(typeName))"
+            context.recordCall(irName)
+            return LoweredExpr(
+                node: .call(function: irName, arguments: arguments_ir, returnType: returnType),
+                type: returnType ?? .i32
+            )
+        }
+        // trait 默认回退：自身与实现块方法都没命中后，沿接收者类型的 trait 列表找同名默认体。
+        // 体以接收者的名义类型为 self 重新降载，于是看得到接收者的字段 ——
+        // 自身方法优先，其次 trait 默认，与解释器一致。
+        if let traitNames = context.traitRegistry.typeTraits[typeName] {
+            for traitName in traitNames {
+                guard let trait = context.traitRegistry.traits[traitName],
+                    let defaultMethod = trait.signatures.first(where: {
+                        $0.name == memberName && $0.body != nil
+                    })
+                else { continue }
+                let loweredCall = try lowerTraitDefaultCall(
+                    defaultMethod, trait: trait, receiver: loweredObject.node,
+                    receiverType: objectType, arguments: arguments, at: location, into: &context
+                )
+                return loweredCall
+            }
+        }
+        throw unsupported(
+            "undefined method '\(memberName)' on '\(objectType)'",
+            at: location
+        )
+    }
+
+        return nil
+    }
+
+    private static func lowerContainerAccessCall(
+        objectType: IRType, loweredObject: LoweredExpr, memberName: String,
+        arguments: [CallArgument], expected: IRType?, at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+    if memberName == "get" {
+        guard arguments.count == 1 else {
+            throw unsupported("get expects exactly one argument", at: location)
+        }
+        // 字典的 `.get` 按字典接受的任意键取值，故下标期望跟随键类型；
+        // I32 的要求只属于 Array/String 那条分支。
+        let wrapped: IRType
+        let indexExpectation: IRType?
+        var requireI32Index = false
+        switch objectType {
+        case .array(let element), .slice(let element): wrapped = element; indexExpectation = .i32; requireI32Index = true
+        // `String` 的 `.get(i)` 取的是**元素**，与 `s[i]` 同物 ⇒ 元素类型同为 `Char`。
+        // 留成 `.string` 会让这个通道的**声明类型**与它实际取到的**值**不符（读策略返回 `.char`）。
+        case .string: wrapped = .char; indexExpectation = .i32; requireI32Index = true
+        case .dict(let key, let value): wrapped = value; indexExpectation = key
+        default:
+            throw unsupported(
+                ".get on type '\(objectType)' outside this grid (Array/String/Dict)",
+                at: location
+            )
+        }
+        let loweredIndex = try lowerExpr(arguments[0].expression, expected: indexExpectation, into: &context)
+        if requireI32Index, loweredIndex.type != .i32 {
+            throw unsupported("get index must be I32", at: location)
+        }
+        return LoweredExpr(
+            node: .optionalGet(
+                container: loweredObject.node, index: loweredIndex.node,
+                type: .optional(wrapped: wrapped)
+            ),
+            type: .optional(wrapped: wrapped)
+        )
+    }
+
+    // `.getUnchecked(i)` 与下标读同物：安全断言通道，越界与缺失键都在运行时段终止。
+    // 元素类型推导也共用一套 —— 分开写会让三条容器路径各自漂。
+    if memberName == "getUnchecked" {
+        guard arguments.count == 1 else {
+            throw unsupported("getUnchecked expects exactly one argument", at: location)
+        }
+        let elementType: IRType
+        let indexExpectation: IRType?
+        var requireI32Index = false
+        switch objectType {
+        case .array(let element), .slice(let element): elementType = element; indexExpectation = .i32; requireI32Index = true
+        case .dict(let key, let value): elementType = value; indexExpectation = key
+        case .string: elementType = .char; indexExpectation = .i32; requireI32Index = true
+        default:
+            throw unsupported(
+                ".getUnchecked on type '\(objectType)' outside this grid (Array/String/Dict)",
+                at: location
+            )
+        }
+        let loweredIndex = try lowerExpr(
+            arguments[0].expression, expected: indexExpectation, into: &context)
+        if requireI32Index, loweredIndex.type != .i32 {
+            throw unsupported("getUnchecked index must be I32", at: location)
+        }
+        return LoweredExpr(
+            node: .subscriptGet(
+                container: loweredObject.node, index: loweredIndex.node, type: elementType),
+            type: elementType
+        )
+    }
+
+    if memberName == "slice" {
+        guard arguments.count == 2 else {
+            throw unsupported("slice expects exactly two arguments", at: location)
+        }
+        guard objectType.isArray || objectType.isSlice || objectType == .string else {
+            throw unsupported(".slice on type '\(objectType)' outside this grid (Array/Slice/String)", at: location)
+        }
+        var loweredBounds: [IRExpr] = []
+        for argument in arguments {
+            let lowered = try lowerExpr(argument.expression, expected: nil, into: &context)
+            let boundIsValid: Bool
+            if case .optionalConstruct(let isSome, _, _) = lowered.node {
+                boundIsValid = !isSome
+            } else {
+                boundIsValid = lowered.type == .i32
+            }
+            guard boundIsValid else {
                 throw unsupported(
-                    "call to unknown function '\(functionName)' (intrinsics beyond print are later grids)",
+                    "slice bounds must be integers or the open-bound none literal",
                     at: location
                 )
             }
-            // 用每个形参的类型作为期望上下文逐位降载实参，无标注的整数字面量因此采用非 I32 的槽位（U64 形参下 64 是 u64）。
-            // `using` 形参的实参可由编译器插入：先问实参对哪些形参位，再逐位降载，`using` 位在填充阶段补取用点。
-            let argumentNodes: [IRExpr]
-            if signature.isVariadic {
-                // 变参放宽的是上限：固定前缀照签名逐位对，多出来的按默认实参提升口径接。
-                argumentNodes = try lowerVariadicArguments(
-                    callee: functionName, arguments: arguments, signature: signature,
-                    at: location, into: &context)
-            } else {
-                let paramIndices = try usingParamMapping(
-                    callee: functionName, paramCount: signature.paramTypes.count,
-                    usingParamIndices: signature.usingParamIndices, argumentCount: arguments.count,
-                    at: location)
-                let retypedArgs = try zip(arguments, paramIndices).map { argument, paramIndex in
-                    try lowerCallArgument(
-                        argument.expression, paramIndex: paramIndex, signature: signature,
-                        at: location, into: &context)
-                }
-                for (position, argument) in retypedArgs.enumerated()
-                where !signature.untypedParamIndices.contains(paramIndices[position])
-                    && !signature.handleParamIndices.contains(paramIndices[position])
-                {
-                    try requireAssignable(
-                        argument.type, to: signature.paramTypes[paramIndices[position]], at: location)
-                }
-                argumentNodes = try fillUsingArguments(
-                    retypedArgs: retypedArgs, paramIndices: paramIndices,
-                    paramTypes: signature.paramTypes, usingParamIndices: signature.usingParamIndices,
-                    omittedForm: arguments.count != signature.paramTypes.count,
-                    callee: functionName, at: location, into: &context)
+            loweredBounds.append(lowered.node)
+        }
+        let resultType: IRType
+        if case .string = objectType {
+            resultType = .string
+        } else if let element = objectType.arrayElementType ?? objectType.sliceElementType {
+            resultType = .slice(element: element)
+        } else {
+            throw unsupported(".slice on type '\(objectType)' has no element type", at: location)
+        }
+        return LoweredExpr(
+            node: .sliceCall(
+                container: loweredObject.node, start: loweredBounds[0], end: loweredBounds[1],
+                type: resultType
+            ),
+            type: resultType
+        )
+    }
+
+        return nil
+    }
+
+    private static func lowerSequenceMemberCall(
+        objectType: IRType, loweredObject: LoweredExpr, memberName: String,
+        arguments: [CallArgument], expected: IRType?, at location: SourceLocation,
+        into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+    let sequenceElement: IRType?
+    if case .array(let element) = objectType {
+        sequenceElement = element
+    } else if case .slice(let element) = objectType {
+        sequenceElement = element
+    } else {
+        sequenceElement = nil
+    }
+    if let element = sequenceElement,
+        memberName == "append" || memberName == "last" || memberName == "pop"
+    {
+        let callName = "Array.\(memberName)"
+        let containerResult: IRType =
+            objectType.isSlice ? .slice(element: element) : .array(element: element)
+        switch memberName {
+        case "append":
+            guard arguments.count == 1 else {
+                throw unsupported("append expects exactly one argument", at: location)
             }
-            context.recordCall(functionName)
+            let loweredValue = try lowerExpr(
+                arguments[0].expression, expected: element, into: &context
+            )
+            try requireAssignable(loweredValue.type, to: element, at: location)
             return LoweredExpr(
                 node: .call(
-                    function: functionName,
-                    arguments: argumentNodes,
-                    returnType: signature.bodyReturnType
-                ),
-                type: signature.returnType ?? .i32
+                    function: callName,
+                    arguments: [loweredObject.node, loweredValue.node],
+                    returnType: containerResult),
+                type: containerResult
             )
+        case "last":
+            guard arguments.isEmpty else {
+                throw unsupported("last takes no arguments", at: location)
+            }
+            return LoweredExpr(
+                node: .call(
+                    function: callName, arguments: [loweredObject.node],
+                    returnType: element),
+                type: element
+            )
+        default:
+            guard arguments.isEmpty else {
+                throw unsupported("pop takes no arguments", at: location)
+            }
+            let pair = IRType.tuple(
+                labels: [nil, nil],
+                fieldTypes: [
+                    containerResult,
+                    element,
+                ])
+            return LoweredExpr(
+                node: .call(
+                    function: callName, arguments: [loweredObject.node],
+                    returnType: pair),
+                type: pair
+            )
+        }
+    }
+
+    // `t.cancel()`：语料里唯一用到的 Future 成员。接收者作为第一个实参传入，与数组成员面一致；
+    // 结果丢弃（解释器的 cancel 返回 null）。
+    if memberName == "cancel" {
+        guard arguments.isEmpty else {
+            throw unsupported("cancel takes no arguments", at: location)
+        }
+        return LoweredExpr(
+            node: .call(function: "cancel", arguments: [loweredObject.node], returnType: nil),
+            type: .i32
+        )
+    }
+
+        return nil
+    }
+
+    private static func lowerCollectionDefaultCall(
+        objectType: IRType, loweredObject: LoweredExpr, memberName: String,
+        arguments: [CallArgument], at location: SourceLocation, into context: inout FunctionContext
+    ) throws -> LoweredExpr? {
+    // 内置集合的 Collection 默认成员回退：isEmpty 等带体签名按具体接收者特化后调用。
+    let builtinTraitNames: [String]
+    switch objectType {
+    case .array, .slice, .string, .dict, .set: builtinTraitNames = ["Collection"]
+    default: builtinTraitNames = []
+    }
+    for traitName in builtinTraitNames {
+        guard let trait = context.traitRegistry.traits[traitName],
+            let defaultMethod = trait.signatures.first(where: {
+                $0.name == memberName && $0.body != nil
+            })
+        else { continue }
+        return try lowerTraitDefaultCall(
+            defaultMethod, trait: trait, receiver: loweredObject.node,
+            receiverType: objectType, arguments: arguments, at: location, into: &context)
+    }
+        return nil
     }
 
     private static func lowerMemberCall(
@@ -5985,82 +6718,10 @@ public enum IRLowerer {
         // 跨模块限定调用 `别名.符号(…)`：receiver 是 import 别名、不是变量，须在 lower receiver
         // 之前拦截。别名表按合并后的模块建，含被导入模块自己的别名；本作用域有同名变量时以变量为准，
         // 否则别的包里的别名会把本包的局部变量顶掉。
-        if case .identifier(let aliasName, _) = object,
-            context.variableTypes[aliasName] == nil,
-            let signature = context.moduleSignatures["\(aliasName).\(memberName)"]
-        {
-            return try lowerModuleQualifiedCall(
-                functionName: memberName, signature: signature,
-                arguments: arguments, at: location, into: &context
-            )
-        }
-
-        // 模块别名限定的类型构造 `别名.类型(…)`：目标模块的声明已并入同一虚拟模块，
-        // 结构体与枚举构造按裸名走既有路径。不先解包，别名会被当变量降载并报「未声明变量」。
-        if case .identifier(let aliasName, _) = object,
-            context.variableTypes[aliasName] == nil,
-            context.moduleSignatures["\(aliasName).\(memberName)"] == nil,
-            isModuleAlias(aliasName, context: context)
-        {
-            return try lowerExpr(
-                .call(
-                    callee: .identifier(name: memberName, location: location),
-                    arguments: arguments, location: location),
-                expected: expected, into: &context)
-        }
-
-        // 本型方法以类型名为接收者：先于枚举用例构造决议，receiver 不是值故不降载。
-        if case .identifier(let typeName, _) = object,
-            let sig = context.typeInference?.environment?.lookupOwnMethod(
-                typeName: typeName, methodName: memberName)
-        {
-            guard sig.returns.count <= 1 else {
-                throw unsupported(
-                    "own method '\(memberName)' with multiple return slots is not supported",
-                    at: location)
-            }
-            let returnType = sig.returns.first.flatMap {
-                resolveAnnotationType($0, userTypes: context.userTypes)
-            }
-            let loweredArgs = try arguments.map {
-                try lowerExpr($0.expression, expected: nil, into: &context)
-            }
-            let irName = IRName.ownMethod(memberName, on: typeName)
-            context.recordCall(irName)
-            return LoweredExpr(
-                node: .call(function: irName, arguments: loweredArgs.map(\.node), returnType: returnType),
-                type: returnType ?? .i32
-            )
-        }
-
-        // 限定 case 构造 `Enum.Case(args)`：接收者是用户**类型名**，不是变量。
-        if case .identifier(let typeName, _) = object, let enumDecl = context.enums[typeName],
-            let enumCase = enumDecl.cases.first(where: { $0.name == memberName })
-        {
-            return try lowerEnumCaseConstructor(
-                enumDecl: enumDecl, enumCase: enumCase, arguments: arguments,
-                at: location, into: &context
-            )
-        }
-
-        // Optional 类型名上的成员调用：`Optional.some(v)` 直接构造 some；
-        // `Optional.none`（不带调用）在上面 `.member` 分支里处理。
-        if case .identifier("Optional", _) = object, memberName == "some" {
-            guard arguments.count == 1 else {
-                throw unsupported("Optional.some expects exactly one argument", at: location)
-            }
-            let payloadExpected = expected?.optionalWrapped
-            let loweredPayload = try lowerExpr(arguments[0].expression, expected: payloadExpected, into: &context)
-            let type = IRType.optional(wrapped: loweredPayload.type)
-            if let payloadExpected = payloadExpected {
-                try requireAssignable(loweredPayload.type, to: payloadExpected, at: location)
-            }
-            return LoweredExpr(
-                node: .optionalConstruct(isSome: true, payload: loweredPayload.node, type: type),
-                type: type
-            )
-        }
-
+        if let handled = try lowerStaticMemberCall(
+            object: object, memberName: memberName, arguments: arguments,
+            expected: expected, at: location, into: &context
+        ) { return handled }
         var loweredObject = try lowerExpr(object, expected: nil, into: &context)
         // 无主引用透传：接收者先解引用，方法在元素类型上派发；unsafe 门禁由检查面把关。
         if case .unownedRef(let element) = loweredObject.type {
@@ -6163,338 +6824,25 @@ public enum IRLowerer {
         }
         // 锁的唯一入口 `withLock`：降成一条同名调用并带接收者与闭包两个实参；
         // 取锁、调闭包、释锁由两条执行通道展开，闭包的正常出口先回到调用点再释锁。
-        if objectType == .mutex, memberName == "withLock" {
-            guard arguments.count == 1 else {
-                throw unsupported("withLock expects exactly one closure argument", at: location)
-            }
-            let closureExpected: IRType = .function(params: [], returnType: nil, usingIndices: [])
-            let closure = try lowerExpr(
-                arguments[0].expression, expected: closureExpected, into: &context)
-            guard case .function(let closureParams, let closureReturn, _) = closure.type,
-                closureParams.isEmpty, closureReturn == nil
-            else {
-                throw unsupported("withLock argument must be a synchronous closure () -> ()", at: location)
-            }
-            context.recordCall("withLock")
-            return LoweredExpr(
-                node: .call(
-                    function: "withLock",
-                    arguments: [loweredObject.node, closure.node],
-                    returnType: nil),
-                type: .tuple(labels: [], fieldTypes: [])
-            )
-        }
-        // 数组成员方法 `join`：节点把每个元素字符串化并插入分隔符，
-        // 解释器的 `join` 分支对数组里装什么都这么干 —— 故元素类型不必是字符串。
-        if case .array = objectType, memberName == "join" {
-            guard arguments.count == 1 else {
-                throw unsupported("join expects exactly one argument", at: location)
-            }
-            let loweredSep = try lowerExpr(arguments[0].expression, expected: .string, into: &context)
-            return LoweredExpr(
-                node: .arrayJoin(receiver: loweredObject.node, separator: loweredSep.node),
-                type: .string
-            )
-        }
-        if case .slice = objectType, memberName == "join" {
-            guard arguments.count == 1 else {
-                throw unsupported("join expects exactly one argument", at: location)
-            }
-            let loweredSep = try lowerExpr(arguments[0].expression, expected: .string, into: &context)
-            return LoweredExpr(
-                node: .arrayJoin(receiver: loweredObject.node, separator: loweredSep.node),
-                type: .string
-            )
-        }
-
-        // LazyRef `.value` 的调用形式 `r.value()` —— 与字段形式同一个节点；
-        // 只接受零实参（与解释器的属性式读法一致）。
-        if case .lazyRef(let element) = objectType, memberName == "value" {
-            guard arguments.isEmpty else {
-                throw unsupported("LazyRef .value takes no arguments", at: location)
-            }
-            return LoweredExpr(
-                node: .lazyRefValue(handle: loweredObject.node, type: element),
-                type: element
-            )
-        }
-
-        // 名义方法派发：接收者是隐式第一个实参，被调方是 mangled 的 IR 名 `方法__类型`。
-        // 该名义类型没有同名自有或实现块方法时，回退到已实现 trait 的默认体，
-        // 并按接收者类型特化。
-        if case .nominal(let typeName, _) = objectType {
-            let dispatchInfo = context.nominalTypes[typeName]
-            if let method = dispatchInfo?.methods.first(where: { $0.name == memberName }) {
-                /// 方法位与自由函数位同规 —— `using` 形参可省略，
-                /// 实参由编译器在该位插入默认实例取用。
-                let methodParamTypes: [IRType] = try method.params.map { parameter -> IRType in
-                    guard let annotation = parameter.typeAnnotation,
-                        let paramType = resolveUsingParamType(annotation, userTypes: context.userTypes)
-                    else {
-                        throw unsupported(
-                            "parameter '\(parameter.name)' of '\(memberName)' lacks a resolvable type",
-                            at: location
-                        )
-                    }
-                    return paramType
-                }
-                let methodUsingIndices = usingParamIndices(method)
-                let methodParamIndices = try usingParamMapping(
-                    callee: memberName, paramCount: methodParamTypes.count,
-                    usingParamIndices: methodUsingIndices, argumentCount: arguments.count,
-                    at: location)
-                // 调用点用方法的有效返回类型：声明为 void 而体返回值的，升级到那个类型，与定义侧一致。
-                // 回退走宽的 `resolveReturnType` —— 窄的 `IRType(from:)` 拒用户声明类型 ——
-                // 于是多返回槽折叠成元组。
-                let returnType =
-                    try effectiveReturnType(
-                        decl: method, userTypes: context.userTypes,
-                        nominals: context.nominalTypesMap, selfTypeName: typeName
-                    )
-                    ?? resolveReturnType(
-                        method, userTypes: context.userTypes,
-                        subject: "method '\(memberName)'"
-                    )
-                var retypedArgs: [LoweredExpr] = []
-                for (position, argument) in arguments.enumerated() {
-                    let paramType = methodParamTypes[methodParamIndices[position]]
-                    let loweredArg = try lowerExpr(argument.expression, expected: paramType, into: &context)
-                    try requireAssignable(loweredArg.type, to: paramType, at: location)
-                    retypedArgs.append(loweredArg)
-                }
-                var arguments_ir = [loweredObject.node]
-                arguments_ir.append(
-                    contentsOf: try fillUsingArguments(
-                        retypedArgs: retypedArgs, paramIndices: methodParamIndices,
-                        paramTypes: methodParamTypes, usingParamIndices: methodUsingIndices,
-                        omittedForm: arguments.count != methodParamTypes.count,
-                        callee: memberName, at: location, into: &context))
-                let irName = "\(IRName.mangle(memberName))__\(IRName.mangle(typeName))"
-                context.recordCall(irName)
-                return LoweredExpr(
-                    node: .call(function: irName, arguments: arguments_ir, returnType: returnType),
-                    type: returnType ?? .i32
-                )
-            }
-            // trait 默认回退：自身与实现块方法都没命中后，沿接收者类型的 trait 列表找同名默认体。
-            // 体以接收者的名义类型为 self 重新降载，于是看得到接收者的字段 ——
-            // 自身方法优先，其次 trait 默认，与解释器一致。
-            if let traitNames = context.traitRegistry.typeTraits[typeName] {
-                for traitName in traitNames {
-                    guard let trait = context.traitRegistry.traits[traitName],
-                        let defaultMethod = trait.signatures.first(where: {
-                            $0.name == memberName && $0.body != nil
-                        })
-                    else { continue }
-                    let loweredCall = try lowerTraitDefaultCall(
-                        defaultMethod, trait: trait, receiver: loweredObject.node,
-                        receiverType: objectType, arguments: arguments, at: location, into: &context
-                    )
-                    return loweredCall
-                }
-            }
-            throw unsupported(
-                "undefined method '\(memberName)' on '\(objectType)'",
-                at: location
-            )
-        }
-
-        if memberName == "get" {
-            guard arguments.count == 1 else {
-                throw unsupported("get expects exactly one argument", at: location)
-            }
-            // 字典的 `.get` 按字典接受的任意键取值，故下标期望跟随键类型；
-            // I32 的要求只属于 Array/String 那条分支。
-            let wrapped: IRType
-            let indexExpectation: IRType?
-            var requireI32Index = false
-            switch objectType {
-            case .array(let element), .slice(let element): wrapped = element; indexExpectation = .i32; requireI32Index = true
-            // `String` 的 `.get(i)` 取的是**元素**，与 `s[i]` 同物 ⇒ 元素类型同为 `Char`。
-            // 留成 `.string` 会让这个通道的**声明类型**与它实际取到的**值**不符（读策略返回 `.char`）。
-            case .string: wrapped = .char; indexExpectation = .i32; requireI32Index = true
-            case .dict(let key, let value): wrapped = value; indexExpectation = key
-            default:
-                throw unsupported(
-                    ".get on type '\(objectType)' outside this grid (Array/String/Dict)",
-                    at: location
-                )
-            }
-            let loweredIndex = try lowerExpr(arguments[0].expression, expected: indexExpectation, into: &context)
-            if requireI32Index, loweredIndex.type != .i32 {
-                throw unsupported("get index must be I32", at: location)
-            }
-            return LoweredExpr(
-                node: .optionalGet(
-                    container: loweredObject.node, index: loweredIndex.node,
-                    type: .optional(wrapped: wrapped)
-                ),
-                type: .optional(wrapped: wrapped)
-            )
-        }
-
-        // `.getUnchecked(i)` 与下标读同物：安全断言通道，越界与缺失键都在运行时段终止。
-        // 元素类型推导也共用一套 —— 分开写会让三条容器路径各自漂。
-        if memberName == "getUnchecked" {
-            guard arguments.count == 1 else {
-                throw unsupported("getUnchecked expects exactly one argument", at: location)
-            }
-            let elementType: IRType
-            let indexExpectation: IRType?
-            var requireI32Index = false
-            switch objectType {
-            case .array(let element), .slice(let element): elementType = element; indexExpectation = .i32; requireI32Index = true
-            case .dict(let key, let value): elementType = value; indexExpectation = key
-            case .string: elementType = .char; indexExpectation = .i32; requireI32Index = true
-            default:
-                throw unsupported(
-                    ".getUnchecked on type '\(objectType)' outside this grid (Array/String/Dict)",
-                    at: location
-                )
-            }
-            let loweredIndex = try lowerExpr(
-                arguments[0].expression, expected: indexExpectation, into: &context)
-            if requireI32Index, loweredIndex.type != .i32 {
-                throw unsupported("getUnchecked index must be I32", at: location)
-            }
-            return LoweredExpr(
-                node: .subscriptGet(
-                    container: loweredObject.node, index: loweredIndex.node, type: elementType),
-                type: elementType
-            )
-        }
-
-        if memberName == "slice" {
-            guard arguments.count == 2 else {
-                throw unsupported("slice expects exactly two arguments", at: location)
-            }
-            guard objectType.isArray || objectType.isSlice || objectType == .string else {
-                throw unsupported(".slice on type '\(objectType)' outside this grid (Array/Slice/String)", at: location)
-            }
-            var loweredBounds: [IRExpr] = []
-            for argument in arguments {
-                let lowered = try lowerExpr(argument.expression, expected: nil, into: &context)
-                let boundIsValid: Bool
-                if case .optionalConstruct(let isSome, _, _) = lowered.node {
-                    boundIsValid = !isSome
-                } else {
-                    boundIsValid = lowered.type == .i32
-                }
-                guard boundIsValid else {
-                    throw unsupported(
-                        "slice bounds must be integers or the open-bound none literal",
-                        at: location
-                    )
-                }
-                loweredBounds.append(lowered.node)
-            }
-            let resultType: IRType
-            if case .string = objectType {
-                resultType = .string
-            } else if let element = objectType.arrayElementType ?? objectType.sliceElementType {
-                resultType = .slice(element: element)
-            } else {
-                throw unsupported(".slice on type '\(objectType)' has no element type", at: location)
-            }
-            return LoweredExpr(
-                node: .sliceCall(
-                    container: loweredObject.node, start: loweredBounds[0], end: loweredBounds[1],
-                    type: resultType
-                ),
-                type: resultType
-            )
-        }
-
+        if let handled = try lowerTypedMemberCall(
+            objectType: objectType, loweredObject: loweredObject, memberName: memberName,
+            arguments: arguments, expected: expected, at: location, into: &context
+        ) { return handled }
+        if let handled = try lowerContainerAccessCall(
+            objectType: objectType, loweredObject: loweredObject, memberName: memberName,
+            arguments: arguments, expected: expected, at: location, into: &context
+        ) { return handled }
         // Array 成员面的其余部分：append / pop / last，降载成执行器按名应答的 `call`，不新造节点。
         // 静态类型跟着元素走：last 产出元素，pop 产出 (arrayWithoutLast, last) 对。
         // 空接收者在运行期得到 null —— 没有类型名能描述它。
-        let sequenceElement: IRType?
-        if case .array(let element) = objectType {
-            sequenceElement = element
-        } else if case .slice(let element) = objectType {
-            sequenceElement = element
-        } else {
-            sequenceElement = nil
-        }
-        if let element = sequenceElement,
-            memberName == "append" || memberName == "last" || memberName == "pop"
-        {
-            let callName = "Array.\(memberName)"
-            let containerResult: IRType =
-                objectType.isSlice ? .slice(element: element) : .array(element: element)
-            switch memberName {
-            case "append":
-                guard arguments.count == 1 else {
-                    throw unsupported("append expects exactly one argument", at: location)
-                }
-                let loweredValue = try lowerExpr(
-                    arguments[0].expression, expected: element, into: &context
-                )
-                try requireAssignable(loweredValue.type, to: element, at: location)
-                return LoweredExpr(
-                    node: .call(
-                        function: callName,
-                        arguments: [loweredObject.node, loweredValue.node],
-                        returnType: containerResult),
-                    type: containerResult
-                )
-            case "last":
-                guard arguments.isEmpty else {
-                    throw unsupported("last takes no arguments", at: location)
-                }
-                return LoweredExpr(
-                    node: .call(
-                        function: callName, arguments: [loweredObject.node],
-                        returnType: element),
-                    type: element
-                )
-            default:
-                guard arguments.isEmpty else {
-                    throw unsupported("pop takes no arguments", at: location)
-                }
-                let pair = IRType.tuple(
-                    labels: [nil, nil],
-                    fieldTypes: [
-                        containerResult,
-                        element,
-                    ])
-                return LoweredExpr(
-                    node: .call(
-                        function: callName, arguments: [loweredObject.node],
-                        returnType: pair),
-                    type: pair
-                )
-            }
-        }
-
-        // `t.cancel()`：语料里唯一用到的 Future 成员。接收者作为第一个实参传入，与数组成员面一致；
-        // 结果丢弃（解释器的 cancel 返回 null）。
-        if memberName == "cancel" {
-            guard arguments.isEmpty else {
-                throw unsupported("cancel takes no arguments", at: location)
-            }
-            return LoweredExpr(
-                node: .call(function: "cancel", arguments: [loweredObject.node], returnType: nil),
-                type: .i32
-            )
-        }
-
-        // 内置集合的 Collection 默认成员回退：isEmpty 等带体签名按具体接收者特化后调用。
-        let builtinTraitNames: [String]
-        switch objectType {
-        case .array, .slice, .string, .dict, .set: builtinTraitNames = ["Collection"]
-        default: builtinTraitNames = []
-        }
-        for traitName in builtinTraitNames {
-            guard let trait = context.traitRegistry.traits[traitName],
-                let defaultMethod = trait.signatures.first(where: {
-                    $0.name == memberName && $0.body != nil
-                })
-            else { continue }
-            return try lowerTraitDefaultCall(
-                defaultMethod, trait: trait, receiver: loweredObject.node,
-                receiverType: objectType, arguments: arguments, at: location, into: &context)
-        }
+        if let handled = try lowerSequenceMemberCall(
+            objectType: objectType, loweredObject: loweredObject, memberName: memberName,
+            arguments: arguments, expected: expected, at: location, into: &context
+        ) { return handled }
+        if let handled = try lowerCollectionDefaultCall(
+            objectType: objectType, loweredObject: loweredObject, memberName: memberName,
+            arguments: arguments, at: location, into: &context
+        ) { return handled }
 
         // `e.message()`：标准库 `[[ErrorValue]]` 的方法，按普通方法调用降载。
         throw unsupported("method '\(memberName)' calls are later grids", at: location)

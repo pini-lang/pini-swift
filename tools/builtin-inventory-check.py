@@ -12,7 +12,7 @@ source because the call site spells the name once, as a string.
 emit". This script joins it with the other two sides:
 
     contract   the family table in runtime-abi.md section 2 (parsed by runtime-abi-check.py)
-    runtime    `@_cdecl("pini_...")` in PiniRuntime.swift
+    runtime    `@_cdecl("pini_...")` across PiniRuntime sources
     inventory  `BuiltinSpec` entries in BuiltinInventory.swift
     lowering   `pini_*` tokens in CodeGen sources other than the inventory itself
 
@@ -44,7 +44,7 @@ ROOT = os.environ.get(
 )
 RUNTIME_ABI_CHECK = os.path.join(ROOT, "tools/runtime-abi-check.py")
 CONTRACT = os.path.join(ROOT, "docs/spec/runtime-abi.md")
-RUNTIME = os.path.join(ROOT, "Sources/PiniRuntime/PiniRuntime.swift")
+RUNTIME_DIR = os.path.join(ROOT, "Sources/PiniRuntime")
 INVENTORY = os.path.join(ROOT, "Sources/PiniBackendLLVM/CodeGen/BuiltinInventory.swift")
 CODEGEN = os.path.join(ROOT, "Sources/PiniBackendLLVM/CodeGen")
 IRNODE = os.path.join(ROOT, "Sources/PiniIR/IR/IRNode.swift")
@@ -277,7 +277,9 @@ def main():
     for family, listed in abi_families():
         for symbol in listed:
             contract_names[symbol] = family
-    exports = set(EXPORT.findall(read(RUNTIME)))
+    exports = set(EXPORT.findall("\n".join(
+        read(os.path.join(RUNTIME_DIR, n)) for n in sorted(os.listdir(RUNTIME_DIR))
+        if n.endswith(".swift"))))
     entries = parse_inventory(read(INVENTORY))
     mentions = lowering_mentions()
     cases = ir_case_names()

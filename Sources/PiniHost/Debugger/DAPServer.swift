@@ -444,6 +444,10 @@ public final class DAPServer: @unchecked Sendable {
     /// 由源码解析出 `Module`，走与其余入口同一个 `FrontEnd`。
     /// 调试目标预期为合法程序；解析失败按既定模式直接 fatal（与测试文件解析一致）。
     private func parseModule(source: String, fileName: String) -> Module {
-        try! FrontEnd.parse(source: source, fileName: fileName)
+        do {
+            return try FrontEnd.parse(source: source, fileName: fileName)
+        } catch {
+            invariantFailure("DAPServer: parse failed for \(fileName): \(error)")
+        }
     }
 }

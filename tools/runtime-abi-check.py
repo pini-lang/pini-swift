@@ -11,7 +11,7 @@ This script computes it.
 THREE SIDES
 -----------
     contract   the family table in section 2 (names + per-family counts + total)
-    exports    `@_cdecl("pini_...")` in PiniRuntime.swift
+    exports    `@_cdecl("pini_...")` across PiniRuntime sources
     arithmetic each family row's count equals the names listed in that row
 
     contract-without-export   a name in the table that nothing exports
@@ -37,7 +37,7 @@ ROOT = os.environ.get(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 )
 CONTRACT = os.path.join(ROOT, "docs/spec/runtime-abi.md")
-RUNTIME = os.path.join(ROOT, "Sources/PiniRuntime/PiniRuntime.swift")
+RUNTIME_DIR = os.path.join(ROOT, "Sources/PiniRuntime")
 
 ROW = re.compile(r"^\|\s*([^|]+?)\s*\|(.+?)\|\s*\*{0,2}(\d+)\*{0,2}\s*\|\s*$")
 NAME = re.compile(r"`(pini_[A-Za-z0-9_]+)`")
@@ -75,7 +75,9 @@ def parse_contract():
 def main():
     quiet = "--quiet" in sys.argv
     names, counts, total = parse_contract()
-    exported = set(EXPORT.findall(read(RUNTIME)))
+    exported = set(EXPORT.findall("\n".join(
+        read(os.path.join(RUNTIME_DIR, n)) for n in sorted(os.listdir(RUNTIME_DIR))
+        if n.endswith(".swift"))))
 
     failures = []
     if total is None:
