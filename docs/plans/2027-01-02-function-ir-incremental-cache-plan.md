@@ -73,6 +73,7 @@
 
 - 以当前源码重测验收全套；按函数拆账：逐函数填表、体检查、出现扫描耗时与长尾，改一个函数时受影响函数集合，可复用比例估算；整理等价基线语料（自举仓代表文件与语料集的 IR 转储、LLVM IR 与运行结果），作后续逐字节对照。
 - 判据：读数与语料清单入读数件；不改生产代码语义。
+- 待补（逐函数计时器）：填表在 `walkInferFunction` 记起止（结论按函数归账，名字与偏移由声明取）；体检查按 `checkUnitExprsGated` 的表达式循环按函数体区间归账；出现扫描按单元扫描归账；三处读数经 LSP 画像进 `tools/lsp-profile.py`。新增画像字段时核对是否进包状态载荷（`segment_store`），进了就同步载荷格式与版本。
 - 状态：部分完成——验收全套、等价基线语料与按函数拆账（节点占比估算口径）已入读数件；语义层逐函数计时器未落地，精确逐函数耗时待补。
 
 ### 契约
@@ -84,7 +85,11 @@
 ### 函数段
 
 - 双端实现函数段产出与模块装配：自举侧把 `lower` 拆成段产出与装配两段，宿主侧 `IRLowerer` 同构；后端、发射器与校验器只读装配后的模块，接口不变。
-- 判据：`基线` 的等价语料逐字节一致；`pini-swift` 的 `swift test`、`pini-bootstrap` 的 `bash tools/test.sh .`、`python3 tools/conformance.py`、`python3 tools/ir-parity-probe.py` 全过。
+- 自举侧落点：`packages/ir/src/api/segment.pini` 定义 `IrFunctionSegment`（函数头、函数体、拥有的闭包、段内节点、文本、类型表、函数级缺口，全部段内局部坐标）；`LowerState` 记声明阶段结束处的类型池、函数表与错误表水位，`lowerFunctionBodyAt` 与 `lowerGivenMakerBody` 两处补体入口记段；`assembleModule` 改为「声明面 + 段集合」装配。
+- 段内坐标：节点下标、位置条目 `IrPosition.node`、函数各类型下标（形参、返回、捕获、帧槽）与类型条目的 `kids/ret` 一律改段内局部下标；文本改段内文本表下标；`IrTypeEntry.uses` 是否含类型下标待核，核实前按原值携带。
+- 闭包归属：闭包字面量节点的 `intValue` 是闭包编号、`text` 是闭包名；段的闭包集合由函数体（含闭包体）的闭包字面量编号递归派生，嵌套闭包并入所属段。
+- 声明面与段：外部函数、外部数据与 C 导出面归声明面，跨段引用只按符号名；函数级缺口按 `owner` 归属到段，装配按「声明面错误在前、段错误按段序」还原；壳函数按声明阶段次序在前，闭包按所属段产出序追加；类型按原首现序重驻留，段内类型表按原模块下标升序排列。
+- 判据：`基线` 的等价语料逐字节一致；`pini-swift` 的 `swift test`、`pini-bootstrap` 的 `bash tools/test.sh .`、`python3 tools/conformance.py`、`python3 tools/ir-parity-probe.py` 全过；另加段集合装配回模块与原件逐字段相等的用例。
 - 状态：待办。
 
 ### 段缓存
