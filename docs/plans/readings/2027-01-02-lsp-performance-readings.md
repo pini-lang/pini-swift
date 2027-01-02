@@ -47,3 +47,23 @@
 - 冷索引 41,241.6 ms；after RSS 465.5 MB；磁盘缓存 89.37 MB；编辑后重建 4,211.0 ms。
 - 判据：新增五项交互上限（code lens / references / semantic tokens / inlay hint / formatting 各 ≤50 ms）并入判据表，workspace symbol 上限 200 → 50 ms；本轮 `握手 ≤50 ms` 实得 337.9 ms（重建产物后首跑，待复测）、`编辑后语义诊断 ≤1,000 ms` 实得 4,211.1 ms 未过（归 `冷索引提速`）。
 - 提交：`pini-bootstrap` `4ab48c3`（读数补齐脚本）、`45e1be5`（索引实现与判据表）。
+
+## 冷索引归因（2027-01-02）
+
+- 画像：`tools/lsp-profile.py --rebuilds 1` 读数墙钟 43,908.7 ms（自报 41,782 ms），units 391、symbols 23,931、峰值 RSS 491.2 MB。
+- 包级读数（总耗 / 注册 / 类型解析 / 填表 / 泛型 / 体检查 / 出现表，ms）：semantics 8,503 / 436 / 215 / 5,191 / 13 / 1,456 / 1,192；driver 6,150 / 54 / 477 / 3,315 / 5 / 1,618 / 681；lsp 5,704 / 81 / 242 / 3,142 / 6 / 1,559 / 674；ir 3,019 / 58 / 108 / 1,826 / 3 / 621 / 403；backend_llvm 2,996 / 35 / 103 / 1,941 / 4 / 555 / 358；backend_eval 1,896；syntax 1,714；module_loader 504；package 448；diagnostics 264；backend_dump 170；support 149；unicode 111；backend_c 110；backend_json 100；testkit 55；余下四包合计 106。
+- 依赖波次：0 hostproc / runtime_api / support；1 diagnostics / unicode；2 syntax；3 package；4 module_loader；5 semantics；6 ir / lsp；7 backend_kit / testkit；8 backend_c / backend_dump / backend_eval / backend_json / backend_llvm；9 backend_eval_probe / driver。各波次最慢包合计约 26.3 s，与装配段墙钟 37 s 同量级，说明并行收益被波次串行截断。
+- 采样（`sample`，四个窗口覆盖冷索引）：自耗时居前的是运行时段原语 `pini_array_get`、`pini_nominal_alloc/release`、`swift_retain/release`、`malloc/free`、`pini_array_len`、`pini_fast_alloc`；Pini 侧只零星露出 `collectUnitChecks`、`runWaveExact*`、`decodeRange`、`cachedKey`、`compareKeys` 等。
+- 展开桶优化（提交 `26af1f7`）：`knownTypes` 与 `tplNames` 由线性扫改为 256 桶表；编辑重建 4,277.2 → 1,762.5 ms（装载 3,673 → 1,210 ms），冷索引 41,241.6 → 42,414.3 ms（噪声内未降）。
+- `-O2` 链接试验（一次性，产物置 `/tmp`、未落仓）：同份 IR 重链 `pini-lsp`，冷索引 42,414.3 → 36,560.0 ms、编辑重建 1,762.5 → 1,580.1 ms、各交互请求降 10–20%；收益有限，说明耗时在运行时段调用而非发射码。
+- 现象：重建产物后的首轮验收 `握手` 读数 334–384 ms，复跑回落 10 ms 级；未改代码时归为首次启动产物页入，不计作代码缺陷。
+
+### 热点清单
+
+| 阶段 | 落点 | 归因 | 预估收益 |
+|---|---|---|---|
+| 装配（填表 18,639、体检查 7,031、出现表 4,368 ms） | `parallelrun.pini` 的 `runWaveExactN` 波次调度、`parallel.pini` 的 `包段计算` 与 `collectUnitChecks`、`semantics` 的 `fillExprTypes` 与 `assembleIndependentBare` | 依赖波次串行（关键路径约 26 s）；每包体检查与出现扫描固定四分片；节点成本在运行时段原语调用 | 波次流水（依赖接口就绪即放行下游）理论上限约 17–20 s；分片加深不足 2 倍 |
+| 词法语法（CPU 合计 10,225 ms，墙钟约 2.3 s） | `module-loader/src/api/load.pini` 的 `loadFilesParallelEight` | 固定八路并行，10 核留一核空闲；成本在每文件 AST 构建 | 不足 10% |
+| 展开（编辑重建装载段 1,210 ms） | `semantics/src/api/expansion.pini` 的 `elaborateFunction`、`elabExpr`、`spanText`，`expansionstmt.pini` 的 `runWorkspace` | 每次刷新对全部 391 个单元的全部函数体重跑展开；每个标识符做逐字符拼接与线性名表查找 | 未改单元跳过展开可到百毫秒级，需携带上轮环境表与单元摘要 |
+| 运行时段原语（全局） | 种子宿主的 `libPiniRuntime.dylib`：数组取/长/追加、句柄 retain/release、malloc | 自举代码每个数组访问与结构体拷贝经 C ABI 进运行时，调用与 ARC 成本占采样大头；`-O2` 仅收回 15% | 需运行时段与调用约定层改造，本轮不可达 |
+| 磁盘缓存 89.4 MB 与常驻 RSS 465 MB | `diskcache.pini` 文本行格式、`workspace.pini` 包段分片与出现/诊断切片 | 缓存为文本行；常驻为分段快照与多份切片并存 | 压缩格式与切片收口可降体积，工程量中上 |
