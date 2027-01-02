@@ -25,9 +25,12 @@ public enum AsyncStateMachine {
                     return Former(module: module, function: method).form()
                 })
         }
-        return IRModule(
-            functions: formedFunctions, types: formedTypes, enums: module.enums,
-            foreigns: module.foreigns, export: module.export, layout: module.layout,
+        let formedSurface = IRModuleSurface(
+            types: formedTypes, enums: module.enums, foreigns: module.foreigns,
+            export: module.export, layout: module.layout)
+        let formedSegments = formedFunctions.map { IRFunctionSegment(function: $0) }
+        return IRModule.assemble(
+            surface: formedSurface, segments: formedSegments,
             givenReferences: module.givenReferences, callReferences: module.callReferences)
     }
 }

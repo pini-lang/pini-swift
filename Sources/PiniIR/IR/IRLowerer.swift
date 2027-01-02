@@ -1017,13 +1017,16 @@ public enum IRLowerer {
                     errorCodeByType: errorCodePlan.byType,
                     hashedErrorCodes: errorCodePlan.hashedTables)
             }
-            let loweredModule = IRModule(
-                functions: s.functions, types: s.typeDecls,
+            // 模块经「声明面 + 函数段集合」装配；物化依赖留痕在这里**不产诊断**，
+            // 环检测是后置的，此表只保证后置检测加一条遍历即可，不必重扫降载结果。
+            let surface = IRModuleSurface(
+                types: s.typeDecls,
                 enums: s.enumOrder.compactMap { s.enums[$0] },
                 foreigns: s.foreigns,
-                export: exportBlock,
-                // 物化依赖留痕：这里**不产诊断**。环检测是后置的，此表只保证后置检测
-                // 加一条遍历即可，不必重扫降载结果。
+                export: exportBlock)
+            let segments = s.functions.map { IRFunctionSegment(function: $0) }
+            let loweredModule = IRModule.assemble(
+                surface: surface, segments: segments,
                 givenReferences: references, callReferences: calls)
             return AsyncStateMachine.form(module: loweredModule)
     }
