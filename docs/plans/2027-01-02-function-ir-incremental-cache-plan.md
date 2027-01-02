@@ -90,7 +90,7 @@
 - 闭包归属：闭包字面量节点的 `intValue` 是闭包编号、`text` 是闭包名；段的闭包集合由函数体（含闭包体）的闭包字面量编号递归派生，嵌套闭包并入所属段。
 - 声明面与段：外部函数、外部数据与 C 导出面归声明面，跨段引用只按符号名；函数级缺口按 `owner` 归属到段，装配按「声明面错误在前、段错误按段序」还原；壳函数按声明阶段次序在前，闭包按所属段产出序追加；类型按原首现序重驻留，段内类型表按原模块下标升序排列。
 - 判据：`基线` 的等价语料逐字节一致；`pini-swift` 的 `swift test`、`pini-bootstrap` 的 `bash tools/test.sh .`、`python3 tools/conformance.py`、`python3 tools/ir-parity-probe.py` 全过；另加段集合装配回模块与原件逐字段相等的用例。
-- 状态：待办。
+- 状态：部分完成——自举侧已落：`packages/ir/src/api/segment.pini`（段模型与装配）、`lower.pini` 记段窗口并改装配入口、`segment_test` 两例；全量 1,284 用例与对照 100/100 通过，lsp 闭包 LLVM IR 与转储摘要与基线一致。宿主侧 `IRLowerer` 与 `docs/spec/ir-contract.md` 章节待办；本主题段待两侧齐后合并。
 
 ### 段缓存
 

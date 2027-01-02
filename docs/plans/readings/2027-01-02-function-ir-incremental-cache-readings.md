@@ -40,3 +40,10 @@
 - 可复用比例估算：单函数体改动只失效该函数段（复用 99.97%）；单函数签名改动连带传递调用者，平均复用 98.08%、中位 98.98%。
 
 缺口：逐函数计时器未落地，逐函数耗时与长尾为估算；`基线` 判据按估算口径记部分完成。精确读数需在语义层填表、体检查、出现扫描三处加逐函数计时并接入 `tools/lsp-profile.py`。
+
+### 函数段·自举侧（2027-01-02）
+
+- 改动（`pini-bootstrap` 分支 `dev-agent-pini-function-ir`）：`packages/ir/src/api/segment.pini` 新增函数段模型（`IrFunctionSegment`、段窗口、声明面、`segmentsOfState`、`surfaceOfState`、`assembleSegmentModule`）；`lower.pini` 的 `LowerState` 增声明面水位与段窗口，`lowerFunctionBodyAt` 与 `lowerGivenMakerBody` 记窗口，`assembleModule` 改走「声明面 + 段集合」装配。提交 `6785a9b`（实现与用例）、`7caf9ec`（`chore(seed)` 重登：sources `b72f1566…`、pini `7fef1715…` 5,166,664 字节、pini-lsp 未变）。
+- 用例：`bash tools/test.sh .` 1,284 通过、0 失败（含新增 `packages/ir/tests/segment_test.pini` 的 `段装配等价`、`段自含` 两例）；`python3 tools/conformance.py` 100/100。
+- 等价语料：lsp 闭包 LLVM IR 与转储的 sha256 与 `基线` 四条里的两条逐字一致（lsp 源码未动）；driver 闭包因本次改的是编译器自身源码，摘要更新为新基线：LLVM IR 34,627,448 字节、sha256 `f5118969a546dc3f5dcb4495954ba15eec88f3bf0b0c991868db981cdd0dfe90`；转储 52,847,631 字节、sha256 `a7986e5d7bc5695a9f7a96aa05a7648b11721271c3c3aaacfd7e5166e4894e02`。
+- 未合入 `main`：本主题段（`契约` 章与宿主侧函数段）待 `pini-swift` 侧落地后一并合并。
