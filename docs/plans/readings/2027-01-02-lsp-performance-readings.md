@@ -1,6 +1,6 @@
 # 2027-01-02 LSP 性能优化读数
 
-本件记录 `docs/plans/2027-01-02-lsp-performance-plan.md` 的基线读数与每批读数。计划本体只写判据与台账，读数与量法追加在本件，不改写已有段落。
+本件记录 `docs/plans/archive/2027-01-02-lsp-performance-plan.md` 的基线读数与每批读数。计划本体只写判据与台账，读数与量法追加在本件，不改写已有段落。
 
 ## 基线（2027-01-02 记，数据源为 2026-12-23 工件）
 
@@ -94,3 +94,10 @@
 - 采样复核（四个窗口）：Pini 侧露出频率最高的是 `compareKeys`、`decodeRange`、`cachedKey`、`sameKey`、`symbolDecl`、`escapeFieldText`、`findLocalEntryInRows`、`intText`、`srStageText` 与 `shaSchedule`；底层仍是运行时段数组取/长、句柄 retain/release 与 malloc。
 - 归因细化：装配链上的大头仍是每包 `fillExprTypes`（合计 16 s，包波次串行承担）；另外包段载荷文本序列化（`srBuildPayload` 与 `srStageText`）发生在各包工作线程尾部，不计入阶段计时表，属于关键路径上的未分账成本。
 - 本轮未新增代码改动：在上述成本结构下，单点微优化（字符表、查表结构、分片数）估算收益均不足 2 s，距 ≤25,000 ms 缺口约 17 s 需波次流水或运行时段层面改造。
+
+## 收口（2027-01-02）
+
+- 验收门禁 `bash tools/lsp-acceptance-gate.sh` 全绿：读数硬判据通过；Neovim 夹具全链路冒烟通过；Neovim 自举仓代表文件全链路冒烟通过（冷阶段索引 45,831 ms；缓存轮 symbol 83 ms、definition 11.1 ms、references 5.8 ms）。
+- 自举仓冒烟夹具沿旧路径 `packages/semantics/src/api/assembly.pini` 判 `assemblePackages` 符号，该函数在 `d3fa1cf` 拆分后已在 `assemblybuild.pini`；修正夹具路径与定义断言（提交 `b292027`）后通过。
+- 种子重登：`seed/bin.toml` 源码摘要 `303f76a1`，`pini` sha256 `95660cdb`、5,148,360 字节，`pini-lsp` sha256 `eec406d7`、3,651,160 字节（提交 `09c729d`）。
+- 计划件归档为 `docs/plans/archive/2027-01-02-lsp-performance-plan.md`；冷索引 42,276.5 ms 未达 ≤25,000 ms 记作已知缺口随件留档。
