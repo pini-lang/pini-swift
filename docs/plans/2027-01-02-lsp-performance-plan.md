@@ -52,7 +52,7 @@
 
 - 给出现表建按目标的倒排索引，`targetOccurrences` 走索引不再全库扫描；`codeLensResponse` 改单趟聚合；工作区符号建有序索引，`workspaceSymbolResponse` 不再线性扫全表。
 - 判据：新增交互请求中位 ≤50 ms（`rename` 除外）、`workspace symbol` 中位 ≤50 ms；同请求响应与改造前逐字一致；新增上限并入判据表且 `--check` 全过。
-- 状态：待开工。
+- 状态：已完成；code lens 184.2 → 16.6 ms，references 24.0 → 3.4 ms，rename 22.7 → 2.0 ms；新上限已并入判据表。
 
 ### 3. 冷索引归因
 

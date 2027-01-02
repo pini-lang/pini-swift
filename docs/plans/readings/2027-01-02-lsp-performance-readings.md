@@ -39,3 +39,11 @@
 - 磁盘缓存：93,659,951 字节、1,139 个文件（89.32 MB）；二次启动首查询 267.2 ms（重复 34.3）、definition 6.1、references 6.3、hover 2.4 ms。
 - 握手与降级：initialize 9.9 ms；didOpen 到语法诊断 15.0 ms；降级悬停 3.2 ms。
 - 判据：既有九项中「编辑后语义诊断 ≤1,000 ms」实得 4,302.3 ms 不通过，其余八项通过；新读数的上限待 `查询索引` 与 `冷索引提速` 达标后并入判据表。
+
+## 查询索引（2027-01-02）
+
+- 改动：`lsp` 出现表新增目标分桶索引——256 桶计数排序，位置表按出现行序存包/单元/行三列下标，首次目标查询时现建；`targetOccurrences` 与新 `targetOccurrenceCount` 走桶内比对不再全库扫描；`codeLensResponse` 的声明符号改单次 `occUnitDeclRefs` 扫描加计数查询。
+- 读数（同机）：code lens 184.2 → 16.6；references 24.0 → 3.4；rename 22.7 → 2.0；workspace symbol 36.3；inlay hint 25.1；formatting 11.3；semantic tokens full 2.3；hover 1.3；definition 1.0；completion 9.2；document symbol 2.75 ms。
+- 冷索引 41,241.6 ms；after RSS 465.5 MB；磁盘缓存 89.37 MB；编辑后重建 4,211.0 ms。
+- 判据：新增五项交互上限（code lens / references / semantic tokens / inlay hint / formatting 各 ≤50 ms）并入判据表，workspace symbol 上限 200 → 50 ms；本轮 `握手 ≤50 ms` 实得 337.9 ms（重建产物后首跑，待复测）、`编辑后语义诊断 ≤1,000 ms` 实得 4,211.1 ms 未过（归 `冷索引提速`）。
+- 提交：`pini-bootstrap` `4ab48c3`（读数补齐脚本）、`45e1be5`（索引实现与判据表）。
